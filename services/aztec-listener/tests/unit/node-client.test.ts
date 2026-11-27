@@ -284,6 +284,49 @@ describe("node client", () => {
 });
 
 describe("RPC node events", () => {
+  // A gateway can answer 200 with a JSON-RPC error that echoes the request
+  // target; that error never passes the node client's fetch.
+  it.each(KEYED)(
+    "name only the origin of a node at a URL with $kind, and none of its URL in an error the node answers",
+    async ({ kind, url, origin }) => {
+      vi.stubGlobal("fetch", (target: string, init: RequestInit) => {
+        const { pathname, search } = new URL(target);
+        const requests = JSON.parse(String(init.body)) as { id: number }[];
+        const answers = requests.map(({ id }) => ({
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code: -32000,
+            message: `Service Unavailable for ${pathname}${search} via 192.0.2.7`,
+          },
+        }));
+        return Promise.resolve(
+          new Response(JSON.stringify(answers), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      });
+      try {
+        await expect(
+          callNodeFunction("getNodeInfo", [], {
+            name: kind,
+            url,
+            instance: nodeClient(url),
+          }),
+        ).rejects.toThrow("Service Unavailable");
+      } finally {
+        vi.unstubAllGlobals();
+      }
+
+      const { events, bytes } = published("L2_RPC_NODE_ERROR_EVENT");
+      expect(events).toHaveLength(1);
+      expect((events[0] as NodeErrorEvent).nodeError.rpcUrl).toBe(origin);
+      expect(bytes + ours()).not.toMatch(KEYS);
+      expect(bytes).not.toContain("192.0.2.7");
+    },
+  );
+
   it.each(KEYED)(
     "name only the origin of a node at a URL with $kind when it answers",
     async ({ kind, url, origin }) => {

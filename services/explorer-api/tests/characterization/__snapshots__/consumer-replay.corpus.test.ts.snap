@@ -127,7 +127,7 @@ exports[`committed frames replayed into the explorer-api consumers > aztec-liste
   {
     "args": [
       {
-        "cause": "xxx.xxx.xxx.xxx",
+        "cause": "{"message":"Service Unavailable: <url>"}",
         "count": 1,
         "createdAt": {
           "$date": "2026-01-01T00:00:00.000Z",
@@ -139,17 +139,17 @@ exports[`committed frames replayed into the explorer-api consumers > aztec-liste
               "includeTransactions": true,
             },
           ],
-          "error": {},
           "fnName": "getBlock",
         },
         "lastSeenAt": {
           "$date": "2026-01-01T00:00:00.000Z",
         },
-        "message": "xxx.xxx.xxx.xxx",
+        "message": "request to <url> failed",
         "name": "Error",
         "rpcNodeName": "rpc-example",
         "rpcUrl": "https://rpc.example.org",
-        "stack": "xxx.xxx.xxx.xxx",
+        "stack": "Error: request to <url> failed
+    at <url>",
       },
     ],
     "seam": "storeL2RpcNodeError",

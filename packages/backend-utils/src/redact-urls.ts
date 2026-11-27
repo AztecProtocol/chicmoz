@@ -1,3 +1,5 @@
+import { type ChicmozL2RpcNodeError } from "@chicmoz-pkg/types";
+
 // A node's URL can carry a key in its userinfo, path or query. The last
 // character class keeps a trailing colon or period out of the match. Node
 // prints an ES module's stack frames as file URLs, which name no node.
@@ -100,5 +102,61 @@ export const urlRedactor = (configured: string[]) => {
       at = end;
     }
     return redacted + text.slice(at);
+  };
+};
+
+const IPV4 =
+  /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g;
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+
+const redactedData = (
+  value: unknown,
+  redact: (text: string) => string,
+): unknown => {
+  if (typeof value === "string") {
+    return redact(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactedData(item, redact));
+  }
+  if (isPlainObject(value)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        redact(key),
+        redactedData(item, redact),
+      ]),
+    );
+  }
+  return value;
+};
+
+/**
+ * `nodeError` with `redactUrls` applied, and each IPv4 address replaced, in
+ * its text and in every string and key of its data's arrays and plain objects.
+ */
+export const redactRpcNodeError = <
+  T extends Pick<
+    ChicmozL2RpcNodeError,
+    "name" | "cause" | "message" | "stack" | "data"
+  >,
+>(
+  nodeError: T,
+  redactUrls: (text: string) => string,
+): T => {
+  const redact = (text: string) => redactUrls(text).replace(IPV4, "<ip>");
+  return {
+    ...nodeError,
+    name: redact(nodeError.name),
+    cause: redact(nodeError.cause),
+    message: redact(nodeError.message),
+    stack: redact(nodeError.stack),
+    data: redactedData(nodeError.data, redact),
   };
 };

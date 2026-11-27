@@ -36,7 +36,7 @@ exports[`recorded chain data read back through Postgres and Redis > cache reader
   "createdAt": "2026-01-01T00:00:00.000Z",
   "errors": [
     {
-      "cause": "xxx.xxx.xxx.xxx",
+      "cause": "{"message":"Service Unavailable: <url>"}",
       "count": 1,
       "createdAt": "2000-01-01T00:00:00.000Z",
       "data": {
@@ -46,14 +46,14 @@ exports[`recorded chain data read back through Postgres and Redis > cache reader
             "includeTransactions": true,
           },
         ],
-        "error": {},
         "fnName": "getBlock",
       },
       "lastSeenAt": "2000-01-01T00:00:00.000Z",
-      "message": "xxx.xxx.xxx.xxx",
+      "message": "request to <url> failed",
       "name": "Error",
       "rpcNodeName": "rpc-example",
-      "stack": "xxx.xxx.xxx.xxx",
+      "stack": "Error: request to <url> failed
+    at <url>",
     },
   ],
   "l1ChainId": 31337,

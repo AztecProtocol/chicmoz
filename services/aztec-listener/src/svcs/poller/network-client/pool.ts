@@ -227,7 +227,8 @@ export const setNodeOffline = <K extends keyof AztecNode>(
       message: (e as Error).message ?? "UnknownMessage",
       cause: JSON.stringify((e as Error).cause) ?? "UnknownCause",
       stack: (e as Error).stack ?? "UnknownStack",
-      data: { fnName, args, error: e },
+      // The failed call, not the error: an error object can hold anything.
+      data: { fnName, args },
       rpcNodeName: node.name,
     },
     node.url,

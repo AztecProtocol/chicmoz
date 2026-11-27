@@ -1,3 +1,4 @@
+import { redactRpcNodeError } from "@chicmoz-pkg/backend-utils/build/redact-urls.js";
 import {
   ChicmozChainInfo,
   ChicmozL2Tips,
@@ -19,6 +20,7 @@ import {
   publishMessage,
   publishMessageSync,
 } from "../../svcs/message-bus/index.js";
+import { redactUrls } from "../../svcs/poller/network-client/redact-urls.js";
 import { onL2RpcNodeAlive } from "./on-node-alive.js";
 import { L2Block } from "@aztec-labs/stdlib/block";
 
@@ -113,44 +115,13 @@ export const onChainInfo = async (chainInfo: ChicmozChainInfo) => {
 };
 
 export const onL2RpcNodeInfo = async (rpcNode: ChicmozL2RpcNode) => {
-  const event = { rpcNode: { ...rpcNode, rpcUrl: nodeOrigin(rpcNode.rpcUrl) } };
+  const event = {
+    rpcNode: { ...rpcNode, rpcUrl: nodeOrigin(rpcNode.rpcUrl) },
+  };
   logger.info(`🔍 publishing L2_RPC_NODE_INFO_EVENT ${jsonStringify(event)}`);
   await publishMessage("L2_RPC_NODE_INFO_EVENT", event);
 };
 
-const isIpAddress = (str: string) => {
-  // Check if string is a valid IPv4 address
-  const ipv4Regex = /^(\d{1,3}\.){3}\d{1,3}$/;
-  if (ipv4Regex.test(str)) {
-    const parts = str.split(".");
-    return parts.every((part) => parseInt(part) >= 0 && parseInt(part) <= 255);
-  }
-};
-
-export const replaceIpAddress = (url: string) => {
-  if (!url || typeof url !== "string") {
-    throw new Error("Invalid URL provided");
-  }
-
-  try {
-    const host = url.split("//")[1].split(":")[0];
-
-    if (isIpAddress(host)) {
-      return "xxx.xxx.xxx.xxx"; // Hide IP address
-    }
-
-    // If it's a domain, extract just the domain name (remove subdomains)
-    const domainParts = host.split(".");
-    if (domainParts.length >= 2) {
-      // Return the last two parts (domain.tld)
-      return domainParts.slice(-2).join(".");
-    }
-
-    return host; // Return as-is if can't parse
-  } catch (error) {
-    return url;
-  }
-};
 export const onL2RpcNodeError = (
   rpcNodeError: Omit<
     ChicmozL2RpcNodeError,
@@ -161,15 +132,14 @@ export const onL2RpcNodeError = (
 ) => {
   let event;
   try {
-    event = {
-      nodeError: chicmozL2RpcNodeErrorSchema.parse({
-        ...rpcNodeError,
-        rpcUrl: nodeOrigin(rpcUrl),
-        count: 1,
-        createdAt: new Date(),
-        lastSeenAt: new Date(),
-      }),
-    };
+    const nodeError = chicmozL2RpcNodeErrorSchema.parse({
+      ...rpcNodeError,
+      rpcUrl: nodeOrigin(rpcUrl),
+      count: 1,
+      createdAt: new Date(),
+      lastSeenAt: new Date(),
+    });
+    event = { nodeError: redactRpcNodeError(nodeError, redactUrls) };
   } catch (e) {
     logger.warn(`❌ onL2RpcNodeError on parse error: ${(e as Error).message}`);
     return;
@@ -177,9 +147,6 @@ export const onL2RpcNodeError = (
   logger.info(
     `❌ publishing L2_RPC_NODE_ERROR_EVENT ${rpcNodeError.rpcNodeName ? `(${rpcNodeError.rpcNodeName})` : ""}...`,
   );
-  event.nodeError.cause = replaceIpAddress(event.nodeError.cause);
-  event.nodeError.stack = replaceIpAddress(event.nodeError.stack);
-  event.nodeError.message = replaceIpAddress(event.nodeError.message);
   publishMessageSync("L2_RPC_NODE_ERROR_EVENT", event);
 };
 
