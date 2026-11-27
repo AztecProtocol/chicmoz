@@ -10,7 +10,12 @@ import {
   overwriteLoggingStream,
   setLogLevel,
 } from "@aztec-labs/foundation/log";
+import { BSON } from "bson";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  onL2RpcNodeAlive,
+  onL2RpcNodeInfo,
+} from "../../src/events/emitted/index.js";
 import { boundedElectionReaders } from "../../src/svcs/poller/network-client/election-probe.js";
 import { callNodeFunction } from "../../src/svcs/poller/network-client/index.js";
 import { nodeClient } from "../../src/svcs/poller/network-client/pool.js";
@@ -22,20 +27,50 @@ const logger = vi.hoisted(() => ({
   error: vi.fn(),
   debug: vi.fn(),
 }));
-const events = vi.hoisted(() => ({
-  onChainInfo: vi.fn(),
-  onL2RpcNodeAlive: vi.fn(),
-  onL2RpcNodeError: vi.fn(),
-  onL2RpcNodeInfo: vi.fn(),
-}));
+// What the listener hands Kafka, as the message bus serializes it.
+const sent = vi.hoisted(() => [] as { topic: string; bytes: Uint8Array }[]);
+const KEYED = vi.hoisted(() => [
+  {
+    kind: "userinfo",
+    url: "http://operator-key789secret:pw-key789secret@rpc.example:8080/",
+    origin: "http://rpc.example:8080",
+  },
+  {
+    kind: "a key in the path",
+    url: "http://rpc.example:8081/v1/key789secret",
+    origin: "http://rpc.example:8081",
+  },
+  {
+    kind: "a key in the query",
+    url: "http://rpc.example:8082/?apikey=key789secret",
+    origin: "http://rpc.example:8082",
+  },
+]);
 vi.mock("../../src/logger.js", () => ({ logger }));
-vi.mock("../../src/events/emitted/index.js", () => events);
+vi.mock("@chicmoz-pkg/message-bus", async () => {
+  const { BSON: bson } = await import("bson");
+  const publish = (topic: string, payload: unknown) => {
+    sent.push({ topic, bytes: bson.serialize({ data: payload }) });
+    return Promise.resolve();
+  };
+  return {
+    publishMessage: publish,
+    publishKeyedMessage: (topic: string, _key: string, payload: unknown) =>
+      publish(topic, payload),
+    generateSvc: vi.fn(),
+    startSubscribe: vi.fn(),
+  };
+});
+vi.mock("../../src/svcs/database/index.js", () => ({ txsController: {} }));
 vi.mock("../../src/environment.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../src/environment.js")>()),
-  AZTEC_RPC_URLS: [{ name: "gateway", url: "http://gateway:8080" }],
+  AZTEC_RPC_URLS: [
+    { name: "gateway", url: "http://gateway:8080" },
+    ...KEYED.map(({ kind, url }) => ({ name: kind, url })),
+  ],
 }));
 
-const KEYS = /key123secret|key456secret/;
+const KEYS = /key123secret|key456secret|key789secret/;
 const sdkOutput: string[] = [];
 
 beforeAll(() => {
@@ -54,7 +89,23 @@ beforeAll(() => {
 beforeEach(() => {
   vi.clearAllMocks();
   sdkOutput.length = 0;
+  sent.length = 0;
 });
+
+/** The messages published to `eventType`'s topic, and their bytes as text. */
+const published = (eventType: string) => {
+  const frames = sent.filter(({ topic }) => topic.endsWith(`__${eventType}`));
+  return {
+    events: frames.map(
+      ({ bytes }) => (BSON.deserialize(bytes) as { data: unknown }).data,
+    ),
+    bytes: frames.map(({ bytes }) => Buffer.from(bytes).toString()).join(""),
+  };
+};
+
+type NodeErrorEvent = {
+  nodeError: { message: string; rpcUrl: string };
+};
 
 /** A keyed node at a local server that answers each request with `answer`. */
 const keyedNode = async (
@@ -120,18 +171,14 @@ describe("node client", () => {
       await close();
     }
 
-    expect(events.onL2RpcNodeError).toHaveBeenCalledTimes(1);
-    const [error, rpcUrl] = events.onL2RpcNodeError.mock.calls[0] as [
-      { message: string },
-      string,
-    ];
-    expect(error.message).toBe(
+    const { events, bytes } = published("L2_RPC_NODE_ERROR_EVENT");
+    expect(events).toHaveLength(1);
+    const { nodeError } = events[0] as NodeErrorEvent;
+    expect(nodeError.message).toBe(
       "Error 503 from server <url>: Service Unavailable",
     );
-    expect(rpcUrl).toBe(node.url);
-    expect(JSON.stringify(error) + ours() + sdkOutput.join("")).not.toMatch(
-      KEYS,
-    );
+    expect(nodeError.rpcUrl).toBe(new URL(node.url).origin);
+    expect(bytes + ours() + sdkOutput.join("")).not.toMatch(KEYS);
   });
 
   it("redacts and bounds a node's own JSON-RPC error in the offline warning, still naming the node", async () => {
@@ -191,11 +238,11 @@ describe("node client", () => {
       vi.unstubAllGlobals();
     }
 
-    expect(events.onL2RpcNodeError).toHaveBeenCalledTimes(1);
-    const [error] = events.onL2RpcNodeError.mock.calls[0] as [
-      { message: string },
-    ];
-    expect(error.message).toBe("Error 502 from server <url>: Bad Gateway");
+    const { events } = published("L2_RPC_NODE_ERROR_EVENT");
+    expect(events).toHaveLength(1);
+    expect((events[0] as NodeErrorEvent).nodeError.message).toBe(
+      "Error 502 from server <url>: Bad Gateway",
+    );
   });
 
   it("redacts a userinfo URL in the election probe's errors", async () => {
@@ -234,4 +281,36 @@ describe("node client", () => {
       inspect(failure, { depth: Infinity }) + sdkOutput.join(""),
     ).not.toMatch(KEYS);
   });
+});
+
+describe("RPC node events", () => {
+  it.each(KEYED)(
+    "name only the origin of a node at a URL with $kind when it answers",
+    async ({ kind, url, origin }) => {
+      await onL2RpcNodeInfo({
+        rpcNodeName: kind,
+        rpcUrl: url,
+        l2NetworkId: "SANDBOX",
+        rollupVersion: 1n,
+        nodeVersion: "6.0.0",
+        l1ChainId: 31337,
+        createdAt: new Date(),
+        lastSeenAt: new Date(),
+      });
+      onL2RpcNodeAlive(url, kind);
+      await vi.waitFor(() =>
+        expect(published("L2_RPC_NODE_ALIVE_EVENT").events).toHaveLength(1),
+      );
+
+      const info = published("L2_RPC_NODE_INFO_EVENT");
+      const alive = published("L2_RPC_NODE_ALIVE_EVENT");
+      expect(info.events).toEqual([
+        { rpcNode: expect.objectContaining({ rpcUrl: origin }) as unknown },
+      ]);
+      expect(alive.events).toEqual([
+        expect.objectContaining({ rpcNodeName: kind, rpcUrl: origin }),
+      ]);
+      expect(info.bytes + alive.bytes + ours()).not.toMatch(KEYS);
+    },
+  );
 });

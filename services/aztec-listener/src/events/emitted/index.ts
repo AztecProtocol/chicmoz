@@ -11,7 +11,7 @@ import type {
   L2BlockStatusHint,
   L2TipsEvent,
 } from "@chicmoz-pkg/message-registry";
-import { L2_NETWORK_ID } from "../../environment.js";
+import { L2_NETWORK_ID, nodeOrigin } from "../../environment.js";
 import { logger } from "../../logger.js";
 import { txsController } from "../../svcs/database/index.js";
 import {
@@ -113,7 +113,7 @@ export const onChainInfo = async (chainInfo: ChicmozChainInfo) => {
 };
 
 export const onL2RpcNodeInfo = async (rpcNode: ChicmozL2RpcNode) => {
-  const event = { rpcNode };
+  const event = { rpcNode: { ...rpcNode, rpcUrl: nodeOrigin(rpcNode.rpcUrl) } };
   logger.info(`🔍 publishing L2_RPC_NODE_INFO_EVENT ${jsonStringify(event)}`);
   await publishMessage("L2_RPC_NODE_INFO_EVENT", event);
 };
@@ -164,7 +164,7 @@ export const onL2RpcNodeError = (
     event = {
       nodeError: chicmozL2RpcNodeErrorSchema.parse({
         ...rpcNodeError,
-        rpcUrl: rpcUrl,
+        rpcUrl: nodeOrigin(rpcUrl),
         count: 1,
         createdAt: new Date(),
         lastSeenAt: new Date(),

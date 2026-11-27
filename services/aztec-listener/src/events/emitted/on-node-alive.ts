@@ -1,5 +1,6 @@
 import { ChicmozL2RpcNode } from "@chicmoz-pkg/types";
 import Bottleneck from "bottleneck";
+import { nodeOrigin } from "../../environment.js";
 import { logger } from "../../logger.js";
 import { publishMessage } from "../../svcs/message-bus/index.js";
 
@@ -15,7 +16,11 @@ export const onL2RpcNodeAlive = (
   rpcUrl: ChicmozL2RpcNode["rpcUrl"],
   rpcNodeName: ChicmozL2RpcNode["rpcNodeName"],
 ) => {
-  const event = { rpcNodeName, rpcUrl, timestamp: new Date().getTime() };
+  const event = {
+    rpcNodeName,
+    rpcUrl: nodeOrigin(rpcUrl),
+    timestamp: new Date().getTime(),
+  };
   if (!publishBottlenecks[rpcUrl]) {
     publishBottlenecks[rpcUrl] = new Bottleneck(bottleneckOpts);
   }

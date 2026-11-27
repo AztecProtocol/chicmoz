@@ -158,6 +158,19 @@ export const L2_NETWORK_ID: L2NetworkId = l2NetworkIdSchema.parse(
   process.env.L2_NETWORK_ID,
 );
 
+/**
+ * The scheme, host and port of a node's URL: the part that says which node it
+ * is. The node's events carry this and nothing else of the URL.
+ */
+export const nodeOrigin = (url: string) => {
+  try {
+    const { protocol, host } = new URL(url);
+    return `${protocol}//${host}`;
+  } catch {
+    return "<url>";
+  }
+};
+
 export const AZTEC_RPC_URLS = rpcNodePoolSchema.parse(
   process.env.AZTEC_RPC_URLS,
 );
