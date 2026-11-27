@@ -11,7 +11,8 @@ import { l2RpcNodeErrorTable } from "./rpc-node-error.js";
 
 export const l2RpcNodeTable = pgTable("l2_rpc_node", {
   rpcNodeName: varchar("rpc_node_name").primaryKey().notNull(),
-  rpcUrl: varchar("rpc_url").notNull().unique(),
+  // Not unique: a node is keyed by its name, and two nodes can share a URL.
+  rpcUrl: varchar("rpc_url").notNull(),
   l2NetworkId: l2NetworkIdDbEnum("l2_network_id"),
   rollupVersion: bigint("rollup_version", {
     mode: "bigint",

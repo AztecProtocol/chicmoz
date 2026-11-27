@@ -1,5 +1,8 @@
 import { deliver } from "@chicmoz/test-harness";
-import { type ChicmozL2RpcNodeErrorEvent } from "@chicmoz-pkg/message-registry";
+import {
+  type ChicmozL2RpcNodeErrorEvent,
+  type ChicmozL2RpcNodeInfoEvent,
+} from "@chicmoz-pkg/message-registry";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   type ExplorerApiForTest,
@@ -49,5 +52,51 @@ describe("rpc node error", () => {
         count: 2,
       }),
     ]);
+  });
+
+  it("stores and reports two nodes at one origin, each with its own errors", async () => {
+    const { l2RpcNodeInfoHandler } = await import(
+      "../../src/events/received/on-rpc-node-info.js"
+    );
+    const { l2RpcNodeErrorHandler } = await import(
+      "../../src/events/received/on-l2-rpc-node.js"
+    );
+    const { controllers } = await import("../../src/svcs/database/index.js");
+    const rpcUrl = "https://shared.example:8443";
+    const info = (rpcNodeName: string): ChicmozL2RpcNodeInfoEvent => ({
+      rpcNode: {
+        rpcNodeName,
+        rpcUrl,
+        l2NetworkId: "SANDBOX",
+        rollupVersion: 1685378643n,
+        nodeVersion: "6.0.0",
+        l1ChainId: 31337,
+        createdAt: new Date("2026-01-01T00:00:00Z"),
+        lastSeenAt: new Date("2026-01-01T00:00:00Z"),
+      },
+    });
+
+    await deliver(l2RpcNodeInfoHandler, info("shared-first"));
+    await deliver(l2RpcNodeInfoHandler, info("shared-second"));
+    await deliver(l2RpcNodeErrorHandler, {
+      nodeError: {
+        ...event.nodeError,
+        name: "Second Node Error",
+        rpcNodeName: "shared-second",
+        rpcUrl,
+      },
+    });
+
+    const shared = (await controllers.l2.getAllRpcNodes())
+      .filter((node) => node.rpcUrl === rpcUrl)
+      .map(({ rpcNodeName }) => rpcNodeName)
+      .sort();
+    expect(shared).toEqual(["shared-first", "shared-second"]);
+    expect(
+      (await controllers.l2.getL2RpcNodeByName("shared-first"))?.errors,
+    ).toEqual([]);
+    expect(
+      (await controllers.l2.getL2RpcNodeByName("shared-second"))?.errors,
+    ).toEqual([expect.objectContaining({ name: "Second Node Error" })]);
   });
 });
