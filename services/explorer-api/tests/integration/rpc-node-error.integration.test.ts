@@ -99,4 +99,40 @@ describe("rpc node error", () => {
       (await controllers.l2.getL2RpcNodeByName("shared-second"))?.errors,
     ).toEqual([expect.objectContaining({ name: "Second Node Error" })]);
   });
+
+  it("keeps no URL a producer left in an error's text or data", async () => {
+    const { l2RpcNodeErrorHandler } = await import(
+      "../../src/events/received/on-l2-rpc-node.js"
+    );
+    const { controllers } = await import("../../src/svcs/database/index.js");
+
+    await deliver(l2RpcNodeErrorHandler, {
+      nodeError: {
+        ...event.nodeError,
+        name: "Keyed Node Error",
+        message:
+          "Error 503 from server http://operator-key456secret:key123secret@rpc.example:8080/: Service Unavailable",
+        stack:
+          "Error: request to http://rpc.example:8081/v1/key123secret failed\n    at fetch (node:internal/deps/undici:1:1)",
+        cause: JSON.stringify({
+          message: "Service Unavailable: http://rpc.example:8082/?apikey=key123secret",
+        }),
+        data: {
+          fnName: "getBlock",
+          error: { url: "http://rpc.example:8081/v1/key123secret" },
+        },
+      },
+    });
+
+    const stored = (await controllers.l2.getL2RpcNodeErrors()).find(
+      ({ name }) => name === "Keyed Node Error",
+    );
+    expect(stored).toEqual(
+      expect.objectContaining({
+        message: "Error 503 from server <url>: Service Unavailable",
+        data: { fnName: "getBlock", error: { url: "<url>" } },
+      }),
+    );
+    expect(JSON.stringify(stored)).not.toMatch(/key123secret|key456secret/);
+  });
 });
