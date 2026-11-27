@@ -51,9 +51,17 @@ const partsOf = (configured: string) => {
   ];
 };
 
+type Span = { start: number; end: number };
+
+const spansOf = (pattern: RegExp, text: string): Span[] =>
+  [...text.matchAll(pattern)].map(({ index, 0: match }) => ({
+    start: index,
+    end: index + match.length,
+  }));
+
 /**
  * Replaces with `<url>` each part of the `configured` URLs, longest first,
- * then any other URL but a file URL.
+ * and any URL but a file URL. A URL that holds a part is replaced whole.
  */
 export const urlRedactor = (configured: string[]) => {
   const parts = [...new Set(configured.flatMap(partsOf))]
@@ -69,9 +77,28 @@ export const urlRedactor = (configured: string[]) => {
           parts.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"),
           "g",
         );
-  return (text: string) =>
-    (exact === undefined ? text : text.replace(exact, "<url>")).replace(
-      URL_PATTERN,
-      "<url>",
-    );
+  // Both patterns read the original text: a part replaced first would end
+  // the URL pattern's match at its `<url>` and leave the rest of that URL.
+  return (text: string) => {
+    const found = [
+      ...(exact === undefined ? [] : spansOf(exact, text)),
+      ...spansOf(URL_PATTERN, text),
+    ].sort((a, b) => a.start - b.start);
+    const merged: Span[] = [];
+    for (const span of found) {
+      const last = merged[merged.length - 1];
+      if (last !== undefined && span.start <= last.end) {
+        last.end = Math.max(last.end, span.end);
+      } else {
+        merged.push({ ...span });
+      }
+    }
+    let redacted = "";
+    let at = 0;
+    for (const { start, end } of merged) {
+      redacted += `${text.slice(at, start)}<url>`;
+      at = end;
+    }
+    return redacted + text.slice(at);
+  };
 };
