@@ -250,5 +250,20 @@ describe("the finalized proofs credited to a checkpoint", () => {
         expect.stringContaining("Checkpoint 501 is carried by more than 72"),
       );
     });
+
+    it("the end bound: an end at N + 31 in N's epoch is credited, and with an epoch of 64 slots an end at N + 32 in N's epoch is not", async () => {
+      // With 64 slots the epoch test alone no longer excludes N + 32.
+      await deliver(stakingAssetInfoHandler, {
+        chainInfo: { ...chainInfo, epochDuration: 64 },
+      });
+      onTestFinished(withEpochDuration);
+      const anchor = await checkpoint(600, 19200, 6000n);
+      await checkpoint(631, 19231, 6010n);
+      await checkpoint(632, 19232, 6020n);
+      await prove(631, prover(1), 1000);
+      await prove(632, prover(2), 1001);
+
+      expect(await proofsOf(anchor)).toEqual([[["631", prover(1)]]]);
+    });
   });
 });
