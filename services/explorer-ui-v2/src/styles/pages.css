@@ -555,7 +555,7 @@
 }
 
 .blocks-cols {
-  grid-template-columns: 100px minmax(0, 1fr) 70px 110px 130px 90px;
+  grid-template-columns: 100px minmax(0, 1fr) 90px 70px 110px 130px 90px;
 }
 .checkpoints-cols {
   grid-template-columns: 110px minmax(0, 1fr) 50px 80px 60px 112px 110px;
