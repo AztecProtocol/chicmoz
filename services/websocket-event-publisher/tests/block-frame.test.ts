@@ -79,4 +79,29 @@ describe("block frame sent to websocket clients", () => {
     expect(block.header.totalFees).toBe(TOTAL_FEES);
     await expect(frame).toMatchFileSnapshot(`frames/testnet-${BLOCK}.json.snap`);
   });
+
+  it("sends neither checkpoint field for a block whose index does not fit its column", async () => {
+    clients.clear();
+    await init();
+    const send = vi.fn<Send>();
+    clients.add({ readyState: WebSocket.OPEN, send });
+    const { data } = loadFixture("testnet", "l2-block", BLOCK);
+    // A block's bytes end with its index within the checkpoint, a uint32.
+    const hex = `${data.hex.slice(0, -8)}${(2 ** 31).toString(16)}`;
+
+    await deliver(blockHandler, {
+      block: hex,
+      blockNumber: data.expected.height,
+      statusHint: "proposed",
+    });
+
+    const [[frame]] = send.mock.calls;
+    const { block } = JSON.parse(frame as string) as {
+      block: Record<string, unknown>;
+    };
+    expect([block.checkpointNumber, block.indexWithinCheckpoint]).toEqual([
+      null,
+      null,
+    ]);
+  });
 });
