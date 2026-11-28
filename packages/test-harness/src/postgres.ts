@@ -119,6 +119,20 @@ export const migrateDir = async (
   }
 };
 
+/** Runs a whole SQL file, such as a hand-run down file, as one simple query. */
+export const runSqlFile = async (
+  stack: StackInfo,
+  database: string,
+  file: string,
+): Promise<void> => {
+  const pool = new pg.Pool({ ...credentials(stack, database), max: 1 });
+  try {
+    await pool.query(readFileSync(file, "utf8"));
+  } finally {
+    await pool.end();
+  }
+};
+
 const runNode = (script: string, cwd: string, env: Record<string, string>) =>
   new Promise<{ code: number | null; output: string }>((resolve, reject) => {
     const child = spawn(process.execPath, [script], {

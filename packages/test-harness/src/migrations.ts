@@ -1,4 +1,11 @@
-import { readFileSync, readdirSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -50,6 +57,47 @@ export const readJournal = (svc: MigratingService): Journal =>
 
 export const listSqlFiles = (svc: MigratingService): string[] =>
   readdirSync(migrationsDir(svc)).filter((file) => file.endsWith(".sql"));
+
+// A top-level file without a journal entry is a violation, so down files live a level below.
+const downDir = (svc: MigratingService) => join(migrationsDir(svc), "down");
+
+/** Tags that have a hand-run down file, `migrations/down/<tag>.sql`. */
+export const listDownTags = (svc: MigratingService): string[] =>
+  existsSync(downDir(svc))
+    ? readdirSync(downDir(svc))
+        .filter((file) => file.endsWith(".sql"))
+        .map((file) => file.slice(0, -".sql".length))
+    : [];
+
+export const downFile = (svc: MigratingService, tag: string): string =>
+  join(downDir(svc), `${tag}.sql`);
+
+/**
+ * Writes a migrations folder under `parent` that holds only the first `count`
+ * journal entries and their SQL files, so Drizzle stops after them. Returns
+ * its path.
+ */
+export const writeMigrationsUpTo = (
+  svc: MigratingService,
+  count: number,
+  parent: string,
+): string => {
+  const journal = readJournal(svc);
+  const folder = join(parent, `${svc}-up-to-${count}`);
+  mkdirSync(join(folder, "meta"), { recursive: true });
+  const entries = journal.entries.slice(0, count);
+  writeFileSync(
+    join(folder, JOURNAL_PATH),
+    JSON.stringify({ ...journal, entries }, null, 2),
+  );
+  for (const { tag } of entries) {
+    copyFileSync(
+      join(migrationsDir(svc), `${tag}.sql`),
+      join(folder, `${tag}.sql`),
+    );
+  }
+  return folder;
+};
 
 /** Every way the journal can make Drizzle skip, or fail to find, a migration. */
 export const journalViolations = (

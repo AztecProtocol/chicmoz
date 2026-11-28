@@ -6,8 +6,12 @@ import { describe, expect, inject, it } from "vitest";
 import {
   MIGRATING_SERVICES,
   type MigratingService,
+  downFile,
+  listDownTags,
   migrationsDir,
+  readJournal,
   resolveMigrationsBase,
+  writeMigrationsUpTo,
 } from "./migrations.js";
 import {
   assertDeclaredSchemaExists,
@@ -15,6 +19,7 @@ import {
   dumpSchema,
   migrateDir,
   runMigrateEntrypoint,
+  runSqlFile,
 } from "./postgres.js";
 import { REPO_ROOT } from "./repo.js";
 import { attach } from "./stack.js";
@@ -86,5 +91,47 @@ describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
     expect(await dumpSchema(stack, upgraded)).toBe(
       await dumpSchema(stack, fresh),
     );
+  });
+
+  // Applied again after its down file, the migration rebuilds its schema
+  // only if the down file also deleted its journal row.
+  it("reverse each migration that has a down file to the schema below it, then apply it again", async ({
+    skip,
+  }) => {
+    const tags = listDownTags(svc);
+    if (tags.length === 0) {
+      skip(`${svc} has no down files`);
+      return;
+    }
+    const { entries } = readJournal(svc);
+    const parent = join(stack.runDir, "up-to");
+    for (const tag of tags) {
+      const at = entries.findIndex((entry) => entry.tag === tag);
+      if (at === -1) {
+        throw new Error(`${svc}: down/${tag}.sql names no journal entry`);
+      }
+      const below = dbName(`below_${at}`, svc);
+      const reversed = dbName(`reversed_${at}`, svc);
+      await Promise.all([
+        createDatabase(stack, below),
+        createDatabase(stack, reversed),
+      ]);
+      const upToTag = writeMigrationsUpTo(svc, at + 1, parent);
+      await migrateDir(
+        stack,
+        below,
+        writeMigrationsUpTo(svc, at, parent),
+        `${svc} below ${tag}`,
+      );
+      await migrateDir(stack, reversed, upToTag, `${svc} up to ${tag}`);
+      const applied = await dumpSchema(stack, reversed);
+
+      await runSqlFile(stack, reversed, downFile(svc, tag));
+      expect(await dumpSchema(stack, reversed)).toBe(
+        await dumpSchema(stack, below),
+      );
+      await migrateDir(stack, reversed, upToTag, `${svc} up to ${tag} again`);
+      expect(await dumpSchema(stack, reversed)).toBe(applied);
+    }
   });
 });
