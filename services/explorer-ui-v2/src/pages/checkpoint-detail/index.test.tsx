@@ -3,7 +3,10 @@ import { type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-const shown = vi.hoisted(() => ({ checkpoint: undefined as unknown }));
+const shown = vi.hoisted(() => ({
+  checkpoint: undefined as unknown,
+  query: {} as Record<string, unknown>,
+}));
 
 vi.mock("@tanstack/react-router", async () => {
   const { createElement } = await import("react");
@@ -35,7 +38,7 @@ vi.mock("~/components/layout", () => ({
   ConsoleHead: () => null,
 }));
 vi.mock("~/hooks/api", () => ({
-  useGetCheckpoint: () => ({ data: shown.checkpoint }),
+  useGetCheckpoint: () => ({ data: shown.checkpoint, ...shown.query }),
 }));
 
 // The components read these from the env at import.
@@ -52,6 +55,15 @@ const PROOF_TX = hex("87");
 const PROVER = hex("a0", 20);
 const OTHER_ARCHIVE = hex("0c");
 
+const PROPOSED_ON_L1 = {
+  l1BlockNumber: 12169706n,
+  l1BlockHash: hex("ed"),
+  l1BlockTimestamp: 1795107396000,
+  l1TransactionHash: PROPOSAL_TX,
+  l1ContractAddress: hex("1f", 20),
+  isFinalized: true,
+};
+
 // Recorded testnet checkpoint 33600: blocks 46972 to 46977, one slot.
 const onL1: ChicmozL2Checkpoint = {
   checkpointNumber: 33600n,
@@ -62,14 +74,7 @@ const onL1: ChicmozL2Checkpoint = {
   lastBlock: 46977n,
   blockCount: 6,
   archiveRoot: hex("0b"),
-  proposedOnL1: {
-    l1BlockNumber: 12169706n,
-    l1BlockHash: hex("ed"),
-    l1BlockTimestamp: 1795107396000,
-    l1TransactionHash: PROPOSAL_TX,
-    l1ContractAddress: hex("1f", 20),
-    isFinalized: true,
-  },
+  proposedOnL1: PROPOSED_ON_L1,
   blocks: [0, 1, 2, 3, 4, 5].map((index) => ({
     height: 46972n + BigInt(index),
     hash: hex(`${index}${index}`),
@@ -105,8 +110,12 @@ const notOnL1: ChicmozL2Checkpoint = {
 };
 
 // The page's text, tags dropped, and every link target.
-const render = (checkpoint: ChicmozL2Checkpoint) => {
+const render = (
+  checkpoint: ChicmozL2Checkpoint | undefined,
+  query: Record<string, unknown> = {},
+) => {
   shown.checkpoint = checkpoint;
+  shown.query = query;
   const html = renderToStaticMarkup(<CheckpointDetailPage />);
   return {
     text: html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
@@ -165,8 +174,23 @@ describe("CheckpointDetailPage", () => {
   it("links no next checkpoint from the highest number the API accepts", () => {
     const { links } = render({ ...onL1, checkpointNumber: 2n ** 63n - 1n });
 
-    expect(links.filter((href) => href.startsWith("/checkpoints/9"))).toEqual(
-      ["/checkpoints/9223372036854775806"],
+    expect(links.filter((href) => href.startsWith("/checkpoints/9"))).toEqual([
+      "/checkpoints/9223372036854775806",
+    ]);
+  });
+
+  it("shows a proposal that Ethereum has not finalized yet as such", () => {
+    expect(
+      render({
+        ...onL1,
+        proposedOnL1: { ...PROPOSED_ON_L1, isFinalized: false },
+      }).text,
+    ).toContain("Finality not yet finalized on Ethereum");
+  });
+
+  it("shows a failed load with a retry", () => {
+    expect(render(undefined, { isError: true }).text).toContain(
+      "load checkpoint · retry",
     );
   });
 
