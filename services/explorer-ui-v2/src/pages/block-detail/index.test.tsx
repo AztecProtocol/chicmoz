@@ -174,9 +174,13 @@ const IN_CHECKPOINT = {
   nativeStatus: "finalized",
   proposedOnL1: PROPOSED_ON_L1,
 };
-const listing = (hashes: string[]) => ({
+// A checkpoint that lists `hashes` at `indexes`, by default from 0.
+const listing = (hashes: string[], indexes = hashes.map((_, i) => i)) => ({
   blockCount: hashes.length,
-  blocks: hashes.map((hash) => ({ hash })),
+  blocks: hashes.map((hash, i) => ({
+    hash,
+    indexWithinCheckpoint: indexes[i],
+  })),
 });
 const OTHER_BLOCKS = [1, 2, 3, 4, 5, 6].map((n) => tx(`e${n}`));
 
@@ -216,14 +220,18 @@ describe("BlockDetailPage checkpoint row", () => {
     });
   });
 
-  it("omits the count of a checkpoint that lists fewer blocks than the block's position", () => {
-    expect(
-      renderCheckpointRows(
-        { ...IN_CHECKPOINT, height: 46977n, indexWithinCheckpoint: 5 },
-        listing([BLOCK]),
-      ).checkpoint,
-    ).toBe('<a href="/checkpoints/33600">Checkpoint 33600 · block 6</a>');
-  });
+  it.each([
+    ["1 and 3", [BLOCK, OTHER_BLOCKS[0]], [1, 3]],
+    ["1 to 5", [BLOCK, ...OTHER_BLOCKS.slice(0, 4)], [1, 2, 3, 4, 5]],
+  ])(
+    "omits the count of a checkpoint that lists only its blocks %s",
+    (_, hashes, indexes) => {
+      expect(
+        renderCheckpointRows(IN_CHECKPOINT, listing(hashes, indexes))
+          .checkpoint,
+      ).toBe('<a href="/checkpoints/33600">Checkpoint 33600 · block 2</a>');
+    },
+  );
 
   it("links the checkpoint with the block's position alone until the checkpoint arrives", () => {
     expect(renderCheckpointRows(IN_CHECKPOINT).checkpoint).toBe(
