@@ -68,6 +68,10 @@ describe("the checkpoint history fill", () => {
     isFinalized: boolean;
   }) => Promise<void>;
   let fill: () => ReturnType<FillModule["fillCheckpoints"]>;
+  let fillWithin: (
+    from: bigint,
+    to: bigint,
+  ) => ReturnType<FillModule["fillCheckpoints"]>;
   let fillAtStartUp: FillModule["fillCheckpointsAtStartUp"];
   let logged: (level: "info" | "warn" | "error") => string[];
   let lock: Awaited<ReturnType<typeof loadChainLockProbes>>;
@@ -102,6 +106,8 @@ describe("the checkpoint history fill", () => {
       "../../src/svcs/database/controllers/l2-checkpoint/place.js"
     );
     fill = () => withChainLock((dbTx) => place.fillCheckpoints(dbTx));
+    fillWithin = (from, to) =>
+      withChainLock((dbTx) => place.fillCheckpoints(dbTx, { from, to }));
     fillAtStartUp = place.fillCheckpointsAtStartUp;
     const { storeChainInfo } = await import(
       "../../src/svcs/database/controllers/l2/chain-info/store.js"
@@ -392,6 +398,32 @@ describe("the checkpoint history fill", () => {
     await proposeEach(healthy);
     expect(await fill()).toMatchObject({ written: 2, noAnchor: 1 });
     expect(await labelsOf(healthy)).toEqual(healthy.map((b) => b.label));
+  });
+
+  it("within heights, places a group that ends at the upper one and leaves alone a group that goes on above it", async () => {
+    const blocks = await buildCheckpoints([1, 3]);
+    await storeAll(blocks);
+    await forget(blocks);
+    // Above the heights, in the same slot: a label the full fill would refuse.
+    await execute(
+      sql`UPDATE "l2Block" SET checkpoint_number = 9, index_within_checkpoint = 2 WHERE hash = ${blocks[3].hash}`,
+    );
+    for (const [n, b] of [
+      [1n, blocks[0]],
+      [2n, blocks[2]],
+    ] as const) {
+      await addProposal({
+        checkpointNumber: n,
+        archive: b.archive.root.toString(),
+        isFinalized: true,
+      });
+    }
+    expect(await fillWithin(1n, 1n)).toMatchObject({ written: 1 });
+    expect(await fillWithin(1n, 3n)).toMatchObject({
+      written: 0,
+      highestGroup: 2,
+    });
+    expect(await labelsOf(blocks)).toEqual([[1, 0], null, null, [9, 2]]);
   });
 
   it("gives no label to a block orphaned before the fill runs", async () => {

@@ -41,6 +41,7 @@ const fillSummarySchema = z.object({
   canonical: z.number(),
   noAnchor: z.number(),
   lowestGroup: z.number(),
+  highestGroup: z.number(),
   unconfirmed: z.number(),
   besideDiffering: z.number(),
   differing: z.number(),
@@ -48,7 +49,7 @@ const fillSummarySchema = z.object({
 });
 
 /**
- * What one fill did. `written`: blocks labelled; the next four count the
+ * What one fill did. `written`: blocks labelled; the next five count the
  * canonical blocks it left without a label, by reason; `differing`: blocks
  * whose stored label differs from the chain's count.
  */
@@ -68,8 +69,10 @@ export type FillSummary = z.infer<typeof fillSummarySchema>;
  *   rollup's address carries its counted number and one of its blocks'
  *   archive roots, none of its blocks holds a stored label that differs from
  *   the count, and it is not the lowest group of a run that starts above
- *   height 1, whose first block may be missing; only blocks with both fields
- *   NULL are written, with `height - the group's first height` as the index.
+ *   height 1, whose first block may be missing, nor a group that goes on
+ *   above `heights`, whose differing label may lie there; only blocks with
+ *   both fields NULL are written, with `height - the group's first height`
+ *   as the index.
  *
  * The plan does not depend on statistics: the only lookup per block is the
  * LATERAL probe of the proposal primary key, no derived set is joined to a
@@ -80,13 +83,27 @@ export const fillStatement = (heights?: FillHeights): SQL => {
     heights
       ? sql`AND ${height} BETWEEN ${heights.from} AND ${heights.to}`
       : sql``;
+  // Whether the canonical block just above the upper bound is linked to the
+  // block at the bound and in its slot: that block's group goes on past it.
+  const continuesAbove = heights
+    ? sql`CASE WHEN bl.height = ${heights.to} THEN EXISTS (
+        SELECT 1 FROM "l2Block" n
+        JOIN header nh ON nh.block_hash = n.hash
+        JOIN global_variables ngv ON ngv.header_id = nh.id
+        JOIN last_archive nla ON nla.header_id = nh.id
+        WHERE n.version = bl.version AND n.height = bl.height + 1
+          AND n.orphan_timestamp IS NULL
+          AND nla.root = a.root AND ngv.slot_number = gv.slot_number
+      ) ELSE false END`
+    : sql`false`;
   return sql`
 WITH
 rollup AS MATERIALIZED (SELECT r.address FROM ${currentRollup} r),
 blk AS (
   SELECT bl.hash, bl.version, bl.height,
          bl.checkpoint_number AS num, bl.index_within_checkpoint AS ix,
-         gv.slot_number AS slot, a.root, la.root AS parent_root
+         gv.slot_number AS slot, a.root, la.root AS parent_root,
+         ${continuesAbove} AS continues
   FROM "l2Block" bl
   JOIN header h ON h.block_hash = bl.hash
   JOIN global_variables gv ON gv.header_id = h.id
@@ -102,7 +119,7 @@ link AS (
   WINDOW v AS (PARTITION BY version ORDER BY height)
 ),
 seg AS (
-  SELECT hash, version, height, num, ix, slot, root,
+  SELECT hash, version, height, num, ix, slot, root, continues,
          sum((NOT linked)::int) OVER v AS run,
          sum((NOT linked OR slot IS DISTINCT FROM prev_slot)::int) OVER v AS grp
   FROM link
@@ -124,7 +141,7 @@ shifted AS (
   FROM anchored
 ),
 numbered AS (
-  SELECT hash, version, height, num, ix, root, grp, run_first, run_grp,
+  SELECT hash, version, height, num, ix, root, grp, run_first, run_grp, continues,
          -- NULL, not an error, where a stored label would carry the count past the bigint maximum.
          CASE WHEN shift <= ${INT8_MAX}::bigint - grp THEN grp + shift END AS counted,
          height - grp_first AS idx,
@@ -132,7 +149,7 @@ numbered AS (
   FROM shifted
 ),
 confirmed AS (
-  SELECT hash, version, height, num, ix, grp, run_first, run_grp, counted, idx, labelled,
+  SELECT hash, version, height, num, ix, grp, run_first, run_grp, continues, counted, idx, labelled,
          hit.hit IS NOT NULL AS confirms,
          labelled AND (num IS DISTINCT FROM counted OR ix IS DISTINCT FROM idx) AS differs
   FROM numbered
@@ -151,6 +168,7 @@ verdict AS (
          CASE
            WHEN counted IS NULL THEN 'no_anchor'
            WHEN grp = run_grp AND run_first <> 1 THEN 'lowest_group'
+           WHEN bool_or(continues) OVER w THEN 'highest_group'
            WHEN bool_or(differs) OVER w THEN 'beside_differing'
            WHEN NOT bool_or(confirms) OVER w THEN 'unconfirmed'
          END AS reason
@@ -178,6 +196,7 @@ SELECT
   count(*)::int AS "canonical",
   count(*) FILTER (WHERE reason = 'no_anchor' AND NOT labelled)::int AS "noAnchor",
   count(*) FILTER (WHERE reason = 'lowest_group' AND NOT labelled)::int AS "lowestGroup",
+  count(*) FILTER (WHERE reason = 'highest_group' AND NOT labelled)::int AS "highestGroup",
   count(*) FILTER (WHERE reason = 'unconfirmed' AND NOT labelled)::int AS "unconfirmed",
   count(*) FILTER (WHERE reason = 'beside_differing' AND NOT labelled)::int AS "besideDiffering",
   count(*) FILTER (WHERE reason = 'beside_differing' AND differs)::int AS "differing",
@@ -214,7 +233,7 @@ export const fillCheckpoints = async (
 
 const logFill = (where: string, s: FillSummary) => {
   logger.info(
-    `Checkpoint fill ${where}: read ${s.canonical} canonical blocks, labelled ${s.written}; left without a label: ${s.noAnchor} in runs with no anchor, ${s.lowestGroup} in the lowest group of a run that starts above height 1, ${s.unconfirmed} with no finalized proposal for their count, ${s.besideDiffering} beside a differing label`,
+    `Checkpoint fill ${where}: read ${s.canonical} canonical blocks, labelled ${s.written}; left without a label: ${s.noAnchor} in runs with no anchor, ${s.lowestGroup} in the lowest group of a run that starts above height 1, ${s.highestGroup} in the highest group of a run that goes on above the fill's heights, ${s.unconfirmed} with no finalized proposal for their count, ${s.besideDiffering} beside a differing label`,
   );
   if (s.differing > 0) {
     logger.warn(
