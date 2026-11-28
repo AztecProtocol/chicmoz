@@ -1,5 +1,6 @@
 export * from "./block";
 export * from "./chain-info";
+export * from "./checkpoint";
 export * from "./contract";
 export * from "./dropped-tx";
 export * from "./fee-recipient";
