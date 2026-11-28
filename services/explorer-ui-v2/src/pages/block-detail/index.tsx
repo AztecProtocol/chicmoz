@@ -149,11 +149,11 @@ export const BlockDetailPage: FC = () => {
   const feeByTxHash = new Map(txs?.map((t) => [t.txHash, t.transactionFee]));
   const l1Anchor = block.proposedOnL1 ?? block.proofVerifiedOnL1;
   const blockRollupVersion = BigInt(block.header.globalVariables.version);
-  // A checkpoint labelled in part lists only its labelled blocks, so its count
-  // can be below this block's position.
+  // A checkpoint labelled in part lists only some of its blocks, so its count
+  // is shown only when it lists this block and its indexes run from 0, gapless.
   const checkpointBlockCount =
     checkpoint?.blocks.some(({ hash }) => hash === block.hash) &&
-    (block.indexWithinCheckpoint ?? 0) < checkpoint.blockCount
+    checkpoint.blocks.every((b, i) => b.indexWithinCheckpoint === i)
       ? checkpoint.blockCount
       : undefined;
   const proofNote =
