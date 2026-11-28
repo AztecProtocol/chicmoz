@@ -13,9 +13,7 @@ import {
   chicmozL2CheckpointSchema,
 } from "@chicmoz-pkg/types";
 import { type SQL, sql } from "drizzle-orm";
-import { L2_NETWORK_ID } from "../../../../environment.js";
 import { logger } from "../../../../logger.js";
-import { l2ChainInfoTable } from "../../schema/l2/chain-info.js";
 import {
   archive,
   body,
@@ -33,6 +31,7 @@ import {
   type DbReader,
   MATCH_ORDER,
   MAX_BLOCKS_PER_CHECKPOINT,
+  currentRollup,
   currentRollupAddress,
 } from "./matched-block.js";
 import { getCheckpointProofs } from "./proofs.js";
@@ -84,7 +83,7 @@ export const readCheckpointHeads = async (
   const { rows } = await dbTx.execute<HeadRow>(sql`
     SELECT q.n::text AS checkpoint_number, t.untrusted,
       coalesce(t.matched_hash, lab.top_hash) AS anchor_hash, ag.slot_number::text AS slot,
-      (SELECT ci.epoch_duration FROM ${l2ChainInfoTable} ci WHERE ci.l2_network_id = ${L2_NETWORK_ID}) AS epoch_duration,
+      (SELECT r.epoch_duration FROM ${currentRollup} r) AS epoch_duration,
       m.archive, m.l1_contract_address, m.l1_block_number::text AS l1_block_number, m.l1_block_hash,
       m.l1_transaction_hash, m.l1_block_timestamp::text AS l1_block_timestamp, m.is_finalized
     FROM ${numbers}
