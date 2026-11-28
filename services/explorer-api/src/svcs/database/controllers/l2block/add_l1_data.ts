@@ -14,13 +14,13 @@ const excluded = (column: PgColumn): SQL =>
   sql`excluded.${sql.identifier(column.name)}`;
 
 /**
- * When a delivered frame replaces the stored row of its key, so that the row
- * does not depend on the order of delivery or replay. A finalized frame
- * replaces a row that is not, and a frame that is not never replaces a
+ * When a delivered frame replaces the stored row of its key. A finalized
+ * frame replaces a row that is not, and a frame that is not never replaces a
  * finalized row; a stored NULL counts as not finalized. Within one tier the
- * frame from the higher or equal L1 block wins, except that with
- * `finalizedWins: "earliest"` the lower or equal one wins among finalized
- * frames.
+ * frame from the higher L1 block wins, or with `finalizedWins: "earliest"`
+ * the lower one among finalized frames. Between frames of one tier and one
+ * L1 block the last delivered wins; otherwise the order of delivery or
+ * replay does not change the stored row.
  */
 const replacesStoredRow = (
   {
@@ -41,7 +41,6 @@ const replacesStoredRow = (
   return sql`(${incomingFinal} AND ${storedLive}) OR (${incomingLive} AND ${storedLive} AND ${later}) OR (${incomingFinal} AND ${storedFinal} AND ${earlier})`;
 };
 
-/** The columns a replacing frame writes; the key columns stay. */
 const frameColumns = (
   frame: ChicmozL1L2BlockProposed | ChicmozL1L2ProofVerified,
 ) => {

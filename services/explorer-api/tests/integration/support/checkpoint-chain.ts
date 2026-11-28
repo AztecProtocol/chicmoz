@@ -1,9 +1,9 @@
 import { type SQL, sql } from "drizzle-orm";
 
 /**
- * The true placement of a seeded chain of `blocks` heights from 1, shaped
- * like testnet: three of four checkpoints hold one block, every fourth 2 to
- * 6; checkpoint n sits in slot 1000 + n + n / 7, so slots rise with gaps.
+ * The true placement of a seeded chain of `blocks` heights from 1: three of
+ * four checkpoints hold one block, every fourth 2 to 6; checkpoint n sits in
+ * slot 1000 + n + n / 7, so slots rise with gaps.
  * Rows (height, checkpoint_number, index_within_checkpoint, slot).
  */
 export const seededPlacement = (blocks: number): SQL => sql`(

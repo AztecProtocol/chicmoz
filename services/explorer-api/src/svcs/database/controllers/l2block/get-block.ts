@@ -318,9 +318,6 @@ const _getBlocks = async (
     }
   }
 
-  // Single source of truth for which rollup version this lookup should filter
-  // on — falls back to whatever's actually in the DB if the compile-time
-  // constant doesn't match (e.g. testnet running an unexpected version).
   const effectiveVersion = await resolveRollupVersion(options);
   const versionFilter =
     effectiveVersion === null

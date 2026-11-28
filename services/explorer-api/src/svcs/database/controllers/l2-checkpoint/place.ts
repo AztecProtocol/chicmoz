@@ -59,27 +59,19 @@ const fillSummarySchema = z.object({
 export type FillSummary = z.infer<typeof fillSummarySchema>;
 
 /**
- * The checkpoint history fill, one statement. Over the canonical blocks of
- * each rollup version, `heights` bounding those it reads:
- * - a run is a maximal stretch of consecutive heights in which each block's
- *   last archive root is the stored archive root of the block below;
- * - in a run, consecutive blocks of one slot form a group, and groups count
- *   up by one: each slot of a chain holds one checkpoint;
- * - the run's lowest anchor fixes the count for the whole run: height 1 is
- *   index 0 of checkpoint 1, and a block with both fields stored carries its
- *   own number; a run without an anchor is not counted;
- * - a group is written only when a finalized proposal under the current
- *   rollup's address carries its counted number and one of its blocks'
- *   archive roots, none of its blocks holds a stored label that differs from
- *   the count, and it is not the lowest group of a run that starts above
- *   height 1, whose first block may be missing, nor a group that goes on
- *   above `heights`, whose differing label may lie there; only blocks with
- *   both fields NULL are written, with `height - the group's first height`
- *   as the index.
+ * The checkpoint history fill, one statement over the canonical blocks of
+ * each rollup version, within `heights` if given. Along a run of linked
+ * blocks each slot is the next checkpoint, so the run's lowest anchor
+ * (height 1 as index 0 of checkpoint 1, or a block with both fields stored)
+ * numbers every group of the run. A group is written only when a finalized
+ * proposal of the current rollup carries its count and one of its archive
+ * roots and none of its stored labels differs. The lowest group of a run
+ * that starts above height 1 and a group that goes on above `heights` are
+ * skipped: part of each is out of sight.
  *
- * The plan does not depend on statistics: the only lookup per block is the
- * LATERAL probe of the proposal primary key, no derived set is joined to a
- * table, and the UPDATE reaches its rows through a jsonb map computed once.
+ * Its query plan does not depend on statistics: the only lookup per block is
+ * the proposal key probe, and the UPDATE reaches its rows through one jsonb
+ * map, so no derived set is joined to a table.
  */
 export const fillStatement = (heights?: FillHeights): SQL => {
   const within = (height: SQL) =>
@@ -163,6 +155,7 @@ confirmed AS (
       AND p.archive = numbered.root
       AND p.is_finalized IS TRUE
       AND lower(p.l1_contract_address) = (SELECT address FROM rollup)
+    -- A planner fence: the probe stays one per block, never a join.
     OFFSET 0
   ) hit ON true
 ),
@@ -293,12 +286,10 @@ export const fillCheckpointsAtStartUp = async (): Promise<void> => {
 
 /**
  * Fills the heights within PLACEMENT_WINDOW of the canonical block that
- * carries a finalized proposal's archive root, when a canonical block of its
- * slot has no label. A frame that is not finalized places nothing: the fill
- * confirms with finalized proposals only, and the finalized delivery of the
- * same proposal places. A block whose stored number differs from the
- * proposal's is logged and nothing changes. Throws on a database error, the
- * chain lock's timeout and the fill's own 5 s statement timeout included.
+ * carries a finalized proposal's archive root, when a block of its slot has
+ * no label. A live frame places nothing; its finalized delivery does. Logs,
+ * and changes nothing, when that block is stored under another number.
+ * Throws on a database error, the lock and statement timeouts included.
  */
 export const placeCheckpointOfProposal = async ({
   checkpointNumber,
