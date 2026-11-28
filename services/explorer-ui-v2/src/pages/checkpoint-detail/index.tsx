@@ -4,7 +4,6 @@ import {
 } from "@chicmoz-pkg/types";
 import { Link, useParams } from "@tanstack/react-router";
 import { type FC } from "react";
-import { isNotFoundError } from "~/api/client";
 import {
   AddressEtherscanLink,
   DetailEmptyState,
@@ -77,7 +76,6 @@ export const CheckpointDetailPage: FC = () => {
     data: checkpoint,
     isLoading,
     isError,
-    error,
     isFetching,
     refetch,
   } = useGetCheckpoint(checkpointNumber);
@@ -97,7 +95,7 @@ export const CheckpointDetailPage: FC = () => {
       />
     );
   }
-  if (isError && !isNotFoundError(error)) {
+  if (isError) {
     return (
       <DetailEmptyState
         active="checkpoints"

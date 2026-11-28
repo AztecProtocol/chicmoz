@@ -11,8 +11,8 @@ import { SLOW_REFETCH_INTERVAL, queryKeyGenerator } from "./utils";
 // blocks, so its reads are refetched like the block page's.
 export const useGetCheckpoint = (
   checkpointNumber: string | undefined,
-): UseQueryResult<ChicmozL2Checkpoint, Error> => {
-  return useQuery<ChicmozL2Checkpoint, Error>({
+): UseQueryResult<ChicmozL2Checkpoint | null, Error> => {
+  return useQuery<ChicmozL2Checkpoint | null, Error>({
     queryKey: queryKeyGenerator.checkpoint(checkpointNumber ?? ""),
     queryFn: () => CheckpointAPI.getCheckpoint(checkpointNumber ?? ""),
     // A route parameter arrives here unchecked.

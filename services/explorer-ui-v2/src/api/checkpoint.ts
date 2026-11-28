@@ -6,16 +6,24 @@ import {
 } from "@chicmoz-pkg/types";
 import { z } from "zod";
 import { aztecExplorer } from "~/service/constants";
-import client, { validateResponse } from "./client";
+import client, { isNotFoundError, validateResponse } from "./client";
 
 export const CheckpointAPI = {
+  /** `null` for a number no canonical block carries: a failed refetch would keep the checkpoint it last found. */
   getCheckpoint: async (
     checkpointNumber: string,
-  ): Promise<ChicmozL2Checkpoint> => {
-    const response = await client.get(
-      aztecExplorer.getL2Checkpoint(checkpointNumber),
-    );
-    return validateResponse(chicmozL2CheckpointSchema, response.data);
+  ): Promise<ChicmozL2Checkpoint | null> => {
+    try {
+      const response = await client.get(
+        aztecExplorer.getL2Checkpoint(checkpointNumber),
+      );
+      return validateResponse(chicmozL2CheckpointSchema, response.data);
+    } catch (error) {
+      if (isNotFoundError(error)) {
+        return null;
+      }
+      throw error;
+    }
   },
   /** Newest first; `from` is the highest number to return, the newest when unset. */
   getCheckpoints: async (
