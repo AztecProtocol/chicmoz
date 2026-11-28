@@ -51,6 +51,8 @@ src/
 | `/`                                        | `v2.1/Aztec-Scan Landing.html`           | `pages/landing`           |
 | `/blocks`                                  | `v2.1/Aztec-Scan Blocks.html`            | `pages/blocks`            |
 | `/blocks/$blockNumber`                     | `v2.1/Aztec-Scan Block Detail.html`      | `pages/block-detail`      |
+| `/checkpoints`                             | —                                        | `pages/checkpoints`       |
+| `/checkpoints/$checkpointNumber`           | —                                        | `pages/checkpoint-detail` |
 | `/tx-effects`                              | `v2.1/Aztec-Scan Txs.html`               | `pages/txs`               |
 | `/tx-effects/$hash`                        | `v2.1/Aztec-Scan Tx Detail.html`         | `pages/tx-detail`         |
 | `/contracts`                               | `v2.1/Aztec-Scan Contracts.html`         | `pages/contracts`         |

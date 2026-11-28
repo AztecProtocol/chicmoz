@@ -33,9 +33,10 @@ Each run gets an id (`ns` + 10 hex) used as its Kafka namespace, its own compose
 1. A block reaches the API (`/l2/latest-height`, `/l2/blocks/1`).
 2. The run's own transaction (a Schnorr account deployment) is served by `/l2/tx-effects/:hash` at the block the node's receipt names.
 3. The websocket publisher streams that block with the node's hash.
-4. Every height up to that block has the node's hash, and its `proposedOnL1` matches the rollup's `CheckpointProposed` log on anvil (archive, L1 block number, L1 transaction hash).
-5. `/l2/tips` is not degraded, and its proposed tip has reached that block.
-6. No consumer logs three or more handler failures on one topic. One or two can be at-least-once delivery recovering, and the run prints them.
+4. Every height up to that block has the node's hash, checkpoint number and index, and its `proposedOnL1` matches the rollup's `CheckpointProposed` log on anvil (archive, L1 block number, L1 transaction hash).
+5. The checkpoint of that block, read from `/l2/checkpoints/:number` and as the first row of `/l2/checkpoints?from=:number`, has the node's first and last block and block count, its last block's archive root, and the L1 block number and transaction hash of its `CheckpointProposed` log; the detail lists the node's blocks of the checkpoint with their hashes and indexes.
+6. `/l2/tips` is not degraded, and its proposed tip has reached that block.
+7. No consumer logs three or more handler failures on one topic. One or two can be at-least-once delivery recovering, and the run prints them.
 
 ## Scripted mode
 
@@ -101,7 +102,7 @@ Each check prints one JSON line, with the first mismatch and the count; a one-sh
 - Marks with elapsed seconds go to stdout and to `<run>/marks.txt`. The last mark shows the stage that failed.
 - A setup stage that times out names what it waited for. A child that dies is named with the tail of its log.
 - Every process logs to `<run>/logs/<name>.log`. On failure the harness saves the compose logs to `.harness/<id>/`.
-- Test 6 names the service and topic. The handler's error is in that service's log, next to `Provided callback for topic ... failed`.
+- Test 7 names the service and topic. The handler's error is in that service's log, next to `Provided callback for topic ... failed`.
 
 ## Limits
 
