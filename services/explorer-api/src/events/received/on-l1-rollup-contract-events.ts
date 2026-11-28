@@ -16,6 +16,7 @@ import { L2_NETWORK_ID } from "../../environment.js";
 import { logger } from "../../logger.js";
 import { bumpChainRevision } from "../../svcs/cache/chain-revision.js";
 import { store } from "../../svcs/database/controllers/l1/generic-contract-event/store.js";
+import { placeCheckpointOfProposal } from "../../svcs/database/controllers/l2-checkpoint/place.js";
 import {
   addL1L2BlockProposed,
   addL1L2ProofVerified,
@@ -65,6 +66,15 @@ const onProp = async (event: ChicmozL1L2BlockProposedMessage) => {
     ),
   );
   await addL1L2BlockProposed(proposal);
+  // Logged, not rethrown: the row is stored, the next start-up fill places
+  // again, and a rethrow would hold back every later L1 event.
+  try {
+    await placeCheckpointOfProposal(proposal);
+  } catch (e) {
+    logger.error(
+      `CHECKPOINT_PLACEMENT_FAILED for proposal ${proposal.checkpointNumber} (${proposal.archive}): ${(e as Error).message}`,
+    );
+  }
   // Whether or not the row changed: a replay after a crash between the
   // commit and the bump must still retire the cached reads.
   await bumpChainRevision();
