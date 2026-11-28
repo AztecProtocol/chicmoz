@@ -39,7 +39,7 @@ describe.skipIf(!process.env.CHECKPOINT_FILL_80K)(
       await api?.close();
     });
 
-    it(`places every block in under ${BOUND_MS} ms, and its plan probes the proposal key once per block before and after ANALYZE`, async () => {
+    it(`places every block in under ${BOUND_MS} ms, and its query plan probes the proposal key once per block before and after ANALYZE`, async () => {
       const { getDb } = await import("@chicmoz-pkg/postgres-helper");
       const db = getDb();
       const { chainInfo } = chainInfoEvent;
@@ -136,13 +136,10 @@ describe.skipIf(!process.env.CHECKPOINT_FILL_80K)(
         sql`SELECT count(*)::int AS differing FROM "l2Block" b JOIN ${seededPlacement(BLOCKS)} t ON t.height = b.height WHERE b.version = ${version} AND (b.checkpoint_number IS DISTINCT FROM t.checkpoint_number OR b.index_within_checkpoint IS DISTINCT FROM t.index_within_checkpoint)`,
       );
       if (OUT) {
+        writeFileSync(join(OUT, "fill-80k-plan-before-analyze.txt"), before);
+        writeFileSync(join(OUT, "fill-80k-plan-after-analyze.txt"), after);
         writeFileSync(
-          join(OUT, "p2c-fill-80k-plan-before-analyze.txt"),
-          before,
-        );
-        writeFileSync(join(OUT, "p2c-fill-80k-plan-after-analyze.txt"), after);
-        writeFileSync(
-          join(OUT, "p2c-fill-80k-timing.txt"),
+          join(OUT, "fill-80k-timing.txt"),
           `${JSON.stringify(
             {
               blocks: BLOCKS,
@@ -162,9 +159,10 @@ describe.skipIf(!process.env.CHECKPOINT_FILL_80K)(
 
       expect(summary).toMatchObject({ written: BLOCKS, canonical: BLOCKS });
       expect(differing).toBe(0);
+      // The time bound is the real fill's: EXPLAIN ANALYZE adds its own
+      // instrumentation, so its times are only written out.
       expect(elapsed).toBeLessThan(BOUND_MS);
       for (const plan of [before, after]) {
-        expect(executionMs(plan)).toBeLessThan(BOUND_MS);
         expect(new Set(proposalAccess(plan))).toEqual(
           new Set([
             "->  Index Scan using block_proposal on l1_l2_block_proposed p",
