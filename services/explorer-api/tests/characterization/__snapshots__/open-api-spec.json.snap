@@ -3885,6 +3885,503 @@
         ]
       }
     },
+    "/l2/checkpoints": {
+      "get": {
+        "description": "A checkpoint is the group of blocks of one slot that one L1 proposal covers; it is listed while a stored canonical block carries its number. `status` is the native status of its last block, from the current L2 tips.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "description": "The highest checkpoint number to return, inclusive; the newest checkpoint when absent.",
+              "pattern": "^[0-9]{1,19}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 20,
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "properties": {
+                      "archiveRoot": {
+                        "anyOf": [
+                          {
+                            "maxLength": 66,
+                            "minLength": 66,
+                            "pattern": "^0x[0-9a-fA-F]+$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Archive root of the block that carries the L1 proposal; null while no proposal matches a stored canonical block."
+                      },
+                      "blockCount": {
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
+                      "checkpointNumber": {
+                        "pattern": "^[0-9]+$",
+                        "type": "string"
+                      },
+                      "epoch": {
+                        "anyOf": [
+                          {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Null until the rollup's epoch length is known."
+                      },
+                      "firstBlock": {
+                        "pattern": "^[0-9]+$",
+                        "type": "string"
+                      },
+                      "lastBlock": {
+                        "pattern": "^[0-9]+$",
+                        "type": "string"
+                      },
+                      "proposedOnL1": {
+                        "anyOf": [
+                          {
+                            "properties": {
+                              "isFinalized": {
+                                "type": "boolean"
+                              },
+                              "l1BlockHash": {
+                                "pattern": "^0x.*",
+                                "type": "string"
+                              },
+                              "l1BlockNumber": {
+                                "pattern": "^[0-9]+$",
+                                "type": "string"
+                              },
+                              "l1BlockTimestamp": {
+                                "anyOf": [
+                                  {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "l1ContractAddress": {
+                                "maxLength": 42,
+                                "minLength": 42,
+                                "pattern": "^0x[0-9a-fA-F]+$",
+                                "type": "string"
+                              },
+                              "l1TransactionHash": {
+                                "anyOf": [
+                                  {
+                                    "pattern": "^0x.*",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "l1BlockNumber",
+                              "l1BlockHash",
+                              "l1ContractAddress",
+                              "isFinalized"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Null while no L1 proposal matches the checkpoint."
+                      },
+                      "slot": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "status": {
+                        "description": "Native status of the checkpoint's last block.",
+                        "enum": [
+                          "proposed",
+                          "checkpointed",
+                          "proven",
+                          "finalized",
+                          "unknown"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "checkpointNumber",
+                      "slot",
+                      "epoch",
+                      "status",
+                      "firstBlock",
+                      "lastBlock",
+                      "blockCount",
+                      "archiveRoot",
+                      "proposedOnL1"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Malformed `from` or `limit`"
+          }
+        },
+        "summary": "Get a page of checkpoints, highest number first",
+        "tags": [
+          "L2",
+          "checkpoints"
+        ]
+      }
+    },
+    "/l2/checkpoints/{checkpointNumber}": {
+      "get": {
+        "description": "A checkpoint is the group of blocks of one slot that one L1 proposal covers; it is listed while a stored canonical block carries its number. `status` is the native status of its last block, from the current L2 tips. The proposal shown is the one under the current rollup whose archive root a canonical block of the number carries; `blocks` are that block and the blocks of its slot below it that are linked to it, the blocks that show the proposal. While no proposal matches, `blocks` are those below the highest block of the number, and the L1 fields are null or empty. A number that more than 256 canonical blocks carry shows no L1 data.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "checkpointNumber",
+            "required": true,
+            "schema": {
+              "description": "A decimal checkpoint number, at most 9223372036854775807.",
+              "pattern": "^[0-9]{1,19}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "archiveRoot": {
+                      "anyOf": [
+                        {
+                          "maxLength": 66,
+                          "minLength": 66,
+                          "pattern": "^0x[0-9a-fA-F]+$",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Archive root of the block that carries the L1 proposal; null while no proposal matches a stored canonical block."
+                    },
+                    "blockCount": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
+                    },
+                    "blocks": {
+                      "description": "Lowest height first.",
+                      "items": {
+                        "properties": {
+                          "hash": {},
+                          "height": {
+                            "pattern": "^[0-9]+$",
+                            "type": "string"
+                          },
+                          "indexWithinCheckpoint": {
+                            "anyOf": [
+                              {
+                                "maximum": 9007199254740991,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "timestamp": {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "txCount": {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "height",
+                          "hash",
+                          "indexWithinCheckpoint",
+                          "txCount",
+                          "timestamp"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 256,
+                      "type": "array"
+                    },
+                    "checkpointNumber": {
+                      "pattern": "^[0-9]+$",
+                      "type": "string"
+                    },
+                    "epoch": {
+                      "anyOf": [
+                        {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Null until the rollup's epoch length is known."
+                    },
+                    "firstBlock": {
+                      "pattern": "^[0-9]+$",
+                      "type": "string"
+                    },
+                    "lastBlock": {
+                      "pattern": "^[0-9]+$",
+                      "type": "string"
+                    },
+                    "otherProposals": {
+                      "description": "Proposals of this number that carry no stored canonical block's archive root, newest first.",
+                      "items": {
+                        "properties": {
+                          "archive": {
+                            "maxLength": 66,
+                            "minLength": 66,
+                            "pattern": "^0x[0-9a-fA-F]+$",
+                            "type": "string"
+                          },
+                          "l1BlockNumber": {
+                            "pattern": "^[0-9]+$",
+                            "type": "string"
+                          },
+                          "l1TransactionHash": {
+                            "anyOf": [
+                              {
+                                "pattern": "^0x.*",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "archive",
+                          "l1BlockNumber"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 32,
+                      "type": "array"
+                    },
+                    "proofs": {
+                      "description": "Every proof finalized on Ethereum that covers the checkpoint, earliest L1 block first. Empty until a proof is finalized, also while the status says proven.",
+                      "items": {
+                        "properties": {
+                          "isFinalized": {
+                            "type": "boolean"
+                          },
+                          "l1BlockHash": {
+                            "pattern": "^0x.*",
+                            "type": "string"
+                          },
+                          "l1BlockNumber": {
+                            "pattern": "^[0-9]+$",
+                            "type": "string"
+                          },
+                          "l1BlockTimestamp": {
+                            "anyOf": [
+                              {
+                                "maximum": 9007199254740991,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "l1TransactionHash": {
+                            "anyOf": [
+                              {
+                                "pattern": "^0x.*",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "lastCheckpointNumber": {
+                            "description": "The last checkpoint the proof covers; it covers every checkpoint of its epoch up to this one.",
+                            "pattern": "^[0-9]+$",
+                            "type": "string"
+                          },
+                          "proverId": {
+                            "maxLength": 42,
+                            "minLength": 42,
+                            "pattern": "^0x[0-9a-fA-F]+$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "proverId",
+                          "lastCheckpointNumber",
+                          "l1BlockNumber",
+                          "l1BlockHash",
+                          "isFinalized"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 256,
+                      "type": "array"
+                    },
+                    "proposedOnL1": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "isFinalized": {
+                              "type": "boolean"
+                            },
+                            "l1BlockHash": {
+                              "pattern": "^0x.*",
+                              "type": "string"
+                            },
+                            "l1BlockNumber": {
+                              "pattern": "^[0-9]+$",
+                              "type": "string"
+                            },
+                            "l1BlockTimestamp": {
+                              "anyOf": [
+                                {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "l1ContractAddress": {
+                              "maxLength": 42,
+                              "minLength": 42,
+                              "pattern": "^0x[0-9a-fA-F]+$",
+                              "type": "string"
+                            },
+                            "l1TransactionHash": {
+                              "anyOf": [
+                                {
+                                  "pattern": "^0x.*",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "l1BlockNumber",
+                            "l1BlockHash",
+                            "l1ContractAddress",
+                            "isFinalized"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Null while no L1 proposal matches the checkpoint."
+                    },
+                    "slot": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "status": {
+                      "description": "Native status of the checkpoint's last block.",
+                      "enum": [
+                        "proposed",
+                        "checkpointed",
+                        "proven",
+                        "finalized",
+                        "unknown"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "checkpointNumber",
+                    "slot",
+                    "epoch",
+                    "status",
+                    "firstBlock",
+                    "lastBlock",
+                    "blockCount",
+                    "archiveRoot",
+                    "proposedOnL1",
+                    "blocks",
+                    "proofs",
+                    "otherProposals"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "description": "Malformed checkpoint number"
+          },
+          "404": {
+            "description": "No stored canonical block carries the number"
+          }
+        },
+        "summary": "Get a checkpoint by number",
+        "tags": [
+          "L2",
+          "checkpoints"
+        ]
+      }
+    },
     "/l2/contract-classes": {
       "get": {
         "parameters": [

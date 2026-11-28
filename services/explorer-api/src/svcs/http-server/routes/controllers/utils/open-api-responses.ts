@@ -1,4 +1,7 @@
 import {
+  CHECKPOINT_BLOCKS_MAX,
+  CHECKPOINT_OTHER_PROPOSALS_MAX,
+  CHECKPOINT_PROOFS_MAX,
   chicmozChainInfoSchema,
   chicmozContractInstanceBalanceSchema,
   chicmozFeeRecipientSchema,
@@ -6,6 +9,12 @@ import {
   chicmozL1L2ValidatorHistorySchema,
   chicmozL1L2ValidatorSchema,
   chicmozL2BlockLightSchema,
+  chicmozL2CheckpointBlockSchema,
+  chicmozL2CheckpointOtherProposalSchema,
+  chicmozL2CheckpointProofSchema,
+  chicmozL2CheckpointProposalSchema,
+  chicmozL2CheckpointSchema,
+  chicmozL2CheckpointSummarySchema,
   chicmozL2ContractClassRegisteredEventSchema,
   chicmozL2ContractInstanceDeployedEventSchema,
   chicmozL2ContractInstanceDeployerMetadataSchema,
@@ -112,6 +121,76 @@ export const blockResponse = getResponse(cleanedBlockSchema, "block");
 export const blockResponseArray = getResponse(
   z.array(cleanedBlockSchema),
   "blockArray",
+);
+
+const describedAs = <T extends z.ZodType>(schema: T, source: z.ZodType): T =>
+  source.description ? schema.describe(source.description) : schema;
+// A bigint field as the decimal string it is sent as.
+const decimalString = (field: z.ZodType) =>
+  describedAs(z.string().regex(/^[0-9]+$/), field);
+const { shape: summaryShape } = chicmozL2CheckpointSummarySchema;
+const { shape: detailShape } = chicmozL2CheckpointSchema;
+const cleanedCheckpointSummarySchema = chicmozL2CheckpointSummarySchema.extend({
+  checkpointNumber: decimalString(summaryShape.checkpointNumber),
+  firstBlock: decimalString(summaryShape.firstBlock),
+  lastBlock: decimalString(summaryShape.lastBlock),
+  proposedOnL1: describedAs(
+    chicmozL2CheckpointProposalSchema
+      .extend({
+        l1BlockNumber: decimalString(
+          chicmozL2CheckpointProposalSchema.shape.l1BlockNumber,
+        ),
+      })
+      .nullable(),
+    summaryShape.proposedOnL1,
+  ),
+});
+const cleanedCheckpointSchema = cleanedCheckpointSummarySchema.extend({
+  blocks: describedAs(
+    z
+      .array(
+        chicmozL2CheckpointBlockSchema.extend({
+          height: decimalString(chicmozL2CheckpointBlockSchema.shape.height),
+        }),
+      )
+      .max(CHECKPOINT_BLOCKS_MAX),
+    detailShape.blocks,
+  ),
+  proofs: describedAs(
+    z
+      .array(
+        chicmozL2CheckpointProofSchema.extend({
+          lastCheckpointNumber: decimalString(
+            chicmozL2CheckpointProofSchema.shape.lastCheckpointNumber,
+          ),
+          l1BlockNumber: decimalString(
+            chicmozL2CheckpointProofSchema.shape.l1BlockNumber,
+          ),
+        }),
+      )
+      .max(CHECKPOINT_PROOFS_MAX),
+    detailShape.proofs,
+  ),
+  otherProposals: describedAs(
+    z
+      .array(
+        chicmozL2CheckpointOtherProposalSchema.extend({
+          l1BlockNumber: decimalString(
+            chicmozL2CheckpointOtherProposalSchema.shape.l1BlockNumber,
+          ),
+        }),
+      )
+      .max(CHECKPOINT_OTHER_PROPOSALS_MAX),
+    detailShape.otherProposals,
+  ),
+});
+export const checkpointResponse = getResponse(
+  cleanedCheckpointSchema,
+  "checkpoint",
+);
+export const checkpointSummaryResponseArray = getResponse(
+  z.array(cleanedCheckpointSummarySchema),
+  "checkpointSummaryArray",
 );
 
 // The feeRecipientResponseArray already has the correct fix
