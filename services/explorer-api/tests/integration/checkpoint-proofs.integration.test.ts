@@ -274,6 +274,8 @@ describe("the finalized proofs credited to a checkpoint", () => {
       await oversized(502, 16002, 5200n);
       await prove(501, prover(1), 900);
       await prove(502, prover(2), 901);
+      // A second prover of one end: still one report of that end.
+      await prove(501, prover(3), 902);
       const errors = vi.spyOn(logger, "error");
       onTestFinished(() => errors.mockRestore());
 
