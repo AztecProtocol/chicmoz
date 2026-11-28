@@ -76,6 +76,26 @@ describe("chicmozL2CheckpointSchema", () => {
     }
   });
 
+  it("refuses an L1 hash that carries a path or query delimiter", () => {
+    const detail = wireDetail(1, 1, 0);
+    for (const hash of [`${hex(2, 31)}/../x`, `${hex(2)}?a=b`]) {
+      expect(
+        chicmozL2CheckpointSchema.safeParse({
+          ...detail,
+          proposedOnL1: { ...detail.proposedOnL1, l1BlockHash: hash },
+        }).success,
+        hash,
+      ).toBe(false);
+      expect(
+        chicmozL2CheckpointSchema.safeParse({
+          ...detail,
+          proofs: [{ ...detail.proofs[0], l1TransactionHash: hash }],
+        }).success,
+        hash,
+      ).toBe(false);
+    }
+  });
+
   it("gives back the same detail after a trip through the wire form", () => {
     const detail = chicmozL2CheckpointSchema.parse(wireDetail(...AT_CAPS));
 
