@@ -170,17 +170,19 @@ describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
     for (const { tag, at, entries } of targets) {
       const newer = dbName(`newer_${at}`, svc);
       await createDatabase(stack, newer);
-      const next = entries[at + 1];
+      // Journal order is not time order: a later entry can have an earlier `when`.
+      const { when } = entries[at];
+      const next = entries.findIndex((entry, i) => i > at && entry.when > when);
       await migrateDir(
         stack,
         newer,
-        writeMigrationsUpTo(svc, next ? at + 2 : at + 1, parent),
+        writeMigrationsUpTo(svc, next === -1 ? at + 1 : next + 1, parent),
         `${svc} past ${tag}`,
       );
-      if (!next) {
+      if (next === -1) {
         await recordMigration(stack, newer, {
           hash: "a later migration",
-          createdAt: entries[at].when + 1,
+          createdAt: when + 1,
         });
       }
       const schema = await dumpSchema(stack, newer);
