@@ -16,6 +16,9 @@ export const openApiPaths: OpenAPIObject["paths"] = {
   ...controller.openapi_GET_ORPHANED_BLOCKS_LIMITED,
   ...controller.openapi_GET_REORGS,
 
+  ...controller.openapi_GET_L2_CHECKPOINTS,
+  ...controller.openapi_GET_L2_CHECKPOINT,
+
   ...controller.openapi_GET_L2_FEE_RECIPIENTS,
 
   ...controller.openapi_GET_L2_TX_EFFECTS,
@@ -179,6 +182,8 @@ export const init = ({ router }: { router: Router }) => {
   router.get(paths.reorgs, controller.GET_REORGS);
   router.get(paths.block, controller.GET_BLOCK);
   router.get(paths.blocks, controller.GET_BLOCKS);
+  router.get(paths.checkpoints, controller.GET_L2_CHECKPOINTS);
+  router.get(paths.checkpoint, controller.GET_L2_CHECKPOINT);
   router.get(paths.feeRecipients, controller.GET_L2_FEE_RECIPIENTS);
 
   router.get(paths.txEffects, controller.GET_L2_TX_EFFECTS);
