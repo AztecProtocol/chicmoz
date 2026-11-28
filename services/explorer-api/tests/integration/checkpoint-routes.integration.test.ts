@@ -143,11 +143,13 @@ describe("the checkpoint routes", () => {
   const bareRoot = (n: bigint) =>
     `0x0c0ffeff${n.toString(16).padStart(56, "0")}`;
   const bareBlocks = async ({
+    version = VERSION,
     from,
     count,
     checkpointNumber,
     slot,
   }: {
+    version?: number;
     from: bigint;
     count: number;
     checkpointNumber: (n: SQL) => SQL;
@@ -155,9 +157,9 @@ describe("the checkpoint routes", () => {
   }) => {
     const n = sql`b."height"`;
     const heights = sql`generate_series(${from}::bigint, ${from + BigInt(count - 1)}::bigint) AS g(n)`;
-    const these = sql`b."version" = ${VERSION}::bigint AND b."height" BETWEEN ${from}::bigint AND ${from + BigInt(count - 1)}::bigint AND b."hash" = ${bareHash(n)}`;
+    const these = sql`b."version" = ${version}::bigint AND b."height" BETWEEN ${from}::bigint AND ${from + BigInt(count - 1)}::bigint AND b."hash" = ${bareHash(n)}`;
     await execute(sql`INSERT INTO "l2Block" ("hash", "height", "version", "checkpoint_number", "index_within_checkpoint")
-      SELECT ${bareHash(sql`g.n`)}, g.n, ${VERSION}::bigint, ${checkpointNumber(sql`g.n`)}, (g.n - ${from}::bigint)::int FROM ${heights}`);
+      SELECT ${bareHash(sql`g.n`)}, g.n, ${version}::bigint, ${checkpointNumber(sql`g.n`)}, (g.n - ${from}::bigint)::int FROM ${heights}`);
     await execute(sql`INSERT INTO "archive" ("root", "next_available_leaf_index", "block_hash")
       SELECT ${bareRootSql(sql`g.n`)}, 0, ${bareHash(sql`g.n`)} FROM ${heights}`);
     await execute(sql`INSERT INTO "header" ("block_hash", "total_fees", "total_mana_used", "sponge_blob_hash")
@@ -165,7 +167,7 @@ describe("the checkpoint routes", () => {
     await execute(sql`INSERT INTO "last_archive" ("root", "next_available_leaf_index", "header_id")
       SELECT ${bareRootSql(sql`${n} - 1`)}, 0, h."id" FROM "header" h JOIN "l2Block" b ON b."hash" = h."block_hash" WHERE ${these}`);
     await execute(sql`INSERT INTO "global_variables" ("header_id", "chain_id", "version", "block_number", "slot_number", "timestamp", "coinbase", "fee_recipient")
-      SELECT h."id", 1, ${VERSION}::bigint, ${n}, ${slot(n)}, 0, ${`0x${"00".repeat(20)}`}, ${word(0)}
+      SELECT h."id", 1, ${version}::bigint, ${n}, ${slot(n)}, 0, ${`0x${"00".repeat(20)}`}, ${word(0)}
       FROM "header" h JOIN "l2Block" b ON b."hash" = h."block_hash" WHERE ${these}`);
   };
 
@@ -333,8 +335,21 @@ describe("the checkpoint routes", () => {
     }
   });
 
-  it("a number no stored canonical block carries is 404, up to the highest an int8 holds", async () => {
-    for (const number of ["899999", "0000000000000000001", INT8_MAX]) {
+  it("a number no stored canonical block of the current rollup version carries is 404, up to the highest an int8 holds", async () => {
+    await bareBlocks({
+      version: VERSION + 1,
+      from: 8999n,
+      count: 1,
+      checkpointNumber: () => sql`899998`,
+      slot: () => sql`89998`,
+    });
+    await bumpChainRevision();
+    for (const number of [
+      "899998",
+      "899999",
+      "0000000000000000001",
+      INT8_MAX,
+    ]) {
       const res = await api.request.get(`/l2/checkpoints/${number}`);
       expect(res.status, number).toBe(404);
     }
@@ -417,9 +432,20 @@ describe("the checkpoint routes", () => {
       slotNumber: 60001,
       parent: otherSlot,
     });
-    for (const b of [otherSlot, ...blocks]) {
+    // Stored first at 6002, then replaced there: an orphan inside the run.
+    const replaced = await buildBlock(6002n, [freshTxHash()], {
+      version: VERSION,
+      parent: blocks[0],
+      slotNumber: 60001,
+      checkpointNumber: 600000,
+      indexWithinCheckpoint: 1,
+    });
+    for (const b of [otherSlot, blocks[0], replaced, blocks[1], blocks[2]]) {
       await store(b);
     }
+    expect(await reads.stateOf(replaced.hash)).toEqual({
+      hasOrphanedParent: false,
+    });
     await propose(600000, rootOf(blocks[1]), {
       l1Block: 900,
       l1ContractAddress: `0x${"ee".repeat(20)}`,
