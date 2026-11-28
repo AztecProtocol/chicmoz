@@ -14,11 +14,7 @@ import {
 import { ConsoleHead, Shell } from "~/components/layout";
 import { useGetCheckpoint } from "~/hooks/api";
 import { blockStatusToDisplay } from "~/lib/block-status";
-import {
-  PROOF_AWAITS_FINALITY,
-  isProvenStatus,
-  l1FinalityLabel,
-} from "~/lib/checkpoint";
+import { l1FinalityLabel, unlistedProofNote } from "~/lib/checkpoint";
 import { ageStr, fmtNum, toIsoUtc, truncateHashString } from "~/lib/utils";
 
 const ProposalFields: FC<{
@@ -324,7 +320,7 @@ export const CheckpointDetailPage: FC = () => {
           </>
         ) : (
           <div className="empty-state">
-            {isProvenStatus(status) ? PROOF_AWAITS_FINALITY : "not proven yet"}
+            {unlistedProofNote(status) ?? "not proven yet"}
           </div>
         )}
       </div>

@@ -269,4 +269,10 @@ describe("BlockDetailPage checkpoint row", () => {
         .proofTx,
     ).toBe(`<span class="mute">${PROOF_AWAITS_FINALITY}</span>`);
   });
+
+  it("says that no proof transaction is recorded while a finalized block shows no proof", () => {
+    expect(renderCheckpointRows(IN_CHECKPOINT).proofTx).toBe(
+      '<span class="mute">no proof transaction recorded</span>',
+    );
+  });
 });
