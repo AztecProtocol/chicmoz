@@ -22,6 +22,7 @@ import {
 import { withChainLock } from "../chain-lock.js";
 import { type DbTx } from "../utils.js";
 import {
+  INT8_MAX,
   MAX_BLOCKS_PER_CHECKPOINT,
   MAX_CHECKPOINTS_PER_EPOCH,
   currentRollup,
@@ -35,7 +36,6 @@ const PLACEMENT_WINDOW = BigInt(
 // for at most 10 s.
 const PLACEMENT_STATEMENT_TIMEOUT_MS = 5_000;
 const DIFFERING_SAMPLE = 20;
-const INT8_MAX = 2n ** 63n - 1n;
 
 export type FillHeights = { from: bigint; to: bigint };
 

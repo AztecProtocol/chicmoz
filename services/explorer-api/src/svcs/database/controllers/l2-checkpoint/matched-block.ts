@@ -19,6 +19,8 @@ import { type DbTx } from "../utils.js";
 /** Protocol caps: `MAX_BLOCKS_PER_CHECKPOINT`, `MAX_CHECKPOINTS_PER_EPOCH`. */
 export const MAX_BLOCKS_PER_CHECKPOINT = 72;
 export const MAX_CHECKPOINTS_PER_EPOCH = 32;
+/** Postgres' bigint maximum. */
+export const INT8_MAX = 2n ** 63n - 1n;
 
 export type DbReader = Pick<DbTx, "execute">;
 

@@ -15,6 +15,7 @@ import {
 import {
   type CheckpointAnchor,
   type DbReader,
+  INT8_MAX,
   MATCH_ORDER,
   MAX_BLOCKS_PER_CHECKPOINT,
   MAX_CHECKPOINTS_PER_EPOCH,
@@ -39,7 +40,6 @@ type Row =
 // `E <= least(N, MAX - 31) + 31` is `E - N < 32` without an int8 overflow
 // for any N, and keeps both bounds on the key's index.
 const LAST_END_OFFSET = MAX_CHECKPOINTS_PER_EPOCH - 1;
-const INT8_MAX = 2n ** 63n - 1n;
 
 /**
  * The finalized proofs that cover each checkpoint, earliest L1 block first,
