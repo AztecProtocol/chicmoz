@@ -10,35 +10,20 @@ import { ConsoleHead, Shell } from "~/components/layout";
 import { useCheckpoints } from "~/hooks/api";
 import { blockStatusToDisplay } from "~/lib/block-status";
 import { fmtNum } from "~/lib/utils";
-
-const PAGE_SIZE = 20;
+import { PAGE_REQUEST, PAGE_SIZE, nextPageFrom, turnPage } from "./paging";
 
 export const CheckpointsPage: FC = () => {
-  // Page n starts at froms[n]: the API pages by number, so a later page is
-  // reached only through the ones before it.
-  const [froms, setFroms] = useState<(bigint | undefined)[]>([undefined]);
+  const [froms, setFroms] = useState<readonly (bigint | undefined)[]>([
+    undefined,
+  ]);
   const page = froms.length - 1;
-  const {
-    data: checkpoints,
-    isPending,
-    isError,
-    isFetching,
-    refetch,
-  } = useCheckpoints(froms[page], PAGE_SIZE);
+  const { data, isPending, isError, isFetching, isPlaceholderData, refetch } =
+    useCheckpoints(froms[page], PAGE_REQUEST);
+  const checkpoints = data?.slice(0, PAGE_SIZE);
+  const nextFrom = nextPageFrom(data, isPlaceholderData);
 
-  const last = checkpoints?.[checkpoints.length - 1];
-  const nextFrom =
-    checkpoints?.length === PAGE_SIZE && last && last.checkpointNumber > 0n
-      ? last.checkpointNumber - 1n
-      : undefined;
-
-  const onPageChange = (next: number) => {
-    if (next === page + 1 && nextFrom !== undefined) {
-      setFroms([...froms, nextFrom]);
-    } else if (next < page) {
-      setFroms(froms.slice(0, next + 1));
-    }
-  };
+  const onPageChange = (next: number) =>
+    setFroms(turnPage(froms, next, nextFrom));
 
   return (
     <Shell active="checkpoints">
