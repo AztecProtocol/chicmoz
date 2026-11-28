@@ -1,3 +1,5 @@
+import { Fr } from "@aztec-labs/foundation/curves/bn254";
+import { AppendOnlyTreeSnapshot } from "@aztec-labs/stdlib/trees";
 import { deliver } from "@chicmoz/test-harness";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -25,6 +27,7 @@ describe("a stored block's checkpoint placement on redelivery", () => {
   let placementOf: (
     b: BuiltBlock,
   ) => Promise<[bigint | null, number | null] | undefined>;
+  let archiveRootOf: (b: BuiltBlock) => Promise<string | undefined>;
 
   beforeAll(async () => {
     api = await startExplorerApiForTest();
@@ -33,7 +36,7 @@ describe("a stored block's checkpoint placement on redelivery", () => {
     );
     const { getDb } = await import("@chicmoz-pkg/postgres-helper");
     const { eq } = await import("drizzle-orm");
-    const { l2Block } = await import(
+    const { archive, l2Block } = await import(
       "../../src/svcs/database/schema/l2block/index.js"
     );
     ordered = (b) => deliver(blockHandler, orderedEvent(b));
@@ -47,6 +50,13 @@ describe("a stored block's checkpoint placement on redelivery", () => {
         .from(l2Block)
         .where(eq(l2Block.hash, b.hash));
       return row && [row.checkpointNumber, row.indexWithinCheckpoint];
+    };
+    archiveRootOf = async (b) => {
+      const [row] = await getDb()
+        .select({ root: archive.root })
+        .from(archive)
+        .where(eq(archive.fk, b.hash));
+      return row?.root;
     };
   });
 
@@ -88,5 +98,24 @@ describe("a stored block's checkpoint placement on redelivery", () => {
     await ordered(withPlacement(placed, 340, NO_INDEX));
 
     expect(await placementOf(placed)).toEqual([340n, 0]);
+  });
+
+  it("the ordered copy corrects the index under the same checkpoint number, and the archive root with it", async () => {
+    const placed = await buildBlock(350n, [freshTxHash()]);
+    await ordered(withPlacement(placed, 350, 0));
+    const replay = withPlacement(placed, 350, 2, {
+      archive: new AppendOnlyTreeSnapshot(
+        Fr.random(),
+        placed.archive.nextAvailableLeafIndex,
+      ),
+    });
+    expect(await archiveRootOf(placed)).not.toBe(
+      replay.archive.root.toString(),
+    );
+
+    await ordered(replay);
+
+    expect(await placementOf(placed)).toEqual([350n, 2]);
+    expect(await archiveRootOf(placed)).toBe(replay.archive.root.toString());
   });
 });

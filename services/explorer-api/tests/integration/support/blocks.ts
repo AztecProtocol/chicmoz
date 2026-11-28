@@ -143,17 +143,18 @@ export const buildBlock = async (
   return built;
 };
 
-/** The same block, under the same hash, with another checkpoint placement: both fields are outside its header. */
+/** The same block, under the same hash, with another checkpoint placement and, if given, another archive: all three are outside its header. */
 export const withPlacement = (
   b: BuiltBlock,
   checkpointNumber: number,
   indexWithinCheckpoint: number,
+  { archive: replaced }: { archive?: AppendOnlyTreeSnapshot } = {},
 ): BuiltBlock => {
   const { archive, header, body } = L2Block.fromBuffer(
     Buffer.from(b.hex, "hex"),
   );
   const block = new L2Block(
-    archive,
+    replaced ?? archive,
     header,
     body,
     CheckpointNumber(checkpointNumber),
@@ -162,6 +163,7 @@ export const withPlacement = (
   return {
     ...b,
     hex: Buffer.from(block.toBuffer() as Uint8Array).toString("hex"),
+    archive: block.archive,
   };
 };
 
