@@ -246,6 +246,48 @@ describe("a block shows its checkpoint's L1 proposal", () => {
     expect(await shownAt(replaced.hash)).toBeUndefined();
   });
 
+  it("of two blocks of one checkpoint that both carry a proposal, a block shows a finalized one first, then the later on L1, then the higher block's", async () => {
+    const [finalLow, finalHigh] = await checkpointBlocks(1700n, 2, {
+      checkpointNumber: 171,
+      slotNumber: 2701,
+    });
+    const [laterLow, laterHigh] = await checkpointBlocks(1800n, 2, {
+      checkpointNumber: 181,
+      slotNumber: 2801,
+    });
+    const [higherLow, higherHigh] = await checkpointBlocks(1900n, 2, {
+      checkpointNumber: 191,
+      slotNumber: 2901,
+    });
+    for (const b of [
+      finalLow,
+      finalHigh,
+      laterLow,
+      laterHigh,
+      higherLow,
+      higherHigh,
+    ]) {
+      await store(b);
+    }
+    // Each winner loses the tie-break after the one that decides it, and the
+    // winners sit on both blocks of a pair, so no other order picks all three.
+    await propose(171, finalLow.archive.root.toString(), {
+      l1Block: 1000,
+      isFinalized: false,
+    });
+    await propose(171, finalHigh.archive.root.toString(), { l1Block: 900 });
+    await propose(181, laterLow.archive.root.toString(), { l1Block: 1100 });
+    await propose(181, laterHigh.archive.root.toString(), { l1Block: 1000 });
+    await propose(191, higherLow.archive.root.toString(), { l1Block: 1000 });
+    await propose(191, higherHigh.archive.root.toString(), { l1Block: 1000 });
+
+    expect(await shown([finalLow, laterLow, higherLow])).toEqual([
+      proposalOf(finalHigh, 900),
+      proposalOf(laterLow, 1100),
+      proposalOf(higherHigh, 1000),
+    ]);
+  });
+
   it("a block that carries the checkpoint's number in another slot shows nothing", async () => {
     const mislabelled = await buildBlock(1400n, [freshTxHash()], {
       version: VERSION,

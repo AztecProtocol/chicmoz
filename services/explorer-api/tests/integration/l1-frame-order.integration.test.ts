@@ -137,6 +137,17 @@ describe("L1 proposal and proof rows under any order of delivery", () => {
     expect(await key.stored()).toEqual(row(finalized));
   });
 
+  it.each(KINDS)(
+    "%s: an older live frame delivered after a newer one changes nothing",
+    async (kind) => {
+      const key = keyOf(kind);
+      const newer = { l1Block: 110, tx: tx(2), isFinalized: false };
+      await key.send(newer);
+      await key.send({ l1Block: 100, tx: tx(1), isFinalized: false });
+      expect(await key.stored()).toEqual(row(newer));
+    },
+  );
+
   it("proposal: an older finalized frame delivered after a newer one changes nothing", async () => {
     const key = keyOf("proposal");
     const newer = { l1Block: 110, tx: tx(2), isFinalized: true };

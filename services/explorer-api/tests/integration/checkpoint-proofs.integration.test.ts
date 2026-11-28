@@ -218,6 +218,28 @@ describe("the finalized proofs credited to a checkpoint", () => {
       expect(await proofsOf(anchor)).toEqual([[]]);
     });
 
+    it("a proof whose end's labelled block carries no proposal of the end is not credited", async () => {
+      const anchor = await checkpoint(700, 22400, 7000n);
+      const end = await buildBlock(7010n, [freshTxHash()], {
+        version: VERSION,
+        slotNumber: 22401,
+        checkpointNumber: 701,
+        indexWithinCheckpoint: 0,
+      });
+      await deliver(blockHandler, orderedEvent(end, TIP));
+      // A proposal of the end with another archive root, as a replaced one has.
+      const replaced = await buildBlock(7011n, [freshTxHash()]);
+      await deliver(proposalHandler, {
+        ...PROPOSAL,
+        l1ContractAddress: ROLLUP,
+        checkpointNumber: "701",
+        archive: replaced.archive.root.toString(),
+      } as unknown as ChicmozMessageBusPayload);
+      await prove(701, prover(1), 1100);
+
+      expect(await proofsOf(anchor)).toEqual([[]]);
+    });
+
     it("no proof is credited through an end that more than 72 canonical blocks carry, and that is logged", async () => {
       const anchor = await checkpoint(500, 16000, 5000n);
       // Linked, so that each stays canonical when the next arrives.
