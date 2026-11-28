@@ -9,6 +9,7 @@ import {
   contractStandardSchema,
   ethAddressSchema,
   hexStringSchema,
+  isCheckpointNumberString,
   proposalStateSchema,
   uiBlockStatusFilterSchema,
 } from "@chicmoz-pkg/types";
@@ -147,15 +148,13 @@ export const getBlocksSchema = z.object({
   }),
 });
 
-// Checked as text before the conversion, then against the int8 column. A
-// refine, not .max(): an issue carrying a bigint bound cannot be serialized.
 const checkpointNumberSchema = z
   .string()
-  .regex(/^[0-9]{1,19}$/)
-  .transform((value) => BigInt(value))
-  .refine((value) => value <= 2n ** 63n - 1n, {
-    message: "Must be at most 9223372036854775807",
-  });
+  .refine(isCheckpointNumberString, {
+    message:
+      "Must be a decimal number of at most 19 digits, at most 9223372036854775807",
+  })
+  .transform((value) => BigInt(value));
 
 export const getCheckpointSchema = z.object({
   params: z.object({
