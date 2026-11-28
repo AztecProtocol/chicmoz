@@ -261,10 +261,10 @@ const atStartUp = async (step: () => Promise<void>): Promise<void> => {
 };
 
 /**
- * Fills every canonical block that has no checkpoint, under the statement
- * timeout. A failure, of the fill or of either count, is logged and the start
- * goes on; the count of canonical blocks still without a checkpoint is logged
- * after a failed fill too.
+ * Runs the fill over every canonical block that has no checkpoint, under the
+ * statement timeout. A failure, of the fill or of either count, is logged and
+ * the start goes on; the count of canonical blocks still without a checkpoint
+ * is logged after a failed fill too.
  */
 export const fillCheckpointsAtStartUp = async (): Promise<void> => {
   await atStartUp(async () => {
