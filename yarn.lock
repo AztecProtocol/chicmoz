@@ -1524,6 +1524,8 @@ __metadata:
     eslint-config-prettier: "npm:9.0.0"
     eslint-plugin-import: "npm:2.29.0"
     typescript: "npm:5.8.3"
+    vite: "npm:8.3.8"
+    vitest: "npm:5.1.0"
     zod: "npm:^4.6.7"
   languageName: unknown
   linkType: soft
