@@ -120,7 +120,12 @@ describe("a checkpoint fill that fails", () => {
   it("is cancelled per proposal by its own deadline, before the chain writer's 10 s lock wait ends, and logged; the message still succeeds and bumps the chain revision", async () => {
     const before = await getChainRevision();
     const release = await holdBlockTable();
-    const failed = await sendFirstProposal().finally(release);
+    let failed = "";
+    try {
+      failed = await sendFirstProposal();
+    } finally {
+      await release();
+    }
     expect(logged("error")).toContainEqual(
       `${failed}: canceling statement due to statement timeout`,
     );
