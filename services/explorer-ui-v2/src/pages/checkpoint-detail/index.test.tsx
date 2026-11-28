@@ -91,10 +91,14 @@ const onL1: ChicmozL2Checkpoint = {
   otherProposals: [],
 };
 
+// A fresh single-block checkpoint, before the rollup's epoch length is known.
 const notOnL1: ChicmozL2Checkpoint = {
   ...onL1,
   epoch: null,
   status: "proposed",
+  lastBlock: onL1.firstBlock,
+  blockCount: 1,
+  blocks: onL1.blocks.slice(0, 1),
   archiveRoot: null,
   proposedOnL1: null,
   proofs: [],
@@ -138,6 +142,7 @@ describe("CheckpointDetailPage", () => {
 
     expect(text).toContain("Settlement L1 proposal not on L1 yet");
     expect(text).toContain("Epoch not known yet");
+    expect(text).toContain("Blocks #46,972 – #46,972 · 1 block ");
     expect(text).toContain("Proofs finalized on Ethereum not proven yet");
     expect(text).not.toContain("couldn't load");
   });

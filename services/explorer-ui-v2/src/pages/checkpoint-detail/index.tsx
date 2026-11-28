@@ -124,6 +124,9 @@ export const CheckpointDetailPage: FC = () => {
   const proposal = checkpoint.proposedOnL1;
   const lastTimestamp =
     checkpoint.blocks[checkpoint.blocks.length - 1]?.timestamp;
+  const blockCountLabel = `${checkpoint.blockCount} ${
+    checkpoint.blockCount === 1 ? "block" : "blocks"
+  }`;
 
   return (
     <Shell active="checkpoints">
@@ -146,7 +149,7 @@ export const CheckpointDetailPage: FC = () => {
           <div className="meta-row">
             <StatusPill status={status} />
             <span className="meta-line">
-              {checkpoint.blockCount} blocks · slot {fmtNum(checkpoint.slot)}
+              {blockCountLabel} · slot {fmtNum(checkpoint.slot)}
             </span>
           </div>
         </div>
@@ -206,7 +209,7 @@ export const CheckpointDetailPage: FC = () => {
               >
                 #{fmtNum(checkpoint.lastBlock)}
               </Link>
-              <span className="mute"> · {checkpoint.blockCount} blocks</span>
+              <span className="mute"> · {blockCountLabel}</span>
             </DetailField>
             <DetailField label="Archive root" width="wide">
               {checkpoint.archiveRoot ?? "—"}
