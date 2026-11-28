@@ -8008,6 +8008,11 @@
                       "format": "date-time",
                       "type": "string"
                     },
+                    "epochDuration": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 2147483647,
+                      "type": "integer"
+                    },
                     "feeJuiceDecimals": {
                       "maximum": 9007199254740991,
                       "minimum": 0,

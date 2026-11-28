@@ -1,3 +1,4 @@
+import { RollupAbi } from "@aztec-foundation/l1-artifacts";
 import { EventHandler } from "@chicmoz-pkg/message-bus";
 import {
   ChicmozChainInfoEvent,
@@ -85,22 +86,51 @@ const getTokenMetadata = async ({
   }
 };
 
+// Its own failure is logged and leaves the epoch duration out, so the token
+// metadata is still sent.
+const getEpochDuration = async (
+  rollupAddress: string,
+): Promise<number | undefined> => {
+  if (!isAddress(rollupAddress)) {
+    logger.warn(
+      `Skipping the epoch duration read due to invalid rollup address: ${rollupAddress}`,
+    );
+    return undefined;
+  }
+  try {
+    return Number(
+      await getPublicHttpClient().readContract({
+        address: rollupAddress,
+        abi: RollupAbi,
+        functionName: "getEpochDuration",
+      }),
+    );
+  } catch (error) {
+    logger.error(
+      `Failed to read the epoch duration of rollup ${rollupAddress}: ${(error as Error).stack}`,
+    );
+    return undefined;
+  }
+};
+
 const publishChainInfoTokenMetadata = async (
   chainInfo: ChicmozChainInfo,
 ): Promise<void> => {
-  const { stakingAssetAddress, feeJuiceAddress } =
+  const { stakingAssetAddress, feeJuiceAddress, rollupAddress } =
     chainInfo.l1ContractAddresses;
 
-  const [stakingAssetMetadata, feeJuiceMetadata] = await Promise.all([
-    getTokenMetadata({
-      address: stakingAssetAddress,
-      tokenName: "staking asset",
-    }),
-    getTokenMetadata({
-      address: feeJuiceAddress,
-      tokenName: "fee juice",
-    }),
-  ]);
+  const [stakingAssetMetadata, feeJuiceMetadata, epochDuration] =
+    await Promise.all([
+      getTokenMetadata({
+        address: stakingAssetAddress,
+        tokenName: "staking asset",
+      }),
+      getTokenMetadata({
+        address: feeJuiceAddress,
+        tokenName: "fee juice",
+      }),
+      getEpochDuration(rollupAddress),
+    ]);
 
   await emit.stakingAssetInfo({
     chainInfo: {
@@ -109,6 +139,7 @@ const publishChainInfoTokenMetadata = async (
       stakingAssetDecimals: stakingAssetMetadata.decimals,
       feeJuiceSymbol: feeJuiceMetadata.symbol,
       feeJuiceDecimals: feeJuiceMetadata.decimals,
+      epochDuration,
     },
   });
 };
