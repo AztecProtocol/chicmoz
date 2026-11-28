@@ -68,9 +68,9 @@ export const getCheckpointProofs = async (
     ),
     sql`, `,
   );
-  // `ends` resolves each distinct end once, whatever the number of anchors and
-  // provers that reach it. Each lookup in it is a LATERAL with a LIMIT: one
-  // index probe per row, never a join that scans a whole table.
+  // `ends` resolves each distinct end once, however many anchors and provers
+  // reach it; a LIMIT or an aggregate keeps each of its LATERALs correlated to
+  // the end rather than flattened into a join.
   const { rows } = await dbTx.execute<Row>(sql`
     WITH reach AS (
       SELECT a.i, a.version, a.slot, chain.address AS rollup,

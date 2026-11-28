@@ -69,9 +69,9 @@ export type FillSummary = z.infer<typeof fillSummarySchema>;
  * that starts above height 1 and a group that goes on above `heights` are
  * skipped: part of each is out of sight.
  *
- * Its query plan does not depend on statistics: the only lookup per block is
- * the proposal key probe, and the UPDATE reaches its rows through one jsonb
- * map, so no derived set is joined to a table.
+ * Its only lookup from a derived set into a table is the proposal probe, kept
+ * correlated to each block by the OFFSET 0 fence; the UPDATE takes its rows
+ * from one jsonb map.
  */
 export const fillStatement = (heights?: FillHeights): SQL => {
   const within = (height: SQL) =>
@@ -155,7 +155,7 @@ confirmed AS (
       AND p.archive = numbered.root
       AND p.is_finalized IS TRUE
       AND lower(p.l1_contract_address) = (SELECT address FROM rollup)
-    -- A planner fence: the probe stays one per block, never a join.
+    -- A planner fence: the probe stays correlated to its block.
     OFFSET 0
   ) hit ON true
 ),

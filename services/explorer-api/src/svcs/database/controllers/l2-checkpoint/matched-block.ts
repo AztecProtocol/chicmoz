@@ -84,8 +84,8 @@ export const getBlockProposals = async (
   if (hashes.length === 0) {
     return new Map();
   }
-  // Each lookup is a LATERAL with a LIMIT, which the planner keeps as one
-  // index probe per row: never a join that scans a whole table.
+  // A LIMIT or an aggregate keeps each LATERAL correlated to its row rather
+  // than flattened into a join.
   const { rows } = await dbTx.execute<Row>(sql`
     SELECT b.hash AS block_hash, b.version::text AS version,
       b.checkpoint_number::text AS checkpoint_number, bs.slot_number::text AS slot,
@@ -106,8 +106,8 @@ export const getBlockProposals = async (
       SELECT gv.slot_number FROM ${globalVariables} gv WHERE gv.header_id = bh.id LIMIT 1
     ) bs
     CROSS JOIN LATERAL (
-      -- The number in the FILTER, not the WHERE: the scan is then the
-      -- height range, however many blocks a node labels with one number.
+      -- The number is in the FILTER, not the WHERE, so it is never the access
+      -- predicate: a node can label any number of blocks with one number.
       SELECT max(t.height) FILTER (WHERE t.checkpoint_number = b.checkpoint_number) AS height
       FROM ${l2Block} t
       WHERE t.version = b.version AND t.orphan_timestamp IS NULL
