@@ -233,7 +233,7 @@ export const fillCheckpoints = async (
 
 const logFill = (where: string, s: FillSummary) => {
   logger.info(
-    `Checkpoint fill ${where}: read ${s.canonical} canonical blocks, labelled ${s.written}; left without a label: ${s.noAnchor} in runs with no anchor, ${s.lowestGroup} in the lowest group of a run that starts above height 1, ${s.highestGroup} in the highest group of a run that goes on above the fill's heights, ${s.unconfirmed} with no finalized proposal for their count, ${s.besideDiffering} beside a differing label`,
+    `Checkpoint fill ${where}: read ${s.canonical} canonical blocks, labelled ${s.written}; left without a label: ${s.noAnchor} in runs with no anchor or a count past the bigint maximum, ${s.lowestGroup} in the lowest group of a run that starts above height 1, ${s.highestGroup} in the highest group of a run that goes on above the fill's heights, ${s.unconfirmed} with no finalized proposal for their count, ${s.besideDiffering} beside a differing label`,
   );
   if (s.differing > 0) {
     logger.warn(

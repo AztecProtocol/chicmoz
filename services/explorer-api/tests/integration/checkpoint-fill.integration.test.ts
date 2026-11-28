@@ -309,7 +309,7 @@ describe("the checkpoint history fill", () => {
     expect(await labelsOf(blocks)).toEqual([null, null, null]);
     expect(logged("info")).toContainEqual(
       expect.stringContaining(
-        "labelled 0; left without a label: 3 in runs with no anchor",
+        "labelled 0; left without a label: 3 in runs with no anchor or a count past the bigint maximum,",
       ),
     );
     expect(logged("info")).toContainEqual(
