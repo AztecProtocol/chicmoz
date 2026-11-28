@@ -90,7 +90,7 @@ export const CheckpointsPage: FC = () => {
               cells={7}
             />
           )}
-          {!isPending && isError && !checkpoints && (
+          {!isPending && isError && !checkpoints?.length && (
             <LoadStateMessage
               message="couldn't load checkpoints"
               onRetry={() => void refetch()}
