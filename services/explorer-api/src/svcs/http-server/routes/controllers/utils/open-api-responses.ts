@@ -92,6 +92,7 @@ const cleanedBlockSchema = chicmozL2BlockLightSchema.extend({
       l1BlockNumber: z.string(), // Convert BigInt to string
       l1BlockTimestamp: z.number().optional().nullable(),
       l1BlockHash: z.string(),
+      l1TransactionHash: z.string().optional().nullable(),
       isFinalized: z.boolean(),
       archive: z.string(),
     })
@@ -105,6 +106,7 @@ const cleanedBlockSchema = chicmozL2BlockLightSchema.extend({
       l1BlockNumber: z.string(), // Convert BigInt to string
       l1BlockTimestamp: z.number().optional().nullable(),
       l1BlockHash: z.string(),
+      l1TransactionHash: z.string().optional().nullable(),
       isFinalized: z.boolean(),
       proverId: z.string(),
     })

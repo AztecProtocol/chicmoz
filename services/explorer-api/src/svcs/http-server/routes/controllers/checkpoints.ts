@@ -71,7 +71,7 @@ export const openapi_GET_L2_CHECKPOINTS: OpenAPIObject["paths"] = {
           schema: {
             ...NUMBER_PARAMETER,
             description:
-              "The highest checkpoint number to return, inclusive; the newest checkpoint when absent.",
+              "The highest checkpoint number to return, inclusive; the newest checkpoint when absent; at most 9223372036854775807.",
           },
         },
         {
@@ -105,7 +105,7 @@ export const openapi_GET_L2_CHECKPOINT: OpenAPIObject["paths"] = {
     get: {
       tags: ["L2", "checkpoints"],
       summary: "Get a checkpoint by number",
-      description: `${CHECKPOINT_TEXT} The proposal shown is the one under the current rollup whose archive root a canonical block of the number carries; \`blocks\` are that block and the blocks of its slot below it that are linked to it, the blocks that show the proposal. While no proposal matches, \`blocks\` are those below the highest block of the number, and the L1 fields are null or empty. A number that more than 256 canonical blocks carry shows no L1 data.`,
+      description: `${CHECKPOINT_TEXT} The proposal shown is the one under the current rollup whose archive root a canonical block of the number carries; \`blocks\` are that block and the blocks of its slot below it that are linked to it, the blocks that show the proposal. While no proposal matches, \`blocks\` are those below the highest block of the number, \`proposedOnL1\` and \`archiveRoot\` are null, \`proofs\` is empty, and \`otherProposals\` may list proposals. A number that more than 256 canonical blocks carry shows no L1 data.`,
       parameters: [
         {
           name: "checkpointNumber",
