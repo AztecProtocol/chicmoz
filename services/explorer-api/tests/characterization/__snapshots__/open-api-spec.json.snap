@@ -1247,6 +1247,12 @@
                           "l1ContractAddress": {
                             "type": "string"
                           },
+                          "l1TransactionHash": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "proverId": {
                             "type": "string"
                           }
@@ -1283,6 +1289,12 @@
                           },
                           "l1ContractAddress": {
                             "type": "string"
+                          },
+                          "l1TransactionHash": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           }
                         },
                         "required": [
@@ -1639,6 +1651,12 @@
                           "l1ContractAddress": {
                             "type": "string"
                           },
+                          "l1TransactionHash": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "proverId": {
                             "type": "string"
                           }
@@ -1675,6 +1693,12 @@
                           },
                           "l1ContractAddress": {
                             "type": "string"
+                          },
+                          "l1TransactionHash": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           }
                         },
                         "required": [
@@ -2030,6 +2054,12 @@
                         "l1ContractAddress": {
                           "type": "string"
                         },
+                        "l1TransactionHash": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "proverId": {
                           "type": "string"
                         }
@@ -2066,6 +2096,12 @@
                         },
                         "l1ContractAddress": {
                           "type": "string"
+                        },
+                        "l1TransactionHash": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -2420,6 +2456,12 @@
                           "l1ContractAddress": {
                             "type": "string"
                           },
+                          "l1TransactionHash": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "proverId": {
                             "type": "string"
                           }
@@ -2456,6 +2498,12 @@
                           },
                           "l1ContractAddress": {
                             "type": "string"
+                          },
+                          "l1TransactionHash": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           }
                         },
                         "required": [
@@ -2812,6 +2860,12 @@
                           "l1ContractAddress": {
                             "type": "string"
                           },
+                          "l1TransactionHash": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "proverId": {
                             "type": "string"
                           }
@@ -2848,6 +2902,12 @@
                           },
                           "l1ContractAddress": {
                             "type": "string"
+                          },
+                          "l1TransactionHash": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           }
                         },
                         "required": [
@@ -3816,6 +3876,12 @@
                         "l1ContractAddress": {
                           "type": "string"
                         },
+                        "l1TransactionHash": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "proverId": {
                           "type": "string"
                         }
@@ -3852,6 +3918,12 @@
                         },
                         "l1ContractAddress": {
                           "type": "string"
+                        },
+                        "l1TransactionHash": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -3893,7 +3965,7 @@
             "in": "query",
             "name": "from",
             "schema": {
-              "description": "The highest checkpoint number to return, inclusive; the newest checkpoint when absent.",
+              "description": "The highest checkpoint number to return, inclusive; the newest checkpoint when absent; at most 9223372036854775807.",
               "pattern": "^[0-9]{1,19}$",
               "type": "string"
             }
@@ -4068,7 +4140,7 @@
     },
     "/l2/checkpoints/{checkpointNumber}": {
       "get": {
-        "description": "A checkpoint is the group of blocks of one slot that one L1 proposal covers; it is listed while a stored canonical block carries its number. `status` is the native status of its last block, from the current L2 tips. The proposal shown is the one under the current rollup whose archive root a canonical block of the number carries; `blocks` are that block and the blocks of its slot below it that are linked to it, the blocks that show the proposal. While no proposal matches, `blocks` are those below the highest block of the number, and the L1 fields are null or empty. A number that more than 256 canonical blocks carry shows no L1 data.",
+        "description": "A checkpoint is the group of blocks of one slot that one L1 proposal covers; it is listed while a stored canonical block carries its number. `status` is the native status of its last block, from the current L2 tips. The proposal shown is the one under the current rollup whose archive root a canonical block of the number carries; `blocks` are that block and the blocks of its slot below it that are linked to it, the blocks that show the proposal. While no proposal matches, `blocks` are those below the highest block of the number, `proposedOnL1` and `archiveRoot` are null, `proofs` is empty, and `otherProposals` may list proposals. A number that more than 256 canonical blocks carry shows no L1 data.",
         "parameters": [
           {
             "in": "path",
