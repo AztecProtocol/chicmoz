@@ -216,6 +216,36 @@ describe("recorded chain data read back through Postgres and Redis", () => {
       return deliverBlocks(TESTNET);
     });
     readBackBlocks(TESTNET);
+
+    it("the six blocks of checkpoint 33600 read back at indexes 0 to 5, in the block and the block table routes", async () => {
+      const heights = TESTNET.map((b) => b.expected.height);
+      expect(heights).toEqual([46972, 46973, 46974, 46975, 46976, 46977]);
+      const placement = (b: unknown) => {
+        const { checkpointNumber, indexWithinCheckpoint } = b as Record<
+          string,
+          unknown
+        >;
+        return { checkpointNumber, indexWithinCheckpoint };
+      };
+      const expected = heights.map((_, index) => ({
+        checkpointNumber: "33600",
+        indexWithinCheckpoint: index,
+      }));
+
+      const blocks = [];
+      for (const height of heights) {
+        blocks.push(placement(await get(`/l2/blocks/${height}`)));
+      }
+      expect(blocks).toEqual(expected);
+
+      const rows = (await get(
+        `/l2/ui/blocks-for-table?from=${heights[0]}&to=${heights[5] + 1}`,
+        "/l2/ui/blocks-for-table",
+      )) as { height: string; checkpointNumber: unknown }[];
+      expect(rows.map((r) => [r.height, r.checkpointNumber])).toEqual(
+        heights.map((h) => [String(h), "33600"]).reverse(),
+      );
+    });
   });
 
   describe("local-network blocks", () => {

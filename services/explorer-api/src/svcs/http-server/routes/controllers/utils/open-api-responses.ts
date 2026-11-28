@@ -58,8 +58,26 @@ const getResponse = (zodSchema: z.ZodType<any, any>, name?: string) => {
   };
 };
 
+const CHECKPOINT_NULL_TEXT =
+  "Null when the block was stored without a checkpoint number and index from its node; both are set or both are null.";
+const cleanedCheckpointNumberSchema = z
+  .string()
+  .nullish()
+  .describe(
+    `The checkpoint (one L1 proposal) that holds the block. ${CHECKPOINT_NULL_TEXT}`,
+  );
+
 const cleanedBlockSchema = chicmozL2BlockLightSchema.extend({
   height: z.string(), // Convert height from BigInt to string
+  checkpointNumber: cleanedCheckpointNumberSchema,
+  indexWithinCheckpoint: z
+    .number()
+    .int()
+    .nonnegative()
+    .nullish()
+    .describe(
+      `Position of the block in its checkpoint, from 0. ${CHECKPOINT_NULL_TEXT}`,
+    ),
   nativeStatus: chicmozL2BlockLightSchema.shape.nativeStatus.describe(
     "Product-facing Aztec-native block status derived from current L2 tips. `checkpointed` is a native L2 tip bucket; on Aztec v4, upstream `finalized` may equal `proven`.",
   ),
@@ -213,6 +231,7 @@ export const searchResultResponse = getResponse(
 
 const cleanedUiBlockTableSchema = uiBlockTableSchema.extend({
   height: z.string(),
+  checkpointNumber: cleanedCheckpointNumberSchema,
 });
 
 export const uiBlockTableResponseArray = getResponse(

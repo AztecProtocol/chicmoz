@@ -109,6 +109,7 @@ export const getBlocksForUiTable = async ({
     .select({
       height: getTableColumns(l2Block).height,
       hash: getTableColumns(l2Block).hash,
+      checkpointNumber: getTableColumns(l2Block).checkpointNumber,
       timestamp: getTableColumns(globalVariables).timestamp,
       coinbase: getTableColumns(globalVariables).coinbase,
       orphanTimestamp: getTableColumns(l2Block).orphan_timestamp,
@@ -150,6 +151,7 @@ export const getBlocksForUiTable = async ({
     const blockData = {
       blockHash: result.hash,
       height: result.height,
+      checkpointNumber: result.checkpointNumber,
       nativeStatus: deriveNativeStatus(
         {
           height: result.height,

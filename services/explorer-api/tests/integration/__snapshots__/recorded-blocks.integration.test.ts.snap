@@ -465,6 +465,7 @@ exports[`recorded chain data read back through Postgres and Redis > local-networ
       },
     ],
   },
+  "checkpointNumber": "1",
   "hash": "0x03934e79fbc953bb0eada7ead3d403826ff8c6f2ca2c63edac7f0605f5cff26b",
   "header": {
     "globalVariables": {
@@ -509,6 +510,7 @@ exports[`recorded chain data read back through Postgres and Redis > local-networ
     "totalManaUsed": "545000",
   },
   "height": "1",
+  "indexWithinCheckpoint": 0,
   "nativeStatus": "unknown",
 }
 `;
@@ -602,6 +604,7 @@ exports[`recorded chain data read back through Postgres and Redis > local-networ
       },
     ],
   },
+  "checkpointNumber": "2",
   "hash": "0x140a7a6f041c79a930c774ae8a5f8eb5a85d4291d1468369c6aeb7ca4e850870",
   "header": {
     "globalVariables": {
@@ -646,6 +649,7 @@ exports[`recorded chain data read back through Postgres and Redis > local-networ
     "totalManaUsed": "474500",
   },
   "height": "2",
+  "indexWithinCheckpoint": 0,
   "nativeStatus": "unknown",
 }
 `;
@@ -775,6 +779,7 @@ exports[`recorded chain data read back through Postgres and Redis > local-networ
       },
     ],
   },
+  "checkpointNumber": "11",
   "hash": "0x0e41726e74926815b4e7c1815e2114a77a9434c3637fd488a81e0bd95c0d1977",
   "header": {
     "globalVariables": {
@@ -819,6 +824,7 @@ exports[`recorded chain data read back through Postgres and Redis > local-networ
     "totalManaUsed": "688770",
   },
   "height": "11",
+  "indexWithinCheckpoint": 0,
   "nativeStatus": "unknown",
 }
 `;
@@ -1049,6 +1055,7 @@ exports[`recorded chain data read back through Postgres and Redis > testnet bloc
   "body": {
     "txEffects": [],
   },
+  "checkpointNumber": "33600",
   "hash": "0x00d9de82fee4db069935e4b9645178ba7f98332e7a8d023306bf5fb5c99ea19e",
   "header": {
     "globalVariables": {
@@ -1093,6 +1100,7 @@ exports[`recorded chain data read back through Postgres and Redis > testnet bloc
     "totalManaUsed": "0",
   },
   "height": "46972",
+  "indexWithinCheckpoint": 0,
   "nativeStatus": "unknown",
 }
 `;
@@ -1112,6 +1120,7 @@ exports[`recorded chain data read back through Postgres and Redis > testnet bloc
       },
     ],
   },
+  "checkpointNumber": "33600",
   "hash": "0x264d86490d6c41ab4cdc4a2c87ab85053d73fbcaa85afa64941e4d3957a26edf",
   "header": {
     "globalVariables": {
@@ -1156,6 +1165,7 @@ exports[`recorded chain data read back through Postgres and Redis > testnet bloc
     "totalManaUsed": "3603536",
   },
   "height": "46973",
+  "indexWithinCheckpoint": 1,
   "nativeStatus": "unknown",
 }
 `;
@@ -1291,6 +1301,7 @@ exports[`recorded chain data read back through Postgres and Redis > testnet bloc
       },
     ],
   },
+  "checkpointNumber": "33600",
   "hash": "0x22ff60a4cef9715ca7d5ff023cab72d30c327e03f4d673f786d4484f917e9d0c",
   "header": {
     "globalVariables": {
@@ -1335,6 +1346,7 @@ exports[`recorded chain data read back through Postgres and Redis > testnet bloc
     "totalManaUsed": "765427",
   },
   "height": "46974",
+  "indexWithinCheckpoint": 2,
   "nativeStatus": "unknown",
 }
 `;
@@ -1461,6 +1473,7 @@ exports[`recorded chain data read back through Postgres and Redis > testnet bloc
       },
     ],
   },
+  "checkpointNumber": "33600",
   "hash": "0x053a197356b007b92d4147ac025d94462f282ca4a5053eacbb5005d78c0556cf",
   "header": {
     "globalVariables": {
@@ -1505,6 +1518,7 @@ exports[`recorded chain data read back through Postgres and Redis > testnet bloc
     "totalManaUsed": "5027388",
   },
   "height": "46975",
+  "indexWithinCheckpoint": 3,
   "nativeStatus": "unknown",
 }
 `;
@@ -2065,6 +2079,7 @@ exports[`recorded chain data read back through Postgres and Redis > testnet bloc
       },
     ],
   },
+  "checkpointNumber": "33600",
   "hash": "0x085e5c11d89dc515312bc5d00474f85d3f59fe7b5089d127c73af9bbea05d6b0",
   "header": {
     "globalVariables": {
@@ -2109,6 +2124,7 @@ exports[`recorded chain data read back through Postgres and Redis > testnet bloc
     "totalManaUsed": "4390474",
   },
   "height": "46976",
+  "indexWithinCheckpoint": 4,
   "nativeStatus": "unknown",
 }
 `;
@@ -2234,6 +2250,7 @@ exports[`recorded chain data read back through Postgres and Redis > testnet bloc
       },
     ],
   },
+  "checkpointNumber": "33600",
   "hash": "0x28a1bf7ba718d6c767a1af9c5dd0ba37b6a3f391ce0bde15eb2c998aafdf2a7c",
   "header": {
     "globalVariables": {
@@ -2278,6 +2295,7 @@ exports[`recorded chain data read back through Postgres and Redis > testnet bloc
     "totalManaUsed": "1910558",
   },
   "height": "46977",
+  "indexWithinCheckpoint": 5,
   "nativeStatus": "unknown",
 }
 `;

@@ -303,6 +303,8 @@ const _getBlocks = async (
     const blockData = {
       hash: result.hash,
       height: result.height,
+      checkpointNumber: result.checkpointNumber,
+      indexWithinCheckpoint: result.indexWithinCheckpoint,
       archive: result.archive,
       proposedOnL1: result.l1L2BlockProposed?.l1BlockTimestamp
         ? result.l1L2BlockProposed

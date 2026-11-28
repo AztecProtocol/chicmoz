@@ -257,6 +257,9 @@
       }
     ]
   },
+  "checkpointNumber": {
+    "$bigint": "33600"
+  },
   "hash": "0x053a197356b007b92d4147ac025d94462f282ca4a5053eacbb5005d78c0556cf",
   "header": {
     "globalVariables": {
@@ -306,5 +309,6 @@
   },
   "height": {
     "$bigint": "46975"
-  }
+  },
+  "indexWithinCheckpoint": 3
 }
