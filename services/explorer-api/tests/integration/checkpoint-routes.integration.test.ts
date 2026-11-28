@@ -365,6 +365,24 @@ describe("the checkpoint routes", () => {
     ]);
   });
 
+  it("a number that only a proposal or only orphaned blocks carry is 404", async () => {
+    await propose(899991, word(0x899991));
+    await bareBlocks({
+      from: 8990n,
+      count: 1,
+      checkpointNumber: () => sql`899990`,
+      slot: () => sql`89990`,
+    });
+    await execute(
+      sql`UPDATE "l2Block" SET "orphan_timestamp" = ${1_700_000_000_000} WHERE "hash" = ${bareHash(sql`8990`)}`,
+    );
+    await bumpChainRevision();
+    for (const number of ["899991", "899990"]) {
+      const res = await api.request.get(`/l2/checkpoints/${number}`);
+      expect(res.status, number).toBe(404);
+    }
+  });
+
   it("a malformed number is 400, as the detail's number and as the list's `from`", async () => {
     for (const number of [
       "abc",
