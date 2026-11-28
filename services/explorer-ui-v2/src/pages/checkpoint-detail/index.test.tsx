@@ -207,7 +207,7 @@ describe("CheckpointDetailPage", () => {
     });
 
     expect(text).toContain(
-      `Other proposals with this number 1 proposals of this number whose archive matches no canonical block Archive Proposal tx L1 block ${OTHER_ARCHIVE} — #12,169,650`,
+      `Other proposals with this number 1 proposals of this number whose archive matches no canonical block of this rollup version Archive Proposal tx L1 block ${OTHER_ARCHIVE} — #12,169,650`,
     );
   });
 });

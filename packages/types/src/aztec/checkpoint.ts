@@ -122,7 +122,7 @@ export const chicmozL2CheckpointSchema =
       .array(chicmozL2CheckpointOtherProposalSchema)
       .max(CHECKPOINT_OTHER_PROPOSALS_MAX)
       .describe(
-        "Proposals of this number that carry no stored canonical block's archive root, newest first.",
+        "Proposals of this number whose archive root no stored canonical block of this rollup version carries, newest first.",
       ),
   });
 

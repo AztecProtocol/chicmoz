@@ -4176,7 +4176,7 @@
                       "type": "string"
                     },
                     "otherProposals": {
-                      "description": "Proposals of this number that carry no stored canonical block's archive root, newest first.",
+                      "description": "Proposals of this number whose archive root no stored canonical block of this rollup version carries, newest first.",
                       "items": {
                         "properties": {
                           "archive": {

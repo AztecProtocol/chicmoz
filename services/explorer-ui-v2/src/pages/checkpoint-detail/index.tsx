@@ -338,7 +338,8 @@ export const CheckpointDetailPage: FC = () => {
             </h3>
           </div>
           <div className="block-tx-note">
-            proposals of this number whose archive matches no canonical block
+            proposals of this number whose archive matches no canonical block of
+            this rollup version
           </div>
           <div className="table-head checkpoint-proposal-cols">
             <div>Archive</div>
