@@ -81,10 +81,6 @@ export const readCheckpointHeads = async (
   version: number,
   numbers: SQL,
 ): Promise<CheckpointHead[]> => {
-  // Every lookup is by key: the blocks of a number through
-  // l2block_canonical_checkpoint_idx, a proposal through its primary key, and
-  // archive, header and global variables through their block hash and header
-  // id indexes.
   const { rows } = await dbTx.execute<HeadRow>(sql`
     SELECT q.n::text AS checkpoint_number, t.untrusted,
       coalesce(t.matched_hash, lab.top_hash) AS anchor_hash, ag.slot_number::text AS slot,

@@ -15,7 +15,6 @@ export const useGetCheckpoint = (
   return useQuery<ChicmozL2Checkpoint | null, Error>({
     queryKey: queryKeyGenerator.checkpoint(checkpointNumber ?? ""),
     queryFn: () => CheckpointAPI.getCheckpoint(checkpointNumber ?? ""),
-    // A route parameter arrives here unchecked.
     enabled: isCheckpointNumberString(checkpointNumber ?? ""),
     refetchInterval: SLOW_REFETCH_INTERVAL,
   });
