@@ -162,6 +162,14 @@ describe("CheckpointDetailPage", () => {
     );
   });
 
+  it("links no next checkpoint from the highest number the API accepts", () => {
+    const { links } = render({ ...onL1, checkpointNumber: 2n ** 63n - 1n });
+
+    expect(links.filter((href) => href.startsWith("/checkpoints/9"))).toEqual(
+      ["/checkpoints/9223372036854775806"],
+    );
+  });
+
   it("lists another proposal with this number", () => {
     const { text } = render({
       ...onL1,
