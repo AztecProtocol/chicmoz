@@ -21,10 +21,9 @@ import {
 } from "~/hooks/api";
 import { blockStatusToDisplay } from "~/lib/block-status";
 import {
-  PROOF_AWAITS_FINALITY,
   checkpointPositionLabel,
-  isProvenStatus,
   l1FinalityLabel,
+  unlistedProofNote,
 } from "~/lib/checkpoint";
 import {
   ageStr,
@@ -151,11 +150,12 @@ export const BlockDetailPage: FC = () => {
   )
     ? checkpoint.blockCount
     : undefined;
-  const proofAwaitsFinality =
+  const proofNote =
     !block.proofVerifiedOnL1 &&
-    isProvenStatus(status) &&
     block.checkpointNumber !== null &&
-    block.checkpointNumber !== undefined;
+    block.checkpointNumber !== undefined
+      ? unlistedProofNote(status)
+      : undefined;
 
   return (
     <Shell active="blocks">
@@ -407,8 +407,8 @@ export const BlockDetailPage: FC = () => {
               />
             </DetailField>
             <DetailField label="Proof tx" width="wide">
-              {proofAwaitsFinality ? (
-                <span className="mute">{PROOF_AWAITS_FINALITY}</span>
+              {proofNote ? (
+                <span className="mute">{proofNote}</span>
               ) : (
                 <TxEtherscanLink
                   txHash={

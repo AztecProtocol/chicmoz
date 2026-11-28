@@ -156,6 +156,12 @@ describe("CheckpointDetailPage", () => {
     expect(text).toContain(PROPOSAL);
   });
 
+  it("says that no proof transaction is recorded while a finalized checkpoint lists none", () => {
+    expect(render({ ...onL1, proofs: [] }).text).toContain(
+      "Proofs finalized on Ethereum no proof transaction recorded",
+    );
+  });
+
   it("lists another proposal with this number", () => {
     const { text } = render({
       ...onL1,
