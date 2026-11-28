@@ -216,6 +216,15 @@ describe("BlockDetailPage checkpoint row", () => {
     });
   });
 
+  it("omits the count of a checkpoint that lists fewer blocks than the block's position", () => {
+    expect(
+      renderCheckpointRows(
+        { ...IN_CHECKPOINT, height: 46977n, indexWithinCheckpoint: 5 },
+        listing([BLOCK]),
+      ).checkpoint,
+    ).toBe('<a href="/checkpoints/33600">Checkpoint 33600 · block 6</a>');
+  });
+
   it("links the checkpoint with the block's position alone until the checkpoint arrives", () => {
     expect(renderCheckpointRows(IN_CHECKPOINT).checkpoint).toBe(
       '<a href="/checkpoints/33600">Checkpoint 33600 · block 2</a>',
