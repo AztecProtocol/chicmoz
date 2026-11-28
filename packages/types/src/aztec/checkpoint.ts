@@ -10,6 +10,15 @@ export const CHECKPOINT_BLOCKS_MAX = 256;
 export const CHECKPOINT_PROOFS_MAX = 256;
 export const CHECKPOINT_OTHER_PROPOSALS_MAX = 32;
 
+const CHECKPOINT_NUMBER_MAX = 2n ** 63n - 1n;
+
+/**
+ * Whether `value` is a checkpoint number the API accepts: 1 to 19 decimal
+ * digits and at most the int8 maximum, checked as text before any conversion.
+ */
+export const isCheckpointNumberString = (value: string): boolean =>
+  /^[0-9]{1,19}$/.test(value) && BigInt(value) <= CHECKPOINT_NUMBER_MAX;
+
 const checkpointNumberSchema = z.coerce.bigint().nonnegative();
 const blockHeightSchema = z.coerce.bigint().nonnegative();
 const unixMsSchema = z.number().int().nonnegative();
