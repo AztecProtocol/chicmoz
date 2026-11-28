@@ -32,6 +32,7 @@ const PLACEMENT_WINDOW = BigInt(
   MAX_CHECKPOINTS_PER_EPOCH * MAX_BLOCKS_PER_CHECKPOINT,
 );
 const DIFFERING_SAMPLE = 20;
+const INT8_MAX = 2n ** 63n - 1n;
 
 export type FillHeights = { from: bigint; to: bigint };
 
@@ -116,13 +117,19 @@ anchored AS (
   FROM seg
   WINDOW r AS (PARTITION BY version, run)
 ),
+shifted AS (
+  SELECT anchored.*,
+         max(CASE WHEN height = 1 THEN 1 ELSE num END - grp)
+           FILTER (WHERE height = anchor) OVER (PARTITION BY version, run) AS shift
+  FROM anchored
+),
 numbered AS (
   SELECT hash, version, height, num, ix, root, grp, run_first, run_grp,
-         grp + max(CASE WHEN height = 1 THEN 1 ELSE num END - grp)
-                 FILTER (WHERE height = anchor) OVER (PARTITION BY version, run) AS counted,
+         -- NULL, not an error, where a stored label would carry the count past the bigint maximum.
+         CASE WHEN shift <= ${INT8_MAX}::bigint - grp THEN grp + shift END AS counted,
          height - grp_first AS idx,
          NOT (num IS NULL AND ix IS NULL) AS labelled
-  FROM anchored
+  FROM shifted
 ),
 confirmed AS (
   SELECT hash, version, height, num, ix, grp, run_first, run_grp, counted, idx, labelled,

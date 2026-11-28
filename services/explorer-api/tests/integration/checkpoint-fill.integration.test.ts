@@ -378,6 +378,22 @@ describe("the checkpoint history fill", () => {
     );
   });
 
+  it("places a run beside one whose stored label would carry the count past the bigint maximum", async () => {
+    const healthy = await buildCheckpoints([1, 1]);
+    const overflowing = await buildCheckpoints([1, 1], {
+      from: 10n,
+      checkpoint: 3,
+    });
+    await storeAll([...healthy, ...overflowing]);
+    await forget([...healthy, ...overflowing]);
+    await execute(
+      sql`UPDATE "l2Block" SET checkpoint_number = 9223372036854775807, index_within_checkpoint = 0 WHERE hash = ${overflowing[0].hash}`,
+    );
+    await proposeEach(healthy);
+    expect(await fill()).toMatchObject({ written: 2, noAnchor: 1 });
+    expect(await labelsOf(healthy)).toEqual(healthy.map((b) => b.label));
+  });
+
   it("gives no label to a block orphaned before the fill runs", async () => {
     const blocks = await buildCheckpoints([1, 1, 1]);
     await storeAll(blocks);
