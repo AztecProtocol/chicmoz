@@ -374,7 +374,7 @@ The architecture follows an event-driven pattern:
 | `API_KEYS`                             | Comma-separated list of valid API keys                                                             | `dev-api-key` |
 | `THROTTLE_LIMIT`                       | Rate limit for API calls                                                                           | `100`         |
 | `THROTTLE_TTL`                         | Rate limit time window in seconds                                                                  | `60`          |
-| `CHECKPOINT_FILL_STATEMENT_TIMEOUT_MS` | Statement timeout of the checkpoint history fill, which runs under the chain lock, in milliseconds | `60000`       |
+| `CHECKPOINT_FILL_STATEMENT_TIMEOUT_MS` | Statement timeout in milliseconds of the start-up checkpoint fill, which runs under the chain lock | `60000`       |
 
 ### websocket-event-publisher Configuration
 
@@ -596,7 +596,7 @@ Get a page of checkpoints of the current rollup version, highest number first.
 **Query Parameters**:
 
 - `from`: Highest checkpoint number to return, inclusive (default: the newest; at most 9223372036854775807)
-- `limit`: Items per page (default: 20, at most 50)
+- `limit`: Items per page (default: 20, 1 to 50)
 
 **Response**:
 
@@ -625,13 +625,13 @@ Get a page of checkpoints of the current rollup version, highest number first.
 
 #### `GET /api/v1/{apiKey}/l2/checkpoints/{checkpointNumber}`
 
-Get a checkpoint by number: a list entry's fields, plus its blocks, the finalized proofs that cover it and the other proposals of its number. 404 when no stored canonical block carries the number.
+Get a checkpoint by number: a list entry's fields, plus its blocks, the finalized proofs that cover it and the other proposals of its number. 404 when no stored canonical block of the current rollup version carries the number.
 
 **Path Parameters**:
 
 - `checkpointNumber`: Checkpoint number (at most 9223372036854775807)
 
-**Response** (list entry fields omitted):
+**Response** (list entry fields omitted, one of its six blocks shown):
 
 ```json
 {
