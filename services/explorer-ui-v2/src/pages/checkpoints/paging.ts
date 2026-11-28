@@ -21,7 +21,6 @@ export const nextPageFrom = (
     : lastShown.checkpointNumber - 1n;
 };
 
-/** The cursors after a move to page `next`, which is reached only from the page before it. */
 export const turnPage = (
   froms: readonly (bigint | undefined)[],
   next: number,
