@@ -95,7 +95,11 @@ describe("CheckpointsPage", () => {
     ).toBe(false);
   });
 
-  it("starts the next page at the row after the page, and pushes no cursor for a click while that page loads", () => {
+  it("starts the next page one below the last row shown, also across a gap before the extra row", () => {
+    expect(nextPageFrom([...rows(100, 20), ...rows(79, 1)], false)).toBe(80n);
+  });
+
+  it("pushes the next page's cursor on Next, and none for a click while that page loads", () => {
     const first = rows(100, 21);
     let froms = turnPage([undefined], 1, nextPageFrom(first, false));
     expect(froms).toEqual([undefined, 80n]);
