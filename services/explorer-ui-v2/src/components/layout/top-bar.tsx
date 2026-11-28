@@ -22,6 +22,7 @@ import { VersionSelector } from "./version-selector";
 export type TopBarActive =
   | "home"
   | "blocks"
+  | "checkpoints"
   | "txs"
   | "contracts"
   | "validators"
@@ -56,6 +57,12 @@ const PRIMARY_NAV_ITEMS: NavItem[] = [
 ];
 
 const MORE_NAV_ITEMS: NavItem[] = [
+  {
+    key: "checkpoints",
+    label: "Checkpoints",
+    to: "/checkpoints",
+    group: "aztec",
+  },
   { key: "ecosystem", label: "Ecosystem", to: "/ecosystem", group: "aztec" },
   { key: "validators", label: "Validators", to: "/validators", group: "aztec" },
   {
