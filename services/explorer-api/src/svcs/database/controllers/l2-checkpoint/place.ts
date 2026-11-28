@@ -11,10 +11,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { z } from "zod";
-import {
-  CHECKPOINT_FILL_STATEMENT_TIMEOUT_MS,
-  L2_NETWORK_ID,
-} from "../../../../environment.js";
+import { CHECKPOINT_FILL_STATEMENT_TIMEOUT_MS } from "../../../../environment.js";
 import { logger } from "../../../../logger.js";
 import {
   archive,
@@ -24,9 +21,16 @@ import {
 } from "../../schema/l2block/index.js";
 import { withChainLock } from "../chain-lock.js";
 import { type DbTx } from "../utils.js";
+import {
+  MAX_BLOCKS_PER_CHECKPOINT,
+  MAX_CHECKPOINTS_PER_EPOCH,
+  currentRollup,
+} from "./matched-block.js";
 
-// 32 checkpoints of 72 blocks: the protocol's caps per epoch and per checkpoint.
-const PLACEMENT_WINDOW = 2_304n;
+// One epoch of full checkpoints.
+const PLACEMENT_WINDOW = BigInt(
+  MAX_CHECKPOINTS_PER_EPOCH * MAX_BLOCKS_PER_CHECKPOINT,
+);
 const DIFFERING_SAMPLE = 20;
 
 export type FillHeights = { from: bigint; to: bigint };
@@ -77,11 +81,7 @@ export const fillStatement = (heights?: FillHeights): SQL => {
       : sql``;
   return sql`
 WITH
-rollup AS MATERIALIZED (
-  SELECT lower(l1_contract_addresses ->> 'rollupAddress') AS address
-  FROM l2_chain_info
-  WHERE l2_network_id = ${L2_NETWORK_ID}
-),
+rollup AS MATERIALIZED (SELECT r.address FROM ${currentRollup} r),
 blk AS (
   SELECT bl.hash, bl.version, bl.height,
          bl.checkpoint_number AS num, bl.index_within_checkpoint AS ix,

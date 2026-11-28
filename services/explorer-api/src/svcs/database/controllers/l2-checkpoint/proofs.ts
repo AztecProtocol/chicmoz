@@ -3,9 +3,7 @@ import {
   chicmozL1L2ProofVerifiedSchema,
 } from "@chicmoz-pkg/types";
 import { sql } from "drizzle-orm";
-import { L2_NETWORK_ID } from "../../../../environment.js";
 import { logger } from "../../../../logger.js";
-import { l2ChainInfoTable } from "../../schema/l2/chain-info.js";
 import {
   archive,
   globalVariables,
@@ -20,6 +18,7 @@ import {
   MATCH_ORDER,
   MAX_BLOCKS_PER_CHECKPOINT,
   MAX_CHECKPOINTS_PER_EPOCH,
+  currentRollup,
 } from "./matched-block.js";
 
 type Row = {
@@ -81,16 +80,12 @@ export const getCheckpointProofs = async (
           ORDER BY pr.l1_block_number, pr.l2_block_number, pr.prover_id
         ) AS rn
       FROM (VALUES ${values}) AS a(i, version, n, slot, address)
-      JOIN (
-        SELECT ci.epoch_duration AS d,
-          lower(ci.l1_contract_addresses ->> 'rollupAddress') AS rollup
-        FROM ${l2ChainInfoTable} ci WHERE ci.l2_network_id = ${L2_NETWORK_ID}
-      ) chain ON chain.rollup = a.address AND chain.d IS NOT NULL
+      JOIN ${currentRollup} chain ON chain.address = a.address AND chain.epoch_duration IS NOT NULL
       JOIN ${l1L2ProofVerifiedTable} pr
         ON pr.l2_block_number >= a.n
         AND pr.l2_block_number <= least(a.n, ${INT8_MAX - BigInt(LAST_END_OFFSET)}::bigint) + ${LAST_END_OFFSET}
         AND pr.is_finalized IS TRUE
-        AND lower(pr.l1_contract_address) = chain.rollup
+        AND lower(pr.l1_contract_address) = chain.address
       CROSS JOIN LATERAL (
         SELECT count(*) AS labelled,
           (array_agg(cgv.slot_number ORDER BY ${MATCH_ORDER})
@@ -110,7 +105,7 @@ export const getCheckpointProofs = async (
         LEFT JOIN LATERAL (
           SELECT pp.is_finalized, pp.l1_block_number FROM ${l1L2BlockProposedTable} pp
           WHERE pp.l2_block_number = pr.l2_block_number AND pp.archive = ca.root
-            AND lower(pp.l1_contract_address) = chain.rollup
+            AND lower(pp.l1_contract_address) = chain.address
           LIMIT 1
         ) p ON true
         LEFT JOIN LATERAL (
@@ -123,7 +118,7 @@ export const getCheckpointProofs = async (
         ) cgv ON true
       ) e
       WHERE e.labelled > ${MAX_BLOCKS_PER_CHECKPOINT}
-        OR e.slot / chain.d = a.slot / chain.d
+        OR e.slot / chain.epoch_duration = a.slot / chain.epoch_duration
     ) credited
     WHERE rn <= ${limit}
     ORDER BY anchor, rn

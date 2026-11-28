@@ -22,8 +22,14 @@ export const MAX_CHECKPOINTS_PER_EPOCH = 32;
 
 export type DbReader = Pick<DbTx, "execute">;
 
-/** The rollup address in `l2_chain_info`, lower-cased; NULL while there is no row. */
-export const currentRollupAddress: SQL = sql`(SELECT lower(ci.l1_contract_addresses ->> 'rollupAddress') FROM ${l2ChainInfoTable} ci WHERE ci.l2_network_id = ${L2_NETWORK_ID})`;
+/**
+ * The current rollup in `l2_chain_info`: its `address`, lower-cased, and its
+ * `epoch_duration`. No row while there is no chain info.
+ */
+export const currentRollup: SQL = sql`(SELECT lower(ci.l1_contract_addresses ->> 'rollupAddress') AS address, ci.epoch_duration FROM ${l2ChainInfoTable} ci WHERE ci.l2_network_id = ${L2_NETWORK_ID})`;
+
+/** The current rollup's address, lower-cased; NULL while there is no chain info. */
+export const currentRollupAddress: SQL = sql`(SELECT r.address FROM ${currentRollup} r)`;
 
 /**
  * Which matched block wins when several carry a proposal's archive root, over
