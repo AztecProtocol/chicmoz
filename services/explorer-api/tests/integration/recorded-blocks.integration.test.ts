@@ -217,7 +217,7 @@ describe("recorded chain data read back through Postgres and Redis", () => {
     });
     readBackBlocks(TESTNET);
 
-    it("the six blocks of checkpoint 33600 read back at indexes 0 to 5, in the block and the block table routes", async () => {
+    it("the six blocks of checkpoint 33600 read back at indexes 0 to 5, and their block table rows with the checkpoint number", async () => {
       const heights = TESTNET.map((b) => b.expected.height);
       expect(heights).toEqual([46972, 46973, 46974, 46975, 46976, 46977]);
       const placement = (b: unknown) => {
