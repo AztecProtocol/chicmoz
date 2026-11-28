@@ -24,7 +24,7 @@ export const l2Block = pgTable(
     version: generateBoundedIntegerColumn("version").notNull(),
     orphan_timestamp: generateTimestampColumn("orphan_timestamp"),
     orphan_hasOrphanedParent: boolean("orphan_hasOrphanedParent"),
-    // Both set or both null.
+    // Every writer sets both or neither; nothing in the database checks it.
     checkpointNumber: bigint("checkpoint_number", { mode: "bigint" }),
     indexWithinCheckpoint: integer("index_within_checkpoint"),
   },
