@@ -69,9 +69,7 @@ export type FillSummary = z.infer<typeof fillSummarySchema>;
  * that starts above height 1 and a group that goes on above `heights` are
  * skipped: part of each is out of sight.
  *
- * Its only lookup from a derived set into a table is the proposal probe, kept
- * correlated to each block by the OFFSET 0 fence; the UPDATE takes its rows
- * from one jsonb map.
+ * The UPDATE has no FROM: it filters and labels its rows from one jsonb map.
  */
 export const fillStatement = (heights?: FillHeights): SQL => {
   const within = (height: SQL) =>

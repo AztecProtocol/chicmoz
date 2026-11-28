@@ -91,8 +91,8 @@ export const getCheckpointProofs = async (
           (array_agg(cgv.slot_number ORDER BY ${MATCH_ORDER})
             FILTER (WHERE cgv.slot_number IS NOT NULL))[1] AS slot
         FROM (
-          -- The order is the checkpoint index's, so that index serves the
-          -- read also before the column has statistics.
+          -- The checkpoint index's order, so that index can satisfy the
+          -- LIMIT without a sort.
           SELECT l.hash, l.height FROM ${l2Block} l
           WHERE l.version = r.version AND l.checkpoint_number = r.end_number
             AND l.orphan_timestamp IS NULL
