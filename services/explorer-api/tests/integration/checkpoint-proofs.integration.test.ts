@@ -57,9 +57,12 @@ describe("the finalized proofs credited to a checkpoint", () => {
   let proposalHandler: EventHandler;
   let proofHandler: EventHandler;
   let stakingAssetInfoHandler: EventHandler;
-  let proofsOf: (
+  let proofsAt: (
+    limit: number,
     ...anchors: CheckpointAnchor[]
   ) => Promise<[string, string][][]>;
+  const proofsOf = (...anchors: CheckpointAnchor[]) =>
+    proofsAt(256, ...anchors);
   let logger: { error: (message: string) => void };
 
   /** A stored block of `checkpointNumber` at `height` and its finalized proposal. */
@@ -128,10 +131,10 @@ describe("the finalized proofs credited to a checkpoint", () => {
     const { getCheckpointProofs } = await import(
       "../../src/svcs/database/controllers/l2-checkpoint/proofs.js"
     );
-    proofsOf = async (...anchors) =>
+    proofsAt = async (limit, ...anchors) =>
       (
         await getDb().transaction((dbTx) =>
-          getCheckpointProofs(dbTx, anchors, 256),
+          getCheckpointProofs(dbTx, anchors, limit),
         )
       ).map((proofs) =>
         proofs.map((p) => [String(p.checkpointNumber), p.proverId]),
@@ -240,36 +243,50 @@ describe("the finalized proofs credited to a checkpoint", () => {
       expect(await proofsOf(anchor)).toEqual([[]]);
     });
 
-    it("no proof is credited through an end that more than 72 canonical blocks carry, and that is logged", async () => {
+    it("no proof is credited through an end that more than 72 canonical blocks carry, and each such end is logged once, however low the limit", async () => {
       const anchor = await checkpoint(500, 16000, 5000n);
-      // Linked, so that each stays canonical when the next arrives.
-      let parent: BuiltBlock | undefined;
-      for (let i = 0; i < 73; i++) {
-        const block = await buildBlock(5100n + BigInt(i), [freshTxHash()], {
-          version: VERSION,
-          parent,
-          slotNumber: 16001,
-          checkpointNumber: 501,
-          indexWithinCheckpoint: i,
-        });
-        parent = block;
-        await deliver(blockHandler, orderedEvent(block, TIP));
-        if (i === 72) {
-          await deliver(proposalHandler, {
-            ...PROPOSAL,
-            l1ContractAddress: ROLLUP,
-            checkpointNumber: "501",
-            archive: block.archive.root.toString(),
-          } as unknown as ChicmozMessageBusPayload);
+      // 73 blocks labelled `end`, the last one matched by its proposal; linked,
+      // so that each stays canonical when the next arrives.
+      const oversized = async (
+        end: number,
+        slotNumber: number,
+        from: bigint,
+      ) => {
+        let parent: BuiltBlock | undefined;
+        for (let i = 0; i < 73; i++) {
+          parent = await buildBlock(from + BigInt(i), [freshTxHash()], {
+            version: VERSION,
+            parent,
+            slotNumber,
+            checkpointNumber: end,
+            indexWithinCheckpoint: i,
+          });
+          await deliver(blockHandler, orderedEvent(parent, TIP));
         }
-      }
+        await deliver(proposalHandler, {
+          ...PROPOSAL,
+          l1ContractAddress: ROLLUP,
+          checkpointNumber: String(end),
+          archive: parent?.archive.root.toString(),
+        } as unknown as ChicmozMessageBusPayload);
+      };
+      await oversized(501, 16001, 5100n);
+      await oversized(502, 16002, 5200n);
       await prove(501, prover(1), 900);
+      await prove(502, prover(2), 901);
       const errors = vi.spyOn(logger, "error");
       onTestFinished(() => errors.mockRestore());
 
-      expect(await proofsOf(anchor)).toEqual([[]]);
-      expect(errors).toHaveBeenCalledWith(
-        expect.stringContaining("Checkpoint 501 is carried by more than 72"),
+      expect(await proofsAt(1, anchor)).toEqual([[]]);
+      const logged = errors.mock.calls.map(([message]) => message);
+      expect(logged).toHaveLength(2);
+      expect(logged).toEqual(
+        expect.arrayContaining(
+          [501, 502].map(
+            (end) =>
+              `Checkpoint ${end} is carried by more than 72 canonical blocks; no proof is credited through it`,
+          ),
+        ),
       );
     });
 
