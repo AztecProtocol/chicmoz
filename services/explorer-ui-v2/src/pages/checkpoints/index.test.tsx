@@ -118,6 +118,12 @@ describe("CheckpointsPage", () => {
     );
   });
 
+  it("shows a failed refetch of an empty page with a retry", () => {
+    expect(render({ data: [], isError: true }).text).toContain(
+      "load checkpoints · retry",
+    );
+  });
+
   it("shows an empty list as no checkpoints", () => {
     const page = render({ data: [] });
 
