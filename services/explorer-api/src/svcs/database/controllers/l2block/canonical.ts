@@ -28,7 +28,7 @@ import {
 import { removePendingAndDroppedTx } from "../l2Tx/remove-pending-and-dropped.js";
 import { type DbTx } from "../utils.js";
 import { fulfilRepairHeight, recordRepairHeights } from "./missing-ranges.js";
-import { store, writeTxEffect } from "./store.js";
+import { checkpointPlacement, store, writeTxEffect } from "./store.js";
 
 // Every change to which blocks are canonical goes through this module.
 //
@@ -450,6 +450,36 @@ const linkFromAbove = async (
   return "undecided";
 };
 
+/**
+ * Like the archive root, the checkpoint fields are outside the block hash,
+ * so the ordered stream's copy corrects them, a stored NULL pair included;
+ * a copy without a placement leaves the stored one.
+ */
+const correctCheckpointPlacement = async (
+  dbTx: DbTx,
+  block: ChicmozL2Block,
+  stored: {
+    checkpointNumber: bigint | null;
+    indexWithinCheckpoint: number | null;
+  },
+) => {
+  const incoming = checkpointPlacement(block);
+  if (
+    incoming.checkpointNumber === null ||
+    (incoming.checkpointNumber === stored.checkpointNumber &&
+      incoming.indexWithinCheckpoint === stored.indexWithinCheckpoint)
+  ) {
+    return;
+  }
+  const message = `Block ${block.height} (${block.hash}) arrived in order with checkpoint ${incoming.checkpointNumber} index ${incoming.indexWithinCheckpoint}, stored with ${stored.checkpointNumber ?? "none"} index ${stored.indexWithinCheckpoint ?? "none"}; keeping the ordered one`;
+  if (stored.checkpointNumber === null) {
+    logger.info(message);
+  } else {
+    logger.warn(message);
+  }
+  await dbTx.update(l2Block).set(incoming).where(eq(l2Block.hash, block.hash));
+};
+
 const storeIfAbsent = async (
   change: Change,
   block: ChicmozL2Block,
@@ -468,6 +498,8 @@ const storeIfAbsent = async (
       archiveId: archive.id,
       archiveRoot: archive.root,
       bodyId: body.id,
+      checkpointNumber: l2Block.checkpointNumber,
+      indexWithinCheckpoint: l2Block.indexWithinCheckpoint,
     })
     .from(l2Block)
     .innerJoin(archive, eq(archive.fk, l2Block.hash))
@@ -484,6 +516,9 @@ const storeIfAbsent = async (
     bodyId: existing.bodyId,
     created: false,
   };
+  if (ordered) {
+    await correctCheckpointPlacement(change.dbTx, block, existing);
+  }
   if (existing.archiveRoot === node.archiveRoot) {
     return stored;
   }

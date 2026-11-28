@@ -25,8 +25,8 @@ import {
 import { logger } from "../../../../logger.js";
 import { type DbTx } from "../utils.js";
 
-// A number without an index places nothing, so a block gets both or neither.
-const checkpointPlacement = ({
+/** A number without an index places nothing, so a block gets both or neither. */
+export const checkpointPlacement = ({
   checkpointNumber,
   indexWithinCheckpoint,
 }: ChicmozL2Block): {

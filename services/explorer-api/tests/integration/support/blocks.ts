@@ -1,4 +1,8 @@
-import { BlockNumber } from "@aztec-labs/foundation/branded-types";
+import {
+  BlockNumber,
+  CheckpointNumber,
+  IndexWithinCheckpoint,
+} from "@aztec-labs/foundation/branded-types";
 import { Fr } from "@aztec-labs/foundation/curves/bn254";
 import { EthAddress } from "@aztec-labs/foundation/eth-address";
 import { Body, L2Block } from "@aztec-labs/stdlib/block";
@@ -137,6 +141,28 @@ export const buildBlock = async (
     throw new Error(`built block does not round-trip: height ${built.height}, txs ${built.txHashes.join()}`);
   }
   return built;
+};
+
+/** The same block, under the same hash, with another checkpoint placement: both fields are outside its header. */
+export const withPlacement = (
+  b: BuiltBlock,
+  checkpointNumber: number,
+  indexWithinCheckpoint: number,
+): BuiltBlock => {
+  const { archive, header, body } = L2Block.fromBuffer(
+    Buffer.from(b.hex, "hex"),
+  );
+  const block = new L2Block(
+    archive,
+    header,
+    body,
+    CheckpointNumber(checkpointNumber),
+    IndexWithinCheckpoint(indexWithinCheckpoint),
+  );
+  return {
+    ...b,
+    hex: Buffer.from(block.toBuffer() as Uint8Array).toString("hex"),
+  };
 };
 
 export const freshTxHash = (): HexString => TxHash.random().toString();
