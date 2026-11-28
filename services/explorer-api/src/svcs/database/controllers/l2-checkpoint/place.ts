@@ -259,27 +259,36 @@ const unplacedCount = async (): Promise<number> => {
   return row?.blocks ?? 0;
 };
 
+const atStartUp = async (step: () => Promise<void>): Promise<void> => {
+  try {
+    await step();
+  } catch (e) {
+    logger.error(
+      `CHECKPOINT_FILL_FAILED at start-up, the start goes on: ${(e as Error).message}`,
+    );
+  }
+};
+
 /**
  * Fills every canonical block that has no checkpoint, under the statement
- * timeout. A failure is logged and the start goes on; the count of canonical
- * blocks still without a checkpoint is logged either way.
+ * timeout. A failure, of the fill or of either count, is logged and the start
+ * goes on; the count of canonical blocks still without a checkpoint is logged
+ * after a failed fill too.
  */
 export const fillCheckpointsAtStartUp = async (): Promise<void> => {
-  if ((await unplacedCount()) > 0) {
-    try {
+  await atStartUp(async () => {
+    if ((await unplacedCount()) > 0) {
       logFill(
         "at start-up",
         await withChainLock((dbTx) => fillCheckpoints(dbTx)),
       );
-    } catch (e) {
-      logger.error(
-        `CHECKPOINT_FILL_FAILED at start-up, the start goes on: ${(e as Error).message}`,
-      );
     }
-  }
-  logger.info(
-    `${await unplacedCount()} canonical blocks have no checkpoint after the start-up fill`,
-  );
+  });
+  await atStartUp(async () => {
+    logger.info(
+      `${await unplacedCount()} canonical blocks have no checkpoint after the start-up fill`,
+    );
+  });
 };
 
 /**
