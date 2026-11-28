@@ -21,18 +21,20 @@ import {
   currentRollup,
 } from "./matched-block.js";
 
-type Row = {
-  anchor: number;
-  untrusted: boolean;
-  l1_contract_address: string;
-  end_number: string;
-  l1_block_number: string;
-  l1_block_hash: string;
-  l1_transaction_hash: string | null;
-  l1_block_timestamp: string;
-  is_finalized: boolean;
-  prover_id: string;
-};
+type Row =
+  | {
+      untrusted: false;
+      anchor: number;
+      l1_contract_address: string;
+      end_number: string;
+      l1_block_number: string;
+      l1_block_hash: string;
+      l1_transaction_hash: string | null;
+      l1_block_timestamp: string;
+      is_finalized: boolean;
+      prover_id: string;
+    }
+  | { untrusted: true; end_number: string };
 
 // `E <= least(N, MAX - 31) + 31` is `E - N < 32` without an int8 overflow
 // for any N, and keeps both bounds on the key's index.
@@ -66,19 +68,13 @@ export const getCheckpointProofs = async (
     ),
     sql`, `,
   );
-  // Each lookup below the proof row is a LATERAL with a LIMIT: one index
-  // probe per row, never a join that scans a whole table.
+  // `ends` resolves each distinct end once, whatever the number of anchors and
+  // provers that reach it. Each lookup in it is a LATERAL with a LIMIT: one
+  // index probe per row, never a join that scans a whole table.
   const { rows } = await dbTx.execute<Row>(sql`
-    SELECT * FROM (
-      SELECT a.i AS anchor, e.labelled > ${MAX_BLOCKS_PER_CHECKPOINT} AS untrusted,
-        pr.l1_contract_address, pr.l2_block_number::text AS end_number,
-        pr.l1_block_number::text AS l1_block_number, pr.l1_block_hash,
-        pr.l1_transaction_hash, pr.l1_block_timestamp::text AS l1_block_timestamp,
-        pr.is_finalized, pr.prover_id,
-        row_number() OVER (
-          PARTITION BY a.i, e.labelled > ${MAX_BLOCKS_PER_CHECKPOINT}
-          ORDER BY pr.l1_block_number, pr.l2_block_number, pr.prover_id
-        ) AS rn
+    WITH reach AS (
+      SELECT a.i, a.version, a.slot, chain.address AS rollup,
+        chain.epoch_duration AS d, pr.*
       FROM (VALUES ${values}) AS a(i, version, n, slot, address)
       JOIN ${currentRollup} chain ON chain.address = a.address AND chain.epoch_duration IS NOT NULL
       JOIN ${l1L2ProofVerifiedTable} pr
@@ -86,6 +82,10 @@ export const getCheckpointProofs = async (
         AND pr.l2_block_number <= least(a.n, ${INT8_MAX - BigInt(LAST_END_OFFSET)}::bigint) + ${LAST_END_OFFSET}
         AND pr.is_finalized IS TRUE
         AND lower(pr.l1_contract_address) = chain.address
+    ),
+    ends AS (
+      SELECT r.version, r.end_number, e.labelled, e.slot
+      FROM (SELECT DISTINCT version, l2_block_number AS end_number, rollup FROM reach) r
       CROSS JOIN LATERAL (
         SELECT count(*) AS labelled,
           (array_agg(cgv.slot_number ORDER BY ${MATCH_ORDER})
@@ -94,7 +94,7 @@ export const getCheckpointProofs = async (
           -- The order is the checkpoint index's, so that index serves the
           -- read also before the column has statistics.
           SELECT l.hash, l.height FROM ${l2Block} l
-          WHERE l.version = a.version AND l.checkpoint_number = pr.l2_block_number
+          WHERE l.version = r.version AND l.checkpoint_number = r.end_number
             AND l.orphan_timestamp IS NULL
           ORDER BY l.index_within_checkpoint
           LIMIT ${MAX_BLOCKS_PER_CHECKPOINT + 1}
@@ -104,8 +104,8 @@ export const getCheckpointProofs = async (
         ) ca ON true
         LEFT JOIN LATERAL (
           SELECT pp.is_finalized, pp.l1_block_number FROM ${l1L2BlockProposedTable} pp
-          WHERE pp.l2_block_number = pr.l2_block_number AND pp.archive = ca.root
-            AND lower(pp.l1_contract_address) = chain.address
+          WHERE pp.l2_block_number = r.end_number AND pp.archive = ca.root
+            AND lower(pp.l1_contract_address) = r.rollup
           LIMIT 1
         ) p ON true
         LEFT JOIN LATERAL (
@@ -117,10 +117,26 @@ export const getCheckpointProofs = async (
           SELECT gv.slot_number FROM ${globalVariables} gv WHERE gv.header_id = ch.id LIMIT 1
         ) cgv ON true
       ) e
-      WHERE e.labelled > ${MAX_BLOCKS_PER_CHECKPOINT}
-        OR e.slot / chain.epoch_duration = a.slot / chain.epoch_duration
+    )
+    SELECT * FROM (
+      SELECT false AS untrusted, reach.i AS anchor,
+        row_number() OVER (
+          PARTITION BY reach.i
+          ORDER BY reach.l1_block_number, reach.l2_block_number, reach.prover_id
+        ) AS rn,
+        reach.l1_contract_address, reach.l2_block_number::text AS end_number,
+        reach.l1_block_number::text AS l1_block_number, reach.l1_block_hash,
+        reach.l1_transaction_hash, reach.l1_block_timestamp::text AS l1_block_timestamp,
+        reach.is_finalized, reach.prover_id
+      FROM reach
+      JOIN ends ON ends.version = reach.version AND ends.end_number = reach.l2_block_number
+      WHERE ends.labelled <= ${MAX_BLOCKS_PER_CHECKPOINT}
+        AND ends.slot / reach.d = reach.slot / reach.d
     ) credited
     WHERE rn <= ${limit}
+    UNION ALL
+    SELECT true, NULL, NULL, NULL, end_number::text, NULL, NULL, NULL, NULL, NULL, NULL
+    FROM ends WHERE labelled > ${MAX_BLOCKS_PER_CHECKPOINT}
     ORDER BY anchor, rn
   `);
   const untrusted = new Set<string>();
