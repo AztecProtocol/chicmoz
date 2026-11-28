@@ -39,7 +39,8 @@ type Tab = "txs" | "roots" | "contracts";
 const CheckpointPosition: FC<{
   block: ChicmozL2BlockLight;
   blockCount: number | undefined;
-}> = ({ block, blockCount }) => {
+  linked: boolean;
+}> = ({ block, blockCount, linked }) => {
   const { checkpointNumber, indexWithinCheckpoint } = block;
   if (checkpointNumber === null || checkpointNumber === undefined) {
     return <span className="mute">not known</span>;
@@ -49,8 +50,7 @@ const CheckpointPosition: FC<{
     indexWithinCheckpoint,
     blockCount,
   );
-  // An orphaned block's number may now name another branch's checkpoint.
-  if (block.orphan) {
+  if (!linked) {
     return <>{label}</>;
   }
   return (
@@ -80,15 +80,22 @@ export const BlockDetailPage: FC = () => {
   const { data: txs } = useGetTableTxEffectsByBlockHeight(
     block?.height !== undefined ? block.height : undefined,
   );
-  // Only the checkpoint's own list says how many blocks it holds and whether
-  // this block is one of them; it never lists an orphaned block.
-  const { data: checkpoint } = useGetCheckpoint(
+  const isOldRollup =
+    block !== undefined &&
+    chainInfo?.rollupVersion !== undefined &&
+    BigInt(block.header.globalVariables.version) !== chainInfo.rollupVersion;
+  // The checkpoint routes serve the current rollup's checkpoints, and an
+  // orphaned block's number may now name another branch's checkpoint.
+  const linkedCheckpoint =
     block?.checkpointNumber !== null &&
-      block?.checkpointNumber !== undefined &&
-      !block.orphan
-      ? block.checkpointNumber.toString()
-      : undefined,
-  );
+    block?.checkpointNumber !== undefined &&
+    !block.orphan &&
+    !isOldRollup
+      ? block.checkpointNumber
+      : undefined;
+  // Only the checkpoint's own list says how many blocks it holds and whether
+  // this block is one of them.
+  const { data: checkpoint } = useGetCheckpoint(linkedCheckpoint?.toString());
 
   const stubCrumbs = [
     { label: "aztec-scan", to: "/" },
@@ -142,9 +149,6 @@ export const BlockDetailPage: FC = () => {
   const feeByTxHash = new Map(txs?.map((t) => [t.txHash, t.transactionFee]));
   const l1Anchor = block.proposedOnL1 ?? block.proofVerifiedOnL1;
   const blockRollupVersion = BigInt(block.header.globalVariables.version);
-  const isOldRollup =
-    chainInfo?.rollupVersion !== undefined &&
-    blockRollupVersion !== chainInfo.rollupVersion;
   const checkpointBlockCount = checkpoint?.blocks.some(
     ({ hash }) => hash === block.hash,
   )
@@ -309,6 +313,7 @@ export const BlockDetailPage: FC = () => {
               <CheckpointPosition
                 block={block}
                 blockCount={checkpointBlockCount}
+                linked={linkedCheckpoint !== undefined}
               />
             </DetailField>
             <DetailField label="Rollup version" width="wide">
