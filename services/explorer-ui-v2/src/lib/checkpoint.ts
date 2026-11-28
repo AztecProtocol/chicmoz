@@ -1,12 +1,11 @@
 import { type BlockStatusKey } from "~/components/common";
 
-// Proofs are listed only once Ethereum has finalized them, about 15 minutes
-// after the node reports the checkpoint proven. Once the node reports it
-// finalized, Ethereum has finalized its proof, so none listed means none was
-// recorded.
+// Proofs are listed only once Ethereum has finalized them. A finalized
+// checkpoint can still list none: its proof may not be stored, or not be
+// attributable while the rollup's epoch length is unknown.
 export const PROOF_AWAITS_FINALITY =
   "the proof transaction appears once Ethereum finalizes it";
-const NO_PROOF_RECORDED = "no proof transaction recorded";
+const NO_FINALIZED_PROOF = "no finalized proof transaction available";
 
 /** What to show in place of a proof transaction that is not listed. */
 export const unlistedProofNote = (
@@ -16,7 +15,7 @@ export const unlistedProofNote = (
     case "proven":
       return PROOF_AWAITS_FINALITY;
     case "finalized":
-      return NO_PROOF_RECORDED;
+      return NO_FINALIZED_PROOF;
     default:
       return undefined;
   }
