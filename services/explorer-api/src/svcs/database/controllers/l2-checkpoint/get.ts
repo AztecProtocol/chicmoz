@@ -46,7 +46,6 @@ export type CheckpointHead = {
   hash: HexString;
   slot: number;
   epochDuration: number | null;
-  /** The matched block's archive root and proposal. */
   archiveRoot: string | null;
   proposal: ChicmozL2CheckpointProposal | null;
 };
@@ -82,8 +81,10 @@ export const readCheckpointHeads = async (
   version: number,
   numbers: SQL,
 ): Promise<CheckpointHead[]> => {
-  // Each lookup is a LATERAL with a LIMIT, which the planner keeps as one
-  // index probe per row: never a join that scans a whole table.
+  // Every lookup is by key: the blocks of a number through
+  // l2block_canonical_checkpoint_idx, a proposal through its primary key, and
+  // archive, header and global variables through their block hash and header
+  // id indexes.
   const { rows } = await dbTx.execute<HeadRow>(sql`
     SELECT q.n::text AS checkpoint_number, t.untrusted,
       coalesce(t.matched_hash, lab.top_hash) AS anchor_hash, ag.slot_number::text AS slot,
@@ -292,7 +293,6 @@ const readOtherProposals = async (
   }));
 };
 
-/** Logs, once per read, the numbers whose labels are not trusted. */
 export const reportUntrusted = (heads: readonly CheckpointHead[]) => {
   const untrusted = heads.filter((head) => head.untrusted);
   if (untrusted.length > 0) {
