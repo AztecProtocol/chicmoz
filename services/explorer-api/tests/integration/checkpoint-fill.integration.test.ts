@@ -22,6 +22,7 @@ import {
   freshTxHash,
   orderedEvent,
 } from "./support/blocks.js";
+import { loadChainLockProbes } from "./support/chain-lock.js";
 import {
   seedCheckpointChain,
   seededPlacement,
@@ -69,9 +70,11 @@ describe("the checkpoint history fill", () => {
   let fill: () => ReturnType<FillModule["fillCheckpoints"]>;
   let fillAtStartUp: FillModule["fillCheckpointsAtStartUp"];
   let logged: (level: "info" | "warn" | "error") => string[];
+  let lock: Awaited<ReturnType<typeof loadChainLockProbes>>;
 
   beforeAll(async () => {
     api = await startExplorerApiForTest();
+    lock = await loadChainLockProbes();
     const { blockHandler } = await import(
       "../../src/events/received/on-block/index.js"
     );
@@ -384,6 +387,24 @@ describe("the checkpoint history fill", () => {
     await proposeEach(blocks);
     expect(await fill()).toMatchObject({ written: 2 });
     expect(await labelsOf(blocks)).toEqual([[1, 0], [2, 0], null]);
+  });
+
+  it("waits for the chain lock before it reads or writes a block", async () => {
+    const blocks = await buildCheckpoints([1, 1]);
+    await storeAll(blocks);
+    await forget(blocks);
+    await proposeEach(blocks);
+    const release = await lock.holdChainLock();
+    let filled: Promise<void> | undefined;
+    try {
+      filled = fillAtStartUp();
+      await lock.untilLockWaiters(1, "the start-up fill");
+      expect(await labelsOf(blocks)).toEqual([null, null]);
+    } finally {
+      await release();
+    }
+    await filled;
+    expect(await labelsOf(blocks)).toEqual(blocks.map((b) => b.label));
   });
 
   describe("per proposal", () => {
