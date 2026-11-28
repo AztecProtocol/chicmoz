@@ -13,8 +13,7 @@ import {
   reportUntrusted,
   summaryOf,
 } from "./get.js";
-
-const INT8_MAX = 2n ** 63n - 1n;
+import { INT8_MAX } from "./matched-block.js";
 
 /** The highest number within `bound` that a canonical block of `version` carries: one probe of the checkpoint index. */
 const highestNumber = (version: number, bound: SQL) => sql`
