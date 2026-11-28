@@ -1,3 +1,4 @@
+import { type ChicmozL2BlockLight } from "@chicmoz-pkg/types";
 import { Link, useParams } from "@tanstack/react-router";
 import { type FC, useState } from "react";
 import { isNotFoundError } from "~/api/client";
@@ -15,9 +16,16 @@ import { ConsoleHead, Shell } from "~/components/layout";
 import {
   useChainInfo,
   useGetBlockByIdentifier,
+  useGetCheckpoint,
   useGetTableTxEffectsByBlockHeight,
 } from "~/hooks/api";
 import { blockStatusToDisplay } from "~/lib/block-status";
+import {
+  PROOF_AWAITS_FINALITY,
+  checkpointPositionLabel,
+  isProvenStatus,
+  l1FinalityLabel,
+} from "~/lib/checkpoint";
 import {
   ageStr,
   fmtNum,
@@ -28,6 +36,33 @@ import {
 } from "~/lib/utils";
 
 type Tab = "txs" | "roots" | "contracts";
+
+const CheckpointPosition: FC<{
+  block: ChicmozL2BlockLight;
+  blockCount: number | undefined;
+}> = ({ block, blockCount }) => {
+  const { checkpointNumber, indexWithinCheckpoint } = block;
+  if (checkpointNumber === null || checkpointNumber === undefined) {
+    return <span className="mute">not known</span>;
+  }
+  const label = checkpointPositionLabel(
+    checkpointNumber,
+    indexWithinCheckpoint,
+    blockCount,
+  );
+  // An orphaned block's number may now name another branch's checkpoint.
+  if (block.orphan) {
+    return <>{label}</>;
+  }
+  return (
+    <Link
+      to="/checkpoints/$checkpointNumber"
+      params={{ checkpointNumber: checkpointNumber.toString() }}
+    >
+      {label}
+    </Link>
+  );
+};
 
 export const BlockDetailPage: FC = () => {
   const { blockNumber = "" } = useParams({ strict: false });
@@ -45,6 +80,15 @@ export const BlockDetailPage: FC = () => {
   const height = block?.height ? Number(block.height) : undefined;
   const { data: txs } = useGetTableTxEffectsByBlockHeight(
     block?.height !== undefined ? block.height : undefined,
+  );
+  // Only the checkpoint's own list says how many blocks it holds and whether
+  // this block is one of them; it never lists an orphaned block.
+  const { data: checkpoint } = useGetCheckpoint(
+    block?.checkpointNumber !== null &&
+      block?.checkpointNumber !== undefined &&
+      !block.orphan
+      ? block.checkpointNumber.toString()
+      : undefined,
   );
 
   const stubCrumbs = [
@@ -102,6 +146,16 @@ export const BlockDetailPage: FC = () => {
   const isOldRollup =
     chainInfo?.rollupVersion !== undefined &&
     blockRollupVersion !== chainInfo.rollupVersion;
+  const checkpointBlockCount = checkpoint?.blocks.some(
+    ({ hash }) => hash === block.hash,
+  )
+    ? checkpoint.blockCount
+    : undefined;
+  const proofAwaitsFinality =
+    !block.proofVerifiedOnL1 &&
+    isProvenStatus(status) &&
+    block.checkpointNumber !== null &&
+    block.checkpointNumber !== undefined;
 
   return (
     <Shell active="blocks">
@@ -251,6 +305,12 @@ export const BlockDetailPage: FC = () => {
             <DetailField label="Slot" width="wide">
               {fmtNum(block.header.globalVariables.slotNumber)}
             </DetailField>
+            <DetailField label="Checkpoint" width="wide">
+              <CheckpointPosition
+                block={block}
+                blockCount={checkpointBlockCount}
+              />
+            </DetailField>
             <DetailField label="Rollup version" width="wide">
               {blockRollupVersion.toString()}
               {isOldRollup && chainInfo?.rollupVersion !== undefined ? (
@@ -321,6 +381,12 @@ export const BlockDetailPage: FC = () => {
                 eventLog
                 title="View block proposal transaction on Etherscan"
               />
+              {block.proposedOnL1 ? (
+                <span className="mute">
+                  {" "}
+                  · {l1FinalityLabel(block.proposedOnL1.isFinalized)}
+                </span>
+              ) : null}
             </DetailField>
             <DetailField label="Rollup contract" width="wide">
               <AddressEtherscanLink address={l1Anchor?.l1ContractAddress} />
@@ -341,20 +407,26 @@ export const BlockDetailPage: FC = () => {
               />
             </DetailField>
             <DetailField label="Proof tx" width="wide">
-              <TxEtherscanLink
-                txHash={block.proofVerifiedOnL1?.l1TransactionHash ?? undefined}
-                content={
-                  block.proofVerifiedOnL1?.l1TransactionHash
-                    ? truncateHashString(
-                        block.proofVerifiedOnL1.l1TransactionHash,
-                        14,
-                        12,
-                      )
-                    : "—"
-                }
-                eventLog
-                title="View proof verification transaction on Etherscan"
-              />
+              {proofAwaitsFinality ? (
+                <span className="mute">{PROOF_AWAITS_FINALITY}</span>
+              ) : (
+                <TxEtherscanLink
+                  txHash={
+                    block.proofVerifiedOnL1?.l1TransactionHash ?? undefined
+                  }
+                  content={
+                    block.proofVerifiedOnL1?.l1TransactionHash
+                      ? truncateHashString(
+                          block.proofVerifiedOnL1.l1TransactionHash,
+                          14,
+                          12,
+                        )
+                      : "—"
+                  }
+                  eventLog
+                  title="View proof verification transaction on Etherscan"
+                />
+              )}
             </DetailField>
             <DetailField label="Fee per L2 gas" width="wide">
               {fmtNum(block.header.globalVariables.gasFees.feePerL2Gas)}
