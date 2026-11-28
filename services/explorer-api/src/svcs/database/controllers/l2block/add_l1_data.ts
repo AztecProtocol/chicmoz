@@ -23,6 +23,7 @@ export const addL1L2BlockProposed = async (
     .insert(l1L2BlockProposedTable)
     .values({
       ...proposedData,
+      l2BlockNumber: proposedData.checkpointNumber,
       l1BlockTimestamp: proposedData.l1BlockTimestamp,
     })
     .onConflictDoUpdate({
@@ -57,6 +58,7 @@ export const addL1L2ProofVerified = async (
     .insert(l1L2ProofVerifiedTable)
     .values({
       ...proofVerifiedData,
+      l2BlockNumber: proofVerifiedData.checkpointNumber,
       l1BlockTimestamp: proofVerifiedData.l1BlockTimestamp,
     })
     .onConflictDoUpdate({

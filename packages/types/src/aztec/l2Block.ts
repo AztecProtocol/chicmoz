@@ -110,10 +110,10 @@ export const chicmozL2BlockSchema = z.object({
     .catch(null),
   nativeStatus: chicmozL2NativeBlockStatusSchema.optional(),
   proposedOnL1: z.lazy(() =>
-    chicmozL1L2BlockProposedSchema.omit({ l2BlockNumber: true }).optional(),
+    chicmozL1L2BlockProposedSchema.omit({ checkpointNumber: true }).optional(),
   ),
   proofVerifiedOnL1: z.lazy(() =>
-    chicmozL1L2ProofVerifiedSchema.omit({ l2BlockNumber: true }).optional(),
+    chicmozL1L2ProofVerifiedSchema.omit({ checkpointNumber: true }).optional(),
   ),
   orphan: z
     .object({

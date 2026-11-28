@@ -2,8 +2,8 @@ import {
   ChicmozChainInfo,
   ChicmozL1FeeJuicePortalDeposit,
   ChicmozL1GenericContractEvent,
-  ChicmozL1L2BlockProposed,
-  ChicmozL1L2ProofVerified,
+  ChicmozL1L2BlockProposedMessage,
+  ChicmozL1L2ProofVerifiedMessage,
   ChicmozL1L2Validator,
   ChicmozL1GovernanceSignalCast,
   ChicmozL1GovernancePayloadSubmittable,
@@ -75,8 +75,8 @@ export type L1_MESSAGES = {
   CONNECTED_TO_L1_EVENT: ConnectedToL1Event;
   NEW_L1_EVENT: NewL1Event;
   L1_L2_VALIDATOR_EVENT: L1L2ValidatorEvent;
-  L1_L2_BLOCK_PROPOSED_EVENT: ChicmozL1L2BlockProposed;
-  L1_L2_PROOF_VERIFIED_EVENT: ChicmozL1L2ProofVerified;
+  L1_L2_BLOCK_PROPOSED_EVENT: ChicmozL1L2BlockProposedMessage;
+  L1_L2_PROOF_VERIFIED_EVENT: ChicmozL1L2ProofVerifiedMessage;
   L1_GENERIC_CONTRACT_EVENT: ChicmozL1GenericContractEvent;
   STAKING_ASSET_INFO_EVENT: StakingAssetInfoEvent;
   L1_FEE_JUICE_PORTAL_DEPOSIT_EVENT: ChicmozL1FeeJuicePortalDeposit;
