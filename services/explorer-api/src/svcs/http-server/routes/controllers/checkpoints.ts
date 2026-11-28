@@ -105,7 +105,7 @@ export const openapi_GET_L2_CHECKPOINT: OpenAPIObject["paths"] = {
     get: {
       tags: ["L2", "checkpoints"],
       summary: "Get a checkpoint by number",
-      description: `${CHECKPOINT_TEXT} The proposal shown is the one under the current rollup whose archive root a canonical block of the number carries; \`blocks\` are that block and the blocks of its slot below it that are linked to it, the blocks that show the proposal. While no proposal matches, \`blocks\` are those below the highest block of the number, \`proposedOnL1\` and \`archiveRoot\` are null, \`proofs\` is empty, and \`otherProposals\` may list proposals. A number that more than 256 canonical blocks carry shows no L1 data.`,
+      description: `${CHECKPOINT_TEXT} The proposal shown is the one under the current rollup whose archive root a canonical block of the number carries; \`blocks\` are that block and the blocks of its slot below it that are linked to it, the blocks that show the proposal. While no proposal matches, \`blocks\` are the highest block of the number and the blocks of its slot below it that are linked to it, \`proposedOnL1\` and \`archiveRoot\` are null, \`proofs\` is empty, and \`otherProposals\` may list proposals. A number that more than 256 canonical blocks carry shows no L1 data.`,
       parameters: [
         {
           name: "checkpointNumber",
@@ -118,7 +118,8 @@ export const openapi_GET_L2_CHECKPOINT: OpenAPIObject["paths"] = {
         ...checkpointResponse,
         "400": { description: "Malformed checkpoint number" },
         "404": {
-          description: "No stored canonical block carries the number",
+          description:
+            "No stored canonical block of the current rollup version carries the number",
         },
       },
     },
