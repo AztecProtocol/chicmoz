@@ -1,8 +1,9 @@
 -- Drizzle applies a migration only when its journal time is later than the
 -- newest applied row. So this deletes its migration's row, for the next start
 -- to apply it again, and refuses while a newer migration is applied: deleting
--- the row then would make that start skip the migration. Run it with the
--- service stopped, so that no migration can be applied while it runs.
+-- the row then would make that start skip the migration. Run it only while no
+-- forward migration is running or can start: migrations run in their own step
+-- before the service, so stopping the service alone is not enough.
 BEGIN;
 DO $$
 BEGIN
