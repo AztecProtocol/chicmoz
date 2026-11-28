@@ -4,8 +4,8 @@ import { queryKeyGenerator } from "~/hooks/api";
 const prefixOf = (queryKey: readonly unknown[]) => queryKey.slice(0, 1);
 
 // Refreshed on a block or tips frame. Either can follow a prune, which changes
-// the reorg lists and any block, tx or contract instance already shown: the
-// detail and page queries go by prefix, whatever they name.
+// the reorg lists and any block, checkpoint, tx or contract instance already
+// shown: the detail and page queries go by prefix, whatever they name.
 const CHAIN_QUERIES = [
   queryKeyGenerator.latestBlock,
   queryKeyGenerator.latestTableBlocks,
@@ -15,6 +15,8 @@ const CHAIN_QUERIES = [
   queryKeyGenerator.orphanedBlocks,
   prefixOf(queryKeyGenerator.paginatedTableBlocks(0, 0, undefined)),
   prefixOf(queryKeyGenerator.blockByHeight("")),
+  prefixOf(queryKeyGenerator.checkpoint("")),
+  prefixOf(queryKeyGenerator.checkpoints(undefined, 0)),
   prefixOf(queryKeyGenerator.txEffectsByBlockHeight(undefined)),
   prefixOf(queryKeyGenerator.txEffectByHash("")),
   prefixOf(queryKeyGenerator.pendingTxsByHash("")),
