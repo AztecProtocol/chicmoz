@@ -258,6 +258,29 @@ describe("L1 event frames from recorded logs", () => {
   });
 });
 
+describe("a rollup checkpoint log that an L1 reorg removed", () => {
+  beforeAll(() => {
+    initClient();
+    for (const { log, blockTimestamp } of recorded.values()) {
+      seam.timestamps.set(String(log.blockNumber), blockTimestamp);
+    }
+  });
+
+  it.each([
+    ["checkpoint-proposed-33600", l2BlockProposedEventCallbacks],
+    ["proof-verified-33608", l2ProofVerifiedEventCallbacks],
+  ] as const)("%s is not published", async (name, callbacks) => {
+    const { log } = recordedLog(name);
+    const deliver = async (removed: boolean) => {
+      seam.published.splice(0);
+      await callbacks(wrapper).onLogs(asLogs({ ...log, removed }));
+      return seam.published.length;
+    };
+    expect(await deliver(false)).toBe(1);
+    expect(await deliver(true)).toBe(0);
+  });
+});
+
 type ChainInfoMessage = {
   data: { chainInfo: { l1ContractAddresses: unknown } };
 };
