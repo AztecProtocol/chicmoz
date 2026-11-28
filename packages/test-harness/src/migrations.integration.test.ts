@@ -14,6 +14,7 @@ import {
   writeMigrationsUpTo,
 } from "./migrations.js";
 import {
+  appliedMigrations,
   assertDeclaredSchemaExists,
   createDatabase,
   dumpSchema,
@@ -129,6 +130,11 @@ describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
       await runSqlFile(stack, reversed, downFile(svc, tag));
       expect(await dumpSchema(stack, reversed)).toBe(
         await dumpSchema(stack, below),
+      );
+      // A schema dump shows no journal row, and an older row deleted too
+      // would not stop the migration from applying again.
+      expect(await appliedMigrations(stack, reversed)).toEqual(
+        await appliedMigrations(stack, below),
       );
       await migrateDir(stack, reversed, upToTag, `${svc} up to ${tag} again`);
       expect(await dumpSchema(stack, reversed)).toBe(applied);

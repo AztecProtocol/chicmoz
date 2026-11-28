@@ -119,19 +119,45 @@ export const migrateDir = async (
   }
 };
 
+const withPool = async <T>(
+  stack: StackInfo,
+  database: string,
+  use: (pool: pg.Pool) => Promise<T>,
+): Promise<T> => {
+  const pool = new pg.Pool({ ...credentials(stack, database), max: 1 });
+  try {
+    return await use(pool);
+  } finally {
+    await pool.end();
+  }
+};
+
 /** Runs a whole SQL file, such as a hand-run down file, as one simple query. */
 export const runSqlFile = async (
   stack: StackInfo,
   database: string,
   file: string,
 ): Promise<void> => {
-  const pool = new pg.Pool({ ...credentials(stack, database), max: 1 });
-  try {
-    await pool.query(readFileSync(file, "utf8"));
-  } finally {
-    await pool.end();
-  }
+  await withPool(stack, database, (pool) =>
+    pool.query(readFileSync(file, "utf8")),
+  );
 };
+
+/** Drizzle's journal rows in `database`, oldest first. */
+export const appliedMigrations = (
+  stack: StackInfo,
+  database: string,
+): Promise<{ hash: string; created_at: string }[]> =>
+  withPool(
+    stack,
+    database,
+    async (pool) =>
+      (
+        await pool.query<{ hash: string; created_at: string }>(
+          `SELECT hash, created_at::text FROM drizzle.__drizzle_migrations ORDER BY created_at, hash`,
+        )
+      ).rows,
+  );
 
 const runNode = (script: string, cwd: string, env: Record<string, string>) =>
   new Promise<{ code: number | null; output: string }>((resolve, reject) => {
