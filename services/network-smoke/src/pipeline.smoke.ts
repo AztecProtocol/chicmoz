@@ -162,14 +162,18 @@ describe("explorer pipeline on a local Aztec network", () => {
     );
     // The proposal carries the archive root of the checkpoint's last block.
     const last = members[members.length - 1];
+    const { proposal } = last;
+    if (!proposal) {
+      throw new Error(`the oracle has no proposal for block ${last.height}`);
+    }
     const want = {
       checkpointNumber: BigInt(checkpointNumber),
       firstBlock: BigInt(members[0].height),
       lastBlock: BigInt(last.height),
       blockCount: members.length,
       archiveRoot: last.archive,
-      l1BlockNumber: last.proposal?.l1BlockNumber,
-      l1TransactionHash: last.proposal?.l1TransactionHash.toLowerCase(),
+      l1BlockNumber: proposal.l1BlockNumber,
+      l1TransactionHash: proposal.l1TransactionHash.toLowerCase(),
     };
     const placement = (c: ChicmozL2CheckpointSummary) => ({
       checkpointNumber: c.checkpointNumber,
