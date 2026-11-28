@@ -149,10 +149,16 @@ export const BlockDetailPage: FC = () => {
   const feeByTxHash = new Map(txs?.map((t) => [t.txHash, t.transactionFee]));
   const l1Anchor = block.proposedOnL1 ?? block.proofVerifiedOnL1;
   const blockRollupVersion = BigInt(block.header.globalVariables.version);
-  // A checkpoint labelled in part lists only some of its blocks, so its count
-  // is shown only when it lists this block and its indexes run from 0, gapless.
+  // The listing is the whole checkpoint only once its L1 proposal fixes the
+  // last block and its indexes run 0..n-1; one that puts this block at another
+  // index than this block's response is out of step with it.
   const checkpointBlockCount =
-    checkpoint?.blocks.some(({ hash }) => hash === block.hash) &&
+    checkpoint?.proposedOnL1 &&
+    checkpoint.blocks.some(
+      ({ hash, indexWithinCheckpoint }) =>
+        hash === block.hash &&
+        indexWithinCheckpoint === block.indexWithinCheckpoint,
+    ) &&
     checkpoint.blocks.every((b, i) => b.indexWithinCheckpoint === i)
       ? checkpoint.blockCount
       : undefined;

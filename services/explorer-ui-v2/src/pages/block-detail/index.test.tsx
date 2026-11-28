@@ -174,15 +174,20 @@ const IN_CHECKPOINT = {
   nativeStatus: "finalized",
   proposedOnL1: PROPOSED_ON_L1,
 };
-// A checkpoint that lists `hashes` at `indexes`, by default from 0.
 const listing = (hashes: string[], indexes = hashes.map((_, i) => i)) => ({
   blockCount: hashes.length,
+  proposedOnL1: PROPOSED_ON_L1,
   blocks: hashes.map((hash, i) => ({
     hash,
     indexWithinCheckpoint: indexes[i],
   })),
 });
 const OTHER_BLOCKS = [1, 2, 3, 4, 5, 6].map((n) => tx(`e${n}`));
+const BLOCK_SECOND_OF_SIX = [
+  OTHER_BLOCKS[0],
+  BLOCK,
+  ...OTHER_BLOCKS.slice(1, 5),
+];
 
 // The markup of each settlement row the checkpoint decides.
 const renderCheckpointRows = (
@@ -209,10 +214,7 @@ const renderCheckpointRows = (
 describe("BlockDetailPage checkpoint row", () => {
   it("links the checkpoint with the block's position and count once the checkpoint lists the block", () => {
     expect(
-      renderCheckpointRows(
-        IN_CHECKPOINT,
-        listing([OTHER_BLOCKS[0], BLOCK, ...OTHER_BLOCKS.slice(1, 5)]),
-      ),
+      renderCheckpointRows(IN_CHECKPOINT, listing(BLOCK_SECOND_OF_SIX)),
     ).toMatchObject({
       checkpoint:
         '<a href="/checkpoints/33600">Checkpoint 33600 · block 2 of 6</a>',
@@ -221,15 +223,36 @@ describe("BlockDetailPage checkpoint row", () => {
   });
 
   it.each([
-    ["1 and 3", [BLOCK, OTHER_BLOCKS[0]], [1, 3]],
-    ["1 to 5", [BLOCK, ...OTHER_BLOCKS.slice(0, 4)], [1, 2, 3, 4, 5]],
+    [
+      "has a gap in its indexes",
+      IN_CHECKPOINT,
+      listing([OTHER_BLOCKS[0], BLOCK, OTHER_BLOCKS[1]], [0, 1, 3]),
+      "block 2",
+    ],
+    [
+      "starts above index 0",
+      IN_CHECKPOINT,
+      listing([BLOCK, ...OTHER_BLOCKS.slice(0, 4)], [1, 2, 3, 4, 5]),
+      "block 2",
+    ],
+    [
+      "lists the block at another index than the block's response",
+      { ...IN_CHECKPOINT, indexWithinCheckpoint: 5 },
+      listing([OTHER_BLOCKS[0], BLOCK]),
+      "block 6",
+    ],
+    [
+      "has no L1 proposal yet",
+      IN_CHECKPOINT,
+      { ...listing(BLOCK_SECOND_OF_SIX), proposedOnL1: null },
+      "block 2",
+    ],
   ])(
-    "omits the count of a checkpoint that lists only its blocks %s",
-    (_, hashes, indexes) => {
-      expect(
-        renderCheckpointRows(IN_CHECKPOINT, listing(hashes, indexes))
-          .checkpoint,
-      ).toBe('<a href="/checkpoints/33600">Checkpoint 33600 · block 2</a>');
+    "omits the count of a checkpoint that %s",
+    (_, block, checkpoint, position) => {
+      expect(renderCheckpointRows(block, checkpoint).checkpoint).toBe(
+        `<a href="/checkpoints/33600">Checkpoint 33600 · ${position}</a>`,
+      );
     },
   );
 
@@ -287,10 +310,8 @@ describe("BlockDetailPage checkpoint row", () => {
       shown.chainInfo = undefined;
     });
     expect(
-      renderCheckpointRows(
-        IN_CHECKPOINT,
-        listing([OTHER_BLOCKS[0], BLOCK, ...OTHER_BLOCKS.slice(1, 5)]),
-      ).checkpoint,
+      renderCheckpointRows(IN_CHECKPOINT, listing(BLOCK_SECOND_OF_SIX))
+        .checkpoint,
     ).toBe("Checkpoint 33600 · block 2");
   });
 
