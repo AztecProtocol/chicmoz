@@ -12,12 +12,15 @@ import { producerFrameData } from "./support/recorded-blocks.js";
 
 const BLOCKS = 5_000;
 
-// A statement timeout no fill over thousands of blocks meets.
+// A start-up statement timeout no fill over thousands of blocks meets.
 describe("a checkpoint fill that fails", () => {
   let api: ExplorerApiForTest;
   let execute: (query: SQL) => Promise<{ rows: Record<string, unknown>[] }>;
   let logged: (level: "info" | "error") => string[];
   let unlabelled: () => Promise<unknown>;
+  let getChainRevision: () => Promise<string>;
+  let sendFirstProposal: () => Promise<string>;
+  let holdBlockTable: () => Promise<() => Promise<void>>;
 
   beforeAll(async () => {
     vi.stubEnv("ARCHIVE_MODE", "true");
@@ -47,6 +50,54 @@ describe("a checkpoint fill that fails", () => {
       error: vi.spyOn(logger, "error"),
     };
     logged = (level) => spies[level].mock.calls.map((args) => args.join(" "));
+    ({ getChainRevision } = await import(
+      "../../src/svcs/cache/chain-revision.js"
+    ));
+    const { l1L2BlockProposedHandler } = await import(
+      "../../src/events/received/on-l1-rollup-contract-events.js"
+    );
+    const recorded = Object.entries(
+      producerFrameData(
+        "checkpoint-proposed-33600",
+        "L1_L2_BLOCK_PROPOSED_EVENT",
+        "ethereum-listener",
+      ) as Record<string, unknown>,
+    ).filter(([key]) => key !== "l2BlockNumber");
+    /**
+     * Delivers, finalized, the seed's first proposal, whose heights reach the
+     * anchor at height 1; returns its placement error's prefix.
+     */
+    sendFirstProposal = async () => {
+      const {
+        rows: [proposal],
+      } = await execute(
+        sql`SELECT l2_block_number::text AS "checkpointNumber", archive, l1_contract_address AS "l1ContractAddress" FROM l1_l2_block_proposed ORDER BY l2_block_number LIMIT 1`,
+      );
+      await deliver(l1L2BlockProposedHandler, {
+        ...Object.fromEntries(recorded),
+        ...proposal,
+        isFinalized: true,
+      } as unknown as ChicmozMessageBusPayload);
+      return `CHECKPOINT_PLACEMENT_FAILED for proposal ${String(proposal.checkpointNumber)} (${String(proposal.archive)})`;
+    };
+    // Blocks the fill's UPDATE, never its reads.
+    holdBlockTable = async () => {
+      let release: () => void = () => undefined;
+      let held: Promise<void> = Promise.resolve();
+      await new Promise<void>((locked) => {
+        held = getDb().transaction(async (tx) => {
+          await tx.execute(sql`LOCK TABLE "l2Block" IN SHARE MODE`);
+          locked();
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        });
+      });
+      return async () => {
+        release();
+        await held;
+      };
+    };
   });
 
   afterAll(async () => {
@@ -66,35 +117,23 @@ describe("a checkpoint fill that fails", () => {
     expect(await unlabelled()).toBe(BLOCKS);
   });
 
-  it("is logged per proposal, and the proposal's message still succeeds and bumps the chain revision", async () => {
-    const { l1L2BlockProposedHandler } = await import(
-      "../../src/events/received/on-l1-rollup-contract-events.js"
-    );
-    const { getChainRevision } = await import(
-      "../../src/svcs/cache/chain-revision.js"
-    );
-    const {
-      rows: [proposal],
-    } = await execute(
-      sql`SELECT l2_block_number::text AS "checkpointNumber", archive, l1_contract_address AS "l1ContractAddress" FROM l1_l2_block_proposed ORDER BY l2_block_number DESC LIMIT 1`,
-    );
+  it("is cancelled per proposal by its own deadline, before the chain writer's 10 s lock wait ends, and logged; the message still succeeds and bumps the chain revision", async () => {
     const before = await getChainRevision();
-    const recorded = Object.entries(
-      producerFrameData(
-        "checkpoint-proposed-33600",
-        "L1_L2_BLOCK_PROPOSED_EVENT",
-        "ethereum-listener",
-      ) as Record<string, unknown>,
-    ).filter(([key]) => key !== "l2BlockNumber");
-    await deliver(l1L2BlockProposedHandler, {
-      ...Object.fromEntries(recorded),
-      ...proposal,
-      isFinalized: true,
-    } as unknown as ChicmozMessageBusPayload);
+    const release = await holdBlockTable();
+    const failed = await sendFirstProposal().finally(release);
     expect(logged("error")).toContainEqual(
-      `CHECKPOINT_PLACEMENT_FAILED for proposal ${String(proposal.checkpointNumber)} (${String(proposal.archive)}): canceling statement due to statement timeout`,
+      `${failed}: canceling statement due to statement timeout`,
     );
     expect(await getChainRevision()).not.toBe(before);
     expect(await unlabelled()).toBe(BLOCKS);
+  });
+
+  it("runs per proposal under its own deadline, not the start-up one", async () => {
+    vi.clearAllMocks();
+    const failed = await sendFirstProposal();
+    expect(logged("error")).not.toContainEqual(
+      expect.stringContaining(failed),
+    );
+    expect(await unlabelled()).toBeLessThan(BLOCKS);
   });
 });

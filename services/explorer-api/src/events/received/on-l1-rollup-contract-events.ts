@@ -1,4 +1,4 @@
-import { EventHandler } from "@chicmoz-pkg/message-bus";
+import { EventHandler, type Heartbeat } from "@chicmoz-pkg/message-bus";
 import {
   generateL1TopicName,
   getConsumerGroupId,
@@ -52,7 +52,10 @@ const withoutLegacyNumber = <
   return rest;
 };
 
-const onProp = async (event: ChicmozL1L2BlockProposedMessage) => {
+const onProp = async (
+  event: ChicmozL1L2BlockProposedMessage,
+  heartbeat: Heartbeat,
+) => {
   const proposal = withoutLegacyNumber(
     "L1L2BlockProposed",
     chicmozL1L2BlockProposedMessageSchema.parse(event),
@@ -66,6 +69,8 @@ const onProp = async (event: ChicmozL1L2BlockProposedMessage) => {
     ),
   );
   await addL1L2BlockProposed(proposal);
+  // The placement can wait for the chain lock and then fill for seconds.
+  await heartbeat();
   // Logged, not rethrown: the row is stored, the next start-up fill places
   // again, and a rethrow would hold back every later L1 event.
   try {
@@ -91,7 +96,7 @@ export const l1L2BlockProposedHandler: EventHandler = {
     getL1NetworkId(L2_NETWORK_ID),
     "L1_L2_BLOCK_PROPOSED_EVENT",
   ),
-  cb: onProp as (arg0: unknown) => Promise<void>,
+  cb: onProp as (arg0: unknown, heartbeat: Heartbeat) => Promise<void>,
 };
 
 const onVerf = async (event: ChicmozL1L2ProofVerifiedMessage) => {

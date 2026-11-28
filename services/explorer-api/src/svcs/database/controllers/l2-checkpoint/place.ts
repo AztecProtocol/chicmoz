@@ -31,6 +31,9 @@ import {
 const PLACEMENT_WINDOW = BigInt(
   MAX_CHECKPOINTS_PER_EPOCH * MAX_BLOCKS_PER_CHECKPOINT,
 );
+// The per-proposal fill holds the chain lock, which the chain writer waits
+// for at most 10 s.
+const PLACEMENT_STATEMENT_TIMEOUT_MS = 5_000;
 const DIFFERING_SAMPLE = 20;
 const INT8_MAX = 2n ** 63n - 1n;
 
@@ -212,9 +215,12 @@ FROM verdict`;
  * The fill's settings for the rest of `dbTx`: its statement timeout, and no
  * JIT, whose compile of the window functions costs as much as running them.
  */
-export const applyFillSettings = (dbTx: DbTx) =>
+export const applyFillSettings = (
+  dbTx: DbTx,
+  timeoutMs = CHECKPOINT_FILL_STATEMENT_TIMEOUT_MS,
+) =>
   dbTx.execute(
-    sql`SELECT set_config('statement_timeout', ${String(CHECKPOINT_FILL_STATEMENT_TIMEOUT_MS)}, true), set_config('jit', 'off', true)`,
+    sql`SELECT set_config('statement_timeout', ${String(timeoutMs)}, true), set_config('jit', 'off', true)`,
   );
 
 /**
@@ -225,8 +231,9 @@ export const applyFillSettings = (dbTx: DbTx) =>
 export const fillCheckpoints = async (
   dbTx: DbTx,
   heights?: FillHeights,
+  timeoutMs?: number,
 ): Promise<FillSummary> => {
-  await applyFillSettings(dbTx);
+  await applyFillSettings(dbTx, timeoutMs);
   const { rows } = await dbTx.execute(fillStatement(heights));
   return fillSummarySchema.parse(rows[0]);
 };
@@ -282,7 +289,7 @@ export const fillCheckpointsAtStartUp = async (): Promise<void> => {
  * confirms with finalized proposals only, and the finalized delivery of the
  * same proposal places. A block whose stored number differs from the
  * proposal's is logged and nothing changes. Throws on a database error, the
- * chain lock's timeout included.
+ * chain lock's timeout and the fill's own 5 s statement timeout included.
  */
 export const placeCheckpointOfProposal = async ({
   checkpointNumber,
@@ -354,6 +361,8 @@ export const placeCheckpointOfProposal = async ({
   }
   logFill(
     `around finalized proposal ${checkpointNumber} (heights ${heights.from} to ${heights.to})`,
-    await withChainLock((dbTx) => fillCheckpoints(dbTx, heights)),
+    await withChainLock((dbTx) =>
+      fillCheckpoints(dbTx, heights, PLACEMENT_STATEMENT_TIMEOUT_MS),
+    ),
   );
 };

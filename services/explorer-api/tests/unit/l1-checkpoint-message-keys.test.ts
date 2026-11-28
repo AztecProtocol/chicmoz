@@ -6,6 +6,7 @@ import { producerFrameData } from "../integration/support/recorded-blocks.js";
 
 const seam = vi.hoisted(() => ({
   stored: [] as unknown[],
+  order: [] as string[],
   logger: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
 
@@ -23,7 +24,10 @@ vi.mock(
   () => ({ store: () => Promise.resolve() }),
 );
 vi.mock("../../src/svcs/database/controllers/l2-checkpoint/place.js", () => ({
-  placeCheckpointOfProposal: () => Promise.resolve(),
+  placeCheckpointOfProposal: () => {
+    seam.order.push("place");
+    return Promise.resolve();
+  },
 }));
 // Its real module reads the Redis environment on import.
 vi.mock("../../src/svcs/cache/chain-revision.js", () => ({
@@ -64,7 +68,25 @@ const TOPICS: [string, EventHandler, Message, bigint][] = [
 
 beforeEach(() => {
   seam.stored.length = 0;
+  seam.order.length = 0;
   vi.clearAllMocks();
+});
+
+// The placement can wait for the chain lock and then fill for seconds.
+it("a proposal waits for a heartbeat before its placement, and fails when the heartbeat fails", async () => {
+  const [, handler, frame] = TOPICS[0];
+  const message = frame as ChicmozMessageBusPayload;
+  await handler.cb(message, () => {
+    seam.order.push("beat");
+    return Promise.resolve();
+  });
+  expect(seam.order).toEqual(["beat", "place"]);
+
+  seam.order.length = 0;
+  await expect(
+    handler.cb(message, () => Promise.reject(new Error("rebalancing"))),
+  ).rejects.toThrow("rebalancing");
+  expect(seam.order).toEqual([]);
 });
 
 describe.each(TOPICS)("%s message", (_what, handler, frame, number) => {
