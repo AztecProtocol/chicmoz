@@ -4140,7 +4140,7 @@
     },
     "/l2/checkpoints/{checkpointNumber}": {
       "get": {
-        "description": "A checkpoint is the group of blocks of one slot that one L1 proposal covers; it is listed while a stored canonical block carries its number. `status` is the native status of its last block, from the current L2 tips. The proposal shown is the one under the current rollup whose archive root a canonical block of the number carries; `blocks` are that block and the blocks of its slot below it that are linked to it, the blocks that show the proposal. While no proposal matches, `blocks` are those below the highest block of the number, `proposedOnL1` and `archiveRoot` are null, `proofs` is empty, and `otherProposals` may list proposals. A number that more than 256 canonical blocks carry shows no L1 data.",
+        "description": "A checkpoint is the group of blocks of one slot that one L1 proposal covers; it is listed while a stored canonical block carries its number. `status` is the native status of its last block, from the current L2 tips. The proposal shown is the one under the current rollup whose archive root a canonical block of the number carries; `blocks` are that block and the blocks of its slot below it that are linked to it, the blocks that show the proposal. While no proposal matches, `blocks` are the highest block of the number and the blocks of its slot below it that are linked to it, `proposedOnL1` and `archiveRoot` are null, `proofs` is empty, and `otherProposals` may list proposals. A number that more than 256 canonical blocks carry shows no L1 data.",
         "parameters": [
           {
             "in": "path",
@@ -4444,7 +4444,7 @@
             "description": "Malformed checkpoint number"
           },
           "404": {
-            "description": "No stored canonical block carries the number"
+            "description": "No stored canonical block of the current rollup version carries the number"
           }
         },
         "summary": "Get a checkpoint by number",
