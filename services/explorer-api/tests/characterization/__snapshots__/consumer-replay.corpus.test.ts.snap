@@ -300,6 +300,10 @@ exports[`committed frames replayed into the explorer-api consumers > ethereum-li
     ],
     "seam": "addL1L2BlockProposed",
   },
+  {
+    "args": [],
+    "seam": "bumpChainRevision",
+  },
 ]
 `;
 
@@ -438,6 +442,10 @@ exports[`committed frames replayed into the explorer-api consumers > ethereum-li
       },
     ],
     "seam": "addL1L2ProofVerified",
+  },
+  {
+    "args": [],
+    "seam": "bumpChainRevision",
   },
 ]
 `;

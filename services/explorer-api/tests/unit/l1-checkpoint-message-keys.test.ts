@@ -22,6 +22,10 @@ vi.mock(
   "../../src/svcs/database/controllers/l1/generic-contract-event/store.js",
   () => ({ store: () => Promise.resolve() }),
 );
+// Its real module reads the Redis environment on import.
+vi.mock("../../src/svcs/cache/chain-revision.js", () => ({
+  bumpChainRevision: () => Promise.resolve(),
+}));
 
 const { l1L2BlockProposedHandler, l1L2ProofVerifiedHandler } = await import(
   "../../src/events/received/on-l1-rollup-contract-events.js"

@@ -14,6 +14,7 @@ import {
 import { SERVICE_NAME } from "../../constants.js";
 import { L2_NETWORK_ID } from "../../environment.js";
 import { logger } from "../../logger.js";
+import { bumpChainRevision } from "../../svcs/cache/chain-revision.js";
 import { store } from "../../svcs/database/controllers/l1/generic-contract-event/store.js";
 import {
   addL1L2BlockProposed,
@@ -64,6 +65,9 @@ const onProp = async (event: ChicmozL1L2BlockProposedMessage) => {
     ),
   );
   await addL1L2BlockProposed(proposal);
+  // Whether or not the row changed: a replay after a crash between the
+  // commit and the bump must still retire the cached reads.
+  await bumpChainRevision();
 };
 
 export const l1L2BlockProposedHandler: EventHandler = {
@@ -94,6 +98,7 @@ const onVerf = async (event: ChicmozL1L2ProofVerifiedMessage) => {
     ),
   );
   await addL1L2ProofVerified(proof);
+  await bumpChainRevision();
 };
 
 export const l1L2ProofVerifiedHandler: EventHandler = {
