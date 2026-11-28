@@ -3968,7 +3968,7 @@
                                 "type": "boolean"
                               },
                               "l1BlockHash": {
-                                "pattern": "^0x.*",
+                                "pattern": "^0x[0-9a-fA-F]{64}$",
                                 "type": "string"
                               },
                               "l1BlockNumber": {
@@ -3996,7 +3996,7 @@
                               "l1TransactionHash": {
                                 "anyOf": [
                                   {
-                                    "pattern": "^0x.*",
+                                    "pattern": "^0x[0-9a-fA-F]{64}$",
                                     "type": "string"
                                   },
                                   {
@@ -4192,7 +4192,7 @@
                           "l1TransactionHash": {
                             "anyOf": [
                               {
-                                "pattern": "^0x.*",
+                                "pattern": "^0x[0-9a-fA-F]{64}$",
                                 "type": "string"
                               },
                               {
@@ -4218,7 +4218,7 @@
                             "type": "boolean"
                           },
                           "l1BlockHash": {
-                            "pattern": "^0x.*",
+                            "pattern": "^0x[0-9a-fA-F]{64}$",
                             "type": "string"
                           },
                           "l1BlockNumber": {
@@ -4240,7 +4240,7 @@
                           "l1TransactionHash": {
                             "anyOf": [
                               {
-                                "pattern": "^0x.*",
+                                "pattern": "^0x[0-9a-fA-F]{64}$",
                                 "type": "string"
                               },
                               {
@@ -4280,7 +4280,7 @@
                               "type": "boolean"
                             },
                             "l1BlockHash": {
-                              "pattern": "^0x.*",
+                              "pattern": "^0x[0-9a-fA-F]{64}$",
                               "type": "string"
                             },
                             "l1BlockNumber": {
@@ -4308,7 +4308,7 @@
                             "l1TransactionHash": {
                               "anyOf": [
                                 {
-                                  "pattern": "^0x.*",
+                                  "pattern": "^0x[0-9a-fA-F]{64}$",
                                   "type": "string"
                                 },
                                 {

@@ -22,7 +22,9 @@ export const isCheckpointNumberString = (value: string): boolean =>
 const checkpointNumberSchema = z.coerce.bigint().nonnegative();
 const blockHeightSchema = z.coerce.bigint().nonnegative();
 const unixMsSchema = z.number().int().nonnegative();
-const l1HashSchema = z.string().startsWith("0x");
+// L1 block and transaction hashes, which the UI puts into block-explorer link
+// paths.
+const l1HashSchema = z.string().regex(/^0x[0-9a-fA-F]{64}$/);
 
 export const chicmozL2CheckpointProposalSchema = z.object({
   l1BlockNumber: z.coerce.bigint().nonnegative(),
