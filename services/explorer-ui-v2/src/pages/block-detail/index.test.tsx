@@ -1,6 +1,6 @@
 import { type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 const BLOCK = `0x${"ab".repeat(32)}`;
 const tx = (byte: string) => `0x${byte.repeat(32)}`;
@@ -11,6 +11,7 @@ const shown = vi.hoisted(() => ({
   block: undefined as unknown,
   heightRead: undefined as unknown,
   checkpoint: undefined as unknown,
+  chainInfo: undefined as unknown,
 }));
 
 vi.mock("@tanstack/react-router", async () => {
@@ -45,7 +46,7 @@ vi.mock("~/components/layout", () => ({
 vi.mock("~/hooks/api", () => ({
   useGetBlockByIdentifier: () => ({ data: shown.block }),
   useGetTableTxEffectsByBlockHeight: () => ({ data: shown.heightRead }),
-  useChainInfo: () => ({ data: undefined }),
+  useChainInfo: () => ({ data: shown.chainInfo }),
   // The page asks for a checkpoint only by number; undefined asks for none.
   useGetCheckpoint: (checkpointNumber: string | undefined) => ({
     data: checkpointNumber === undefined ? undefined : shown.checkpoint,
@@ -259,6 +260,19 @@ describe("BlockDetailPage checkpoint row", () => {
       renderCheckpointRows(
         { ...IN_CHECKPOINT, orphan: ORPHAN, proposedOnL1: undefined },
         listing([BLOCK]),
+      ).checkpoint,
+    ).toBe("Checkpoint 33600 · block 2");
+  });
+
+  it("shows the checkpoint number of a block of an older rollup as plain text, with no count", () => {
+    shown.chainInfo = { rollupVersion: 2n };
+    onTestFinished(() => {
+      shown.chainInfo = undefined;
+    });
+    expect(
+      renderCheckpointRows(
+        IN_CHECKPOINT,
+        listing([OTHER_BLOCKS[0], BLOCK, ...OTHER_BLOCKS.slice(1, 5)]),
       ).checkpoint,
     ).toBe("Checkpoint 33600 · block 2");
   });
