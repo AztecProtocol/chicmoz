@@ -407,13 +407,20 @@ export const statusTipHeights = (
 export const deriveNativeStatus = (
   block: Pick<ChicmozL2Block, "height" | "hash" | "orphan">,
   storedTips: StoredL2Tips | null,
+): ChicmozL2NativeBlockStatus =>
+  block.orphan ? "unknown" : canonicalNativeStatus(block.height, storedTips);
+
+/** The native status of the canonical block at `blockHeight`. */
+export const canonicalNativeStatus = (
+  blockHeight: bigint,
+  storedTips: StoredL2Tips | null,
 ): ChicmozL2NativeBlockStatus => {
   const tips = statusTipHeights(storedTips);
-  if (!tips || block.orphan) {
+  if (!tips) {
     return "unknown";
   }
 
-  const height = Number(block.height);
+  const height = Number(blockHeight);
   if (!Number.isSafeInteger(height) || height > tips.proposed) {
     return "unknown";
   }
