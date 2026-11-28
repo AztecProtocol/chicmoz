@@ -22,6 +22,9 @@ vi.mock(
   "../../src/svcs/database/controllers/l1/generic-contract-event/store.js",
   () => ({ store: () => Promise.resolve() }),
 );
+vi.mock("../../src/svcs/database/controllers/l2-checkpoint/place.js", () => ({
+  placeCheckpointOfProposal: () => Promise.resolve(),
+}));
 // Its real module reads the Redis environment on import.
 vi.mock("../../src/svcs/cache/chain-revision.js", () => ({
   bumpChainRevision: () => Promise.resolve(),

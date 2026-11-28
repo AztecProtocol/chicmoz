@@ -301,6 +301,25 @@ exports[`committed frames replayed into the explorer-api consumers > ethereum-li
     "seam": "addL1L2BlockProposed",
   },
   {
+    "args": [
+      {
+        "archive": "0x0b1c5bf2ffa43817b11727b5604637684de653b422dd402ced4c41890c25dff3",
+        "checkpointNumber": {
+          "$bigint": "33600",
+        },
+        "isFinalized": true,
+        "l1BlockHash": "0xed30ba5df691ef19134e947ff3873f86d9770acfd0378e3c111aaae137f95343",
+        "l1BlockNumber": {
+          "$bigint": "12169706",
+        },
+        "l1BlockTimestamp": 1795107396000,
+        "l1ContractAddress": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+        "l1TransactionHash": "0xa5cb3dd8f8b8beddf2e631051ed64498469d8cb30882e9336ef2b77136e05f83",
+      },
+    ],
+    "seam": "placeCheckpointOfProposal",
+  },
+  {
     "args": [],
     "seam": "bumpChainRevision",
   },
