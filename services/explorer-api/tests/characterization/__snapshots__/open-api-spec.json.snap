@@ -1227,6 +1227,7 @@
                         "type": "object"
                       },
                       "proofVerifiedOnL1": {
+                        "description": "The earliest by L1 block of the finalized epoch proofs that cover the block's checkpoint. Absent until Ethereum finalizes such a proof, also while `nativeStatus` already says proven, and whenever `proposedOnL1` is absent.",
                         "properties": {
                           "isFinalized": {
                             "type": "boolean"
@@ -1260,6 +1261,7 @@
                         "type": "object"
                       },
                       "proposedOnL1": {
+                        "description": "The L1 proposal of the block's checkpoint under the current rollup: the one whose archive root a canonical block of the block's slot carries, at or above the block and linked to it block by block. Absent for an orphaned block, for a block without a checkpoint number, and for a block above the last one the proposal covers. Shown before Ethereum finalizes it, with `isFinalized` false.",
                         "properties": {
                           "archive": {
                             "type": "string"
@@ -1617,6 +1619,7 @@
                         "type": "object"
                       },
                       "proofVerifiedOnL1": {
+                        "description": "The earliest by L1 block of the finalized epoch proofs that cover the block's checkpoint. Absent until Ethereum finalizes such a proof, also while `nativeStatus` already says proven, and whenever `proposedOnL1` is absent.",
                         "properties": {
                           "isFinalized": {
                             "type": "boolean"
@@ -1650,6 +1653,7 @@
                         "type": "object"
                       },
                       "proposedOnL1": {
+                        "description": "The L1 proposal of the block's checkpoint under the current rollup: the one whose archive root a canonical block of the block's slot carries, at or above the block and linked to it block by block. Absent for an orphaned block, for a block without a checkpoint number, and for a block above the last one the proposal covers. Shown before Ethereum finalizes it, with `isFinalized` false.",
                         "properties": {
                           "archive": {
                             "type": "string"
@@ -2006,6 +2010,7 @@
                       "type": "object"
                     },
                     "proofVerifiedOnL1": {
+                      "description": "The earliest by L1 block of the finalized epoch proofs that cover the block's checkpoint. Absent until Ethereum finalizes such a proof, also while `nativeStatus` already says proven, and whenever `proposedOnL1` is absent.",
                       "properties": {
                         "isFinalized": {
                           "type": "boolean"
@@ -2039,6 +2044,7 @@
                       "type": "object"
                     },
                     "proposedOnL1": {
+                      "description": "The L1 proposal of the block's checkpoint under the current rollup: the one whose archive root a canonical block of the block's slot carries, at or above the block and linked to it block by block. Absent for an orphaned block, for a block without a checkpoint number, and for a block above the last one the proposal covers. Shown before Ethereum finalizes it, with `isFinalized` false.",
                       "properties": {
                         "archive": {
                           "type": "string"
@@ -2394,6 +2400,7 @@
                         "type": "object"
                       },
                       "proofVerifiedOnL1": {
+                        "description": "The earliest by L1 block of the finalized epoch proofs that cover the block's checkpoint. Absent until Ethereum finalizes such a proof, also while `nativeStatus` already says proven, and whenever `proposedOnL1` is absent.",
                         "properties": {
                           "isFinalized": {
                             "type": "boolean"
@@ -2427,6 +2434,7 @@
                         "type": "object"
                       },
                       "proposedOnL1": {
+                        "description": "The L1 proposal of the block's checkpoint under the current rollup: the one whose archive root a canonical block of the block's slot carries, at or above the block and linked to it block by block. Absent for an orphaned block, for a block without a checkpoint number, and for a block above the last one the proposal covers. Shown before Ethereum finalizes it, with `isFinalized` false.",
                         "properties": {
                           "archive": {
                             "type": "string"
@@ -2784,6 +2792,7 @@
                         "type": "object"
                       },
                       "proofVerifiedOnL1": {
+                        "description": "The earliest by L1 block of the finalized epoch proofs that cover the block's checkpoint. Absent until Ethereum finalizes such a proof, also while `nativeStatus` already says proven, and whenever `proposedOnL1` is absent.",
                         "properties": {
                           "isFinalized": {
                             "type": "boolean"
@@ -2817,6 +2826,7 @@
                         "type": "object"
                       },
                       "proposedOnL1": {
+                        "description": "The L1 proposal of the block's checkpoint under the current rollup: the one whose archive root a canonical block of the block's slot carries, at or above the block and linked to it block by block. Absent for an orphaned block, for a block without a checkpoint number, and for a block above the last one the proposal covers. Shown before Ethereum finalizes it, with `isFinalized` false.",
                         "properties": {
                           "archive": {
                             "type": "string"
@@ -3786,6 +3796,7 @@
                       "type": "object"
                     },
                     "proofVerifiedOnL1": {
+                      "description": "The earliest by L1 block of the finalized epoch proofs that cover the block's checkpoint. Absent until Ethereum finalizes such a proof, also while `nativeStatus` already says proven, and whenever `proposedOnL1` is absent.",
                       "properties": {
                         "isFinalized": {
                           "type": "boolean"
@@ -3819,6 +3830,7 @@
                       "type": "object"
                     },
                     "proposedOnL1": {
+                      "description": "The L1 proposal of the block's checkpoint under the current rollup: the one whose archive root a canonical block of the block's slot carries, at or above the block and linked to it block by block. Absent for an orphaned block, for a block without a checkpoint number, and for a block above the last one the proposal covers. Shown before Ethereum finalizes it, with `isFinalized` false.",
                       "properties": {
                         "archive": {
                           "type": "string"
