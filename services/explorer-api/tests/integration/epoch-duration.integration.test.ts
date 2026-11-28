@@ -15,12 +15,29 @@ const { chainInfo } = chainInfoEvent;
 const withEpochDuration = (epochDuration: unknown) => ({
   chainInfo: { ...chainInfo, epochDuration },
 });
+const ROLLUP_CHANGES: [string, typeof chainInfo][] = [
+  [
+    "the rollup address",
+    {
+      ...chainInfo,
+      l1ContractAddresses: {
+        ...chainInfo.l1ContractAddresses,
+        rollupAddress: `0x${"ee".repeat(20)}`,
+      },
+    },
+  ],
+  [
+    "the rollup version",
+    { ...chainInfo, rollupVersion: chainInfo.rollupVersion + 1n },
+  ],
+];
 
 describe("the rollup's epoch duration in the chain info", () => {
   let api: ExplorerApiForTest;
   let fromAztecListener: EventHandler;
   let fromEthereumListener: EventHandler;
   let getChainRevision: () => Promise<string>;
+  let truncate: () => Promise<void>;
   let reset: () => Promise<void>;
 
   let stored: () => Promise<number | undefined>;
@@ -60,10 +77,13 @@ describe("the rollup's epoch duration in the chain info", () => {
     const { l2RollupVersionObservationTable } = await import(
       "../../src/svcs/database/schema/l2/rollup-version-observation.js"
     );
-    reset = async () => {
+    truncate = async () => {
       await getDb().execute(
         sql`TRUNCATE ${l2ChainInfoTable}, ${l2RollupVersionObservationTable}`,
       );
+    };
+    reset = async () => {
+      await truncate();
       await send(fromEthereumListener, withEpochDuration(32));
     };
   });
@@ -94,22 +114,7 @@ describe("the rollup's epoch duration in the chain info", () => {
     );
   });
 
-  it.each([
-    [
-      "the rollup address",
-      {
-        ...chainInfo,
-        l1ContractAddresses: {
-          ...chainInfo.l1ContractAddresses,
-          rollupAddress: `0x${"ee".repeat(20)}`,
-        },
-      },
-    ],
-    [
-      "the rollup version",
-      { ...chainInfo, rollupVersion: chainInfo.rollupVersion + 1n },
-    ],
-  ])(
+  it.each(ROLLUP_CHANGES)(
     "is cleared when %s changes and the message carries none",
     async (_what, changed) => {
       expect(
@@ -117,6 +122,27 @@ describe("the rollup's epoch duration in the chain info", () => {
       ).toEqual({ epochDuration: undefined, bumped: true });
     },
   );
+
+  // Cached block reads show L1 data only under the stored rollup.
+  it.each(ROLLUP_CHANGES)(
+    "is kept, and the chain revision bumped, when %s changes and the message carries the same one",
+    async (_what, changed) => {
+      expect(
+        await after(() =>
+          send(fromEthereumListener, {
+            chainInfo: { ...changed, epochDuration: 32 },
+          }),
+        ),
+      ).toEqual({ epochDuration: 32, bumped: true });
+    },
+  );
+
+  it("bumps the chain revision when the first row arrives without it", async () => {
+    await truncate();
+    expect(await after(() => send(fromAztecListener, chainInfoEvent))).toEqual(
+      { epochDuration: undefined, bumped: true },
+    );
+  });
 
   it.each([0, -32, 1.5, 2 ** 31, "32"])(
     "is kept when the message carries %j, which the column cannot hold",

@@ -31,13 +31,33 @@ const validEpochDuration = (value: unknown): number | undefined => {
   return parsed.data;
 };
 
+const storedRollup = {
+  epochDuration: l2ChainInfoTable.epochDuration,
+  rollupVersion: l2ChainInfoTable.rollupVersion,
+  rollupAddress: sql<
+    string | null
+  >`lower(${l2ChainInfoTable.l1ContractAddresses} ->> 'rollupAddress')`,
+};
+
+type StoredRollup = {
+  epochDuration: number | null;
+  rollupVersion: bigint;
+  rollupAddress: string | null;
+};
+
+const rollupChangedBetween = (before?: StoredRollup, after?: StoredRollup) =>
+  (before?.epochDuration ?? null) !== (after?.epochDuration ?? null) ||
+  before?.rollupVersion !== after?.rollupVersion ||
+  (before?.rollupAddress ?? null) !== (after?.rollupAddress ?? null);
+
 /**
  * Stores the chain info of the current rollup version. The epoch duration
  * belongs to one rollup: a message without it keeps the stored one, unless
  * the rollup version or address changed, which clears it.
  *
- * @returns true when the stored epoch duration changed: cached chain reads
- * that attribute proofs depend on it.
+ * @returns true when the stored epoch duration, rollup version or rollup
+ * address changed, the first row included: cached block reads show L1 data
+ * only under the stored rollup.
  */
 export async function storeChainInfo(
   chainInfo: ChicmozChainInfo,
@@ -99,7 +119,7 @@ export async function storeChainInfo(
   // write replaces.
   return db().transaction(async (dbTx) => {
     const [before] = await dbTx
-      .select({ epochDuration: l2ChainInfoTable.epochDuration })
+      .select(storedRollup)
       .from(l2ChainInfoTable)
       .where(eq(l2ChainInfoTable.l2NetworkId, l2NetworkId))
       .for("update");
@@ -119,7 +139,7 @@ export async function storeChainInfo(
           updatedAt: new Date(),
         },
       })
-      .returning({ epochDuration: l2ChainInfoTable.epochDuration });
-    return (before?.epochDuration ?? null) !== (after?.epochDuration ?? null);
+      .returning(storedRollup);
+    return rollupChangedBetween(before, after);
   });
 }
