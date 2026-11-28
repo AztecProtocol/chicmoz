@@ -335,7 +335,7 @@ describe("the checkpoint routes", () => {
     }
   });
 
-  it("a number no stored canonical block of the current rollup version carries is 404, up to the highest an int8 holds", async () => {
+  it("a number no stored canonical block of the current rollup version carries is 404, up to the highest an int8 holds; a proposal only such a block carries is another proposal", async () => {
     await bareBlocks({
       version: VERSION + 1,
       from: 8999n,
@@ -343,6 +343,13 @@ describe("the checkpoint routes", () => {
       checkpointNumber: () => sql`899998`,
       slot: () => sql`89998`,
     });
+    await bareBlocks({
+      from: 8997n,
+      count: 1,
+      checkpointNumber: () => sql`899997`,
+      slot: () => sql`89997`,
+    });
+    await propose(899997, bareRoot(8999n), { isFinalized: false });
     await bumpChainRevision();
     for (const number of [
       "899998",
@@ -353,6 +360,9 @@ describe("the checkpoint routes", () => {
       const res = await api.request.get(`/l2/checkpoints/${number}`);
       expect(res.status, number).toBe(404);
     }
+    expect((await detail(899997)).otherProposals).toMatchObject([
+      { archive: bareRoot(8999n) },
+    ]);
   });
 
   it("a malformed number is 400, as the detail's number and as the list's `from`", async () => {

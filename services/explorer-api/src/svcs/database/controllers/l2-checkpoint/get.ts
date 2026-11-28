@@ -260,9 +260,10 @@ type OtherProposalRow = {
   l1_transaction_hash: string | null;
 };
 
-/** The proposals of the number under the current rollup that no stored canonical block's archive root carries, newest first. */
+/** The proposals of the number under the current rollup whose archive root no canonical block of `version` carries, newest first. */
 const readOtherProposals = async (
   dbTx: DbReader,
+  version: number,
   checkpointNumber: bigint,
 ): Promise<ChicmozL2CheckpointOtherProposal[]> => {
   const { rows } = await dbTx.execute<OtherProposalRow>(sql`
@@ -271,7 +272,9 @@ const readOtherProposals = async (
     LEFT JOIN LATERAL (
       SELECT true AS carried FROM ${archive} a
       CROSS JOIN LATERAL (
-        SELECT 1 FROM ${l2Block} l WHERE l.hash = a.block_hash AND l.orphan_timestamp IS NULL LIMIT 1
+        SELECT 1 FROM ${l2Block} l
+        WHERE l.hash = a.block_hash AND l.version = ${version} AND l.orphan_timestamp IS NULL
+        LIMIT 1
       ) canonical
       WHERE a.root = p.archive
       LIMIT 1
@@ -368,7 +371,7 @@ export const getCheckpoint = async (
         : [];
       const otherProposals = head.untrusted
         ? []
-        : await readOtherProposals(dbTx, head.checkpointNumber);
+        : await readOtherProposals(dbTx, version, head.checkpointNumber);
       return { head, blocks, proofs, otherProposals };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
