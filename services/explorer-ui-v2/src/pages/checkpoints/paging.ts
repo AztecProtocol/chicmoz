@@ -4,13 +4,7 @@ export const PAGE_SIZE = 20;
 /** A page and one row more, which says whether a next page exists. */
 export const PAGE_REQUEST = PAGE_SIZE + 1;
 
-/**
- * The next page's inclusive `from`: one below the last row shown, not the
- * extra row's number, so a checkpoint stored between the two before the click
- * is not skipped. None without an extra row, and none while `rows` are the
- * previous page's, kept on screen as placeholder data until the requested page
- * loads.
- */
+/** One below the last row shown, not the extra row's number, so a checkpoint stored between the two before the click is not skipped. */
 export const nextPageFrom = (
   rows: readonly ChicmozL2CheckpointSummary[] | undefined,
   isPlaceholderData: boolean,
