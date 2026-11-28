@@ -103,15 +103,14 @@ describe("a stored block's checkpoint placement on redelivery", () => {
   it("the ordered copy corrects the index under the same checkpoint number, and the archive root with it", async () => {
     const placed = await buildBlock(350n, [freshTxHash()]);
     await ordered(withPlacement(placed, 350, 0));
+    expect(await placementOf(placed)).toEqual([350n, 0]);
+    expect(await archiveRootOf(placed)).toBe(placed.archive.root.toString());
     const replay = withPlacement(placed, 350, 2, {
       archive: new AppendOnlyTreeSnapshot(
         Fr.random(),
         placed.archive.nextAvailableLeafIndex,
       ),
     });
-    expect(await archiveRootOf(placed)).not.toBe(
-      replay.archive.root.toString(),
-    );
 
     await ordered(replay);
 
