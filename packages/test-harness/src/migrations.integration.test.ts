@@ -19,6 +19,7 @@ import {
   createDatabase,
   dumpSchema,
   migrateDir,
+  recordMigration,
   runMigrateEntrypoint,
   runSqlFile,
 } from "./postgres.js";
@@ -94,23 +95,32 @@ describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
     );
   });
 
+  /** Each down file with the journal position of its migration. */
+  const downTargets = () => {
+    const { entries } = readJournal(svc);
+    return listDownTags(svc).map((tag) => {
+      const at = entries.findIndex((entry) => entry.tag === tag);
+      if (at === -1) {
+        throw new Error(`${svc}: down/${tag}.sql names no journal entry`);
+      }
+      return { tag, at, entries };
+    });
+  };
+  // One folder per test: the tests run concurrently and write the same names.
+  const upToFolder = (test: string) => join(stack.runDir, "up-to", test);
+
   // Applied again after its down file, the migration rebuilds its schema
   // only if the down file also deleted its journal row.
   it("reverse each migration that has a down file to the schema below it, then apply it again", async ({
     skip,
   }) => {
-    const tags = listDownTags(svc);
-    if (tags.length === 0) {
+    const targets = downTargets();
+    if (targets.length === 0) {
       skip(`${svc} has no down files`);
       return;
     }
-    const { entries } = readJournal(svc);
-    const parent = join(stack.runDir, "up-to");
-    for (const tag of tags) {
-      const at = entries.findIndex((entry) => entry.tag === tag);
-      if (at === -1) {
-        throw new Error(`${svc}: down/${tag}.sql names no journal entry`);
-      }
+    const parent = upToFolder("reverse");
+    for (const { tag, at } of targets) {
       const below = dbName(`below_${at}`, svc);
       const reversed = dbName(`reversed_${at}`, svc);
       await Promise.all([
@@ -127,17 +137,60 @@ describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
       await migrateDir(stack, reversed, upToTag, `${svc} up to ${tag}`);
       const applied = await dumpSchema(stack, reversed);
 
-      await runSqlFile(stack, reversed, downFile(svc, tag));
-      expect(await dumpSchema(stack, reversed)).toBe(
-        await dumpSchema(stack, below),
-      );
-      // A schema dump shows no journal row, and an older row deleted too
-      // would not stop the migration from applying again.
-      expect(await appliedMigrations(stack, reversed)).toEqual(
-        await appliedMigrations(stack, below),
-      );
+      const belowSchema = await dumpSchema(stack, below);
+      const belowJournal = await appliedMigrations(stack, below);
+      // The second run, at the same boundary, must change nothing.
+      for (const run of ["first", "second"]) {
+        await runSqlFile(stack, reversed, downFile(svc, tag));
+        expect(await dumpSchema(stack, reversed), `${run} run`).toBe(
+          belowSchema,
+        );
+        // A schema dump shows no journal row, and an older row deleted too
+        // would not stop the migration from applying again.
+        expect(await appliedMigrations(stack, reversed), `${run} run`).toEqual(
+          belowJournal,
+        );
+      }
       await migrateDir(stack, reversed, upToTag, `${svc} up to ${tag} again`);
       expect(await dumpSchema(stack, reversed)).toBe(applied);
+    }
+  });
+
+  // Run past a newer migration, a down file that deleted its row would make
+  // the next start skip its migration under the newer one's row.
+  it("refuse each down file while a newer migration is applied, changing nothing", async ({
+    skip,
+  }) => {
+    const targets = downTargets();
+    if (targets.length === 0) {
+      skip(`${svc} has no down files`);
+      return;
+    }
+    const parent = upToFolder("refuse");
+    for (const { tag, at, entries } of targets) {
+      const newer = dbName(`newer_${at}`, svc);
+      await createDatabase(stack, newer);
+      const next = entries[at + 1];
+      await migrateDir(
+        stack,
+        newer,
+        writeMigrationsUpTo(svc, next ? at + 2 : at + 1, parent),
+        `${svc} past ${tag}`,
+      );
+      if (!next) {
+        await recordMigration(stack, newer, {
+          hash: "a later migration",
+          createdAt: entries[at].when + 1,
+        });
+      }
+      const schema = await dumpSchema(stack, newer);
+      const journal = await appliedMigrations(stack, newer);
+
+      await expect(
+        runSqlFile(stack, newer, downFile(svc, tag)),
+      ).rejects.toThrow(/newer migration/);
+      expect(await dumpSchema(stack, newer)).toBe(schema);
+      expect(await appliedMigrations(stack, newer)).toEqual(journal);
     }
   });
 });

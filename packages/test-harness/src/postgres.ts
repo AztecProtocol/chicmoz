@@ -159,6 +159,20 @@ export const appliedMigrations = (
       ).rows,
   );
 
+/** Adds a journal row as Drizzle does after applying a migration. */
+export const recordMigration = async (
+  stack: StackInfo,
+  database: string,
+  { hash, createdAt }: { hash: string; createdAt: number },
+): Promise<void> => {
+  await withPool(stack, database, (pool) =>
+    pool.query(
+      `INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ($1, $2)`,
+      [hash, createdAt],
+    ),
+  );
+};
+
 const runNode = (script: string, cwd: string, env: Record<string, string>) =>
   new Promise<{ code: number | null; output: string }>((resolve, reject) => {
     const child = spawn(process.execPath, [script], {
