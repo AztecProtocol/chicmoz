@@ -1,4 +1,7 @@
-import { type ChicmozL2Checkpoint } from "@chicmoz-pkg/types";
+import {
+  type ChicmozL2Checkpoint,
+  isCheckpointNumberString,
+} from "@chicmoz-pkg/types";
 import { Link, useParams } from "@tanstack/react-router";
 import { type FC } from "react";
 import { isNotFoundError } from "~/api/client";
@@ -116,6 +119,7 @@ export const CheckpointDetailPage: FC = () => {
   }
 
   const number = checkpoint.checkpointNumber;
+  const next = (number + 1n).toString();
   const status = blockStatusToDisplay(checkpoint.status);
   const proposal = checkpoint.proposedOnL1;
   const lastTimestamp =
@@ -158,12 +162,14 @@ export const CheckpointDetailPage: FC = () => {
               ‹ #{(number - 1n).toString()}
             </Link>
           )}
-          <Link
-            to="/checkpoints/$checkpointNumber"
-            params={{ checkpointNumber: (number + 1n).toString() }}
-          >
-            #{(number + 1n).toString()} ›
-          </Link>
+          {isCheckpointNumberString(next) && (
+            <Link
+              to="/checkpoints/$checkpointNumber"
+              params={{ checkpointNumber: next }}
+            >
+              #{next} ›
+            </Link>
+          )}
         </div>
       </div>
 

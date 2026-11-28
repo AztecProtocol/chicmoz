@@ -45,15 +45,20 @@ const render = (checkpointNumber: string) => {
 };
 
 describe("CheckpointDetailPage route parameter", () => {
-  it.each(["-1", "1.5", "0x8340", "1".repeat(20), "../blocks/latest"])(
-    "shows %j as not found and sends no request",
-    (checkpointNumber) => {
-      expect(render(checkpointNumber)).toContain("checkpoint not found");
-      expect(getCheckpoint).not.toHaveBeenCalled();
-    },
-  );
+  it.each([
+    "-1",
+    "1.5",
+    "0x8340",
+    "1".repeat(20),
+    "../blocks/latest",
+    "9223372036854775808",
+    "9".repeat(19),
+  ])("shows %j as not found and sends no request", (checkpointNumber) => {
+    expect(render(checkpointNumber)).toContain("checkpoint not found");
+    expect(getCheckpoint).not.toHaveBeenCalled();
+  });
 
-  it.each(["1", "9".repeat(19)])("requests %j", (checkpointNumber) => {
+  it.each(["1", "9223372036854775807"])("requests %j", (checkpointNumber) => {
     expect(render(checkpointNumber)).toContain("loading checkpoint");
     expect(getCheckpoint).toHaveBeenCalledWith(checkpointNumber);
   });
