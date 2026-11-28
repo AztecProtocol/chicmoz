@@ -143,7 +143,6 @@ export const runSqlFile = async (
   );
 };
 
-/** Drizzle's journal rows in `database`, oldest first. */
 export const appliedMigrations = (
   stack: StackInfo,
   database: string,

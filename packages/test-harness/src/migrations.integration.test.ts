@@ -95,7 +95,6 @@ describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
     );
   });
 
-  /** Each down file with the journal position of its migration. */
   const downTargets = () => {
     const { entries } = readJournal(svc);
     return listDownTags(svc).map((tag) => {
