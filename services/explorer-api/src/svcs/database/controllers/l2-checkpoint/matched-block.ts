@@ -106,10 +106,12 @@ export const getBlockProposals = async (
       SELECT gv.slot_number FROM ${globalVariables} gv WHERE gv.header_id = bh.id LIMIT 1
     ) bs
     CROSS JOIN LATERAL (
-      SELECT max(t.height) AS height FROM ${l2Block} t
+      -- The number in the FILTER, not the WHERE: the scan is then the
+      -- height range, however many blocks a node labels with one number.
+      SELECT max(t.height) FILTER (WHERE t.checkpoint_number = b.checkpoint_number) AS height
+      FROM ${l2Block} t
       WHERE t.version = b.version AND t.orphan_timestamp IS NULL
         AND t.height >= b.height AND t.height <= b.height + ${MAX_BLOCKS_PER_CHECKPOINT - 1}
-        AND t.checkpoint_number = b.checkpoint_number
     ) top
     CROSS JOIN LATERAL (
       SELECT p.*
