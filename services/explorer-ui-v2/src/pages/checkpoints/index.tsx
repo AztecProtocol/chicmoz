@@ -1,16 +1,13 @@
-import { Link } from "@tanstack/react-router";
 import { type FC, useState } from "react";
 import {
   LoadStateMessage,
   Pagination,
   SkeletonRows,
-  StatusPill,
 } from "~/components/common";
 import { ConsoleHead, Shell } from "~/components/layout";
 import { useCheckpoints } from "~/hooks/api";
-import { blockStatusToDisplay } from "~/lib/block-status";
-import { fmtNum } from "~/lib/utils";
 import { PAGE_REQUEST, PAGE_SIZE, nextPageFrom, turnPage } from "./paging";
+import { CheckpointSummaryHead, CheckpointSummaryRows } from "./summary-rows";
 
 export const CheckpointsPage: FC = () => {
   const [froms, setFroms] = useState<readonly (bigint | undefined)[]>([
@@ -41,48 +38,9 @@ export const CheckpointsPage: FC = () => {
             Checkpoints<span className="c">· page {page + 1}</span>
           </h3>
         </div>
-        <div className="table-head checkpoints-cols">
-          <div>Checkpoint</div>
-          <div>Blocks</div>
-          <div className="right">Count</div>
-          <div className="right">Slot</div>
-          <div className="right">Epoch</div>
-          <div className="right">Status</div>
-          <div className="right">L1 block</div>
-        </div>
+        <CheckpointSummaryHead />
         <div>
-          {checkpoints?.map((checkpoint) => (
-            <Link
-              key={checkpoint.checkpointNumber.toString()}
-              className="trow checkpoints-cols"
-              to="/checkpoints/$checkpointNumber"
-              params={{
-                checkpointNumber: checkpoint.checkpointNumber.toString(),
-              }}
-            >
-              <span className="h">
-                <span className="pfx">#</span>
-                {checkpoint.checkpointNumber.toString()}
-              </span>
-              <span>
-                #{fmtNum(checkpoint.firstBlock)} – #
-                {fmtNum(checkpoint.lastBlock)}
-              </span>
-              <span className="num">{checkpoint.blockCount}</span>
-              <span className="num">{fmtNum(checkpoint.slot)}</span>
-              <span className="num">
-                {checkpoint.epoch === null ? "—" : fmtNum(checkpoint.epoch)}
-              </span>
-              <span className="status-cell">
-                <StatusPill status={blockStatusToDisplay(checkpoint.status)} />
-              </span>
-              <span className="age">
-                {checkpoint.proposedOnL1
-                  ? `#${fmtNum(checkpoint.proposedOnL1.l1BlockNumber)}`
-                  : "not on L1 yet"}
-              </span>
-            </Link>
-          ))}
+          <CheckpointSummaryRows checkpoints={checkpoints ?? []} />
           {isPending && (
             <SkeletonRows
               count={PAGE_SIZE}
