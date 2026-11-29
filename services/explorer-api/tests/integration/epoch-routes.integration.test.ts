@@ -364,6 +364,33 @@ describe("the epoch routes", () => {
     expect(await statuses()).toEqual(["proposed", "proposed"]);
   });
 
+  it("a page goes on below an epoch whose only label is of a checkpoint headed in the epoch below, to its limit", async () => {
+    await checkpoint({
+      height: 85000n,
+      checkpointNumber: 4599800,
+      slotNumber: first(45998) + 4,
+    });
+    await checkpoint({
+      height: 85010n,
+      checkpointNumber: 4599900,
+      slotNumber: first(45999) + 2,
+      l1Block: 4600,
+    });
+    // The L1 proposal matches the block above, so the checkpoint's head is
+    // there, in epoch 45999.
+    await checkpoint({
+      height: 85020n,
+      checkpointNumber: 4599900,
+      slotNumber: first(46000) + 1,
+    });
+    const numbersOf = async (query: string) =>
+      (await page(query)).map((e) => e.epochNumber);
+
+    expect(await statusOf("/l2/epochs/46000")).toBe(404);
+    expect(await numbersOf("from=46000&limit=1")).toEqual([45999]);
+    expect(await numbersOf("from=46000&limit=2")).toEqual([45999, 45998]);
+  });
+
   it("the list pages the epochs highest first from `from`, inclusive, each the detail without its checkpoints, and caps the limit at 20", async () => {
     await checkpoint({
       height: 90000n,
