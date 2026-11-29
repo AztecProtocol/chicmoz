@@ -3,9 +3,11 @@ import {
   CHECKPOINT_BLOCKS_MAX,
   CHECKPOINT_OTHER_PROPOSALS_MAX,
   CHECKPOINT_PROOFS_MAX,
+  type ChicmozL1L2ProofVerified,
   type ChicmozL2Checkpoint,
   type ChicmozL2CheckpointBlock,
   type ChicmozL2CheckpointOtherProposal,
+  type ChicmozL2CheckpointProof,
   type ChicmozL2CheckpointProposal,
   type ChicmozL2CheckpointSummary,
   type HexString,
@@ -297,6 +299,18 @@ export const reportUntrusted = (heads: readonly CheckpointHead[]) => {
   }
 };
 
+export const toCheckpointProof = (
+  proof: ChicmozL1L2ProofVerified,
+): ChicmozL2CheckpointProof => ({
+  proverId: proof.proverId,
+  lastCheckpointNumber: proof.checkpointNumber,
+  l1BlockNumber: proof.l1BlockNumber,
+  l1BlockHash: proof.l1BlockHash,
+  l1BlockTimestamp: proof.l1BlockTimestamp,
+  l1TransactionHash: proof.l1TransactionHash,
+  isFinalized: proof.isFinalized,
+});
+
 export const summaryOf = (
   head: CheckpointHead,
   blocks: readonly ChicmozL2CheckpointBlock[],
@@ -378,15 +392,7 @@ export const getCheckpoint = async (
   return chicmozL2CheckpointSchema.parse({
     ...summaryOf(read.head, read.blocks, await getTips()),
     blocks: read.blocks,
-    proofs: read.proofs.map((proof) => ({
-      proverId: proof.proverId,
-      lastCheckpointNumber: proof.checkpointNumber,
-      l1BlockNumber: proof.l1BlockNumber,
-      l1BlockHash: proof.l1BlockHash,
-      l1BlockTimestamp: proof.l1BlockTimestamp,
-      l1TransactionHash: proof.l1TransactionHash,
-      isFinalized: proof.isFinalized,
-    })),
+    proofs: read.proofs.map(toCheckpointProof),
     otherProposals: read.otherProposals,
   });
 };
