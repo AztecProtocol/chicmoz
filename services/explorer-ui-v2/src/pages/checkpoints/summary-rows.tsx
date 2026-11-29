@@ -28,7 +28,6 @@ export const CheckpointSummaryHead: FC<Pick<Props, "ofOneEpoch">> = ({
   </div>
 );
 
-/** One row per checkpoint, each a link to its page. */
 export const CheckpointSummaryRows: FC<Props> = ({
   checkpoints,
   ofOneEpoch,
