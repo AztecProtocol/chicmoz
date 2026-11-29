@@ -194,9 +194,10 @@ export const readEpochs = async (
   );
   // A proof covers its epoch from the first checkpoint up to its end, so the
   // lowest checkpoint with a proposal is credited every proof any checkpoint
-  // of the epoch is: the epoch lists that checkpoint's proofs. This relies on
-  // the epoch's checkpoint numbers spanning fewer than 32, the window in which
-  // a proof's end credits a checkpoint.
+  // of the epoch is, before each list is cut to its first 256: the epoch lists
+  // that checkpoint's proofs. This relies on the epoch's checkpoint numbers
+  // spanning fewer than 32, the window in which a proof's end credits a
+  // checkpoint.
   const anchored = epochs.flatMap(([, ofEpoch], i) => {
     const head = ofEpoch.find((h) => h.proposal !== null);
     const anchor: CheckpointAnchor | null = head?.proposal

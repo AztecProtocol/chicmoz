@@ -4,7 +4,7 @@
 -- the row then would make that start skip the migration. Run it only while no
 -- forward migration is running or can start: migrations run in their own step
 -- before the service, so stopping the service alone is not enough.
--- Stop explorer-api first: the drop takes an exclusive lock on global_variables, which
+-- Stop explorer-api first: the drop takes an ACCESS EXCLUSIVE lock on global_variables, which
 -- every block insert writes, and epoch reads running then lose their index.
 BEGIN;
 DO $$
