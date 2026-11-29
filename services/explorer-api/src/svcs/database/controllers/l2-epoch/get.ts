@@ -81,8 +81,6 @@ export const lastSlotOf = (epochNumber: bigint, epochDuration: number) => {
 const lastSlotSql = (first: SQL, epochDuration: number) =>
   sql`(least(${first}, ${INT8_MAX - BigInt(epochDuration - 1)}::bigint) + ${epochDuration - 1}::bigint)`;
 
-const EPOCH_BLOCKS_MAX = MAX_CHECKPOINTS_PER_EPOCH * MAX_BLOCKS_PER_CHECKPOINT;
-
 /** A canonical block of `version` that carries a checkpoint number, for the global variables row `gv`. */
 const labelledCanonical = (version: number) => sql`
   CROSS JOIN LATERAL (SELECT h.block_hash FROM ${header} h WHERE h.id = gv.header_id LIMIT 1) h
@@ -107,14 +105,16 @@ export const highestLabelledSlot = (version: number, bound: SQL) => sql`
   LIMIT 1
 `;
 
-// A few beyond an epoch's 32, so that a label whose checkpoint is headed in
-// another epoch does not displace one of the epoch's own; readEpochs keeps 32.
+// Eight numbers beyond an epoch's 32, and blocks for them: labels of up to
+// eight checkpoints headed in other epochs, on at most 72 blocks each, then
+// displace none of the epoch's own; more such labels can. readEpochs keeps 32.
 const EPOCH_NUMBERS_READ = MAX_CHECKPOINTS_PER_EPOCH + 8;
+const EPOCH_BLOCKS_READ = EPOCH_NUMBERS_READ * MAX_BLOCKS_PER_CHECKPOINT;
 
 /**
  * The numbers that canonical blocks of `version` carry in the slots of each
  * epoch `p.e` of the FROM item `epochs`, as a FROM item `q(n)`: per epoch the
- * lowest 40 of those its first 2304 such blocks by slot carry. The slot index
+ * lowest 40 of those its first 2880 such blocks by slot carry. The slot index
  * walk also passes over the epoch's orphaned and unlabelled rows, which no
  * limit bounds.
  */
@@ -133,7 +133,7 @@ const numbersInEpochs = (
         WHERE gv.version = ${version} AND gv.slot_number >= ${first}
           AND gv.slot_number <= ${lastSlotSql(first, epochDuration)}
         ORDER BY gv.slot_number
-        LIMIT ${EPOCH_BLOCKS_MAX}
+        LIMIT ${EPOCH_BLOCKS_READ}
       ) s
       ORDER BY s.n
       LIMIT ${EPOCH_NUMBERS_READ}
