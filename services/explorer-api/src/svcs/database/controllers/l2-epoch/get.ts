@@ -7,7 +7,7 @@ import {
   type ChicmozL2Epoch,
   chicmozL2EpochSchema,
 } from "@chicmoz-pkg/types";
-import { type SQL, sql } from "drizzle-orm";
+import { type SQL, type SQLWrapper, sql } from "drizzle-orm";
 import {
   globalVariables,
   header,
@@ -278,25 +278,34 @@ export const READ_ONLY_SNAPSHOT = {
 const EPOCH_READ_DEADLINE_MS = 5_000;
 
 /**
- * Starts an epoch read in `dbTx`: its deadline, `deadlineMs` from now, and
- * no JIT, since the walks' row estimates pass its cost threshold on a page of
- * epochs and compiling them takes longer than running them. The function it
- * returns sets the statement timeout to the time left, at least 1 ms; call it
- * before each statement group that can be slow.
+ * Starts an epoch read in `dbTx`, with no JIT (the walks' row estimates pass
+ * its cost threshold on a page of epochs, and compiling them takes longer
+ * than running them), and returns the reader for its statements: before
+ * each, it sets the statement timeout to the time left until `deadlineMs`
+ * after the start, at least 1 ms. So the read's SQL statements are cancelled
+ * once `deadlineMs` have passed since it started; work outside SQL is not
+ * interrupted.
  */
 export const startEpochRead = async (
   dbTx: DbReader,
   deadlineMs = EPOCH_READ_DEADLINE_MS,
-) => {
-  const deadline = Date.now() + deadlineMs;
-  const timeLeft = () => String(Math.max(1, deadline - Date.now()));
+): Promise<DbReader> => {
+  const deadline = performance.now() + deadlineMs;
+  const timeLeft = () =>
+    String(Math.max(1, Math.ceil(deadline - performance.now())));
   await dbTx.execute(
     sql`SELECT set_config('statement_timeout', ${timeLeft()}, true), set_config('jit', 'off', true)`,
   );
-  return () =>
-    dbTx.execute(
-      sql`SELECT set_config('statement_timeout', ${timeLeft()}, true)`,
-    );
+  return {
+    execute: async <TRow extends Record<string, unknown>>(
+      query: SQLWrapper,
+    ) => {
+      await dbTx.execute(
+        sql`SELECT set_config('statement_timeout', ${timeLeft()}, true)`,
+      );
+      return dbTx.execute<TRow>(query);
+    },
+  };
 };
 
 /**
@@ -310,13 +319,12 @@ export const getEpoch = async (
   if (version === null) {
     return null;
   }
-  const read = await db().transaction(async (dbTx) => {
-    const toTimeLeft = await startEpochRead(dbTx);
+  const read = await db().transaction(async (tx) => {
+    const dbTx = await startEpochRead(tx);
     const frame = await readEpochFrame(dbTx, version);
     if (!frame || epochNumber * BigInt(frame.epochDuration) > INT8_MAX) {
       return null;
     }
-    await toTimeLeft();
     const [epoch] = await readEpochs(dbTx, version, frame.epochDuration, [
       epochNumber,
     ]);

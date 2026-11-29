@@ -4,8 +4,10 @@ import {
   type L2TipsEvent,
 } from "@chicmoz-pkg/message-registry";
 import { deliver, loadFixture } from "@chicmoz/test-harness";
-import { type SQL, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type SQL, type SQLWrapper, sql } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { type DbReader } from "../../src/svcs/database/controllers/l2-checkpoint/matched-block.js";
 import {
   type BuiltBlock,
   buildBlock,
@@ -456,27 +458,73 @@ describe("the epoch routes", () => {
     expect((await page("from=0")).map((e) => e.epochNumber)).toEqual([0]);
   });
 
-  it("an epoch read past its deadline is cancelled on its next statement, without a full timeout, and only in its transaction", async () => {
-    const { startEpochRead } = await import(
+  it("an epoch read sets the statement timeout to its time left before each of its statements, down to 1 ms past its deadline, and only in its transaction", async () => {
+    const { getEpoch, startEpochRead } = await import(
       "../../src/svcs/database/controllers/l2-epoch/get.js"
     );
     const { getDb } = await import("@chicmoz-pkg/postgres-helper");
-    let cancelledAfterMs = Infinity;
+    const db = getDb();
+    const dialect = new PgDialect();
+    // Through `dbTx`, each completed statement: "start", "read", or the
+    // statement timeout a refresh set.
+    const recorded = (dbTx: DbReader, statements: string[]): DbReader => ({
+      execute: async <TRow extends Record<string, unknown>>(
+        query: SQLWrapper,
+      ) => {
+        const result = await dbTx.execute<TRow>(query);
+        const text = dialect.sqlToQuery(query.getSQL()).sql;
+        statements.push(
+          text === "SELECT set_config('statement_timeout', $1, true)"
+            ? String(result.rows[0]?.set_config)
+            : text.startsWith("SELECT set_config('statement_timeout'")
+              ? "start"
+              : "read",
+        );
+        return result;
+      },
+    });
 
-    const failure = await getDb()
-      .transaction(async (dbTx) => {
-        const toTimeLeft = await startEpochRead(dbTx, 400);
-        await new Promise((resolve) => setTimeout(resolve, 450));
-        await toTimeLeft();
-        const started = Date.now();
-        await dbTx
-          .execute(sql`SELECT pg_sleep(1)`)
-          .finally(() => (cancelledAfterMs = Date.now() - started));
+    const statements: string[] = [];
+    const transaction = db.transaction.bind(db);
+    const spy = vi
+      .spyOn(db, "transaction")
+      .mockImplementation(((
+        fn: (tx: DbReader) => Promise<unknown>,
+        config?: Parameters<typeof transaction>[1],
+      ) =>
+        transaction(
+          (tx) => fn(recorded(tx, statements)),
+          config,
+        )) as typeof db.transaction);
+    try {
+      expect(await getEpoch(1058n)).not.toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+    // The frame, then the heads, members and proofs of the epoch, each after
+    // a refresh.
+    expect(
+      statements.map((s) => (s === "start" || s === "read" ? s : "refresh")),
+    ).toEqual([
+      "start",
+      ...Array.from({ length: 4 }, () => ["refresh", "read"]).flat(),
+    ]);
+
+    const timeouts: string[] = [];
+    const failure = await db
+      .transaction(async (tx) => {
+        const dbTx = await startEpochRead(recorded(tx, timeouts), 300);
+        await dbTx.execute(sql`SELECT 1`);
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        await dbTx.execute(sql`SELECT pg_sleep(1)`);
       })
       .catch((error: unknown) => error);
 
+    const [before, after] = timeouts.filter((s) => s.endsWith("ms"));
+    expect(Number.parseInt(before)).toBeGreaterThanOrEqual(1);
+    expect(Number.parseInt(before)).toBeLessThanOrEqual(300);
+    expect(after).toBe("1ms");
     expect(failure).toMatchObject({ code: "57014" });
-    expect(cancelledAfterMs).toBeLessThan(300);
     expect(await execute(sql`SHOW statement_timeout`)).toMatchObject({
       rows: [{ statement_timeout: "0" }],
     });
