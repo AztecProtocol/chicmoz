@@ -660,6 +660,90 @@ Get a checkpoint by number: a list entry's fields, plus its blocks, the finalize
 }
 ```
 
+### Epochs
+
+An epoch is `epochDuration` consecutive slots of the current rollup: epoch e starts at slot e × `epochDuration`. Its checkpoints are those whose own response gives it as `epoch`, and its proofs are those its lowest checkpoint proposed on L1 lists. No epoch is listed while the rollup's epoch length is not stored.
+
+#### `GET /api/v1/{apiKey}/l2/epochs`
+
+Get a page of epochs that hold a stored canonical block with a checkpoint number, highest number first.
+
+**Query Parameters**:
+
+- `from`: Highest epoch number to return, inclusive (default: the newest; at most 9223372036854775807)
+- `limit`: Items per page (default: 10, 1 to 20)
+
+**Response**:
+
+```json
+[
+  {
+    "epochNumber": 1058,
+    "epochDuration": 32,
+    "firstSlot": 33856,
+    "lastSlot": 33887,
+    "ended": true,
+    "status": "finalized",
+    "firstCheckpoint": "33600",
+    "lastCheckpoint": "33600",
+    "checkpointCount": 1,
+    "firstBlock": "46972",
+    "lastBlock": "46977",
+    "blockCount": 6,
+    "txCount": 6,
+    "firstBlockTimestamp": 1795107396000,
+    "lastBlockTimestamp": 1795107396000,
+    "proofs": [
+      {
+        "proverId": "0x...",
+        "lastCheckpointNumber": "33608",
+        "l1BlockNumber": "12169799",
+        "l1BlockHash": "0x...",
+        "l1BlockTimestamp": 1795108524000,
+        "l1TransactionHash": "0x...",
+        "isFinalized": true
+      }
+    ]
+  }
+]
+```
+
+#### `GET /api/v1/{apiKey}/l2/epochs/{epochNumber}`
+
+Get an epoch by number: a list entry's fields, plus its checkpoints (at most 32, lowest number first) as the checkpoint list gives them. 404 when no stored canonical block of the current rollup version in its slots carries a checkpoint number, or the epoch length is not stored.
+
+**Path Parameters**:
+
+- `epochNumber`: Epoch number (at most 9223372036854775807)
+
+**Response** (list entry fields omitted):
+
+```json
+{
+  "epochNumber": 1058,
+  "checkpoints": [
+    {
+      "checkpointNumber": "33600",
+      "slot": 33877,
+      "epoch": 1058,
+      "status": "finalized",
+      "firstBlock": "46972",
+      "lastBlock": "46977",
+      "blockCount": 6,
+      "archiveRoot": "0x...",
+      "proposedOnL1": {
+        "l1BlockNumber": "12169706",
+        "l1BlockHash": "0x...",
+        "l1BlockTimestamp": 1795107396000,
+        "l1TransactionHash": "0x...",
+        "l1ContractAddress": "0x...",
+        "isFinalized": true
+      }
+    }
+  ]
+}
+```
+
 ### Transactions
 
 #### `GET /api/v1/{apiKey}/l2/txs`
