@@ -141,6 +141,122 @@ exports[`UI parsing of explorer-api bodies > parses the constructed dropped-tx b
 }
 `;
 
+exports[`UI parsing of explorer-api bodies > parses the constructed epoch body to the same value 1`] = `
+{
+  "blockCount": 6,
+  "checkpointCount": 1,
+  "checkpoints": [
+    {
+      "archiveRoot": "0x0b1c5bf2ffa43817b11727b5604637684de653b422dd402ced4c41890c25dff3",
+      "blockCount": 6,
+      "checkpointNumber": {
+        "$bigint": "33600",
+      },
+      "epoch": 1058,
+      "firstBlock": {
+        "$bigint": "46972",
+      },
+      "lastBlock": {
+        "$bigint": "46977",
+      },
+      "proposedOnL1": {
+        "isFinalized": true,
+        "l1BlockHash": "0xed30ba5df691ef19134e947ff3873f86d9770acfd0378e3c111aaae137f95343",
+        "l1BlockNumber": {
+          "$bigint": "12169706",
+        },
+        "l1BlockTimestamp": 1795107396000,
+        "l1ContractAddress": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+        "l1TransactionHash": "0xa5cb3dd8f8b8beddf2e631051ed64498469d8cb30882e9336ef2b77136e05f83",
+      },
+      "slot": 33877,
+      "status": "finalized",
+    },
+  ],
+  "ended": true,
+  "epochDuration": 32,
+  "epochNumber": 1058,
+  "firstBlock": {
+    "$bigint": "46972",
+  },
+  "firstBlockTimestamp": 1795107396000,
+  "firstCheckpoint": {
+    "$bigint": "33600",
+  },
+  "firstSlot": 33856,
+  "lastBlock": {
+    "$bigint": "46977",
+  },
+  "lastBlockTimestamp": 1795107396000,
+  "lastCheckpoint": {
+    "$bigint": "33600",
+  },
+  "lastSlot": 33887,
+  "proofs": [
+    {
+      "isFinalized": true,
+      "l1BlockHash": "0x59aa79c8708f7a9b4774ec9ea9baf282402c61d804dabeb6bc6652cc76d812f1",
+      "l1BlockNumber": {
+        "$bigint": "12169799",
+      },
+      "l1BlockTimestamp": 1795108524000,
+      "l1TransactionHash": "0x87a37f458fa5d6da03be66ec51600ef0bf0918f9e3bee0cc06fd2d5b7737e2e8",
+      "lastCheckpointNumber": {
+        "$bigint": "33608",
+      },
+      "proverId": "0xa09d54bcfb72099c286c5fbbc044a5d1873e99b2",
+    },
+  ],
+  "status": "finalized",
+  "txCount": 6,
+}
+`;
+
+exports[`UI parsing of explorer-api bodies > parses the constructed epochs body to the same value 1`] = `
+[
+  {
+    "blockCount": 6,
+    "checkpointCount": 1,
+    "ended": true,
+    "epochDuration": 32,
+    "epochNumber": 1058,
+    "firstBlock": {
+      "$bigint": "46972",
+    },
+    "firstBlockTimestamp": 1795107396000,
+    "firstCheckpoint": {
+      "$bigint": "33600",
+    },
+    "firstSlot": 33856,
+    "lastBlock": {
+      "$bigint": "46977",
+    },
+    "lastBlockTimestamp": 1795107396000,
+    "lastCheckpoint": {
+      "$bigint": "33600",
+    },
+    "lastSlot": 33887,
+    "proofs": [
+      {
+        "isFinalized": true,
+        "l1BlockHash": "0x59aa79c8708f7a9b4774ec9ea9baf282402c61d804dabeb6bc6652cc76d812f1",
+        "l1BlockNumber": {
+          "$bigint": "12169799",
+        },
+        "l1BlockTimestamp": 1795108524000,
+        "l1TransactionHash": "0x87a37f458fa5d6da03be66ec51600ef0bf0918f9e3bee0cc06fd2d5b7737e2e8",
+        "lastCheckpointNumber": {
+          "$bigint": "33608",
+        },
+        "proverId": "0xa09d54bcfb72099c286c5fbbc044a5d1873e99b2",
+      },
+    ],
+    "status": "finalized",
+    "txCount": 6,
+  },
+]
+`;
+
 exports[`UI parsing of explorer-api bodies > parses the constructed fee-juice-portal-deposits body to the same value 1`] = `
 [
   {

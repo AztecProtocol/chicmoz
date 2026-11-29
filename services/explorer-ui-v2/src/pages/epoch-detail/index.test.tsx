@@ -1,0 +1,195 @@
+import {
+  type ChicmozL2CheckpointSummary,
+  type ChicmozL2Epoch,
+} from "@chicmoz-pkg/types";
+import { type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+const shown = vi.hoisted(() => ({
+  epoch: undefined as unknown,
+  query: {} as Record<string, unknown>,
+}));
+
+vi.mock("@tanstack/react-router", async () => {
+  const { createElement } = await import("react");
+  return {
+    Link: ({
+      to,
+      params,
+      children,
+    }: {
+      to: string;
+      params?: Record<string, string>;
+      children: ReactNode;
+    }) =>
+      createElement(
+        "a",
+        {
+          href: to.replace(
+            /\$(\w+)/g,
+            (_, name: string) => params?.[name] ?? "",
+          ),
+        },
+        children,
+      ),
+    useParams: () => ({ epochNumber: "1058" }),
+  };
+});
+vi.mock("~/components/layout", () => ({
+  Shell: ({ children }: { children: ReactNode }) => children,
+  ConsoleHead: () => null,
+}));
+vi.mock("~/hooks/api", () => ({
+  useGetEpoch: () => ({ data: shown.epoch, ...shown.query }),
+}));
+
+// The components read these from the env at import.
+vi.stubEnv("VITE_L2_NETWORK_ID", "SANDBOX");
+vi.stubEnv("VITE_API_URL", "https://api.test");
+vi.stubEnv("VITE_API_KEY", "dev-api-key");
+
+const { EpochDetailPage } = await import("./index");
+const { PROOF_AWAITS_FINALITY } = await import("~/lib/checkpoint");
+
+const hex = (byte: string, bytes = 32) => `0x${byte.repeat(bytes)}` as const;
+const PROOF_TX = hex("87");
+const PROVER = hex("a0", 20);
+
+const checkpoint = (
+  checkpointNumber: bigint,
+  firstBlock: bigint,
+  blockCount: number,
+  slot: number,
+): ChicmozL2CheckpointSummary => ({
+  checkpointNumber,
+  slot,
+  epoch: 1058,
+  status: "finalized",
+  firstBlock,
+  lastBlock: firstBlock + BigInt(blockCount - 1),
+  blockCount,
+  archiveRoot: hex("0b"),
+  proposedOnL1: {
+    l1BlockNumber: 12169706n + checkpointNumber - 33600n,
+    l1BlockHash: hex("ed"),
+    l1BlockTimestamp: 1795107396000,
+    l1TransactionHash: hex("a5"),
+    l1ContractAddress: hex("1f", 20),
+    isFinalized: true,
+  },
+});
+
+// Testnet epoch 1058 of 32 slots, from recorded checkpoint 33600 (blocks
+// 46972 to 46977) and a next checkpoint of two blocks.
+const epoch: ChicmozL2Epoch = {
+  epochNumber: 1058,
+  epochDuration: 32,
+  firstSlot: 33856,
+  lastSlot: 33887,
+  ended: false,
+  status: "finalized",
+  firstCheckpoint: 33600n,
+  lastCheckpoint: 33601n,
+  checkpointCount: 2,
+  firstBlock: 46972n,
+  lastBlock: 46979n,
+  blockCount: 8,
+  txCount: 7,
+  firstBlockTimestamp: 1795107396000,
+  lastBlockTimestamp: 1795107468000,
+  proofs: [
+    {
+      proverId: PROVER,
+      lastCheckpointNumber: 33608n,
+      l1BlockNumber: 12169799n,
+      l1BlockHash: hex("59"),
+      l1BlockTimestamp: 1795108524000,
+      l1TransactionHash: PROOF_TX,
+      isFinalized: true,
+    },
+  ],
+  checkpoints: [
+    checkpoint(33600n, 46972n, 6, 33877),
+    checkpoint(33601n, 46978n, 2, 33878),
+  ],
+};
+
+// The page's text, tags dropped, and every link target.
+const render = (
+  shownEpoch: ChicmozL2Epoch | null | undefined,
+  query: Record<string, unknown> = {},
+) => {
+  shown.epoch = shownEpoch;
+  shown.query = query;
+  const html = renderToStaticMarkup(<EpochDetailPage />);
+  return {
+    text: html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
+    links: [...html.matchAll(/href="([^"]+)"/g)].map(([, href]) => href),
+  };
+};
+
+const epochLinks = (links: string[]) =>
+  links.filter((href) => href.startsWith("/epochs/"));
+
+describe("EpochDetailPage", () => {
+  it("shows an epoch with its slots, its checkpoints and blocks, each finalized proof and its neighbours", () => {
+    const { text, links } = render(epoch);
+
+    expect(text).toContain(
+      "Slots 33,856 – 33,887 · 32 slots · in progress Status finalized",
+    );
+    expect(text).toContain(
+      "Checkpoints #33600 – #33601 · 2 checkpoints Blocks #46,972 – #46,979 · 8 blocks Transactions 7",
+    );
+    expect(text).toContain(
+      "0xa0a0a0a0…a0a0a0a0 0x87878787…87878787 33608 #12,169,799",
+    );
+    expect(text).toContain(
+      "# 33600 #46,972 – #46,977 6 33,877 finalized #12,169,706 # 33601 #46,978 – #46,979 2 33,878 finalized #12,169,707",
+    );
+    expect(links).toEqual(
+      expect.arrayContaining(["/blocks/46972", "/blocks/46979"]),
+    );
+    expect(
+      links.filter((href) => href.startsWith("/checkpoints/")).sort(),
+    ).toEqual([
+      "/checkpoints/33600",
+      "/checkpoints/33600",
+      "/checkpoints/33601",
+      "/checkpoints/33601",
+      "/checkpoints/33608",
+    ]);
+    expect(epochLinks(links)).toEqual(["/epochs/1057", "/epochs/1059"]);
+  });
+
+  it("says an epoch has ended once a later slot has a block", () => {
+    expect(render({ ...epoch, ended: true }).text).toContain(
+      "· 32 slots · ended",
+    );
+  });
+
+  it.each([
+    ["proven", PROOF_AWAITS_FINALITY],
+    ["finalized", "no finalized proof transaction available"],
+    ["proposed", "no proof finalized on Ethereum yet"],
+  ] as const)("says why a %s epoch lists no proof", (status, note) => {
+    expect(render({ ...epoch, status, proofs: [] }).text).toContain(
+      `Proofs finalized on Ethereum ${note}`,
+    );
+  });
+
+  it("links no previous epoch from epoch 0", () => {
+    expect(epochLinks(render({ ...epoch, epochNumber: 0 }).links)).toEqual([
+      "/epochs/1",
+    ]);
+  });
+
+  it.each([
+    ["loading", undefined, { isLoading: true }, "loading epoch…"],
+    ["failed", undefined, { isError: true }, "load epoch · retry"],
+    ["unknown", null, {}, "epoch not found"],
+  ] as const)("shows an epoch %s as such", (_state, data, query, message) => {
+    expect(render(data, query).text).toContain(message);
+  });
+});
