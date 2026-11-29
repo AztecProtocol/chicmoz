@@ -7,13 +7,19 @@ import {
   chicmozL2BlockLightSchema,
   chicmozL2CheckpointSchema,
   chicmozL2CheckpointSummarySchema,
+  chicmozL2EpochSchema,
+  chicmozL2EpochSummarySchema,
   chicmozL2TipsHealthSchema,
   chicmozL2TxEffectDeluxeSchema,
 } from "@chicmoz-pkg/types";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { readEndpoints } from "./endpoints.js";
-import { type Expected, expectedBlocks } from "./oracle.js";
+import {
+  type Expected,
+  expectedBlocks,
+  rollupEpochDuration,
+} from "./oracle.js";
 import { type SentTx, sendTx } from "./send-tx.js";
 import { type WsClient, connectWs } from "./ws-client.js";
 
@@ -43,6 +49,13 @@ describe("explorer pipeline on a local Aztec network", () => {
   let ws: WsClient;
   let sent: SentTx;
   let expected: Expected[];
+  const ownBlock = () => {
+    const own = expected.find((e) => e.height === sent.blockNumber);
+    if (!own) {
+      throw new Error(`the oracle has no block ${sent.blockNumber}`);
+    }
+    return own;
+  };
 
   beforeAll(async () => {
     ws = await connectWs(endpoints.wsUrl);
@@ -152,11 +165,7 @@ describe("explorer pipeline on a local Aztec network", () => {
   });
 
   it("serves the transaction's checkpoint with the node's blocks and its L1 proposal, alone and in its list page", async () => {
-    const own = expected.find((e) => e.height === sent.blockNumber);
-    if (!own) {
-      throw new Error(`the oracle has no block ${sent.blockNumber}`);
-    }
-    const { checkpointNumber } = own;
+    const { checkpointNumber } = ownBlock();
     const members = expected.filter(
       (e) => e.checkpointNumber === checkpointNumber,
     );
@@ -209,6 +218,66 @@ describe("explorer pipeline on a local Aztec network", () => {
           .parse(await get(`/l2/checkpoints?from=${checkpointNumber}`));
         expect(page.map(placement)[0], "first row of its list page").toEqual(
           want,
+        );
+      },
+      { timeout: 60_000, interval: 2_000 },
+    );
+  });
+
+  it("serves the transaction's epoch with the rollup's slots and its checkpoints as the checkpoint list gives them, alone and in its list page", async () => {
+    const own = ownBlock();
+    const epochDuration = await rollupEpochDuration(node, endpoints.anvilUrl);
+    const epochNumber = Math.floor(own.slot / epochDuration);
+    const firstSlot = epochNumber * epochDuration;
+    // Later blocks can join the epoch, so the oracle knows its checkpoints up
+    // to the transaction's.
+    const known = [
+      ...new Set(
+        expected
+          .filter((e) => Math.floor(e.slot / epochDuration) === epochNumber)
+          .map((e) => e.checkpointNumber),
+      ),
+    ];
+    await vi.waitFor(
+      async () => {
+        const epoch = chicmozL2EpochSchema.parse(
+          await get(`/l2/epochs/${epochNumber}`),
+        );
+        expect(
+          {
+            epochNumber: epoch.epochNumber,
+            epochDuration: epoch.epochDuration,
+            firstSlot: epoch.firstSlot,
+            lastSlot: epoch.lastSlot,
+          },
+          "slots",
+        ).toEqual({
+          epochNumber,
+          epochDuration,
+          firstSlot,
+          lastSlot: firstSlot + epochDuration - 1,
+        });
+        expect(
+          epoch.checkpoints
+            .map((c) => Number(c.checkpointNumber))
+            .filter((n) => n <= own.checkpointNumber),
+          "checkpoints up to the transaction's",
+        ).toEqual(known);
+        const listed = z
+          .array(chicmozL2CheckpointSummarySchema)
+          .parse(
+            await get(`/l2/checkpoints?from=${epoch.lastCheckpoint}&limit=50`),
+          )
+          .filter((c) => c.epoch === epochNumber)
+          .reverse();
+        expect(epoch.checkpoints, "as the checkpoint list gives them").toEqual(
+          listed,
+        );
+        const [row] = z
+          .array(chicmozL2EpochSummarySchema)
+          .parse(await get(`/l2/epochs?from=${epochNumber}&limit=1`));
+        expect(row, "first row of its list page").toEqual(
+          chicmozL2EpochSummarySchema.parse(epoch),
         );
       },
       { timeout: 60_000, interval: 2_000 },
