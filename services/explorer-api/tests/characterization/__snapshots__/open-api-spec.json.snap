@@ -8501,7 +8501,7 @@
                         "type": "integer"
                       },
                       "ended": {
-                        "description": "Whether a stored canonical block of this rollup version has a slot after `lastSlot`.",
+                        "description": "Whether the highest canonical block of this rollup version, by height, has a slot after `lastSlot`.",
                         "type": "boolean"
                       },
                       "epochDuration": {
@@ -8840,7 +8840,7 @@
                       "type": "array"
                     },
                     "ended": {
-                      "description": "Whether a stored canonical block of this rollup version has a slot after `lastSlot`.",
+                      "description": "Whether the highest canonical block of this rollup version, by height, has a slot after `lastSlot`.",
                       "type": "boolean"
                     },
                     "epochDuration": {

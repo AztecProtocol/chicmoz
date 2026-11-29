@@ -81,7 +81,6 @@ export const lastSlotOf = (epochNumber: bigint, epochDuration: number) => {
 const lastSlotSql = (first: SQL, epochDuration: number) =>
   sql`(least(${first}, ${INT8_MAX - BigInt(epochDuration - 1)}::bigint) + ${epochDuration - 1}::bigint)`;
 
-// An epoch's checkpoints hold at most this many blocks.
 const EPOCH_BLOCKS_MAX = MAX_CHECKPOINTS_PER_EPOCH * MAX_BLOCKS_PER_CHECKPOINT;
 
 /** A canonical block of `version` that carries a checkpoint number, for the global variables row `gv`. */
@@ -195,7 +194,9 @@ export const readEpochs = async (
   );
   // A proof covers its epoch from the first checkpoint up to its end, so the
   // lowest checkpoint with a proposal is credited every proof any checkpoint
-  // of the epoch is: the epoch lists that checkpoint's proofs.
+  // of the epoch is: the epoch lists that checkpoint's proofs. This relies on
+  // the epoch's checkpoint numbers spanning fewer than 32, the window in which
+  // a proof's end credits a checkpoint.
   const anchored = epochs.flatMap(([, ofEpoch], i) => {
     const head = ofEpoch.find((h) => h.proposal !== null);
     const anchor: CheckpointAnchor | null = head?.proposal
