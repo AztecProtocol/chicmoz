@@ -69,8 +69,8 @@ export const getEpochs = async ({
   if (version === null) {
     return [];
   }
-  const read = await db().transaction(async (dbTx) => {
-    const toTimeLeft = await startEpochRead(dbTx);
+  const read = await db().transaction(async (tx) => {
+    const dbTx = await startEpochRead(tx);
     const frame = await readEpochFrame(dbTx, version);
     if (!frame) {
       return null;
@@ -80,7 +80,6 @@ export const getEpochs = async ({
       from === undefined ? INT8_MAX : lastSlotOf(from, frame.epochDuration);
     for (let walk = 0; walk <= EXTRA_WALKS_MAX; walk++) {
       const wanted = limit - epochs.length;
-      await toTimeLeft();
       const epochNumbers = await pageOfEpochs(
         dbTx,
         version,
@@ -88,7 +87,6 @@ export const getEpochs = async ({
         fromSlot,
         wanted,
       );
-      await toTimeLeft();
       epochs.push(
         ...(await readEpochs(dbTx, version, frame.epochDuration, epochNumbers)),
       );

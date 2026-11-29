@@ -3,7 +3,9 @@ import {
   type HexString,
   chicmozL1L2BlockProposedSchema,
 } from "@chicmoz-pkg/types";
-import { type SQL, sql } from "drizzle-orm";
+import { type SQL, type SQLWrapper, sql } from "drizzle-orm";
+import { type NodePgQueryResultHKT } from "drizzle-orm/node-postgres";
+import { type PgQueryResultKind } from "drizzle-orm/pg-core";
 import { L2_NETWORK_ID } from "../../../../environment.js";
 import { l2ChainInfoTable } from "../../schema/l2/chain-info.js";
 import {
@@ -14,7 +16,6 @@ import {
   l2Block,
   lastArchive,
 } from "../../schema/l2block/index.js";
-import { type DbTx } from "../utils.js";
 
 /** Protocol caps: `MAX_BLOCKS_PER_CHECKPOINT`, `MAX_CHECKPOINTS_PER_EPOCH`. */
 export const MAX_BLOCKS_PER_CHECKPOINT = 72;
@@ -22,7 +23,12 @@ export const MAX_CHECKPOINTS_PER_EPOCH = 32;
 /** Postgres' bigint maximum. */
 export const INT8_MAX = 2n ** 63n - 1n;
 
-export type DbReader = Pick<DbTx, "execute">;
+/** What a read needs of a transaction: its `execute`, awaited. */
+export type DbReader = {
+  execute: <TRow extends Record<string, unknown> = Record<string, unknown>>(
+    query: SQLWrapper,
+  ) => Promise<PgQueryResultKind<NodePgQueryResultHKT, TRow>>;
+};
 
 /**
  * The current rollup in `l2_chain_info`: its `address`, lower-cased, and its
