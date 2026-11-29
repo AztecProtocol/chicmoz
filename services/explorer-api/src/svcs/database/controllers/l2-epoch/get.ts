@@ -274,20 +274,29 @@ export const READ_ONLY_SNAPSHOT = {
 } as const;
 
 // The slot walk passes over blocks without a checkpoint number, so its work is not bounded by the page.
-const EPOCH_READ_STATEMENT_TIMEOUT_MS = 5_000;
+const EPOCH_READ_DEADLINE_MS = 5_000;
 
 /**
- * The epoch reads' settings for the rest of `dbTx`: their statement timeout,
- * and no JIT, since the walks' row estimates pass its cost threshold on a
- * page of epochs and compiling them takes longer than running them.
+ * Starts an epoch read in `dbTx`: its deadline, `deadlineMs` from now, and
+ * no JIT, since the walks' row estimates pass its cost threshold on a page of
+ * epochs and compiling them takes longer than running them. The function it
+ * returns sets the statement timeout to the time left, at least 1 ms; call it
+ * before each statement group that can be slow.
  */
-export const applyEpochReadSettings = (
+export const startEpochRead = async (
   dbTx: DbReader,
-  timeoutMs = EPOCH_READ_STATEMENT_TIMEOUT_MS,
-) =>
-  dbTx.execute(
-    sql`SELECT set_config('statement_timeout', ${String(timeoutMs)}, true), set_config('jit', 'off', true)`,
+  deadlineMs = EPOCH_READ_DEADLINE_MS,
+) => {
+  const deadline = Date.now() + deadlineMs;
+  const timeLeft = () => String(Math.max(1, deadline - Date.now()));
+  await dbTx.execute(
+    sql`SELECT set_config('statement_timeout', ${timeLeft()}, true), set_config('jit', 'off', true)`,
   );
+  return () =>
+    dbTx.execute(
+      sql`SELECT set_config('statement_timeout', ${timeLeft()}, true)`,
+    );
+};
 
 /**
  * One epoch of the current rollup version, read in one snapshot; null while
@@ -301,11 +310,12 @@ export const getEpoch = async (
     return null;
   }
   const read = await db().transaction(async (dbTx) => {
-    await applyEpochReadSettings(dbTx);
+    const toTimeLeft = await startEpochRead(dbTx);
     const frame = await readEpochFrame(dbTx, version);
     if (!frame || epochNumber * BigInt(frame.epochDuration) > INT8_MAX) {
       return null;
     }
+    await toTimeLeft();
     const [epoch] = await readEpochs(dbTx, version, frame.epochDuration, [
       epochNumber,
     ]);
