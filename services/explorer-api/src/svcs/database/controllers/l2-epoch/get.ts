@@ -105,9 +105,10 @@ export const highestLabelledSlot = (version: number, bound: SQL) => sql`
   LIMIT 1
 `;
 
-// Eight numbers beyond an epoch's 32, and blocks for them: labels of up to
-// eight checkpoints headed in other epochs, on at most 72 blocks each, then
-// displace none of the epoch's own; more such labels can. readEpochs keeps 32.
+// Eight numbers beyond an epoch's 32, and blocks for them: while each of up
+// to eight checkpoints headed in other epochs, and each checkpoint headed in
+// this one, labels at most 72 of its blocks, the foreign labels displace none
+// of the epoch's own; more can. readEpochs keeps 32.
 const EPOCH_NUMBERS_READ = MAX_CHECKPOINTS_PER_EPOCH + 8;
 const EPOCH_BLOCKS_READ = EPOCH_NUMBERS_READ * MAX_BLOCKS_PER_CHECKPOINT;
 
