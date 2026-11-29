@@ -233,18 +233,20 @@ describe("the epoch routes", () => {
 
   it("a proof of the next epoch is listed there, not in the epoch below, which has ended", async () => {
     expect((await detail(1058)).ended).toBe(false);
-    await checkpoint({
+    // Read before the proposal and the proof, whose writes also invalidate.
+    const [next] = await checkpoint({
       height: 47010n,
       checkpointNumber: 33620,
       slotNumber: 33890,
-      l1Block: 12169850,
     });
+    expect((await detail(1058)).ended).toBe(true);
+    await propose(33620, next.archive.root.toString(), 12169850);
     await prove(33620, prover(0xe1), 12169900);
 
     expect(proofsOf(await detail(1059))).toEqual([[prover(0xe1), "33620"]]);
-    const below = await detail(1058);
-    expect(proofsOf(below)).toEqual([[PROOF_33608.proverId, "33608"]]);
-    expect(below.ended).toBe(true);
+    expect(proofsOf(await detail(1058))).toEqual([
+      [PROOF_33608.proverId, "33608"],
+    ]);
   });
 
   it("the finalized proofs of two provers in one epoch are both listed, earliest L1 block first, from its lowest proposed checkpoint", async () => {
