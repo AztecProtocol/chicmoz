@@ -391,6 +391,33 @@ describe("the epoch routes", () => {
     expect(await numbersOf("from=46000&limit=2")).toEqual([45999, 45998]);
   });
 
+  it("an epoch lists its 32 checkpoints beside a lower number whose checkpoint is headed in another epoch", async () => {
+    await checkpoint({
+      height: 86000n,
+      checkpointNumber: 4700000,
+      slotNumber: first(47000) + 5,
+      l1Block: 4700,
+    });
+    await checkpoint({
+      height: 86010n,
+      checkpointNumber: 4700000,
+      slotNumber: first(47001),
+    });
+    for (let i = 0; i < 32; i++) {
+      await checkpoint({
+        height: 86020n + BigInt(2 * i),
+        checkpointNumber: 4700001 + i,
+        slotNumber: first(47001) + i,
+      });
+    }
+
+    expect(await detail(47001)).toMatchObject({
+      firstCheckpoint: "4700001",
+      lastCheckpoint: "4700032",
+      checkpointCount: 32,
+    });
+  });
+
   it("the list pages the epochs highest first from `from`, inclusive, each the detail without its checkpoints, and caps the limit at 20", async () => {
     await checkpoint({
       height: 90000n,

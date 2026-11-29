@@ -108,10 +108,16 @@ export const highestLabelledSlot = (version: number, bound: SQL) => sql`
   LIMIT 1
 `;
 
+// A few beyond an epoch's 32, so that a label whose checkpoint is headed in
+// another epoch does not displace one of the epoch's own; readEpochs keeps 32.
+const EPOCH_NUMBERS_READ = MAX_CHECKPOINTS_PER_EPOCH + 8;
+
 /**
  * The numbers that canonical blocks of `version` carry in the slots of each
  * epoch `p.e` of the FROM item `epochs`, as a FROM item `q(n)`: per epoch the
- * lowest 32, read from at most 2304 blocks through the slot index.
+ * lowest 40 of those its first 2304 such blocks by slot carry. The slot index
+ * walk also passes over the epoch's orphaned and unlabelled rows, which no
+ * limit bounds.
  */
 const numbersInEpochs = (
   version: number,
@@ -131,7 +137,7 @@ const numbersInEpochs = (
         LIMIT ${EPOCH_BLOCKS_MAX}
       ) s
       ORDER BY s.n
-      LIMIT ${MAX_CHECKPOINTS_PER_EPOCH}
+      LIMIT ${EPOCH_NUMBERS_READ}
     ) c
   ) AS q(n)`;
 };
