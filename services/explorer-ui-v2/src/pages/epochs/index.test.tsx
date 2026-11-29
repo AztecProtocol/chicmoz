@@ -12,13 +12,24 @@ vi.mock("@tanstack/react-router", async () => {
   const { createElement } = await import("react");
   return {
     Link: ({
+      to,
       params,
       children,
     }: {
+      to: string;
       params?: Record<string, string>;
       children: ReactNode;
     }) =>
-      createElement("a", { href: `/epochs/${params?.epochNumber}` }, children),
+      createElement(
+        "a",
+        {
+          href: to.replace(
+            /\$(\w+)/g,
+            (_, name: string) => params?.[name] ?? "",
+          ),
+        },
+        children,
+      ),
   };
 });
 vi.mock("~/components/layout", () => ({

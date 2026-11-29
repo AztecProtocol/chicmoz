@@ -115,7 +115,7 @@ export const EpochDetailPage: FC = () => {
               ‹ #{(number - 1n).toString()}
             </Link>
           )}
-          {isEpochNumberString(next) && (
+          {epoch.ended && isEpochNumberString(next) && (
             <Link to="/epochs/$epochNumber" params={{ epochNumber: next }}>
               #{next} ›
             </Link>
@@ -137,7 +137,7 @@ export const EpochDetailPage: FC = () => {
             {fmtNum(epoch.firstSlot)} – {fmtNum(epoch.lastSlot)}
             <span className="mute">
               {" "}
-              · {epoch.epochDuration} slots ·{" "}
+              · {plural(epoch.epochDuration, "slot")} ·{" "}
               {epoch.ended ? "ended" : "in progress"}
             </span>
           </DetailField>

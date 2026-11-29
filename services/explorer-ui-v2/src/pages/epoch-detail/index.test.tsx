@@ -133,7 +133,7 @@ const epochLinks = (links: string[]) =>
   links.filter((href) => href.startsWith("/epochs/"));
 
 describe("EpochDetailPage", () => {
-  it("shows an epoch with its slots, its checkpoints and blocks, each finalized proof and its neighbours", () => {
+  it("shows an epoch with its slots, its checkpoints and blocks, each finalized proof and the previous epoch", () => {
     const { text, links } = render(epoch);
 
     expect(text).toContain(
@@ -160,13 +160,15 @@ describe("EpochDetailPage", () => {
       "/checkpoints/33601",
       "/checkpoints/33608",
     ]);
-    expect(epochLinks(links)).toEqual(["/epochs/1057", "/epochs/1059"]);
+    // In progress: no block is in a later slot, so no next epoch exists yet.
+    expect(epochLinks(links)).toEqual(["/epochs/1057"]);
   });
 
-  it("says an epoch has ended once a later slot has a block", () => {
-    expect(render({ ...epoch, ended: true }).text).toContain(
-      "· 32 slots · ended",
-    );
+  it("says an epoch has ended once a later slot has a block, and links the next epoch", () => {
+    const { text, links } = render({ ...epoch, ended: true });
+
+    expect(text).toContain("· 32 slots · ended");
+    expect(epochLinks(links)).toEqual(["/epochs/1057", "/epochs/1059"]);
   });
 
   it.each([
@@ -180,9 +182,9 @@ describe("EpochDetailPage", () => {
   });
 
   it("links no previous epoch from epoch 0", () => {
-    expect(epochLinks(render({ ...epoch, epochNumber: 0 }).links)).toEqual([
-      "/epochs/1",
-    ]);
+    expect(
+      epochLinks(render({ ...epoch, epochNumber: 0, ended: true }).links),
+    ).toEqual(["/epochs/1"]);
   });
 
   it.each([
