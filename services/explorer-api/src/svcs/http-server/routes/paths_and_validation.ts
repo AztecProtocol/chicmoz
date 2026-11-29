@@ -189,7 +189,7 @@ export const getEpochSchema = z.object({
 export const getEpochsSchema = z.object({
   query: z.object({
     from: int8NumberSchema.optional(),
-    limit: pageLimitSchema(20, 10),
+    limit: pageLimitSchema(12, 10),
   }),
 });
 
