@@ -28,6 +28,7 @@ export const functionSelector = "functionSelector";
 export const artifactHash = "artifactHash";
 export const jobId = "jobId";
 export const checkpointNumber = "checkpointNumber";
+export const epochNumber = "epochNumber";
 
 export const paths = {
   latestHeight: "/l2/latest-height",
@@ -41,6 +42,8 @@ export const paths = {
 
   checkpoints: "/l2/checkpoints",
   checkpoint: `/l2/checkpoints/:${checkpointNumber}`,
+  epochs: "/l2/epochs",
+  epoch: `/l2/epochs/:${epochNumber}`,
 
   txEffects: "/l2/tx-effects",
   txEffectsByBlockHeight: `/l2/blocks/:${blockHeight}/tx-effects`,
@@ -148,7 +151,8 @@ export const getBlocksSchema = z.object({
   }),
 });
 
-const checkpointNumberSchema = z
+// A checkpoint or an epoch number.
+const int8NumberSchema = z
   .string()
   .refine(isCheckpointNumberString, {
     message:
@@ -156,21 +160,37 @@ const checkpointNumberSchema = z
   })
   .transform((value) => BigInt(value));
 
+const pageLimitSchema = (max: number, defaultLimit: number) =>
+  z
+    .string()
+    .regex(/^[0-9]{1,2}$/)
+    .transform(Number)
+    .pipe(z.number().int().min(1).max(max))
+    .default(defaultLimit);
+
 export const getCheckpointSchema = z.object({
   params: z.object({
-    [checkpointNumber]: checkpointNumberSchema,
+    [checkpointNumber]: int8NumberSchema,
   }),
 });
 
 export const getCheckpointsSchema = z.object({
   query: z.object({
-    from: checkpointNumberSchema.optional(),
-    limit: z
-      .string()
-      .regex(/^[0-9]{1,2}$/)
-      .transform(Number)
-      .pipe(z.number().int().min(1).max(50))
-      .default(20),
+    from: int8NumberSchema.optional(),
+    limit: pageLimitSchema(50, 20),
+  }),
+});
+
+export const getEpochSchema = z.object({
+  params: z.object({
+    [epochNumber]: int8NumberSchema,
+  }),
+});
+
+export const getEpochsSchema = z.object({
+  query: z.object({
+    from: int8NumberSchema.optional(),
+    limit: pageLimitSchema(20, 10),
   }),
 });
 
