@@ -13,12 +13,12 @@ import { type DbReader, INT8_MAX } from "../l2-checkpoint/matched-block.js";
 import {
   type EpochRead,
   READ_ONLY_SNAPSHOT,
+  applyEpochReadSettings,
   epochOf,
   highestLabelledSlot,
   lastSlotOf,
   readEpochFrame,
   readEpochs,
-  withoutJit,
 } from "./get.js";
 
 /**
@@ -70,7 +70,7 @@ export const getEpochs = async ({
     return [];
   }
   const read = await db().transaction(async (dbTx) => {
-    await withoutJit(dbTx);
+    await applyEpochReadSettings(dbTx);
     const frame = await readEpochFrame(dbTx, version);
     if (!frame) {
       return null;

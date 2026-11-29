@@ -8476,7 +8476,7 @@
             "name": "limit",
             "schema": {
               "default": 10,
-              "maximum": 20,
+              "maximum": 12,
               "minimum": 1,
               "type": "integer"
             }

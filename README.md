@@ -670,7 +670,7 @@ Get a page of epochs that hold a stored canonical block with a checkpoint number
 **Query Parameters**:
 
 - `from`: Highest epoch number to return, inclusive (default: the newest; at most 9223372036854775807)
-- `limit`: Items per page (default: 10, 1 to 20)
+- `limit`: Items per page (default: 10, 1 to 12)
 
 **Response**:
 

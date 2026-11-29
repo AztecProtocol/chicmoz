@@ -43,7 +43,7 @@ export const openapi_GET_L2_EPOCHS: OpenAPIObject["paths"] = {
         {
           name: "limit",
           in: "query",
-          schema: { type: "integer", minimum: 1, maximum: 20, default: 10 },
+          schema: { type: "integer", minimum: 1, maximum: 12, default: 10 },
         },
       ],
       responses: {

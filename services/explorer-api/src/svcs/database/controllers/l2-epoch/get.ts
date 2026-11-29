@@ -273,13 +273,21 @@ export const READ_ONLY_SNAPSHOT = {
   accessMode: "read only",
 } as const;
 
+// The slot walk passes over blocks without a checkpoint number, so its work is not bounded by the page.
+const EPOCH_READ_STATEMENT_TIMEOUT_MS = 5_000;
+
 /**
- * No JIT for the rest of `dbTx`: the walks' row estimates pass its cost
- * threshold on a page of epochs, and compiling them takes longer than
- * running them.
+ * The epoch reads' settings for the rest of `dbTx`: their statement timeout,
+ * and no JIT, since the walks' row estimates pass its cost threshold on a
+ * page of epochs and compiling them takes longer than running them.
  */
-export const withoutJit = (dbTx: DbReader) =>
-  dbTx.execute(sql`SELECT set_config('jit', 'off', true)`);
+export const applyEpochReadSettings = (
+  dbTx: DbReader,
+  timeoutMs = EPOCH_READ_STATEMENT_TIMEOUT_MS,
+) =>
+  dbTx.execute(
+    sql`SELECT set_config('statement_timeout', ${String(timeoutMs)}, true), set_config('jit', 'off', true)`,
+  );
 
 /**
  * One epoch of the current rollup version, read in one snapshot; null while
@@ -293,7 +301,7 @@ export const getEpoch = async (
     return null;
   }
   const read = await db().transaction(async (dbTx) => {
-    await withoutJit(dbTx);
+    await applyEpochReadSettings(dbTx);
     const frame = await readEpochFrame(dbTx, version);
     if (!frame || epochNumber * BigInt(frame.epochDuration) > INT8_MAX) {
       return null;

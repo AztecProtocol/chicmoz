@@ -418,7 +418,30 @@ describe("the epoch routes", () => {
     });
   });
 
-  it("the list pages the epochs highest first from `from`, inclusive, each the detail without its checkpoints, and caps the limit at 20", async () => {
+  it("the epoch reads' statement timeout cancels a longer statement of their transaction, and only there", async () => {
+    const { applyEpochReadSettings } = await import(
+      "../../src/svcs/database/controllers/l2-epoch/get.js"
+    );
+    const { getDb } = await import("@chicmoz-pkg/postgres-helper");
+    const messages = (error: unknown): string =>
+      error instanceof Error ? `${error.message} ${messages(error.cause)}` : "";
+
+    const failure = await getDb()
+      .transaction(async (dbTx) => {
+        await applyEpochReadSettings(dbTx, 1);
+        await dbTx.execute(sql`SELECT pg_sleep(0.05)`);
+      })
+      .catch((error: unknown) => error);
+
+    expect(messages(failure)).toContain(
+      "canceling statement due to statement timeout",
+    );
+    expect(await execute(sql`SHOW statement_timeout`)).toMatchObject({
+      rows: [{ statement_timeout: "0" }],
+    });
+  });
+
+  it("the list pages the epochs highest first from `from`, inclusive, each the detail without its checkpoints, and caps the limit at 12", async () => {
     await checkpoint({
       height: 90000n,
       checkpointNumber: 5000000,
@@ -456,10 +479,9 @@ describe("the epoch routes", () => {
     expect(checkpoints).toHaveLength(1);
 
     for (const [limit, status] of [
-      ["1", 200],
-      ["20", 200],
+      ["12", 200],
       ["0", 400],
-      ["21", 400],
+      ["13", 400],
     ] as const) {
       expect(await statusOf(`/l2/epochs?limit=${limit}`), limit).toBe(status);
     }
