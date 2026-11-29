@@ -232,6 +232,7 @@ describe("the epoch routes", () => {
   });
 
   it("a proof of the next epoch is listed there, not in the epoch below, which has ended", async () => {
+    expect((await detail(1058)).ended).toBe(false);
     await checkpoint({
       height: 47010n,
       checkpointNumber: 33620,
@@ -246,11 +247,17 @@ describe("the epoch routes", () => {
     expect(below.ended).toBe(true);
   });
 
-  it("the finalized proofs of two provers in one epoch are both listed, earliest L1 block first", async () => {
+  it("the finalized proofs of two provers in one epoch are both listed, earliest L1 block first, from its lowest proposed checkpoint", async () => {
+    // Below the proposed ones, a checkpoint with no L1 proposal.
+    await checkpoint({
+      height: 59990n,
+      checkpointNumber: 1999999,
+      slotNumber: first(20000),
+    });
     await checkpoint({
       height: 60000n,
       checkpointNumber: 2000000,
-      slotNumber: first(20000),
+      slotNumber: first(20000) + 1,
       l1Block: 2000,
     });
     await checkpoint({
@@ -268,7 +275,11 @@ describe("the epoch routes", () => {
       [prover(0xa2), "2000001"],
       [prover(0xa1), "2000000"],
     ]);
-    expect(epoch).toMatchObject({ checkpointCount: 2, blockCount: 3 });
+    expect(epoch).toMatchObject({
+      firstCheckpoint: "1999999",
+      checkpointCount: 3,
+      blockCount: 4,
+    });
   });
 
   it("an epoch with blocks and no finalized proof lists none", async () => {
@@ -418,6 +429,31 @@ describe("the epoch routes", () => {
     });
   });
 
+  it("epoch 0 is served, and a page down onto it stops there", async () => {
+    await checkpoint({
+      height: 100n,
+      checkpointNumber: 10,
+      slotNumber: first(0) + 3,
+    });
+    await checkpoint({
+      height: 110n,
+      checkpointNumber: 11,
+      slotNumber: first(1),
+    });
+
+    expect(await detail(0)).toMatchObject({
+      epochNumber: 0,
+      firstSlot: 0,
+      lastSlot: 31,
+      firstCheckpoint: "10",
+      checkpointCount: 1,
+    });
+    expect((await page("from=1&limit=3")).map((e) => e.epochNumber)).toEqual([
+      1, 0,
+    ]);
+    expect((await page("from=0")).map((e) => e.epochNumber)).toEqual([0]);
+  });
+
   it("the epoch reads' statement timeout cancels a longer statement of their transaction, and only there", async () => {
     const { applyEpochReadSettings } = await import(
       "../../src/svcs/database/controllers/l2-epoch/get.js"
@@ -487,9 +523,21 @@ describe("the epoch routes", () => {
     }
   });
 
-  it("while the rollup's epoch length is not stored, an epoch is 404 and the list is empty", async () => {
-    await execute(sql`UPDATE "l2_chain_info" SET "epoch_duration" = NULL`);
-    await bumpChainRevision();
+  it("once a new rollup is stored without its epoch length, an epoch is 404 and the list is empty, also after cached reads", async () => {
+    expect((await detail(1058)).epochNumber).toBe(1058);
+    expect((await page("")).length).toBeGreaterThan(0);
+
+    // A rollup address change clears the stored epoch length.
+    await deliver(stakingAssetInfoHandler, {
+      chainInfo: {
+        ...chainInfoEvent.chainInfo,
+        rollupVersion: BigInt(VERSION),
+        l1ContractAddresses: {
+          ...chainInfoEvent.chainInfo.l1ContractAddresses,
+          rollupAddress: `0x${"0e".repeat(20)}`,
+        },
+      },
+    });
 
     expect(await statusOf("/l2/epochs/1058")).toBe(404);
     expect(await page("")).toEqual([]);
