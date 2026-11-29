@@ -8,28 +8,36 @@ export type Expected = {
   height: number;
   hash: string;
   archive: string;
+  slot: number;
   checkpointNumber: number;
   indexWithinCheckpoint: number;
   proposal?: { l1BlockNumber: bigint; l1TransactionHash: string };
 };
 
+const rollupOnAnvil = async (node: AztecNode, anvilUrl: string) => {
+  const { rollupAddress } = await node.getL1ContractAddresses();
+  return {
+    address: rollupAddress.toString(),
+    l1: createPublicClient({
+      transport: http(anvilUrl, { timeout: 10_000 }),
+    }),
+  };
+};
+
 /**
- * Heights 1..`upTo` from the node, with the checkpoint placement it reports,
- * each joined to the rollup's `CheckpointProposed` log carrying its archive
- * root. The local network builds one block per checkpoint, so every block has
- * its own log.
+ * Heights 1..`upTo` from the node, with the slot and checkpoint placement it
+ * reports, each joined to the rollup's `CheckpointProposed` log carrying its
+ * archive root. The local network builds one block per checkpoint, so every
+ * block has its own log.
  */
 export const expectedBlocks = async (
   node: AztecNode,
   anvilUrl: string,
   upTo: number,
 ): Promise<Expected[]> => {
-  const { rollupAddress } = await node.getL1ContractAddresses();
-  const l1 = createPublicClient({
-    transport: http(anvilUrl, { timeout: 10_000 }),
-  });
+  const { address, l1 } = await rollupOnAnvil(node, anvilUrl);
   const logs = await l1.getContractEvents({
-    address: rollupAddress.toString(),
+    address,
     abi: RollupAbi,
     eventName: "CheckpointProposed",
     fromBlock: 0n,
@@ -54,10 +62,26 @@ export const expectedBlocks = async (
       height,
       hash: block.hash.toString().toLowerCase(),
       archive,
+      slot: Number(block.header.globalVariables.slotNumber),
       checkpointNumber: block.checkpointNumber,
       indexWithinCheckpoint: block.indexWithinCheckpoint,
       proposal: byArchive.get(archive),
     });
   }
   return expected;
+};
+
+/** The rollup's slots per epoch, as the rollup on anvil gives it. */
+export const rollupEpochDuration = async (
+  node: AztecNode,
+  anvilUrl: string,
+): Promise<number> => {
+  const { address, l1 } = await rollupOnAnvil(node, anvilUrl);
+  return Number(
+    await l1.readContract({
+      address,
+      abi: RollupAbi,
+      functionName: "getEpochDuration",
+    }),
+  );
 };
