@@ -454,24 +454,27 @@ describe("the epoch routes", () => {
     expect((await page("from=0")).map((e) => e.epochNumber)).toEqual([0]);
   });
 
-  it("the epoch reads' statement timeout cancels a longer statement of their transaction, and only there", async () => {
-    const { applyEpochReadSettings } = await import(
+  it("an epoch read past its deadline is cancelled on its next statement, without a full timeout, and only in its transaction", async () => {
+    const { startEpochRead } = await import(
       "../../src/svcs/database/controllers/l2-epoch/get.js"
     );
     const { getDb } = await import("@chicmoz-pkg/postgres-helper");
-    const messages = (error: unknown): string =>
-      error instanceof Error ? `${error.message} ${messages(error.cause)}` : "";
+    let cancelledAfterMs = Infinity;
 
     const failure = await getDb()
       .transaction(async (dbTx) => {
-        await applyEpochReadSettings(dbTx, 1);
-        await dbTx.execute(sql`SELECT pg_sleep(0.05)`);
+        const toTimeLeft = await startEpochRead(dbTx, 400);
+        await new Promise((resolve) => setTimeout(resolve, 450));
+        await toTimeLeft();
+        const started = Date.now();
+        await dbTx
+          .execute(sql`SELECT pg_sleep(1)`)
+          .finally(() => (cancelledAfterMs = Date.now() - started));
       })
       .catch((error: unknown) => error);
 
-    expect(messages(failure)).toContain(
-      "canceling statement due to statement timeout",
-    );
+    expect(failure).toMatchObject({ code: "57014" });
+    expect(cancelledAfterMs).toBeLessThan(300);
     expect(await execute(sql`SHOW statement_timeout`)).toMatchObject({
       rows: [{ statement_timeout: "0" }],
     });
