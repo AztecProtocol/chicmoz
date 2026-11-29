@@ -11,6 +11,7 @@ import {
 } from "../l2-checkpoint/get.js";
 import { type DbReader, INT8_MAX } from "../l2-checkpoint/matched-block.js";
 import {
+  type EpochRead,
   READ_ONLY_SNAPSHOT,
   epochOf,
   highestLabelledSlot,
@@ -45,11 +46,17 @@ const pageOfEpochs = async (
   return rows.map((row) => BigInt(row.e));
 };
 
+// A walk step whose epoch holds only labels of checkpoints headed in other
+// epochs (a reorg in progress or a stray label) resolves to no row, and the
+// next walk goes on below it. A consistent chain needs none; three bound a
+// request to four walks' reads.
+const EXTRA_WALKS_MAX = 3;
+
 /**
  * A page of the current rollup version's epochs, highest number first,
  * starting at `from` (inclusive; the newest when undefined), read in one
- * snapshot with a fixed number of statements whatever the page size. Empty
- * while the rollup's epoch length is not stored.
+ * snapshot with a fixed number of statements per walk whatever the page
+ * size. Empty while the rollup's epoch length is not stored.
  */
 export const getEpochs = async ({
   from,
@@ -68,22 +75,33 @@ export const getEpochs = async ({
     if (!frame) {
       return null;
     }
-    const epochNumbers = await pageOfEpochs(
-      dbTx,
-      version,
-      frame.epochDuration,
-      from === undefined ? INT8_MAX : lastSlotOf(from, frame.epochDuration),
-      limit,
-    );
-    return {
-      frame,
-      epochs: await readEpochs(
+    const epochs: EpochRead[] = [];
+    let fromSlot =
+      from === undefined ? INT8_MAX : lastSlotOf(from, frame.epochDuration);
+    for (let walk = 0; walk <= EXTRA_WALKS_MAX; walk++) {
+      const wanted = limit - epochs.length;
+      const epochNumbers = await pageOfEpochs(
         dbTx,
         version,
         frame.epochDuration,
-        epochNumbers,
-      ),
-    };
+        fromSlot,
+        wanted,
+      );
+      epochs.push(
+        ...(await readEpochs(dbTx, version, frame.epochDuration, epochNumbers)),
+      );
+      const lowest = epochNumbers[epochNumbers.length - 1];
+      if (
+        epochs.length >= limit ||
+        epochNumbers.length < wanted ||
+        lowest === undefined ||
+        lowest === 0n
+      ) {
+        break;
+      }
+      fromSlot = lastSlotOf(lowest - 1n, frame.epochDuration);
+    }
+    return { frame, epochs };
   }, READ_ONLY_SNAPSHOT);
   if (!read) {
     return [];
