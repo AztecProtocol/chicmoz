@@ -1,5 +1,6 @@
 export * from "./l2Block.js";
 export * from "./checkpoint.js";
+export * from "./epoch.js";
 export * from "./l2Contract.js";
 export * from "./l2TxEffect.js";
 export * from "./fee-recipient.js";
