@@ -9,6 +9,7 @@ export * from "./contract-classes.js";
 export * from "./contract-instance-balance.js";
 export * from "./contract-instances.js";
 export * from "./dropped-tx.js";
+export * from "./epochs.js";
 export * from "./fee-recipients.js";
 export * from "./fpc-relationships.js";
 export * from "./fpc-transactions.js";
