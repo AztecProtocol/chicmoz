@@ -569,6 +569,12 @@
 .checkpoint-proposal-cols {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 110px;
 }
+.epochs-cols {
+  grid-template-columns: 90px minmax(0, 1fr) 90px 70px 70px 112px 70px;
+}
+.epoch-checkpoint-cols {
+  grid-template-columns: 110px minmax(0, 1fr) 50px 80px 112px 110px;
+}
 .txs-cols {
   grid-template-columns: minmax(0, 1fr) 100px 130px 100px 90px;
 }
@@ -1830,6 +1836,8 @@
   .checkpoint-block-cols,
   .checkpoint-proof-cols,
   .checkpoint-proposal-cols,
+  .epochs-cols,
+  .epoch-checkpoint-cols,
   .validator-cols,
   .txs-cols {
     grid-template-columns: 1fr 110px;
@@ -1839,6 +1847,8 @@
   .checkpoint-block-cols > :nth-child(n + 3),
   .checkpoint-proof-cols > :nth-child(n + 3),
   .checkpoint-proposal-cols > :nth-child(n + 3),
+  .epochs-cols > :nth-child(n + 3),
+  .epoch-checkpoint-cols > :nth-child(n + 3),
   .validator-cols > :nth-child(n + 3),
   .txs-cols > :nth-child(n + 3) {
     display: none;

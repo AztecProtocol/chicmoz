@@ -190,7 +190,12 @@ export const CheckpointDetailPage: FC = () => {
               {checkpoint.epoch === null ? (
                 <span className="mute">not known yet</span>
               ) : (
-                fmtNum(checkpoint.epoch)
+                <Link
+                  to="/epochs/$epochNumber"
+                  params={{ epochNumber: checkpoint.epoch.toString() }}
+                >
+                  {fmtNum(checkpoint.epoch)}
+                </Link>
               )}
             </DetailField>
             <DetailField label="Status" width="wide">

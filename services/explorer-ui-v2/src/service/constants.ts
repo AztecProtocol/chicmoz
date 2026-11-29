@@ -18,6 +18,8 @@ export const aztecExplorer = {
   getL2Checkpoints: "/l2/checkpoints",
   getL2Checkpoint: (checkpointNumber: string) =>
     `/l2/checkpoints/${checkpointNumber}`,
+  getL2Epochs: "/l2/epochs",
+  getL2Epoch: (epochNumber: string) => `/l2/epochs/${epochNumber}`,
   getL2TxEffects: "/l2/tx-effects",
   getL2TxEffectByHash: (hash: string) => `/l2/tx-effects/${hash}`,
   getL2TxEffectsByHeight: (height: bigint) => `/l2/blocks/${height}/tx-effects`,
