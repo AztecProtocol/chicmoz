@@ -302,6 +302,13 @@
       "when": 1779960000021,
       "tag": "0042_chain_info_epoch_duration",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1779960000022,
+      "tag": "0043_global_variables_slot",
+      "breakpoints": true
     }
   ]
 }
