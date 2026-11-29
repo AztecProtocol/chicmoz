@@ -23,6 +23,7 @@ export type TopBarActive =
   | "home"
   | "blocks"
   | "checkpoints"
+  | "epochs"
   | "txs"
   | "contracts"
   | "validators"
@@ -63,6 +64,7 @@ const MORE_NAV_ITEMS: NavItem[] = [
     to: "/checkpoints",
     group: "aztec",
   },
+  { key: "epochs", label: "Epochs", to: "/epochs", group: "aztec" },
   { key: "ecosystem", label: "Ecosystem", to: "/ecosystem", group: "aztec" },
   { key: "validators", label: "Validators", to: "/validators", group: "aztec" },
   {

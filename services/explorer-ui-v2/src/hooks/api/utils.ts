@@ -44,6 +44,8 @@ export const queryKeyGenerator = {
     from,
     limit,
   ],
+  epoch: (epochNumber: string) => ["epoch", epochNumber],
+  epochs: (from: string | undefined, limit: number) => ["epochs", from, limit],
   l2TipsHealth: ["l2TipsHealth"],
 
   latestTxEffects: ["latestTxEffects"],
