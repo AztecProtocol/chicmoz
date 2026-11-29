@@ -10,6 +10,7 @@ import {
   DetailField,
   EtherscanResourceLink,
   HashCell,
+  ProofsTable,
   StatusPill,
   TxEtherscanLink,
 } from "~/components/common";
@@ -275,53 +276,7 @@ export const CheckpointDetailPage: FC = () => {
           </h3>
         </div>
         {checkpoint.proofs.length > 0 ? (
-          <>
-            <div className="table-head checkpoint-proof-cols">
-              <div>Prover</div>
-              <div>Proof tx</div>
-              <div className="right">End checkpoint</div>
-              <div className="right">L1 block</div>
-              <div className="right">Age</div>
-            </div>
-            {checkpoint.proofs.map((proof) => (
-              <div
-                key={`${proof.lastCheckpointNumber}-${proof.proverId}`}
-                className="trow checkpoint-proof-cols"
-              >
-                <AddressEtherscanLink
-                  address={proof.proverId}
-                  content={truncateHashString(proof.proverId, 10, 8)}
-                  title="View prover on Etherscan"
-                />
-                <TxEtherscanLink
-                  txHash={proof.l1TransactionHash ?? undefined}
-                  content={
-                    proof.l1TransactionHash
-                      ? truncateHashString(proof.l1TransactionHash, 10, 8)
-                      : "—"
-                  }
-                  eventLog
-                  title="View proof verification transaction on Etherscan"
-                />
-                <span className="num">
-                  {proof.lastCheckpointNumber === number ? (
-                    proof.lastCheckpointNumber.toString()
-                  ) : (
-                    <Link
-                      to="/checkpoints/$checkpointNumber"
-                      params={{
-                        checkpointNumber: proof.lastCheckpointNumber.toString(),
-                      }}
-                    >
-                      {proof.lastCheckpointNumber.toString()}
-                    </Link>
-                  )}
-                </span>
-                <span className="num">#{fmtNum(proof.l1BlockNumber)}</span>
-                <span className="age">{ageStr(proof.l1BlockTimestamp)}</span>
-              </div>
-            ))}
-          </>
+          <ProofsTable proofs={checkpoint.proofs} checkpointNumber={number} />
         ) : (
           <div className="empty-state">
             {unlistedProofNote(status) ?? "not proven yet"}
