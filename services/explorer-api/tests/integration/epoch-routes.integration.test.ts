@@ -362,7 +362,7 @@ describe("the epoch routes", () => {
     };
     expect(await statuses()).toEqual(["unknown", "unknown"]);
 
-    const atLow = {
+    const atLow: L2TipsEvent["tips"]["checkpointed"] = {
       block: { number: 70000, hash: low.hash },
       checkpoint: { number: 2999999, hash: `0x${"30".repeat(32)}` },
     };
