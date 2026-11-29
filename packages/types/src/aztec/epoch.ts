@@ -28,7 +28,7 @@ export const chicmozL2EpochSummarySchema = z.object({
   ended: z
     .boolean()
     .describe(
-      "Whether a stored canonical block of this rollup version has a slot after `lastSlot`.",
+      "Whether the highest canonical block of this rollup version, by height, has a slot after `lastSlot`.",
     ),
   status: checkpoint.status.describe(
     "Native status of the epoch's last block.",

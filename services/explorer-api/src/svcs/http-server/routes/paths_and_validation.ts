@@ -151,7 +151,6 @@ export const getBlocksSchema = z.object({
   }),
 });
 
-// A checkpoint or an epoch number.
 const int8NumberSchema = z
   .string()
   .refine(isCheckpointNumberString, {
