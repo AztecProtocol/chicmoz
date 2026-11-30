@@ -432,7 +432,7 @@ describe("L1 WebSocket client", () => {
     }
   });
 
-  it("restarts after the finalized block when it is the last delivered one", async () => {
+  it("keeps its filter when the finalized block is the last delivered one", async () => {
     const { chain, delivered, stop, node: first } = await startWatched();
     let node = first;
     try {
@@ -444,11 +444,13 @@ describe("L1 WebSocket client", () => {
       chain.finalized = 11n;
       chain.logs.set(12n, [logAt(12n)]);
       node = await startNode({ port: node.port, chain });
-      await vi.waitFor(() => expect(node.newFilters).toEqual([11n, 12n]));
+      // A node that reports only logs mined after a filter's creation would
+      // lose block 12 with a second filter.
       const both = [logAt(11n), logAt(12n)].map(idOf);
       await vi.waitFor(() => expect(delivered).toEqual(both));
       await afterAPoll(node);
-      expect(node.newFilters).toEqual([11n, 12n]);
+      await afterAPoll(node);
+      expect(node.newFilters).toEqual([11n]);
       expect(delivered).toEqual(both);
     } finally {
       stop();
@@ -486,7 +488,7 @@ describe("L1 WebSocket client", () => {
       await vi.waitFor(() => expect(delivered).toHaveLength(3));
       await afterAPoll(node);
 
-      // It comes back, and a re-created filter reports it.
+      // It comes back, and the filter, rewound here, reports it again.
       chain.logs.set(12n, [logAt(12n)]);
       for (const id of node.filters.keys()) {
         node.filters.set(id, 12n);

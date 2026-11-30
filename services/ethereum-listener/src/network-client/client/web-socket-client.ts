@@ -257,9 +257,9 @@ export const createWebSocketClient = ({
         args: Parameters<typeof base.createContractEventFilter>[0],
       ) => base.createContractEventFilter({ ...args, fromBlock: resumeFrom }),
     };
-    // viem's eth_getLogs fallback reads [fromBlock, head] in one request, which
-    // endpoints cap, so it starts after the last delivered block.
-    const fallbackFrom = () =>
+    // The first block with nothing delivered yet. viem's eth_getLogs fallback
+    // starts there: it reads [fromBlock, head] in one request, which endpoints cap.
+    const nextUnread = () =>
       deliveredAtResume && resumeFrom !== undefined
         ? resumeFrom + 1n
         : resumeFrom;
@@ -317,7 +317,7 @@ export const createWebSocketClient = ({
         { ...resuming, uid: randomUUID() },
         {
           ...parameters,
-          fromBlock: fallbackFrom(),
+          fromBlock: nextUnread(),
           onLogs: (logs) => {
             const fresh = keepNew(logs);
             if (fresh.length > 0) {
@@ -335,7 +335,8 @@ export const createWebSocketClient = ({
     let unwatch = start();
     const restart = (finalized?: bigint) => {
       if (finalized !== undefined) {
-        if (resumeFrom === undefined || finalized < resumeFrom) {
+        const next = nextUnread();
+        if (next === undefined || finalized < next) {
           return;
         }
         resumeFrom = finalized + 1n;
