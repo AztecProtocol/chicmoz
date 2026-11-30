@@ -30,7 +30,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const abi = parseAbi(["event Foo(uint256 indexed x)"]);
 const address = "0x00000000000000000000000000000000000000aa";
-const logAt = (block: bigint) => ({
+const logAt = (block: bigint, removed = false) => ({
   address,
   topics: encodeEventTopics({ abi, eventName: "Foo", args: { x: block } }),
   data: "0x",
@@ -39,10 +39,15 @@ const logAt = (block: bigint) => ({
   transactionHash: pad(toHex(block), { size: 32 }),
   transactionIndex: "0x0",
   logIndex: "0x0",
-  removed: false,
+  removed,
 });
 
-type Chain = { head: bigint; logs: Map<bigint, ReturnType<typeof logAt>[]> };
+type Chain = {
+  head: bigint;
+  logs: Map<bigint, ReturnType<typeof logAt>[]>;
+  /** Number of the block answered for the "finalized" tag, or none. */
+  finalized?: bigint;
+};
 /** Filter id to the first block its next getFilterChanges returns. */
 type Filters = Map<string, bigint>;
 let filterIds = 0;
@@ -50,7 +55,7 @@ let filterIds = 0;
 /**
  * JSON-RPC over WebSocket. A new filter's first getFilterChanges returns the
  * logs since its fromBlock, as anvil does, so a filter re-created from an old
- * block re-delivers.
+ * block re-delivers. A filter from a block ahead of the head is refused.
  */
 const startNode = async ({
   port = 0,
@@ -67,6 +72,7 @@ const startNode = async ({
   uninstallDelayMs?: number;
 } = {}) => {
   const newFilters: bigint[] = [];
+  let polls = 0;
   const wss = new WebSocketServer({
     host: "127.0.0.1",
     port,
@@ -95,10 +101,27 @@ const startNode = async ({
       switch (method) {
         case "eth_blockNumber":
           return reply(toHex(chain.head));
+        case "eth_getBlockByNumber": {
+          const n = params?.[0] === "finalized" ? chain.finalized : undefined;
+          if (n === undefined) {
+            return reply(null);
+          }
+          const hash = pad(toHex(n), { size: 32 });
+          return reply({ number: toHex(n), hash, timestamp: "0x0" });
+        }
         case "eth_newFilter": {
           const { fromBlock } = params?.[0] as { fromBlock: Hex };
-          const created = toHex(++filterIds);
           newFilters.push(BigInt(fromBlock));
+          if (BigInt(fromBlock) > chain.head) {
+            return socket.send(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id,
+                error: { code: -32602, message: "fromBlock after head" },
+              }),
+            );
+          }
+          const created = toHex(++filterIds);
           filters.set(created, BigInt(fromBlock));
           return reply(created);
         }
@@ -107,6 +130,7 @@ const startNode = async ({
           if (from === undefined) {
             return unknownFilter();
           }
+          polls++;
           filters.set(filterId, chain.head + 1n);
           return reply(
             [...chain.logs]
@@ -128,6 +152,11 @@ const startNode = async ({
     port: (wss.address() as AddressInfo).port,
     filters,
     newFilters,
+    /**
+     * Polls answered from a live filter. A watcher sends its next poll only
+     * after it has handled the previous answer.
+     */
+    polls: () => polls,
     openSockets: () =>
       [...wss.clients].filter((c) => c.readyState === c.OPEN).length,
     close: async () => {
@@ -153,6 +182,49 @@ const startDeadPort = async (port: number) => {
       await once(server, "close");
     },
   };
+};
+
+/** A node at block 11 with one log there, and a watcher of Foo from block 10. */
+const startWatched = async () => {
+  const chain: Chain = { head: 11n, logs: new Map([[11n, [logAt(11n)]]]) };
+  const node = await startNode({ chain });
+  const { client, close } = createWebSocketClient({
+    chain: foundry,
+    url: `ws://127.0.0.1:${node.port}`,
+    reconnectDelayMs: DELAY_MS,
+  });
+  const delivered: string[] = [];
+  const unwatch = getContract({ abi, address, client }).watchEvent.Foo(
+    {},
+    {
+      fromBlock: 10n,
+      pollingInterval: 20,
+      onLogs: (logs) =>
+        delivered.push(
+          ...logs.map((l) => `${l.blockNumber}:${l.blockHash}:${l.logIndex}`),
+        ),
+    },
+  );
+  return {
+    chain,
+    node,
+    delivered,
+    stop: () => {
+      unwatch();
+      close();
+    },
+  };
+};
+const idOf = (log: ReturnType<typeof logAt>) =>
+  `${BigInt(log.blockNumber)}:${log.blockHash}:${BigInt(log.logIndex)}`;
+
+/**
+ * Resolves once the watcher has handled an answer the node computed after
+ * this call: it sends a poll only after handling the previous answer.
+ */
+const afterAPoll = async (node: { polls: () => number }) => {
+  const seen = node.polls();
+  await vi.waitFor(() => expect(node.polls()).toBeGreaterThan(seen + 1));
 };
 
 describe("L1 WebSocket client", () => {
@@ -217,7 +289,7 @@ describe("L1 WebSocket client", () => {
     await node.close();
   });
 
-  it("restarts a watcher after its last delivered block, whether the node lost or kept its filters", async () => {
+  it("restarts a watcher at its last delivered block without delivering it again, whether the node lost or kept its filters", async () => {
     const chain: Chain = { head: 11n, logs: new Map([[11n, [logAt(11n)]]]) };
     let node = await startNode({ chain });
     const { port } = node;
@@ -244,7 +316,7 @@ describe("L1 WebSocket client", () => {
     await node.close();
     await sleep(300);
     node = await startNode({ port, chain });
-    await vi.waitFor(() => expect(node.newFilters).toEqual([12n]), {
+    await vi.waitFor(() => expect(node.newFilters).toEqual([11n]), {
       timeout: 3_000,
     });
     await sleep(150);
@@ -263,11 +335,128 @@ describe("L1 WebSocket client", () => {
     });
     await sleep(150);
     expect(delivered).toEqual([11n, 13n]);
-    expect(node.newFilters).toEqual([12n]);
+    expect(node.newFilters).toEqual([11n]);
     expect(errors).toEqual([]);
 
     unwatch();
     close();
     await node.close();
+  });
+
+  it("re-creates a lost filter at the last delivered block, delivering only its undelivered logs", async () => {
+    const { chain, node, delivered, stop } = await startWatched();
+    try {
+      await vi.waitFor(() => expect(delivered).toEqual([idOf(logAt(11n))]));
+
+      // The node loses the filter on an open socket.
+      const sameBlock = { ...logAt(11n), logIndex: "0x1" };
+      node.filters.clear();
+      chain.head = 13n;
+      chain.logs.set(11n, [logAt(11n), sameBlock]);
+      chain.logs.set(13n, [logAt(13n)]);
+      await vi.waitFor(() => expect(node.newFilters).toEqual([10n, 11n]));
+      const all = [logAt(11n), sameBlock, logAt(13n)].map(idOf);
+      await vi.waitFor(() => expect(delivered).toEqual(all));
+      await afterAPoll(node);
+      expect(delivered).toEqual(all);
+      expect(node.openSockets()).toBe(1);
+    } finally {
+      stop();
+      await node.close();
+    }
+  });
+
+  it("judges every log of one answer against the position before it, whatever their order", async () => {
+    const { chain, node, delivered, stop } = await startWatched();
+    try {
+      await vi.waitFor(() => expect(delivered).toEqual([idOf(logAt(11n))]));
+
+      // The re-created filter answers with block 12 before block 11.
+      node.filters.clear();
+      chain.head = 12n;
+      chain.logs = new Map([
+        [12n, [logAt(12n)]],
+        [11n, [logAt(11n)]],
+      ]);
+      const both = [logAt(11n), logAt(12n)].map(idOf);
+      await vi.waitFor(() => expect(delivered).toEqual(both));
+      await afterAPoll(node);
+      expect(delivered).toEqual(both);
+    } finally {
+      stop();
+      await node.close();
+    }
+  });
+
+  it("delivers the log of a block that replaced the last delivered one while the filter was lost", async () => {
+    const { chain, node, delivered, stop } = await startWatched();
+    try {
+      await vi.waitFor(() => expect(delivered).toEqual([idOf(logAt(11n))]));
+
+      // Block 11 is replaced before the head moves on.
+      const replacement = {
+        ...logAt(11n),
+        blockHash: pad("0x11bb", { size: 32 }),
+      };
+      node.filters.clear();
+      chain.logs.set(11n, [replacement]);
+      await vi.waitFor(() => expect(node.newFilters).toEqual([10n, 11n]));
+      const both = [logAt(11n), replacement].map(idOf);
+      await vi.waitFor(() => expect(delivered).toEqual(both));
+      await afterAPoll(node);
+      expect(delivered).toEqual(both);
+    } finally {
+      stop();
+      await node.close();
+    }
+  });
+
+  it("restarts after the finalized block when it is the last delivered one", async () => {
+    const { chain, delivered, stop, node: first } = await startWatched();
+    let node = first;
+    try {
+      await vi.waitFor(() => expect(delivered).toEqual([idOf(logAt(11n))]));
+
+      // A reconnect where the finalized block is the last delivered one.
+      await node.close();
+      chain.head = 12n;
+      chain.finalized = 11n;
+      chain.logs.set(12n, [logAt(12n)]);
+      node = await startNode({ port: node.port, chain });
+      await vi.waitFor(() => expect(node.newFilters).toEqual([11n, 12n]));
+      const both = [logAt(11n), logAt(12n)].map(idOf);
+      await vi.waitFor(() => expect(delivered).toEqual(both));
+      await afterAPoll(node);
+      expect(node.newFilters).toEqual([11n, 12n]);
+      expect(delivered).toEqual(both);
+    } finally {
+      stop();
+      await node.close();
+    }
+  });
+
+  it("delivers a log again that the node removed and then restored", async () => {
+    const { chain, node, delivered, stop } = await startWatched();
+    // Block 11 leaves the chain and comes back: the filter reports it again.
+    const rewind = () => {
+      for (const id of node.filters.keys()) {
+        node.filters.set(id, 11n);
+      }
+    };
+    try {
+      await vi.waitFor(() => expect(delivered).toEqual([idOf(logAt(11n))]));
+
+      chain.logs.set(11n, [logAt(11n, true)]);
+      rewind();
+      await vi.waitFor(() => expect(delivered).toHaveLength(2));
+      chain.logs.set(11n, [logAt(11n)]);
+      rewind();
+      await vi.waitFor(() => expect(delivered).toHaveLength(3));
+      await afterAPoll(node);
+      expect(delivered).toEqual(Array(3).fill(idOf(logAt(11n))));
+    } finally {
+      stop();
+      await node.close();
+    }
   });
 });

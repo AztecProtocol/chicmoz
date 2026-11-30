@@ -30,6 +30,13 @@ type RpcResponse = {
   error?: { code: number; message: string; data?: unknown };
 };
 
+type DeliveredLog = {
+  blockNumber: bigint | null;
+  blockHash: string | null;
+  logIndex: number | null;
+  removed: boolean;
+};
+
 const reasonOf = (error: unknown) => {
   if (error instanceof BaseError) {
     return [error.shortMessage, error.details].filter(Boolean).join(" ");
@@ -48,9 +55,10 @@ const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 /**
  * A polling-only public client over one L1 WebSocket that survives outages of
  * any length: at most one connection attempt per `reconnectDelayMs`, one live
- * socket, and contract watchers that resume after their last delivered block,
- * or after the finalized block when that is later: after a reconnect a watcher
- * skips its undelivered logs of blocks that are already finalized.
+ * socket, and contract watchers that resume at their last delivered block,
+ * skipping its logs already delivered, or after the finalized block when that
+ * is later: after a reconnect a watcher skips its undelivered logs of blocks
+ * that are already finalized.
  */
 export const createWebSocketClient = ({
   chain,
@@ -145,7 +153,7 @@ export const createWebSocketClient = ({
           ({ number }) => notifyReconnect(number),
           (error: unknown) => {
             logger.warn(
-              `L1 WebSocket watchers resume after their last delivered block: the finalized block is unreadable (${reasonOf(error)})`,
+              `L1 WebSocket watchers resume at their last delivered block: the finalized block is unreadable (${reasonOf(error)})`,
             );
           },
         );
@@ -229,32 +237,68 @@ export const createWebSocketClient = ({
 
   const base = createPublicClient({ chain, transport });
 
-  // After a reconnect the server may have dropped the watcher's filter, and
-  // viem re-creates a lost filter from the original fromBlock, so every
-  // watcher restarts from the block after the last one it delivered. Once the
-  // finalized block is read, a watcher that would resume at or below it
-  // restarts after it: one eth_getLogs range across a long outage is refused
-  // on every poll by endpoints that cap the range.
+  // After a reconnect every watcher restarts at the block of the last log it
+  // delivered, without delivering that block's logs again. Once the finalized
+  // block is read, a watcher that would resume at or below it restarts after
+  // it: one eth_getLogs range across a long outage is refused on every poll by
+  // endpoints that cap the range.
   const watchAcrossReconnects = (parameters: WatchContractEventParameters) => {
     let resumeFrom = parameters.fromBlock;
+    /** Block hash and log index of each log delivered at block resumeFrom. */
+    let deliveredAt = new Set<string>();
+    const resuming = {
+      ...base,
+      // viem re-creates a filter the node reports lost from the fromBlock its
+      // loop started with; every filter starts at the resume block instead.
+      createContractEventFilter: (
+        args: Parameters<typeof base.createContractEventFilter>[0],
+      ) => base.createContractEventFilter({ ...args, fromBlock: resumeFrom }),
+    };
+    const idOf = ({ blockHash, logIndex }: DeliveredLog) =>
+      blockHash === null || logIndex === null
+        ? undefined
+        : `${blockHash}:${logIndex}`;
+    // Every log of one callback is judged against the position before it, as
+    // a node may list a newer block first; with batch: false that is one log.
+    const keepNew = <T extends DeliveredLog>(logs: T[]) => {
+      const kept = logs.filter((log) => {
+        const id = idOf(log);
+        return (
+          log.removed ||
+          id === undefined ||
+          log.blockNumber !== resumeFrom ||
+          !deliveredAt.has(id)
+        );
+      });
+      for (const log of kept) {
+        const id = idOf(log);
+        if (id === undefined || log.blockNumber === null) {
+          continue;
+        }
+        if (log.removed) {
+          deliveredAt.delete(id);
+        } else if (resumeFrom === undefined || log.blockNumber > resumeFrom) {
+          resumeFrom = log.blockNumber;
+          deliveredAt = new Set([id]);
+        } else if (log.blockNumber === resumeFrom) {
+          deliveredAt.add(id);
+        }
+      }
+      return kept;
+    };
     const start = () =>
       // viem shares one poll loop per observer id, which includes client.uid; a
       // fresh uid keeps a superseded loop's in-flight poll away from these callbacks.
       watchContractEvent(
-        { ...base, uid: randomUUID() },
+        { ...resuming, uid: randomUUID() },
         {
           ...parameters,
           fromBlock: resumeFrom,
           onLogs: (logs) => {
-            for (const { blockNumber } of logs) {
-              if (
-                blockNumber !== null &&
-                (resumeFrom === undefined || blockNumber >= resumeFrom)
-              ) {
-                resumeFrom = blockNumber + 1n;
-              }
+            const fresh = keepNew(logs);
+            if (fresh.length > 0) {
+              parameters.onLogs(fresh);
             }
-            parameters.onLogs(logs);
           },
           onError: (error) => {
             // Already counted in the transport's outage report.
@@ -271,6 +315,7 @@ export const createWebSocketClient = ({
           return;
         }
         resumeFrom = finalized + 1n;
+        deliveredAt = new Set();
       }
       unwatch();
       unwatch = start();
