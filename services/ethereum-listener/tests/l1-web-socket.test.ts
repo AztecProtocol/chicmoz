@@ -458,6 +458,31 @@ describe("L1 WebSocket client", () => {
     }
   });
 
+  it("keeps its filter after a removal above the finalized block", async () => {
+    const { chain, delivered, stop, node: first } = await startWatched();
+    let node = first;
+    try {
+      await vi.waitFor(() => expect(delivered).toEqual([idOf(logAt(11n))]));
+
+      // Only a removal names block 15; nothing was delivered above block 11.
+      chain.logs.set(15n, [logAt(15n, true)]);
+      chain.head = 15n;
+      await vi.waitFor(() => expect(delivered).toHaveLength(2));
+
+      // A reconnect where the finalized block lies between the two.
+      await node.close();
+      chain.logs.delete(15n);
+      chain.finalized = 13n;
+      node = await startNode({ port: node.port, chain });
+      await afterAPoll(node);
+      await afterAPoll(node);
+      expect(node.newFilters).toEqual([11n]);
+    } finally {
+      stop();
+      await node.close();
+    }
+  });
+
   it("delivers a restored log listed after its removal in one answer", async () => {
     const { chain, node, delivered, stop } = await startWatched();
     try {

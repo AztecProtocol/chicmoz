@@ -244,34 +244,33 @@ export const createWebSocketClient = ({
   // eth_getLogs range across a long outage is refused on every poll by
   // endpoints that cap the range.
   const watchAcrossReconnects = (parameters: WatchContractEventParameters) => {
-    let resumeFrom = parameters.fromBlock;
-    /** Block hash and log index of each log delivered at block resumeFrom. */
+    /** The block after the last one a notification named: where viem's eth_getLogs fallback starts. */
+    let next = parameters.fromBlock;
+    /** Block of the last delivered log; filters start there. */
+    let lastDelivered: bigint | undefined;
+    /** Block hash and log index of each log delivered at block lastDelivered. */
     let deliveredAt = new Set<string>();
-    /** Whether a log was delivered at resumeFrom, even if removed since. */
-    let deliveredAtResume = false;
     const resuming = {
       ...base,
       // viem re-creates a filter the node reports lost from the fromBlock its
-      // loop started with; every filter starts at the resume block instead.
+      // loop started with; every filter starts at the last delivered block instead.
       createContractEventFilter: (
         args: Parameters<typeof base.createContractEventFilter>[0],
-      ) => base.createContractEventFilter({ ...args, fromBlock: resumeFrom }),
+      ) =>
+        base.createContractEventFilter({
+          ...args,
+          fromBlock: lastDelivered ?? next,
+        }),
     };
-    // The first block with nothing delivered yet. viem's eth_getLogs fallback
-    // starts there: it reads [fromBlock, head] in one request, which endpoints cap.
-    const nextUnread = () =>
-      deliveredAtResume && resumeFrom !== undefined
-        ? resumeFrom + 1n
-        : resumeFrom;
     const idOf = ({ blockHash, logIndex }: DeliveredLog) =>
       blockHash === null || logIndex === null
         ? undefined
         : `${blockHash}:${logIndex}`;
-    // Logs are judged against the cursor from before the callback, as a node
-    // may list a newer block first, and against identities in answer order.
-    // With batch: false a callback holds one log.
+    // Logs are judged against the last delivered block from before the
+    // callback, as a node may list a newer block first, and against
+    // identities in answer order. With batch: false a callback holds one log.
     const keepNew = <T extends DeliveredLog>(logs: T[]) => {
-      const cursor = resumeFrom;
+      const cursor = lastDelivered;
       let seen = new Set(deliveredAt);
       const kept = logs.filter((log) => {
         const id = idOf(log);
@@ -292,19 +291,26 @@ export const createWebSocketClient = ({
         return true;
       });
       for (const log of kept) {
+        if (log.blockNumber === null) {
+          continue;
+        }
+        if (next === undefined || log.blockNumber >= next) {
+          next = log.blockNumber + 1n;
+        }
         const id = idOf(log);
-        if (id === undefined || log.blockNumber === null) {
+        if (id === undefined) {
           continue;
         }
         if (log.removed) {
           seen.delete(id);
-        } else if (resumeFrom === undefined || log.blockNumber > resumeFrom) {
-          resumeFrom = log.blockNumber;
+        } else if (
+          lastDelivered === undefined ||
+          log.blockNumber > lastDelivered
+        ) {
+          lastDelivered = log.blockNumber;
           seen = new Set([id]);
-          deliveredAtResume = true;
-        } else if (log.blockNumber === resumeFrom) {
+        } else if (log.blockNumber === lastDelivered) {
           seen.add(id);
-          deliveredAtResume = true;
         }
       }
       deliveredAt = seen;
@@ -317,7 +323,7 @@ export const createWebSocketClient = ({
         { ...resuming, uid: randomUUID() },
         {
           ...parameters,
-          fromBlock: nextUnread(),
+          fromBlock: next,
           onLogs: (logs) => {
             const fresh = keepNew(logs);
             if (fresh.length > 0) {
@@ -335,13 +341,12 @@ export const createWebSocketClient = ({
     let unwatch = start();
     const restart = (finalized?: bigint) => {
       if (finalized !== undefined) {
-        const next = nextUnread();
         if (next === undefined || finalized < next) {
           return;
         }
-        resumeFrom = finalized + 1n;
+        next = finalized + 1n;
+        lastDelivered = undefined;
         deliveredAt = new Set();
-        deliveredAtResume = false;
       }
       unwatch();
       unwatch = start();
