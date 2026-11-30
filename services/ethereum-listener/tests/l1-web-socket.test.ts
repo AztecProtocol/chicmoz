@@ -63,6 +63,8 @@ const startNode = async ({
   filters = new Map(),
   handshakeDelayMs = 0,
   uninstallDelayMs = 0,
+  refuseFilters = false,
+  maxRange,
 }: {
   port?: number;
   chain?: Chain;
@@ -70,6 +72,10 @@ const startNode = async ({
   handshakeDelayMs?: number;
   /** Answers eth_uninstallFilter after later requests, as a node serving calls concurrently may. */
   uninstallDelayMs?: number;
+  /** Refuses eth_newFilter, so watchers fall back to eth_getLogs. */
+  refuseFilters?: boolean;
+  /** Most blocks one eth_getLogs may span. */
+  maxRange?: bigint;
 } = {}) => {
   const newFilters: bigint[] = [];
   let polls = 0;
@@ -97,6 +103,10 @@ const startNode = async ({
             error: { code: -32000, message: "filter not found" },
           }),
         );
+      const refuse = (code: number, message: string) =>
+        socket.send(
+          JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } }),
+        );
       const filterId = String(params?.[0]);
       switch (method) {
         case "eth_blockNumber":
@@ -111,15 +121,12 @@ const startNode = async ({
         }
         case "eth_newFilter": {
           const { fromBlock } = params?.[0] as { fromBlock: Hex };
+          if (refuseFilters) {
+            return refuse(-32601, "method not supported");
+          }
           newFilters.push(BigInt(fromBlock));
           if (BigInt(fromBlock) > chain.head) {
-            return socket.send(
-              JSON.stringify({
-                jsonrpc: "2.0",
-                id,
-                error: { code: -32602, message: "fromBlock after head" },
-              }),
-            );
+            return refuse(-32602, "fromBlock after head");
           }
           const created = toHex(++filterIds);
           filters.set(created, BigInt(fromBlock));
@@ -143,6 +150,18 @@ const startNode = async ({
             () => (filters.delete(filterId) ? reply(true) : unknownFilter()),
             uninstallDelayMs,
           );
+        case "eth_getLogs": {
+          const range = params?.[0] as { fromBlock: Hex; toBlock: Hex };
+          const [from, to] = [BigInt(range.fromBlock), BigInt(range.toBlock)];
+          if (maxRange !== undefined && to - from + 1n > maxRange) {
+            return refuse(-32602, `exceed maximum block range: ${maxRange}`);
+          }
+          return reply(
+            [...chain.logs]
+              .filter(([block]) => block >= from && block <= to)
+              .flatMap(([, logs]) => logs),
+          );
+        }
         default:
           return reply(null);
       }
@@ -184,10 +203,12 @@ const startDeadPort = async (port: number) => {
   };
 };
 
-/** A node at block 11 with one log there, and a watcher of Foo from block 10. */
-const startWatched = async () => {
+/** A node at block 11 with one log there, watched for Foo from block 10. */
+const startWatched = async (
+  options: { refuseFilters?: boolean; maxRange?: bigint } = {},
+) => {
   const chain: Chain = { head: 11n, logs: new Map([[11n, [logAt(11n)]]]) };
-  const node = await startNode({ chain });
+  const node = await startNode({ chain, ...options });
   const { client, close } = createWebSocketClient({
     chain: foundry,
     url: `ws://127.0.0.1:${node.port}`,
@@ -435,28 +456,51 @@ describe("L1 WebSocket client", () => {
     }
   });
 
-  it("delivers a log again that the node removed and then restored", async () => {
+  it("delivers a restored log listed after its removal in one answer", async () => {
     const { chain, node, delivered, stop } = await startWatched();
-    // Block 11 leaves the chain and comes back: the filter reports it again.
-    const rewind = () => {
-      for (const id of node.filters.keys()) {
-        node.filters.set(id, 11n);
-      }
-    };
     try {
       await vi.waitFor(() => expect(delivered).toEqual([idOf(logAt(11n))]));
 
-      chain.logs.set(11n, [logAt(11n, true)]);
-      rewind();
-      await vi.waitFor(() => expect(delivered).toHaveLength(2));
-      chain.logs.set(11n, [logAt(11n)]);
-      rewind();
+      // Block 11 leaves the chain and comes back between two polls.
+      chain.logs.set(11n, [logAt(11n, true), logAt(11n)]);
+      for (const id of node.filters.keys()) {
+        node.filters.set(id, 11n);
+      }
       await vi.waitFor(() => expect(delivered).toHaveLength(3));
       await afterAPoll(node);
       expect(delivered).toEqual(Array(3).fill(idOf(logAt(11n))));
     } finally {
       stop();
       await node.close();
+    }
+  });
+
+  it("resumes the eth_getLogs fallback after a reconnect at the block after the last delivered one", async () => {
+    vi.useFakeTimers({
+      shouldAdvanceTime: true,
+      toFake: ["setTimeout", "clearTimeout", "Date"],
+    });
+    const options = { refuseFilters: true, maxRange: 2n };
+    const { chain, delivered, stop, node: first } = await startWatched(options);
+    let node = first;
+    try {
+      await vi.waitFor(() => expect(delivered).toEqual([idOf(logAt(11n))]));
+
+      await node.close();
+      chain.head = 13n;
+      chain.logs.set(12n, [logAt(12n)]);
+      chain.logs.set(13n, [logAt(13n)]);
+      // Past viem's block-number cache time while the node is down.
+      await vi.advanceTimersByTimeAsync(4_000);
+      node = await startNode({ port: node.port, chain, ...options });
+      const all = [11n, 12n, 13n].map((block) => idOf(logAt(block)));
+      await vi.waitFor(() => expect(delivered).toEqual(all), {
+        timeout: 3_000,
+      });
+    } finally {
+      stop();
+      await node.close();
+      vi.useRealTimers();
     }
   });
 });

@@ -237,15 +237,18 @@ export const createWebSocketClient = ({
 
   const base = createPublicClient({ chain, transport });
 
-  // After a reconnect every watcher restarts at the block of the last log it
-  // delivered, without delivering that block's logs again. Once the finalized
-  // block is read, a watcher that would resume at or below it restarts after
-  // it: one eth_getLogs range across a long outage is refused on every poll by
+  // After a reconnect every watcher restarts: its filters at the block of the
+  // last log it delivered, without delivering that block's logs again, and
+  // viem's eth_getLogs fallback after that block. Once the finalized block is
+  // read, a watcher that would resume at or below it restarts after it: one
+  // eth_getLogs range across a long outage is refused on every poll by
   // endpoints that cap the range.
   const watchAcrossReconnects = (parameters: WatchContractEventParameters) => {
     let resumeFrom = parameters.fromBlock;
     /** Block hash and log index of each log delivered at block resumeFrom. */
     let deliveredAt = new Set<string>();
+    /** Whether a log was delivered at resumeFrom, even if removed since. */
+    let deliveredAtResume = false;
     const resuming = {
       ...base,
       // viem re-creates a filter the node reports lost from the fromBlock its
@@ -254,36 +257,55 @@ export const createWebSocketClient = ({
         args: Parameters<typeof base.createContractEventFilter>[0],
       ) => base.createContractEventFilter({ ...args, fromBlock: resumeFrom }),
     };
+    // viem's eth_getLogs fallback reads [fromBlock, head] in one request, which
+    // endpoints cap, so it starts after the last delivered block.
+    const fallbackFrom = () =>
+      deliveredAtResume && resumeFrom !== undefined
+        ? resumeFrom + 1n
+        : resumeFrom;
     const idOf = ({ blockHash, logIndex }: DeliveredLog) =>
       blockHash === null || logIndex === null
         ? undefined
         : `${blockHash}:${logIndex}`;
-    // Every log of one callback is judged against the position before it, as
-    // a node may list a newer block first; with batch: false that is one log.
+    // Logs are judged against the cursor from before the callback, as a node
+    // may list a newer block first, and against identities in answer order.
+    // With batch: false a callback holds one log.
     const keepNew = <T extends DeliveredLog>(logs: T[]) => {
+      const cursor = resumeFrom;
+      let seen = new Set(deliveredAt);
       const kept = logs.filter((log) => {
         const id = idOf(log);
-        return (
-          log.removed ||
-          id === undefined ||
-          log.blockNumber !== resumeFrom ||
-          !deliveredAt.has(id)
-        );
+        if (id === undefined) {
+          return true;
+        }
+        if (log.removed) {
+          seen.delete(id);
+          return true;
+        }
+        if (log.blockNumber !== cursor) {
+          return true;
+        }
+        if (seen.has(id)) {
+          return false;
+        }
+        seen.add(id);
+        return true;
       });
       for (const log of kept) {
         const id = idOf(log);
-        if (id === undefined || log.blockNumber === null) {
+        if (log.removed || id === undefined || log.blockNumber === null) {
           continue;
         }
-        if (log.removed) {
-          deliveredAt.delete(id);
-        } else if (resumeFrom === undefined || log.blockNumber > resumeFrom) {
+        if (resumeFrom === undefined || log.blockNumber > resumeFrom) {
           resumeFrom = log.blockNumber;
-          deliveredAt = new Set([id]);
+          seen = new Set([id]);
+          deliveredAtResume = true;
         } else if (log.blockNumber === resumeFrom) {
-          deliveredAt.add(id);
+          seen.add(id);
+          deliveredAtResume = true;
         }
       }
+      deliveredAt = seen;
       return kept;
     };
     const start = () =>
@@ -293,7 +315,7 @@ export const createWebSocketClient = ({
         { ...resuming, uid: randomUUID() },
         {
           ...parameters,
-          fromBlock: resumeFrom,
+          fromBlock: fallbackFrom(),
           onLogs: (logs) => {
             const fresh = keepNew(logs);
             if (fresh.length > 0) {
@@ -316,6 +338,7 @@ export const createWebSocketClient = ({
         }
         resumeFrom = finalized + 1n;
         deliveredAt = new Set();
+        deliveredAtResume = false;
       }
       unwatch();
       unwatch = start();
