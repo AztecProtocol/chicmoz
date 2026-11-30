@@ -18,10 +18,13 @@ const loadNotice = async ({ notice, version, deployments }: Env) => {
   vi.stubEnv("VITE_NETWORK_VERSION", version);
   vi.stubEnv("VITE_CHICMOZ_ALL_UI_URLS", deployments);
   const { RetiredVersionNotice } = await import("./retired-version-notice");
-  const { dismissRetiredNotice } = await import("./retired-notice-dismissal");
+  const { dismissRetiredNotice, subscribeToRetiredNotice } = await import(
+    "./retired-notice-dismissal"
+  );
   return {
     render: () => renderToStaticMarkup(<RetiredVersionNotice />),
     dismiss: dismissRetiredNotice,
+    subscribe: subscribeToRetiredNotice,
   };
 };
 
@@ -49,10 +52,14 @@ afterEach(() => {
 });
 
 describe("RetiredVersionNotice", () => {
-  it("stays hidden when the setting is unset", async () => {
-    const { render } = await loadNotice({});
-    expect(render()).toBe("");
-  });
+  it.each([undefined, "false", "1"])(
+    "stays hidden when the setting is %s",
+    async (notice) => {
+      stubStorage(new Map());
+      const { render } = await loadNotice({ notice });
+      expect(render()).toBe("");
+    },
+  );
 
   it("shows its title, body and button when the setting is true", async () => {
     stubStorage(new Map());
@@ -81,6 +88,18 @@ describe("RetiredVersionNotice", () => {
     dismiss();
     expect(render()).toBe("");
     expect(stored.has(KEY)).toBe(true);
+  });
+
+  it("tells subscribers about a dismissal until they unsubscribe", async () => {
+    stubStorage(new Map());
+    const { dismiss, subscribe } = await loadNotice({ notice: "true" });
+    const listener = vi.fn();
+    const unsubscribe = subscribe(listener);
+    dismiss();
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsubscribe();
+    dismiss();
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 
   it("stays hidden once a dismissal is stored", async () => {

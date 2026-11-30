@@ -267,10 +267,13 @@
 .light .retired-notice-dismiss:hover {
   color: var(--purple);
 }
+/* An outline, not a shadow: forced-colors mode drops shadows and recolours borders. */
 .retired-notice-dismiss:focus-visible {
-  outline: none;
-  border-color: var(--purple);
-  box-shadow: 0 0 0 3px var(--purple-glow);
+  outline: 2px solid var(--purple-soft);
+  outline-offset: 2px;
+}
+.light .retired-notice-dismiss:focus-visible {
+  outline-color: var(--purple);
 }
 /* The topbar wraps at this width too. */
 @media (max-width: 720px) {
