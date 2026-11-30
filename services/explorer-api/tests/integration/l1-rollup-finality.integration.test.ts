@@ -62,16 +62,18 @@ describe("a live L1 rollup event never un-finalizes its row", () => {
     await send({ isFinalized: false });
     expect(await rows()).toMatchObject([{ isFinalized: false }]);
     await send({ isFinalized: true });
-    const finalized = [{ isFinalized: true, l1BlockHash: frame.l1BlockHash }];
-    expect(await rows()).toMatchObject(finalized);
+    const finalized = await rows();
+    expect(finalized).toMatchObject([
+      { isFinalized: true, l1BlockHash: frame.l1BlockHash },
+    ]);
 
     await send({ isFinalized: false });
-    expect(await rows()).toMatchObject(finalized);
+    expect(await rows()).toEqual(finalized);
     await send({
       isFinalized: false,
       l1BlockNumber: String(BigInt(String(frame.l1BlockNumber)) + 1n),
       l1BlockHash: REORGED_OUT_BLOCK_HASH,
     });
-    expect(await rows()).toMatchObject(finalized);
+    expect(await rows()).toEqual(finalized);
   });
 });

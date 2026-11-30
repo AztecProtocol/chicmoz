@@ -10,10 +10,7 @@ import {
   l1L2ProofVerifiedTable,
 } from "../../schema/index.js";
 
-/**
- * A frame that is not finalized never replaces a finalized row: live frames
- * are redelivered, also after the finalized frame of the same log.
- */
+/** Live frames are redelivered, also after the finalized frame of the same log. */
 const replaceableBy = (isFinalized: boolean, stored: AnyPgColumn) =>
   isFinalized ? undefined : or(isNull(stored), eq(stored, false));
 
