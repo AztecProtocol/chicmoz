@@ -3,10 +3,19 @@ import {
   type ChicmozL1L2BlockProposed,
   type ChicmozL1L2ProofVerified,
 } from "@chicmoz-pkg/types";
+import { eq, isNull, or } from "drizzle-orm";
+import { type AnyPgColumn } from "drizzle-orm/pg-core";
 import {
   l1L2BlockProposedTable,
   l1L2ProofVerifiedTable,
 } from "../../schema/index.js";
+
+/**
+ * A frame that is not finalized never replaces a finalized row: live frames
+ * are redelivered, also after the finalized frame of the same log.
+ */
+const replaceableBy = (isFinalized: boolean, stored: AnyPgColumn) =>
+  isFinalized ? undefined : or(isNull(stored), eq(stored, false));
 
 export const addL1L2BlockProposed = async (
   proposedData: ChicmozL1L2BlockProposed,
@@ -38,6 +47,10 @@ export const addL1L2BlockProposed = async (
         l1TransactionHash,
         l1ContractAddress: proposedData.l1ContractAddress,
       },
+      setWhere: replaceableBy(
+        proposedData.isFinalized,
+        l1L2BlockProposedTable.isFinalized,
+      ),
     });
 };
 
@@ -72,5 +85,9 @@ export const addL1L2ProofVerified = async (
         l1TransactionHash,
         l1ContractAddress: proofVerifiedData.l1ContractAddress,
       },
+      setWhere: replaceableBy(
+        proofVerifiedData.isFinalized,
+        l1L2ProofVerifiedTable.isFinalized,
+      ),
     });
 };
