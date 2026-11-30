@@ -204,10 +204,14 @@ const startDeadPort = async (port: number) => {
 };
 
 /** A node at block 11 with one log there, watched for Foo from block 10. */
-const startWatched = async (
-  options: { refuseFilters?: boolean; maxRange?: bigint } = {},
-) => {
-  const chain: Chain = { head: 11n, logs: new Map([[11n, [logAt(11n)]]]) };
+const startWatched = async ({
+  noLogs,
+  ...options
+}: { refuseFilters?: boolean; maxRange?: bigint; noLogs?: boolean } = {}) => {
+  const chain: Chain = {
+    head: 11n,
+    logs: new Map(noLogs ? [] : [[11n, [logAt(11n)]]]),
+  };
   const node = await startNode({ chain, ...options });
   const { client, close } = createWebSocketClient({
     chain: foundry,
@@ -452,6 +456,54 @@ describe("L1 WebSocket client", () => {
       await afterAPoll(node);
       expect(node.newFilters).toEqual([11n]);
       expect(delivered).toEqual(both);
+    } finally {
+      stop();
+      await node.close();
+    }
+  });
+
+  it("re-creates a lost filter at its start block while only a removal arrived", async () => {
+    const { chain, node, delivered, stop } = await startWatched({
+      noLogs: true,
+    });
+    try {
+      await vi.waitFor(() => expect(node.newFilters).toEqual([10n]));
+      await afterAPoll(node);
+
+      chain.logs.set(11n, [logAt(11n, true)]);
+      for (const id of node.filters.keys()) {
+        node.filters.set(id, 11n);
+      }
+      await vi.waitFor(() => expect(delivered).toHaveLength(1));
+      chain.logs.delete(11n);
+
+      node.filters.clear();
+      await vi.waitFor(() => expect(node.newFilters).toEqual([10n, 10n]));
+    } finally {
+      stop();
+      await node.close();
+    }
+  });
+
+  it("restarts after the finalized block when nothing above it was delivered", async () => {
+    const { chain, delivered, stop, node: first } = await startWatched();
+    let node = first;
+    try {
+      await vi.waitFor(() => expect(delivered).toEqual([idOf(logAt(11n))]));
+
+      await node.close();
+      chain.head = 13n;
+      chain.finalized = 12n;
+      node = await startNode({ port: node.port, chain });
+      await vi.waitFor(() => expect(node.newFilters.at(-1)).toBe(13n));
+      await afterAPoll(node);
+
+      chain.logs.set(13n, [logAt(13n)]);
+      for (const id of node.filters.keys()) {
+        node.filters.set(id, 13n);
+      }
+      const both = [logAt(11n), logAt(13n)].map(idOf);
+      await vi.waitFor(() => expect(delivered).toEqual(both));
     } finally {
       stop();
       await node.close();

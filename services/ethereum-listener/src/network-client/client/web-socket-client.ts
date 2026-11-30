@@ -253,13 +253,13 @@ export const createWebSocketClient = ({
     const resuming = {
       ...base,
       // viem re-creates a filter the node reports lost from the fromBlock its
-      // loop started with; every filter starts at the last delivered block instead.
+      // loop started with; once a log was delivered, filters start at its block.
       createContractEventFilter: (
         args: Parameters<typeof base.createContractEventFilter>[0],
       ) =>
         base.createContractEventFilter({
           ...args,
-          fromBlock: lastDelivered ?? next,
+          fromBlock: lastDelivered ?? args.fromBlock,
         }),
     };
     const idOf = ({ blockHash, logIndex }: DeliveredLog) =>
