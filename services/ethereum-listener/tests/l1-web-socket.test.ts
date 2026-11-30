@@ -475,6 +475,31 @@ describe("L1 WebSocket client", () => {
     }
   });
 
+  it("delivers a log restored after it was added and removed in one answer", async () => {
+    const { chain, node, delivered, stop } = await startWatched();
+    try {
+      await vi.waitFor(() => expect(delivered).toEqual([idOf(logAt(11n))]));
+
+      // Block 12 joins the chain and leaves it between two polls.
+      chain.logs.set(12n, [logAt(12n), logAt(12n, true)]);
+      chain.head = 12n;
+      await vi.waitFor(() => expect(delivered).toHaveLength(3));
+      await afterAPoll(node);
+
+      // It comes back, and a re-created filter reports it.
+      chain.logs.set(12n, [logAt(12n)]);
+      for (const id of node.filters.keys()) {
+        node.filters.set(id, 12n);
+      }
+      await vi.waitFor(() => expect(delivered).toHaveLength(4));
+      await afterAPoll(node);
+      expect(delivered.slice(1)).toEqual(Array(3).fill(idOf(logAt(12n))));
+    } finally {
+      stop();
+      await node.close();
+    }
+  });
+
   it("resumes the eth_getLogs fallback after a reconnect at the block after the last delivered one", async () => {
     vi.useFakeTimers({
       shouldAdvanceTime: true,

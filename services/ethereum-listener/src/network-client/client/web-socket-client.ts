@@ -293,10 +293,12 @@ export const createWebSocketClient = ({
       });
       for (const log of kept) {
         const id = idOf(log);
-        if (log.removed || id === undefined || log.blockNumber === null) {
+        if (id === undefined || log.blockNumber === null) {
           continue;
         }
-        if (resumeFrom === undefined || log.blockNumber > resumeFrom) {
+        if (log.removed) {
+          seen.delete(id);
+        } else if (resumeFrom === undefined || log.blockNumber > resumeFrom) {
           resumeFrom = log.blockNumber;
           seen = new Set([id]);
           deliveredAtResume = true;
