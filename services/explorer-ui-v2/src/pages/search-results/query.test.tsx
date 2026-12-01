@@ -1,8 +1,4 @@
-import {
-  RouterProvider,
-  createMemoryHistory,
-  createRouter,
-} from "@tanstack/react-router";
+import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
 import { type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -27,19 +23,13 @@ vi.stubEnv("VITE_L2_NETWORK_ID", "SANDBOX");
 vi.stubEnv("VITE_API_URL", "https://api.test");
 vi.stubEnv("VITE_API_KEY", "dev-api-key");
 
-const { routeTree } = await import("~/routeTree.gen");
-const { parseSearch, stringifySearch } = await import(
-  "~/providers/router-search"
-);
+const { createAppRouter } = await import("~/providers/app-router");
 
-/** The query the page searches for at `url`, through the app's routes and search parsing. */
+/** The query the page searches for at `url`, through the app's router. */
 const searchedAt = async (url: string) => {
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: [url] }),
-    parseSearch,
-    stringifySearch,
-  });
+  const router = createAppRouter(
+    createMemoryHistory({ initialEntries: [url] }),
+  );
   await router.load();
   requested.queries = [];
   const html = renderToStaticMarkup(<RouterProvider router={router} />);

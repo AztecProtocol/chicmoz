@@ -1,15 +1,9 @@
-import { RouterProvider, createRouter } from "@tanstack/react-router";
+import { RouterProvider } from "@tanstack/react-router";
 import { type FC } from "react";
 import { useWebSocketConnection } from "~/hooks";
-import { routeTree } from "../routeTree.gen";
-import { parseSearch, stringifySearch } from "./router-search";
+import { createAppRouter } from "./app-router";
 
-const router = createRouter({
-  routeTree,
-  defaultPendingComponent: () => null,
-  parseSearch,
-  stringifySearch,
-});
+const router = createAppRouter();
 
 declare module "@tanstack/react-router" {
   interface Register {
