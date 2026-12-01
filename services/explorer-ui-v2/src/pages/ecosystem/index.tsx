@@ -10,6 +10,7 @@ import {
   useContractInstancesWithAztecScanNotes,
   useVerifiedSourceContractClasses,
 } from "~/hooks/api";
+import { toExternalHref } from "~/lib/external-href";
 import { truncateHashString } from "~/lib/utils";
 
 const PROJECT_PR_URL =
@@ -259,6 +260,9 @@ export const EcosystemPage: FC = () => {
         {verifiedClasses.map((c) => {
           const name =
             c.artifactContractName ?? c.standardContractType ?? "Class";
+          // The source pill sits above the card's link: shown only when it
+          // can open something.
+          const sourceHref = toExternalHref(c.sourceCodeUrl);
           return (
             <div
               key={`${c.contractClassId}-${c.version}`}
@@ -285,8 +289,8 @@ export const EcosystemPage: FC = () => {
                   </div>
                 </div>
               </div>
-              {c.sourceCodeUrl && (
-                <ExternalAnchor className="src-link" href={c.sourceCodeUrl}>
+              {sourceHref && (
+                <ExternalAnchor className="src-link" href={sourceHref}>
                   <span>source</span>
                 </ExternalAnchor>
               )}
