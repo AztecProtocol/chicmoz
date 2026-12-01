@@ -22,7 +22,23 @@ import {
   txEffect,
 } from "../../schema/index.js";
 import { l1L2ValidatorTable } from "../../schema/l1/l2-validator.js";
+import { checkpointRollupVersion } from "../l2-checkpoint/get.js";
+import { INT8_MAX } from "../l2-checkpoint/matched-block.js";
+import { hasLabelledBlock } from "../l2-epoch/get.js";
 import { getCurrentRollupVersionNumber } from "./chain-info/rollup-version-cache.js";
+
+const NO_RESULTS: ChicmozSearchResults["results"] = {
+  blocks: [],
+  txEffects: [],
+  droppedTx: [],
+  pendingTx: [],
+  registeredContractClasses: [],
+  contractInstances: [],
+  validators: [],
+  accounts: [],
+  checkpoints: [],
+  epochs: [],
+};
 
 const getBlockHashesByHeightOrSlot = async (
   blockNumber: bigint,
@@ -78,6 +94,37 @@ const getBlockHashesByHeightOrSlot = async (
   }
   return [...uniqueBlocks.values()];
 };
+
+/** The number, while a canonical block of the checkpoint pages' rollup version carries it: when its page is found. */
+const matchCheckpoint = async (
+  checkpointNumber: bigint,
+): Promise<ChicmozSearchResults["results"]["checkpoints"]> => {
+  const version = await checkpointRollupVersion();
+  if (version === null) {
+    return [];
+  }
+  const res = await db()
+    .select({ height: l2Block.height })
+    .from(l2Block)
+    .where(
+      and(
+        eq(l2Block.version, version),
+        eq(l2Block.checkpointNumber, checkpointNumber),
+        isNull(l2Block.orphan_timestamp),
+      ),
+    )
+    .limit(1)
+    .execute();
+  return res.length > 0 ? [{ checkpointNumber }] : [];
+};
+
+const matchEpoch = async (
+  epochNumber: bigint,
+): Promise<ChicmozSearchResults["results"]["epochs"]> =>
+  Number.isSafeInteger(Number(epochNumber)) &&
+  (await hasLabelledBlock(epochNumber))
+    ? [{ epochNumber: Number(epochNumber) }]
+    : [];
 
 const matchBlock = async (
   hash: HexString,
@@ -280,18 +327,19 @@ export const search = async (
   query: ChicmozSearchQuery["q"],
 ): Promise<ChicmozSearchResults> => {
   if (typeof query === "bigint") {
+    // No stored number exceeds the int8 columns, and Postgres refuses a
+    // parameter that does.
+    if (query > INT8_MAX) {
+      return { searchPhrase: query.toString(), results: NO_RESULTS };
+    }
+    const [blocks, checkpoints, epochs] = await Promise.all([
+      getBlockHashesByHeightOrSlot(query),
+      matchCheckpoint(query),
+      matchEpoch(query),
+    ]);
     return {
       searchPhrase: query.toString(),
-      results: {
-        blocks: await getBlockHashesByHeightOrSlot(query),
-        txEffects: [],
-        droppedTx: [],
-        pendingTx: [],
-        registeredContractClasses: [],
-        contractInstances: [],
-        validators: [],
-        accounts: [],
-      },
+      results: { ...NO_RESULTS, blocks, checkpoints, epochs },
     };
   }
   const [
@@ -317,6 +365,7 @@ export const search = async (
   return chicmozSearchResultsSchema.parse({
     searchPhrase: query,
     results: {
+      ...NO_RESULTS,
       blocks,
       txEffects,
       pendingTx,

@@ -330,8 +330,20 @@ export const verifiedContractInstanceResponseArray = getResponse(
   "verifiedContractInstanceArray",
 );
 
+const searchResultsSchema = chicmozSearchResultsSchema.unwrap();
+const { shape: searchShape } = searchResultsSchema.shape.results;
+const cleanedSearchResultsSchema = searchResultsSchema.extend({
+  results: searchResultsSchema.shape.results.extend({
+    checkpoints: z.array(
+      z.object({
+        checkpointNumber: decimalString(summaryShape.checkpointNumber),
+      }),
+    ),
+    epochs: searchShape.epochs.unwrap(),
+  }),
+});
 export const searchResultResponse = getResponse(
-  chicmozSearchResultsSchema,
+  cleanedSearchResultsSchema,
   "searchResult",
 );
 

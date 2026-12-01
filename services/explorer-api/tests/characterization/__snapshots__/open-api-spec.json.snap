@@ -9881,6 +9881,7 @@
     },
     "/l2/search": {
       "get": {
+        "description": "A decimal `q` is matched at once as a block height, a slot, a checkpoint number and an epoch number, each listed in its own array; any other `q` as a hash or an address. A checkpoint is listed while its page is found; an epoch while a canonical block in its slots carries a checkpoint number, the epoch list's test.",
         "parameters": [
           {
             "in": "query",
@@ -9940,6 +9941,21 @@
                           },
                           "type": "array"
                         },
+                        "checkpoints": {
+                          "items": {
+                            "properties": {
+                              "checkpointNumber": {
+                                "pattern": "^[0-9]+$",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "checkpointNumber"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
                         "contractInstances": {
                           "items": {
                             "properties": {
@@ -9965,6 +9981,22 @@
                             },
                             "required": [
                               "txHash"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "epochs": {
+                          "items": {
+                            "properties": {
+                              "epochNumber": {
+                                "maximum": 9007199254740991,
+                                "minimum": 0,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "epochNumber"
                             ],
                             "type": "object"
                           },
@@ -10043,7 +10075,9 @@
                         "registeredContractClasses",
                         "contractInstances",
                         "validators",
-                        "accounts"
+                        "accounts",
+                        "checkpoints",
+                        "epochs"
                       ],
                       "type": "object"
                     },
@@ -10062,7 +10096,7 @@
             "description": "Successful response"
           }
         },
-        "summary": "Search for blocks by hash, height, or slot; txEffects; contract classes; contract instances; and validators on Aztec",
+        "summary": "Search for blocks by hash, height, or slot; checkpoints and epochs by number; txEffects; contract classes; contract instances; and validators on Aztec",
         "tags": [
           "L2",
           "search"

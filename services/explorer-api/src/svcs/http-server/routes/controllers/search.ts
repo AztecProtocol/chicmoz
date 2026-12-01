@@ -1,3 +1,4 @@
+import { jsonStringify } from "@chicmoz-pkg/types";
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
 import { controllers as db } from "../../../database/index.js";
@@ -12,7 +13,9 @@ export const openapi_L2_SEARCH: OpenAPIObject["paths"] = {
     get: {
       tags: ["L2", "search"],
       summary:
-        "Search for blocks by hash, height, or slot; txEffects; contract classes; contract instances; and validators on Aztec",
+        "Search for blocks by hash, height, or slot; checkpoints and epochs by number; txEffects; contract classes; contract instances; and validators on Aztec",
+      description:
+        "A decimal `q` is matched at once as a block height, a slot, a checkpoint number and an epoch number, each listed in its own array; any other `q` as a hash or an address. A checkpoint is listed while its page is found; an epoch while a canonical block in its slots carries a checkpoint number, the epoch list's test.",
       parameters: [
         {
           name: "q",
@@ -82,7 +85,7 @@ export const openapi_L2_SEARCH_PUBLIC_LOGS: OpenAPIObject["paths"] = {
 export const L2_SEARCH = asyncHandler(async (req, res) => {
   const { q } = getSearchSchema.parse(req).query;
   const searchResults = await db.l2.search(q);
-  res.status(200).json(searchResults);
+  res.status(200).type("json").send(jsonStringify(searchResults));
 });
 
 export const L2_SEARCH_PUBLIC_LOGS = asyncHandler(async (req, res) => {

@@ -310,6 +310,38 @@ export const startEpochRead = async (
 };
 
 /**
+ * Whether a canonical block of the current rollup version in the epoch's
+ * slots carries a checkpoint number, the test by which the epoch list finds
+ * an epoch; one walk of the epoch's slots. False while the rollup's epoch
+ * length is not stored. getEpoch can still find no checkpoint in such an
+ * epoch while its blocks carry only numbers headed in other epochs.
+ */
+export const hasLabelledBlock = async (
+  epochNumber: bigint,
+): Promise<boolean> => {
+  const version = await checkpointRollupVersion();
+  if (version === null) {
+    return false;
+  }
+  return db().transaction(async (tx) => {
+    const dbTx = await startEpochRead(tx);
+    const frame = await readEpochFrame(dbTx, version);
+    if (!frame || epochNumber * BigInt(frame.epochDuration) > INT8_MAX) {
+      return false;
+    }
+    const first = epochNumber * BigInt(frame.epochDuration);
+    const { rows } = await dbTx.execute(sql`
+      SELECT 1 FROM ${globalVariables} gv
+      ${labelledCanonical(version)}
+      WHERE gv.version = ${version} AND gv.slot_number >= ${first}::bigint
+        AND gv.slot_number <= ${lastSlotOf(epochNumber, frame.epochDuration)}::bigint
+      LIMIT 1
+    `);
+    return rows.length > 0;
+  }, READ_ONLY_SNAPSHOT);
+};
+
+/**
  * One epoch of the current rollup version, read in one snapshot; null while
  * the rollup's epoch length is not stored or no checkpoint lies in the epoch.
  */
