@@ -1,5 +1,6 @@
 import { MicroserviceBaseSvc } from "@chicmoz-pkg/microservice-base";
 import { logger } from "../../logger.js";
+import { describeError, summarizeError } from "../../utils/describe-error.js";
 import { getAttestersView } from "../../network-client/contracts/index.js";
 import { ATTESTER_BATCH_DELAY_MS, ATTESTER_POLL_INTERVAL_MS, BATCH_SIZE } from "../../environment.js";
 
@@ -18,13 +19,13 @@ const init = async () => {
 
   // Run immediately on startup
   updateAttesters().catch((e) => {
-    logger.error(`🔍 error on initial attester update: ${(e as Error).stack}`);
+    logger.error(`🔍 error on initial attester update: ${describeError(e)}`);
   });
 
   // Then schedule regular updates
   timeoutId = setInterval(() => {
     updateAttesters().catch((e) => {
-      logger.error(`🔍 error updating attesters: ${(e as Error).stack}`);
+      logger.error(`🔍 error updating attesters: ${describeError(e)}`);
     });
   }, ATTESTER_POLL_INTERVAL_MS);
 
@@ -69,7 +70,7 @@ const updateAttesters = async () => {
       logger.info("🔍 Waiting for contracts to be initialized...");
     } else {
       logger.error(
-        `🔍 Attester update failed after ${Math.round(duration / 1000)}s: ${String(error)}`,
+        `🔍 Attester update failed after ${Math.round(duration / 1000)}s: ${summarizeError(error)}`,
       );
       throw error;
     }

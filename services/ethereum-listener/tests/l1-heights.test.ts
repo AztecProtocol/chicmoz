@@ -1,5 +1,5 @@
 import { loadFixture } from "@chicmoz/test-harness";
-import { getAddress } from "viem";
+import { getAddress, pad, toHex } from "viem";
 import {
   afterAll,
   beforeAll,
@@ -42,7 +42,7 @@ const seam = vi.hoisted(() => {
     /** L1 block number of every event the bus accepted. */
     published: [] as bigint[],
     failPublish: new Set<bigint>(),
-    /** Blocks whose getBlock rejects. */
+    /** Blocks whose read rejects. */
     failRead: new Set<bigint>(),
     rows: new Map<string, unknown>(),
   };
@@ -52,10 +52,13 @@ const seam = vi.hoisted(() => {
 vi.mock("viem", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   createPublicClient: () => ({
-    getBlock: ({ blockNumber }: { blockNumber: bigint }) =>
-      seam.failRead.has(blockNumber)
+    // eth_getBlockByHash; a log's block hash is its block number (logsAt).
+    request: ({ params: [blockHash] }: { params: [string] }) =>
+      seam.failRead.has(BigInt(blockHash))
         ? Promise.reject(new Error("L1 read failed"))
-        : Promise.resolve({ timestamp: 1_700_000_000n + blockNumber * 12n }),
+        : Promise.resolve({
+            timestamp: `0x${(1_700_000_000n + BigInt(blockHash) * 12n).toString(16)}`,
+          }),
     readContract: ({ functionName }: { functionName: string }) =>
       functionName in seam.contractReads
         ? Promise.resolve(seam.contractReads[functionName])
@@ -260,6 +263,7 @@ const logsAt = (f: Family, heights: bigint[]) =>
   heights.map((blockNumber) => ({
     ...f.template,
     blockNumber,
+    blockHash: pad(toHex(blockNumber), { size: 32 }),
     logIndex: nextLogIndex++,
   }));
 const stream = (f: Family) => `${contracts[f.contract].address}.${f.eventName}`;

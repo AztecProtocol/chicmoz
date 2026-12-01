@@ -1,5 +1,6 @@
 import { type PublicClient } from "viem";
 import { logger } from "../../logger.js";
+import { describeError, summarizeError } from "../../utils/describe-error.js";
 import { controllers as dbControllers } from "../../svcs/database/index.js";
 import { getPublicHttpClient } from "../client/index.js";
 import { genericOnLogs, type onLogsLogs } from "./callbacks/index.js";
@@ -74,12 +75,8 @@ const settleStreams = async (
     }
     const { stream } = streamPolls[i];
     const reason: unknown = result.reason;
-    logger.error(
-      `${stream} finalized poll failed: ${reason instanceof Error ? reason.stack : String(reason)}`,
-    );
-    failures.push(
-      `${stream} (${reason instanceof Error ? reason.message : String(reason)})`,
-    );
+    logger.error(`${stream} finalized poll failed: ${describeError(reason)}`);
+    failures.push(`${stream} (${summarizeError(reason)})`);
     return [];
   });
 };

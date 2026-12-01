@@ -3,6 +3,7 @@ import { type Log } from "viem";
 import { GENERIC_EVENT_DEDUP_MAX_ENTRIES } from "../../../environment.js";
 import { emit } from "../../../events/index.js";
 import { logger } from "../../../logger.js";
+import { describeError } from "../../../utils/describe-error.js";
 import { getBlockTimestamp } from "../../client/index.js";
 
 export * from "./rollup.js";
@@ -75,7 +76,7 @@ export const genericOnLogs = async ({
       chicmozL1GenericContractEventSchema.parse({
         l1BlockNumber: log.blockNumber,
         l1BlockHash: log.blockHash,
-        l1BlockTimestamp: await getBlockTimestamp(log.blockNumber),
+        l1BlockTimestamp: await getBlockTimestamp(log),
         l1ContractAddress: log.address,
         l1TransactionHash: log.transactionHash,
         l1LogIndex: log.logIndex,
@@ -101,5 +102,5 @@ export const genericOnError = ({
   name: string;
   eventName: string;
 }) => {
-  logger.error(`🍔🥓 ${name}.${eventName}: ${e.stack}`);
+  logger.error(`🍔🥓 ${name}.${eventName}: ${describeError(e)}`);
 };

@@ -11,6 +11,7 @@ import { SERVICE_NAME } from "../../constants.js";
 import { L2_NETWORK_ID } from "../../environment.js";
 import { emit } from "../index.js";
 import { logger } from "../../logger.js";
+import { describeError } from "../../utils/describe-error.js";
 import { storeL1ContractAddresses } from "../../svcs/database/controllers/index.js";
 import { ensureStarted } from "../../svcs/events-watcher/index.js";
 export { governanceUriRequestHandler } from "./on-governance-uri-request.js";
@@ -79,7 +80,7 @@ const getTokenMetadata = async ({
     };
   } catch (error) {
     logger.error(
-      `Failed to fetch ${tokenName} metadata for ${address}: ${(error as Error).stack}`,
+      `Failed to fetch ${tokenName} metadata for ${address}: ${describeError(error)}`,
     );
     return {};
   }
@@ -121,7 +122,7 @@ export const onChainInfo = async (event: ChicmozChainInfoEvent) => {
     await publishChainInfoTokenMetadata(event.chainInfo);
   } catch (e) {
     logger.error(
-      `Failed to publish chain info token metadata: ${(e as Error).stack}`,
+      `Failed to publish chain info token metadata: ${describeError(e)}`,
     );
   }
 

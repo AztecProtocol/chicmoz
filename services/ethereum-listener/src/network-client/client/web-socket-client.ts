@@ -13,6 +13,8 @@ import {
 import { watchContractEvent } from "viem/actions";
 import { type SocketRpcClient, getWebSocketRpcClient } from "viem/utils";
 import { logger } from "../../logger.js";
+import { summarizeError } from "../../utils/describe-error.js";
+import { withRedactedErrors } from "./redacting-transport.js";
 
 /** No usable L1 WebSocket right now; a later request reconnects. */
 export class WebSocketUnavailableError extends BaseError {
@@ -38,11 +40,8 @@ type DeliveredLog = {
 };
 
 const reasonOf = (error: unknown) => {
-  if (error instanceof BaseError) {
-    return [error.shortMessage, error.details].filter(Boolean).join(" ");
-  }
-  if (error instanceof Error && error.message) {
-    return error.message;
+  if (error instanceof BaseError || (error instanceof Error && error.message)) {
+    return summarizeError(error);
   }
   // A failed handshake rejects with the socket's error event, which has no message.
   return "connection failed";
@@ -235,7 +234,10 @@ export const createWebSocketClient = ({
     });
   };
 
-  const base = createPublicClient({ chain, transport });
+  const base = createPublicClient({
+    chain,
+    transport: withRedactedErrors(transport),
+  });
 
   // After a reconnect every watcher restarts: its filters at the block of the
   // last log it delivered, without delivering that block's logs again, and

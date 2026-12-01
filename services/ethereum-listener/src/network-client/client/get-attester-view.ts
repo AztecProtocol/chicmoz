@@ -5,6 +5,7 @@ import {
 } from "@chicmoz-pkg/types";
 import { emit } from "../../events/index.js";
 import { logger } from "../../logger.js";
+import { summarizeError } from "../../utils/describe-error.js";
 import { type AztecContracts } from "../contracts/utils.js";
 import { getPublicHttpBackupClient, getPublicHttpClient } from "./index.js";
 import {
@@ -139,12 +140,12 @@ const determineIndexOffset = async (
         return 0;
       } catch (backupError) {
         throw new Error(
-          `Unable to read attester index 0 for ${rollupAddress} with backup client: ${String(backupError)}`,
+          `Unable to read attester index 0 for ${rollupAddress} with backup client: ${summarizeError(backupError)}`,
         );
       }
     }
     throw new Error(
-      `Unable to read attester index 0 for ${rollupAddress} with ${attesterCount} attesters at block ${blockNumber}: ${String(error)}`,
+      `Unable to read attester index 0 for ${rollupAddress} with ${attesterCount} attesters at block ${blockNumber}: ${summarizeError(error)}`,
     );
   }
 };
@@ -274,7 +275,7 @@ const processBatchWithRetry = async (
       const backoffDelay =
         ATTESTER_INITIAL_BACKOFF_MS * Math.pow(2, attempt - 1);
       logger.warn(
-        `Batch attempt ${attempt}/${ATTESTER_MAX_RETRIES} failed, retrying in ${backoffDelay}ms: ${String(error)}`,
+        `Batch attempt ${attempt}/${ATTESTER_MAX_RETRIES} failed, retrying in ${backoffDelay}ms: ${summarizeError(error)}`,
       );
       await sleep(backoffDelay);
     }
@@ -286,7 +287,7 @@ const processBatchWithRetry = async (
   }
 
   throw new Error(
-    `All ${ATTESTER_MAX_RETRIES} attempts failed for batch ${batchStart}: ${String(lastError)}`,
+    `All ${ATTESTER_MAX_RETRIES} attempts failed for batch ${batchStart}: ${summarizeError(lastError)}`,
   );
 };
 
@@ -336,7 +337,7 @@ const fetchAttesterAddresses = async (
       });
       results.push(addr);
     } catch (error) {
-      const errorString = String(error);
+      const errorString = summarizeError(error);
       logger.warn(
         `Failed to get attester at index ${contractIndex} with public client: ${errorString}`,
       );
@@ -365,12 +366,12 @@ const fetchAttesterAddresses = async (
             if (match) {
               const attemptedIndex = parseInt(match[1], 10);
               throw new Error(
-                `Unexpected out-of-bounds at attester index ${attemptedIndex}: ${backupErrorString}`,
+                `Unexpected out-of-bounds at attester index ${attemptedIndex}: ${summarizeError(backupError)}`,
               );
             }
           }
           throw new Error(
-            `Failed to get attester at index ${contractIndex} with backup client: ${backupErrorString}`,
+            `Failed to get attester at index ${contractIndex} with backup client: ${summarizeError(backupError)}`,
           );
         }
       } else {
