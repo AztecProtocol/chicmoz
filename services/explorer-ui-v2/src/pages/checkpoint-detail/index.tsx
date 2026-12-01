@@ -22,7 +22,9 @@ import { ageStr, fmtNum, toIsoUtc, truncateHashString } from "~/lib/utils";
 
 const ProposalFields: FC<{
   proposal: NonNullable<ChicmozL2Checkpoint["proposedOnL1"]>;
-}> = ({ proposal }) => (
+  /** The status chip already says so once the checkpoint is finalized. */
+  showFinality: boolean;
+}> = ({ proposal, showFinality }) => (
   <>
     <DetailField label="Proposal tx" width="wide">
       <TxEtherscanLink
@@ -36,12 +38,14 @@ const ProposalFields: FC<{
         title="View checkpoint proposal transaction on Etherscan"
       />
     </DetailField>
-    <DetailField label="Finality" width="wide">
-      {l1FinalityLabel(proposal.isFinalized)}
-    </DetailField>
+    {showFinality && (
+      <DetailField label="Finality" width="wide">
+        {l1FinalityLabel(proposal.isFinalized)}
+      </DetailField>
+    )}
     <DetailField label="L1 block" width="wide">
       <EtherscanResourceLink
-        content={`#${fmtNum(proposal.l1BlockNumber)} · ethereum`}
+        content={`#${fmtNum(proposal.l1BlockNumber)}`}
         address={proposal.l1BlockNumber.toString()}
         resource="block"
         title="View L1 block on Etherscan"
@@ -225,12 +229,15 @@ export const CheckpointDetailPage: FC = () => {
         <div className="panel">
           <div className="panel-head">
             <h3>
-              Settlement<span className="tag">L1 proposal</span>
+              Ethereum anchor<span className="tag">proposal</span>
             </h3>
           </div>
           {proposal ? (
             <div className="kv-grid">
-              <ProposalFields proposal={proposal} />
+              <ProposalFields
+                proposal={proposal}
+                showFinality={status !== "finalized"}
+              />
             </div>
           ) : (
             <div className="empty-state">not on L1 yet</div>
@@ -274,7 +281,7 @@ export const CheckpointDetailPage: FC = () => {
         ))}
       </div>
 
-      <div className="panel">
+      <div className="panel" id="proofs">
         <div className="panel-head">
           <h3>
             Proofs<span className="tag">finalized on Ethereum</span>
@@ -284,7 +291,7 @@ export const CheckpointDetailPage: FC = () => {
           <ProofsTable proofs={checkpoint.proofs} checkpointNumber={number} />
         ) : (
           <div className="empty-state">
-            {unlistedProofNote(status) ?? "not proven yet"}
+            {unlistedProofNote(status, "checkpoint") ?? "—"}
           </div>
         )}
       </div>

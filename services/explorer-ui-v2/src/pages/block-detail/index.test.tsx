@@ -20,19 +20,20 @@ vi.mock("@tanstack/react-router", async () => {
     Link: ({
       to,
       params,
+      hash,
       children,
     }: {
       to: string;
       params?: Record<string, string>;
+      hash?: string;
       children: ReactNode;
     }) =>
       createElement(
         "a",
         {
-          href: to.replace(
-            /\$(\w+)/g,
-            (_, name: string) => params?.[name] ?? "",
-          ),
+          href:
+            to.replace(/\$(\w+)/g, (_, name: string) => params?.[name] ?? "") +
+            (hash ? `#${hash}` : ""),
         },
         children,
       ),
@@ -60,7 +61,7 @@ vi.stubEnv("VITE_API_KEY", "dev-api-key");
 
 const { BlockDetailPage } = await import("./index");
 const { formatFees } = await import("~/lib/utils");
-const { PROOF_AWAITS_FINALITY } = await import("~/lib/checkpoint");
+const { unlistedProofNote } = await import("~/lib/checkpoint");
 
 const ORPHAN = { timestamp: 1_700_000_000_000, hasOrphanedParent: false };
 const blockWith = (fields: Record<string, unknown>) => ({
@@ -177,6 +178,7 @@ const IN_CHECKPOINT = {
 const listing = (hashes: string[], indexes = hashes.map((_, i) => i)) => ({
   blockCount: hashes.length,
   proposedOnL1: PROPOSED_ON_L1,
+  proofs: [] as unknown[],
   blocks: hashes.map((hash, i) => ({
     hash,
     indexWithinCheckpoint: indexes[i],
@@ -208,6 +210,9 @@ const renderCheckpointRows = (
     checkpoint: row("Checkpoint"),
     proposalTx: row("Proposal tx"),
     proofTx: row("Proof tx"),
+    l1Block: row("L1 block"),
+    rollupVersion: row("Rollup version"),
+    anchorTitle: html.includes("<h3>Ethereum anchor<"),
   };
 };
 
@@ -218,7 +223,8 @@ describe("BlockDetailPage checkpoint row", () => {
     ).toMatchObject({
       checkpoint:
         '<a href="/checkpoints/33600">Checkpoint 33600 · block 2 of 6</a>',
-      proposalTx: `<span>0xa5a5a5a5a5a5…a5a5a5a5a5a5</span><span class="mute"> · finalized on Ethereum</span>`,
+      // Finalized on Ethereum goes without saying.
+      proposalTx: "<span>0xa5a5a5a5a5a5…a5a5a5a5a5a5</span>",
     });
   });
 
@@ -274,10 +280,10 @@ describe("BlockDetailPage checkpoint row", () => {
         },
         listing(OTHER_BLOCKS),
       ),
-    ).toEqual({
+    ).toMatchObject({
       checkpoint: '<a href="/checkpoints/33600">Checkpoint 33600 · block 7</a>',
       proposalTx: "<span>—</span>",
-      proofTx: "<span>—</span>",
+      proofTx: '<span class="mute">not proven yet</span>',
     });
   });
 
@@ -288,7 +294,7 @@ describe("BlockDetailPage checkpoint row", () => {
         indexWithinCheckpoint: null,
         nativeStatus: "proven",
       }),
-    ).toEqual({
+    ).toMatchObject({
       checkpoint: '<span class="mute">not known</span>',
       proposalTx: "<span>—</span>",
       proofTx: "<span>—</span>",
@@ -304,27 +310,90 @@ describe("BlockDetailPage checkpoint row", () => {
     ).toBe("Checkpoint 33600 · block 2");
   });
 
-  it("shows the checkpoint number of a block of an older rollup as plain text, with no count", () => {
+  it("shows the checkpoint number and rollup version of a block of an older rollup as plain text, with no count", () => {
     shown.chainInfo = { rollupVersion: 2n };
     onTestFinished(() => {
       shown.chainInfo = undefined;
     });
     expect(
-      renderCheckpointRows(IN_CHECKPOINT, listing(BLOCK_SECOND_OF_SIX))
-        .checkpoint,
-    ).toBe("Checkpoint 33600 · block 2");
+      renderCheckpointRows(IN_CHECKPOINT, listing(BLOCK_SECOND_OF_SIX)),
+    ).toMatchObject({
+      checkpoint: "Checkpoint 33600 · block 2",
+      rollupVersion: '1<span class="mute"> · current 2</span>',
+    });
   });
 
-  it("says that the proof transaction appears once Ethereum finalizes it while a proven block shows no proof", () => {
+  it("names the panel Ethereum anchor, gives the L1 block alone and no rollup version for the current rollup", () => {
+    shown.chainInfo = { rollupVersion: 1n };
+    onTestFinished(() => {
+      shown.chainInfo = undefined;
+    });
+    expect(
+      renderCheckpointRows(IN_CHECKPOINT, listing(BLOCK_SECOND_OF_SIX)),
+    ).toMatchObject({
+      anchorTitle: true,
+      l1Block: "<span>#12,169,706</span>",
+      rollupVersion: undefined,
+    });
+  });
+
+  it("says when the block's proposal is not final on Ethereum yet", () => {
+    expect(
+      renderCheckpointRows({
+        ...IN_CHECKPOINT,
+        nativeStatus: "checkpointed",
+        proposedOnL1: { ...PROPOSED_ON_L1, isFinalized: false },
+      }).proposalTx,
+    ).toBe(
+      '<span>0xa5a5a5a5a5a5…a5a5a5a5a5a5</span><span class="mute"> · not yet finalized on Ethereum</span>',
+    );
+  });
+
+  it("says that the node reports a proven block proven while its proof is not listed", () => {
     expect(
       renderCheckpointRows({ ...IN_CHECKPOINT, nativeStatus: "proven" })
         .proofTx,
-    ).toBe(`<span class="mute">${PROOF_AWAITS_FINALITY}</span>`);
-  });
-
-  it("says that no finalized proof transaction is available while a finalized block shows no proof", () => {
-    expect(renderCheckpointRows(IN_CHECKPOINT).proofTx).toBe(
-      '<span class="mute">no finalized proof transaction available</span>',
+    ).toBe(
+      '<span class="mute">the node reports this block proven; its proof transaction is listed once Ethereum finalizes it</span>',
     );
   });
+
+  it("says that no proof transaction is stored while a finalized block shows no proof", () => {
+    expect(renderCheckpointRows(IN_CHECKPOINT).proofTx).toBe(
+      `<span class="mute">${unlistedProofNote("finalized", "block")}</span>`,
+    );
+  });
+
+  const PROOF = {
+    proverId: `0x${"a0".repeat(20)}`,
+    lastCheckpointNumber: 33608n,
+    l1BlockNumber: 12169799n,
+    l1BlockHash: `0x${"59".repeat(32)}`,
+    l1BlockTimestamp: 1795108524000,
+    l1TransactionHash: `0x${"87".repeat(32)}`,
+    isFinalized: true,
+  };
+
+  it.each([
+    [1, ""],
+    [
+      3,
+      '<span class="mute"> · </span><a href="/checkpoints/33600#proofs">all 3 proofs</a>',
+    ],
+  ])(
+    "calls the block's proof the earliest finalized one, and links the checkpoint's %i proofs when there are more",
+    (count, link) => {
+      expect(
+        renderCheckpointRows(
+          { ...IN_CHECKPOINT, proofVerifiedOnL1: PROOF },
+          {
+            ...listing(BLOCK_SECOND_OF_SIX),
+            proofs: Array.from({ length: count }, () => PROOF),
+          },
+        ).proofTx,
+      ).toBe(
+        `<span>0x878787878787…878787878787</span><span class="mute"> · earliest finalized proof</span>${link}`,
+      );
+    },
+  );
 });

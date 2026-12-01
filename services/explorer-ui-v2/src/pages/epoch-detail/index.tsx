@@ -198,7 +198,7 @@ export const EpochDetailPage: FC = () => {
           <ProofsTable proofs={epoch.proofs} />
         ) : (
           <div className="empty-state">
-            {unlistedProofNote(status) ?? "no proof finalized on Ethereum yet"}
+            {unlistedProofNote(status, "epoch") ?? "—"}
           </div>
         )}
       </div>

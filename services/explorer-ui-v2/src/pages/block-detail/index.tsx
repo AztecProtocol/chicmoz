@@ -166,8 +166,14 @@ export const BlockDetailPage: FC = () => {
     !block.proofVerifiedOnL1 &&
     block.checkpointNumber !== null &&
     block.checkpointNumber !== undefined
-      ? unlistedProofNote(status)
+      ? unlistedProofNote(status, "block")
       : undefined;
+  // The block shows its checkpoint's earliest finalized proof; the
+  // checkpoint lists them all.
+  const checkpointProofCount =
+    block.proofVerifiedOnL1 && checkpoint?.proposedOnL1
+      ? checkpoint.proofs.length
+      : 0;
 
   return (
     <Shell active="blocks">
@@ -324,21 +330,21 @@ export const BlockDetailPage: FC = () => {
                 linked={linkedCheckpoint !== undefined}
               />
             </DetailField>
-            <DetailField label="Rollup version" width="wide">
-              {blockRollupVersion.toString()}
-              {isOldRollup && chainInfo?.rollupVersion !== undefined ? (
+            {isOldRollup && (
+              <DetailField label="Rollup version" width="wide">
+                {blockRollupVersion.toString()}
                 <span className="mute">
                   {" "}
                   · current {chainInfo.rollupVersion.toString()}
                 </span>
-              ) : null}
-            </DetailField>
+              </DetailField>
+            )}
           </div>
         </div>
         <div className="panel">
           <div className="panel-head">
             <h3>
-              Settlement<span className="tag">L1 anchor</span>
+              Ethereum anchor<span className="tag">proposal · proof</span>
             </h3>
           </div>
           <div className="kv-grid">
@@ -355,7 +361,7 @@ export const BlockDetailPage: FC = () => {
               <EtherscanResourceLink
                 content={
                   l1Anchor?.l1BlockNumber !== undefined
-                    ? `#${fmtNum(Number(l1Anchor.l1BlockNumber))} · ethereum`
+                    ? `#${fmtNum(Number(l1Anchor.l1BlockNumber))}`
                     : "—"
                 }
                 address={
@@ -394,7 +400,7 @@ export const BlockDetailPage: FC = () => {
                 eventLog
                 title="View block proposal transaction on Etherscan"
               />
-              {block.proposedOnL1 ? (
+              {block.proposedOnL1 && !block.proposedOnL1.isFinalized ? (
                 <span className="mute">
                   {" "}
                   · {l1FinalityLabel(block.proposedOnL1.isFinalized)}
@@ -423,22 +429,42 @@ export const BlockDetailPage: FC = () => {
               {proofNote ? (
                 <span className="mute">{proofNote}</span>
               ) : (
-                <TxEtherscanLink
-                  txHash={
-                    block.proofVerifiedOnL1?.l1TransactionHash ?? undefined
-                  }
-                  content={
-                    block.proofVerifiedOnL1?.l1TransactionHash
-                      ? truncateHashString(
-                          block.proofVerifiedOnL1.l1TransactionHash,
-                          14,
-                          12,
-                        )
-                      : "—"
-                  }
-                  eventLog
-                  title="View proof verification transaction on Etherscan"
-                />
+                <>
+                  <TxEtherscanLink
+                    txHash={
+                      block.proofVerifiedOnL1?.l1TransactionHash ?? undefined
+                    }
+                    content={
+                      block.proofVerifiedOnL1?.l1TransactionHash
+                        ? truncateHashString(
+                            block.proofVerifiedOnL1.l1TransactionHash,
+                            14,
+                            12,
+                          )
+                        : "—"
+                    }
+                    eventLog
+                    title="View proof verification transaction on Etherscan"
+                  />
+                  {block.proofVerifiedOnL1 ? (
+                    <span className="mute"> · earliest finalized proof</span>
+                  ) : null}
+                  {checkpointProofCount > 1 &&
+                  linkedCheckpoint !== undefined ? (
+                    <>
+                      <span className="mute"> · </span>
+                      <Link
+                        to="/checkpoints/$checkpointNumber"
+                        params={{
+                          checkpointNumber: linkedCheckpoint.toString(),
+                        }}
+                        hash="proofs"
+                      >
+                        all {checkpointProofCount} proofs
+                      </Link>
+                    </>
+                  ) : null}
+                </>
               )}
             </DetailField>
             <DetailField label="Fee per L2 gas" width="wide">

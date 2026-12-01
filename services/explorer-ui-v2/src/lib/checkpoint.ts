@@ -1,21 +1,26 @@
 import { type BlockStatusKey } from "~/components/common";
 
-// Proofs are listed only once Ethereum has finalized them. A finalized
-// checkpoint can still list none: its proof may not be stored, or not be
-// attributable while the rollup's epoch length is unknown.
-export const PROOF_AWAITS_FINALITY =
-  "the proof transaction appears once Ethereum finalizes it";
-const NO_FINALIZED_PROOF = "no finalized proof transaction available";
+export const NOT_PROVEN_YET = "not proven yet";
 
-/** What to show in place of a proof transaction that is not listed. */
+/**
+ * What to show in place of a proof transaction that is not listed, for a
+ * block, checkpoint or epoch of `status`. Proofs are listed only once
+ * Ethereum finalizes them, so the node can report one proven before its
+ * proof is listed; a finalized one can still list none, when its proof is
+ * not stored or not attributable while the rollup's epoch length is unknown.
+ */
 export const unlistedProofNote = (
   status: BlockStatusKey,
+  subject: "block" | "checkpoint" | "epoch",
 ): string | undefined => {
   switch (status) {
+    case "proposed":
+    case "checkpointed":
+      return NOT_PROVEN_YET;
     case "proven":
-      return PROOF_AWAITS_FINALITY;
+      return `the node reports this ${subject} proven; its proof transaction is listed once Ethereum finalizes it`;
     case "finalized":
-      return NO_FINALIZED_PROOF;
+      return `finalized, but no proof transaction is stored for this ${subject}`;
     default:
       return undefined;
   }

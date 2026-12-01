@@ -50,7 +50,6 @@ vi.stubEnv("VITE_API_URL", "https://api.test");
 vi.stubEnv("VITE_API_KEY", "dev-api-key");
 
 const { EpochDetailPage } = await import("./index");
-const { PROOF_AWAITS_FINALITY } = await import("~/lib/checkpoint");
 
 const hex = (byte: string, bytes = 32) => `0x${byte.repeat(bytes)}` as const;
 const PROOF_TX = hex("87");
@@ -172,9 +171,15 @@ describe("EpochDetailPage", () => {
   });
 
   it.each([
-    ["proven", PROOF_AWAITS_FINALITY],
-    ["finalized", "no finalized proof transaction available"],
-    ["proposed", "no proof finalized on Ethereum yet"],
+    [
+      "proven",
+      "the node reports this epoch proven; its proof transaction is listed once Ethereum finalizes it",
+    ],
+    [
+      "finalized",
+      "finalized, but no proof transaction is stored for this epoch",
+    ],
+    ["checkpointed", "not proven yet"],
   ] as const)("says why a %s epoch lists no proof", (status, note) => {
     expect(render({ ...epoch, status, proofs: [] }).text).toContain(
       `Proofs finalized on Ethereum ${note}`,
