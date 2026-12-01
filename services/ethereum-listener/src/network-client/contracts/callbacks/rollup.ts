@@ -7,6 +7,7 @@ import {
 import { z } from "zod";
 import { emit } from "../../../events/index.js";
 import { logger } from "../../../logger.js";
+import { describeError, summarizeError } from "../../../utils/describe-error.js";
 import { getBlockTimestamp, getPublicHttpClient } from "../../client/index.js";
 import { getL1Contracts } from "../index.js";
 import { RollupContract, FeeJuicePortalContract } from "../utils.js";
@@ -14,7 +15,7 @@ import { asyncForEach } from "./index.js";
 
 // TODO: Move to a more appropriate location
 const onError = (name: string) => (e: Error) => {
-  logger.error(`${name}: ${e.stack}`);
+  logger.error(`${name}: ${describeError(e)}`);
 };
 
 // A log that fails its schema fails again on every re-read, so it is logged and
@@ -125,7 +126,7 @@ const l2BlockProposedOnLogs: OnLogsWrapper<L2BlockProposedEventParameters> =
       if (skipRemoved("🎓 Rollup blockProposed", log)) {
         return;
       }
-      const l1BlockTimestamp = await getBlockTimestamp(log.blockNumber);
+      const l1BlockTimestamp = await getBlockTimestamp(log);
       const blockProposed = parseOrSkip(
         `🎓 Rollup blockProposed failed for block ${log.blockNumber}`,
         () =>
@@ -162,7 +163,7 @@ const l2BlockVerifiedOnLogs: OnLogsWrapper<L2ProofVerifiedEventParameters> =
       if (skipRemoved("🎩 Rollup proofVerified", log)) {
         return;
       }
-      const l1BlockTimestamp = await getBlockTimestamp(log.blockNumber);
+      const l1BlockTimestamp = await getBlockTimestamp(log);
       const proofVerified = parseOrSkip(
         `🎩 Rollup proofVerified failed for block ${log.blockNumber}`,
         () =>
@@ -208,7 +209,7 @@ const depositOnLogs: OnLogsWrapper<DepositEventParameters> =
       } catch (e) {
         failureCount++;
         logger.error(
-          `🏛 Rollup deposit failed for block ${log.blockNumber}: ${(e as Error).message}`,
+          `🏛 Rollup deposit failed for block ${log.blockNumber}: ${summarizeError(e)}`,
         );
       }
     });
@@ -237,7 +238,7 @@ const withdrawInitiatedOnLogs: OnLogsWrapper<
     } catch (e) {
       failureCount++;
       logger.error(
-        `🖨 Rollup withdrawInitiated failed for block ${log.blockNumber}: ${(e as Error).message}`,
+        `🖨 Rollup withdrawInitiated failed for block ${log.blockNumber}: ${summarizeError(e)}`,
       );
     }
   });
@@ -266,7 +267,7 @@ const withdrawFinalisedOnLogs: OnLogsWrapper<
     } catch (e) {
       failureCount++;
       logger.error(
-        `💃 Rollup withdrawFinalised failed for block ${log.blockNumber}: ${(e as Error).message}`,
+        `💃 Rollup withdrawFinalised failed for block ${log.blockNumber}: ${summarizeError(e)}`,
       );
     }
   });
@@ -294,7 +295,7 @@ const slashedOnLogs: OnLogsWrapper<SlashedEventParameters> =
       } catch (e) {
         failureCount++;
         logger.error(
-          `⚔ Rollup slashed failed for block ${log.blockNumber}: ${(e as Error).message}`,
+          `⚔ Rollup slashed failed for block ${log.blockNumber}: ${summarizeError(e)}`,
         );
       }
     });
@@ -342,7 +343,7 @@ const depositToAztecPublicOnLogs: OnLogsWrapper<DepositToAztecPublicEventParamet
   (wrapperArgs) => async (logs) => {
     let failureCount = 0;
     await asyncForEach(logs, async (log) => {
-      const l1BlockTimestamp = await getBlockTimestamp(log.blockNumber);
+      const l1BlockTimestamp = await getBlockTimestamp(log);
 
       // Fetch the L1 transaction to get msg.sender (the depositor).
       let l1Sender: string | null = null;
@@ -354,7 +355,7 @@ const depositToAztecPublicOnLogs: OnLogsWrapper<DepositToAztecPublicEventParamet
           l1Sender = tx.from;
         } catch (e) {
           logger.warn(
-            `DepositToAztecPublic: could not fetch tx sender for ${log.transactionHash}: ${(e as Error).message}`,
+            `DepositToAztecPublic: could not fetch tx sender for ${log.transactionHash}: ${summarizeError(e)}`,
           );
         }
       }
