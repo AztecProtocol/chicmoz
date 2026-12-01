@@ -24,17 +24,8 @@ export const Skeleton: FC<SkeletonProps> = ({
 interface SkeletonRowsProps {
   /** Number of shimmer rows to render. Defaults to 10. */
   count?: number;
-  /**
-   * CSS grid-template-columns value that controls column widths.
-   * Should match the real row's grid so the skeleton looks right.
-   * Defaults to a generic two-column stretch.
-   */
-  columns?: string;
-  /**
-   * The real rows' column class instead of `columns`, so the skeleton
-   * follows the same narrow-screen layout.
-   */
-  colsClass?: string;
+  /** The real rows' column class, so the skeleton follows their narrow-screen layout too. */
+  colsClass: string;
   /** Number of skeleton cells per row. Defaults to 3. */
   cells?: number;
 }
@@ -45,7 +36,6 @@ interface SkeletonRowsProps {
  */
 export const SkeletonRows: FC<SkeletonRowsProps> = ({
   count = 10,
-  columns = "minmax(0,1fr) 100px 80px",
   colsClass,
   cells = 3,
 }) => (
@@ -53,8 +43,7 @@ export const SkeletonRows: FC<SkeletonRowsProps> = ({
     {Array.from({ length: count }, (_, i) => (
       <div
         key={i}
-        className={`row skeleton-row${colsClass ? ` ${colsClass}` : ""}`}
-        style={colsClass ? undefined : { gridTemplateColumns: columns }}
+        className={`row skeleton-row ${colsClass}`}
         aria-hidden="true"
       >
         {Array.from({ length: cells }, (__, j) => (

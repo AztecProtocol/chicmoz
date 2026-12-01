@@ -289,7 +289,7 @@ export const ValidatorsPage: FC = () => {
           {validatorsLoading && (
             <SkeletonRows
               count={PAGE_SIZE}
-              columns="40px minmax(0,1fr) 160px 90px 90px 90px"
+              colsClass="validator-cols"
               cells={6}
             />
           )}

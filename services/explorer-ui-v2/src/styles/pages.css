@@ -1861,25 +1861,40 @@ a.block-tx-row:focus-visible {
     grid-template-columns: repeat(2, 1fr);
   }
   .blocks-cols,
-  .checkpoints-cols,
-  .checkpoint-block-cols,
-  .checkpoint-proof-cols,
-  .checkpoint-proposal-cols,
-  .epochs-cols,
-  .epoch-checkpoint-cols,
   .validator-cols,
   .txs-cols {
     grid-template-columns: 1fr 110px;
   }
   .blocks-cols > :nth-child(n + 3),
-  .checkpoints-cols > :nth-child(n + 3),
-  .checkpoint-block-cols > :nth-child(n + 3),
-  .checkpoint-proof-cols > :nth-child(n + 3),
-  .checkpoint-proposal-cols > :nth-child(n + 3),
-  .epochs-cols > :nth-child(n + 3),
-  .epoch-checkpoint-cols > :nth-child(n + 3),
   .validator-cols > :nth-child(n + 3),
   .txs-cols > :nth-child(n + 3) {
+    display: none;
+  }
+  /* Checkpoint and epoch lists keep their number, range and status; a range wraps. */
+  .checkpoints-cols,
+  .epoch-checkpoint-cols,
+  .epochs-cols {
+    grid-template-columns: 90px minmax(0, 1fr) 112px;
+  }
+  .checkpoints-cols
+    > :is(:nth-child(3), :nth-child(4), :nth-child(5), :nth-child(7)),
+  .epoch-checkpoint-cols > :is(:nth-child(3), :nth-child(4), :nth-child(6)),
+  .epochs-cols
+    > :is(:nth-child(3), :nth-child(4), :nth-child(5), :nth-child(7)) {
+    display: none;
+  }
+  /* A checkpoint's blocks: height, hash and place in the checkpoint. */
+  .checkpoint-block-cols {
+    grid-template-columns: 90px minmax(0, 1fr) 60px;
+  }
+  .checkpoint-block-cols > :nth-child(n + 4) {
+    display: none;
+  }
+  /* Proofs: prover, proof tx and L1 block; other proposals keep all three columns. */
+  .checkpoint-proof-cols {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 110px;
+  }
+  .checkpoint-proof-cols > :is(:nth-child(3), :nth-child(5)) {
     display: none;
   }
   .detail-header.with-nav {
