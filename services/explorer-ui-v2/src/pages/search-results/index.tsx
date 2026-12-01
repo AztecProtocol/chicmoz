@@ -5,6 +5,7 @@ import { HashCell } from "~/components/common";
 import { ConsoleHead, Shell } from "~/components/layout";
 import { useSearch } from "~/hooks/api";
 import {
+  blockRouteParam,
   blocksByNumberMatch,
   getSearchResultCount,
   getSingleSearchDestination,
@@ -70,11 +71,14 @@ const SearchResultLink: FC<SearchResultLinkProps> = ({
   </Link>
 );
 
-const BlockResultLink: FC<{ block: SearchBlock }> = ({ block }) => (
+const BlockResultLink: FC<{ block: SearchBlock; searchPhrase: string }> = ({
+  block,
+  searchPhrase,
+}) => (
   <SearchResultLink
     label="block"
     to="/blocks/$blockNumber"
-    params={{ blockNumber: String(block.blockNumber) }}
+    params={{ blockNumber: blockRouteParam(block, searchPhrase) }}
     value={block.hash}
     details={
       <>
@@ -89,17 +93,25 @@ const BlockResultLink: FC<{ block: SearchBlock }> = ({ block }) => (
 const NumberResults: FC<{
   atHeight: SearchBlock[];
   inSlot: SearchBlock[];
-  results: ChicmozSearchResults["results"];
-}> = ({ atHeight, inSlot, results }) => (
+  search: ChicmozSearchResults;
+}> = ({ atHeight, inSlot, search: { searchPhrase, results } }) => (
   <div className="search-results-grid">
     <SearchResultSection title="As a block height" count={atHeight.length}>
       {atHeight.map((block) => (
-        <BlockResultLink key={block.hash} block={block} />
+        <BlockResultLink
+          key={block.hash}
+          block={block}
+          searchPhrase={searchPhrase}
+        />
       ))}
     </SearchResultSection>
     <SearchResultSection title="As a slot" count={inSlot.length}>
       {inSlot.map((block) => (
-        <BlockResultLink key={block.hash} block={block} />
+        <BlockResultLink
+          key={block.hash}
+          block={block}
+          searchPhrase={searchPhrase}
+        />
       ))}
     </SearchResultSection>
     <SearchResultSection
@@ -134,9 +146,7 @@ export const SearchResultsPage: FC = () => {
   const { q }: { q?: string } = useRouteSearch({ strict: false });
   const query = q?.trim() ?? "";
   const { data, isLoading, isError } = useSearch(query, query.length > 0);
-  const singleDestination = data
-    ? getSingleSearchDestination(data.results)
-    : undefined;
+  const singleDestination = data ? getSingleSearchDestination(data) : undefined;
 
   useEffect(() => {
     if (!singleDestination) {
@@ -196,7 +206,7 @@ export const SearchResultsPage: FC = () => {
           <div className="empty-state">no results found</div>
         </div>
       ) : numberMatches ? (
-        <NumberResults {...numberMatches} results={data.results} />
+        <NumberResults {...numberMatches} search={data} />
       ) : (
         <div className="search-results-grid">
           <SearchResultSection
@@ -204,7 +214,11 @@ export const SearchResultsPage: FC = () => {
             count={data.results.blocks.length}
           >
             {data.results.blocks.map((block) => (
-              <BlockResultLink key={block.hash} block={block} />
+              <BlockResultLink
+                key={block.hash}
+                block={block}
+                searchPhrase={data.searchPhrase}
+              />
             ))}
           </SearchResultSection>
 

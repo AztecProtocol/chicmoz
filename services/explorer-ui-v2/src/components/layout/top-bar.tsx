@@ -245,9 +245,7 @@ export const TopBar: FC<Props> = ({ active = "home" }) => {
 
     try {
       const searchResults = await searchL2Api.search(q);
-      const singleDestination = getSingleSearchDestination(
-        searchResults.results,
-      );
+      const singleDestination = getSingleSearchDestination(searchResults);
       if (singleDestination) {
         window.location.assign(singleDestination.href);
         return;

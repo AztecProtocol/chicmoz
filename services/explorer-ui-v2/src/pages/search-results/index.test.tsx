@@ -101,7 +101,10 @@ describe("SearchResultsPage", () => {
 
   it("opens the page of a single match, but not of a number that matches more than one kind", () => {
     const destination = (results: Partial<ChicmozSearchResults["results"]>) =>
-      getSingleSearchDestination({ ...NONE, ...results })?.href;
+      getSingleSearchDestination({
+        searchPhrase: "7",
+        results: { ...NONE, ...results },
+      })?.href;
     const block = { hash: hash("aa"), blockNumber: 7, slotNumber: 9 };
 
     expect(destination({ checkpoints: [{ checkpointNumber: 7n }] })).toBe(
@@ -112,5 +115,21 @@ describe("SearchResultsPage", () => {
     expect(
       destination({ blocks: [block], checkpoints: [{ checkpointNumber: 7n }] }),
     ).toBeUndefined();
+  });
+
+  // An orphaned block shares its height with the canonical block there.
+  it("opens and links a block a hash matched by that hash, not by its height", () => {
+    const block = { hash: hash("aa"), blockNumber: 7, slotNumber: 9 };
+    const results = { ...NONE, blocks: [block] };
+
+    expect(
+      getSingleSearchDestination({ searchPhrase: block.hash, results })?.href,
+    ).toBe(`/blocks/${block.hash}`);
+
+    shown.q = block.hash;
+    shown.results = { ...results, txEffects: [{ txHash: hash("bb") }] };
+    const html = renderToStaticMarkup(<SearchResultsPage />);
+    expect(html).toContain(`href="/blocks/${block.hash}"`);
+    expect(html).not.toContain('href="/blocks/7"');
   });
 });
