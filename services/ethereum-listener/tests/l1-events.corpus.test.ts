@@ -43,10 +43,13 @@ const seam = vi.hoisted(() => {
     errors: [] as string[],
     rows: [] as { addresses: unknown }[],
     client: {
-      getBlock: ({ blockNumber }: { blockNumber: bigint }) =>
-        answer(timestamps.get(String(blockNumber)), "getBlock").then(
-          (timestamp) => ({ timestamp }),
-        ),
+      request: ({ method, params }: { method: string; params: [string] }) =>
+        answer(
+          method === "eth_getBlockByHash"
+            ? timestamps.get(params[0])
+            : undefined,
+          method,
+        ).then((timestamp) => ({ timestamp: `0x${timestamp.toString(16)}` })),
       getTransaction: ({ hash }: { hash: string }) =>
         answer(senders.get(hash), "getTransaction").then((from) => ({ from })),
       readContract: ({ functionName }: { functionName: string }) =>
@@ -197,8 +200,9 @@ describe("L1 event frames from recorded logs", () => {
   // case depend on another.
   beforeAll(async () => {
     initClient();
+    // The recorded logs carry no blockTimestamp, so each frame's comes from this read.
     for (const { log, blockTimestamp, transactionFrom } of recorded.values()) {
-      seam.timestamps.set(String(log.blockNumber), blockTimestamp);
+      seam.timestamps.set(log.blockHash, blockTimestamp);
       if (transactionFrom !== undefined) {
         seam.senders.set(log.transactionHash, transactionFrom);
       }

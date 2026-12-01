@@ -1,11 +1,7 @@
-import { parseTimeStamp } from "@chicmoz-pkg/backend-utils";
+import { type Hash } from "viem";
 import { BLOCK_TIMESTAMP_CACHE_MAX_ENTRIES } from "../../environment.js";
 
-type GetBlockFn = (
-  blockNumber: number | bigint,
-) => Promise<{ timestamp: bigint }>;
-
-const cache = new Map<string, Promise<number>>();
+const cache = new Map<Hash, Promise<number>>();
 
 const evictOldestEntries = () => {
   while (cache.size > BLOCK_TIMESTAMP_CACHE_MAX_ENTRIES) {
@@ -18,24 +14,24 @@ const evictOldestEntries = () => {
 };
 
 export const getCachedBlockTimestamp = async (
-  blockNumber: number | bigint,
-  getBlockFn: GetBlockFn,
+  blockHash: Hash,
+  readTimestamp: () => Promise<number>,
 ): Promise<number> => {
-  const blockNumberStr = blockNumber.toString();
-  const cached = cache.get(blockNumberStr);
+  const cached = cache.get(blockHash);
   if (cached !== undefined) {
-    cache.delete(blockNumberStr);
-    cache.set(blockNumberStr, cached);
+    cache.delete(blockHash);
+    cache.set(blockHash, cached);
     return cached;
   }
 
-  const timestampPromise = getBlockFn(blockNumber)
-    .then((block) => parseTimeStamp(Number(block.timestamp)))
-    .catch((error) => {
-      cache.delete(blockNumberStr);
-      throw error;
-    });
-  cache.set(blockNumberStr, timestampPromise);
+  const timestampPromise: Promise<number> = readTimestamp().catch((error) => {
+    // The entry may have been evicted and requested again meanwhile.
+    if (cache.get(blockHash) === timestampPromise) {
+      cache.delete(blockHash);
+    }
+    throw error;
+  });
+  cache.set(blockHash, timestampPromise);
   evictOldestEntries();
   return timestampPromise;
 };

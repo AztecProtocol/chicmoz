@@ -3,6 +3,7 @@ import { type MicroserviceBaseSvc } from "@chicmoz-pkg/microservice-base";
 import { logger } from "../../logger.js";
 import { DEFAULT_BLOCK_CHUNK_SIZE } from "../../network-client/contracts/get-events.js";
 import { getFinalizedContractEvents } from "../../network-client/contracts/index.js";
+import { describeError } from "../../utils/describe-error.js";
 
 let started = false;
 let timeoutId: NodeJS.Timeout | undefined;
@@ -35,14 +36,12 @@ const init = async () => {
       .then((isComplete) => {
         if (isComplete) {
           pollFinalizedEvents().catch((e) => {
-            logger.error(
-              `🐻 error getting finalized events: ${(e as Error).stack}`,
-            );
+            logger.error(`🐻 error getting finalized events: ${describeError(e)}`);
           });
         }
       })
       .catch((e) => {
-        logger.error(`🐻 error running catchup: ${(e as Error).stack}`);
+        logger.error(`🐻 error running catchup: ${describeError(e)}`);
       });
   }, 10000);
 };
@@ -82,9 +81,7 @@ const runCatchup = async (): Promise<boolean> => {
         await new Promise((resolve) => setTimeout(resolve, 5000));
       } else {
         logger.error(
-          `🐻 error getting finalized events while catching up: ${
-            (e as Error).stack
-          }`,
+          `🐻 error getting finalized events while catching up: ${describeError(e)}`,
         );
       }
     }
