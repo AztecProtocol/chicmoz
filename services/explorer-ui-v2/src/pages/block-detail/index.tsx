@@ -169,11 +169,11 @@ export const BlockDetailPage: FC = () => {
       ? unlistedProofNote(status, "block")
       : undefined;
   // The block shows its checkpoint's earliest finalized proof; the
-  // checkpoint lists them all.
-  const checkpointProofCount =
-    block.proofVerifiedOnL1 && checkpoint?.proposedOnL1
-      ? checkpoint.proofs.length
-      : 0;
+  // checkpoint lists the others, up to its cap, so the link counts none.
+  const checkpointHasOtherProofs =
+    !!block.proofVerifiedOnL1 &&
+    !!checkpoint?.proposedOnL1 &&
+    checkpoint.proofs.length > 1;
 
   return (
     <Shell active="blocks">
@@ -427,7 +427,7 @@ export const BlockDetailPage: FC = () => {
                   {block.proofVerifiedOnL1 ? (
                     <span className="mute"> · earliest finalized proof</span>
                   ) : null}
-                  {checkpointProofCount > 1 &&
+                  {checkpointHasOtherProofs &&
                   linkedCheckpoint !== undefined ? (
                     <>
                       <span className="mute"> · </span>
@@ -438,7 +438,7 @@ export const BlockDetailPage: FC = () => {
                         }}
                         hash="proofs"
                       >
-                        all {checkpointProofCount} proofs
+                        all the checkpoint&apos;s proofs
                       </Link>
                     </>
                   ) : null}
