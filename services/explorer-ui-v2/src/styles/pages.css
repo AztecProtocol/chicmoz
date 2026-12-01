@@ -595,6 +595,19 @@ a.block-tx-row:focus-visible {
 .checkpoint-proof-cols {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 120px 110px 90px;
 }
+/* A link cell narrower than its text ends in an ellipsis, past the icon. */
+.checkpoint-proof-cols > .etherscan-link,
+.checkpoint-proposal-cols > .etherscan-link {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.checkpoint-proof-cols > .etherscan-link svg.ext,
+.checkpoint-proposal-cols > .etherscan-link svg.ext {
+  margin-left: 4px;
+}
 .checkpoint-proposal-cols {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 110px;
 }
