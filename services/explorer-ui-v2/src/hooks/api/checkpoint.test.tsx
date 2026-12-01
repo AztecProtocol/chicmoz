@@ -8,6 +8,9 @@ vi.stubEnv("VITE_API_URL", "https://api.test");
 vi.stubEnv("VITE_API_KEY", "dev-api-key");
 
 const { useFirstCheckpointEpoch } = await import("./checkpoint");
+const { handleWebSocketMessage } = await import(
+  "~/hooks/websocket/message-callbacks"
+);
 
 /** The hook's value, and the query it reads, once checkpoint 1 is `answer` (unset: not answered). */
 const firstEpochWith = (...answer: [] | [unknown]) => {
@@ -41,4 +44,13 @@ describe("useFirstCheckpointEpoch", () => {
   ] as const)("is %s → %s", (_, answer, expected) => {
     expect(firstEpochWith(...answer).epoch).toBe(expected);
   });
+
+  it.each([{ block: {} }, { l2Tips: {} }])(
+    "stays fresh, so it is not read again, on %j",
+    async (frame) => {
+      const { query, queryClient } = firstEpochWith({ epoch: 7 });
+      await handleWebSocketMessage(queryClient, JSON.stringify(frame));
+      expect(query.state.isInvalidated).toBe(false);
+    },
+  );
 });

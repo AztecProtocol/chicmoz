@@ -23,11 +23,13 @@ export const useGetCheckpoint = (
 /**
  * The lowest epoch the epochs list holds: checkpoint 1's; 0 while there is no
  * checkpoint 1, its epoch is not known yet, or it cannot be read; undefined
- * until its first request settles. It is read until its epoch is known.
+ * until its first request settles. It is read until its epoch is known, under
+ * a key the chain refresh does not reach: a checkpoint 1 proposed again lands
+ * in a later epoch, so a kept bottom can only lie below the true one.
  */
 export const useFirstCheckpointEpoch = (): bigint | undefined => {
   const { data, isError } = useQuery<ChicmozL2Checkpoint | null, Error>({
-    queryKey: queryKeyGenerator.checkpoint("1"),
+    queryKey: queryKeyGenerator.firstCheckpointEpoch,
     queryFn: () => CheckpointAPI.getCheckpoint("1"),
     staleTime: Infinity,
     refetchInterval: (query) =>
