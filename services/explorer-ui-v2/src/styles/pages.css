@@ -771,6 +771,9 @@ a.block-tx-row:focus-visible {
   font-size: 11px;
   color: var(--ink-3);
 }
+.detail-header .meta-row + .hash {
+  margin-top: 10px;
+}
 .detail-header .meta-line a {
   color: var(--purple);
   text-decoration: none;

@@ -193,39 +193,17 @@ export const BlockDetailPage: FC = () => {
             <span className="pfx">#</span>
             {fmtNum(height)}
           </h1>
-          <div
-            style={{
-              display: "flex",
-              gap: 14,
-              alignItems: "center",
-              marginBottom: 10,
-              flexWrap: "wrap",
-            }}
-          >
+          <div className="meta-row">
             <StatusPill status={status} />
             {isOldRollup && (
               <span
-                style={{
-                  border: "1px solid rgba(255, 176, 0, 0.55)",
-                  color: "var(--yellow)",
-                  borderRadius: 999,
-                  padding: "3px 8px",
-                  fontFamily: "var(--mono)",
-                  fontSize: 11,
-                  textTransform: "uppercase",
-                }}
+                className="rollup-tag"
                 title={`Current rollup version is ${chainInfo.rollupVersion.toString()}`}
               >
                 old rollup
               </span>
             )}
-            <span
-              style={{
-                fontFamily: "var(--mono)",
-                fontSize: 11,
-                color: "var(--ink-3)",
-              }}
-            >
+            <span className="meta-line">
               {txCount} txs · {totalFees} {feeJuiceSymbol}
             </span>
           </div>
