@@ -29,6 +29,7 @@ const seam = vi.hoisted(() => {
   vi.stubEnv("L2_NETWORK_ID", "TESTNET");
   vi.stubEnv("KAFKA_NAMESPACE", undefined);
   return {
+    /** The block the node answering a log read resolves `finalized` to. */
     tip: 0n,
     /** Logs on L1, keyed `<contract address>.<event name>`. */
     chain: new Map<string, Log[]>(),
@@ -280,8 +281,7 @@ const readsOf = (f: Family) =>
   seam.reads
     .filter((read) => read.stream === stream(f))
     .map(({ fromBlock, toBlock }) => ({ fromBlock, toBlock }));
-const poll = () =>
-  getAllContractsEvents({ contracts, latestHeight: TIP, toBlock: "finalized" });
+const poll = () => getAllContractsEvents({ contracts, latestHeight: TIP });
 const watchedFrom = (f: Family) => seam.watches.get(stream(f))?.fromBlock;
 
 beforeAll(async () => {
@@ -325,8 +325,29 @@ describe("finalized poller heights", () => {
       expect(stored(f).latestFinalizedHeight).toBe(TIP);
       expect(readsOf(f)).toEqual([
         { fromBlock: H0 + 1n, toBlock: CHUNK_END },
-        { fromBlock: CHUNK_END + 1n, toBlock: "finalized" },
+        { fromBlock: CHUNK_END + 1n, toBlock: TIP },
       ]);
+    },
+  );
+
+  // Catches a range asked up to the finalized tag: behind an endpoint that
+  // balances requests over several nodes, the node answering the log read can
+  // resolve it below the finalized block the poll read first and stores.
+  it.each([ROLLUP, GOVERNANCE, GENERIC])(
+    "$family: a log past the finalized block of the node answering the log read is still delivered",
+    async (f) => {
+      seam.rows.set(heightKey(f), {
+        latestPendingHeight: CHUNK_END,
+        latestFinalizedHeight: CHUNK_END,
+      });
+      const lagging = TIP - 32n;
+      seam.tip = lagging;
+      seam.chain.set(stream(f), logsAt(f, [lagging + 1n]));
+      await poll();
+      seam.tip = TIP;
+      await poll();
+      expect(seam.published).toEqual([lagging + 1n]);
+      expect(stored(f).latestFinalizedHeight).toBe(TIP);
     },
   );
 

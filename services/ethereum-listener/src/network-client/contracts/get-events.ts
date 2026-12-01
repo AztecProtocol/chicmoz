@@ -40,28 +40,20 @@ import {
 const GET_EVENTS_DEFAULT_IS_FINALIZED = true;
 export const DEFAULT_BLOCK_CHUNK_SIZE = 500n;
 
-const getStoreHeightForRange = (
-  actualToBlock: bigint | "finalized",
-  latestHeight: bigint,
-) => (actualToBlock === "finalized" ? latestHeight : actualToBlock);
-
-const getActualToBlock = (
-  fromBlock: bigint,
-  latestHeight: bigint,
-  toBlock: "finalized",
-) => {
-  const actualToBlock =
-    latestHeight - fromBlock > DEFAULT_BLOCK_CHUNK_SIZE
-      ? fromBlock + DEFAULT_BLOCK_CHUNK_SIZE
-      : toBlock;
-  return actualToBlock;
-};
+// The end of the range is the height stored, so it is a block number, never
+// the tag: the node answering the log read resolves `finalized` to its own
+// finalized block, which can differ from latestHeight when an endpoint
+// balances requests over several nodes.
+const getActualToBlock = (fromBlock: bigint, latestHeight: bigint) =>
+  latestHeight - fromBlock > DEFAULT_BLOCK_CHUNK_SIZE
+    ? fromBlock + DEFAULT_BLOCK_CHUNK_SIZE
+    : latestHeight;
 
 type GetEventsFunction = (
   args: Record<string, unknown>,
   options: {
     fromBlock: bigint;
-    toBlock: bigint | "finalized";
+    toBlock: bigint;
   },
 ) => Promise<onLogsLogs>;
 
@@ -121,8 +113,8 @@ const getGenericContractEventLogs = async ({
     return 0n;
   }
 
-  const actualToBlock = getActualToBlock(fromBlock, latestHeight, "finalized");
-  setOverrideStoreHeight(getStoreHeightForRange(actualToBlock, latestHeight));
+  const actualToBlock = getActualToBlock(fromBlock, latestHeight);
+  setOverrideStoreHeight(actualToBlock);
   const getEvents = contract.getEvents as unknown as ContractEventMap;
   const logs = await getEvents[eventName](
     {},
@@ -187,12 +179,10 @@ const getAllGenericContractEventLogs = ({
 const getRollupL2BlockProposedLogs = async ({
   client,
   contracts,
-  toBlock,
   latestHeight,
 }: {
   client: PublicClient;
   contracts: AztecContracts;
-  toBlock: "finalized";
   latestHeight: bigint;
 }) => {
   const {
@@ -212,8 +202,8 @@ const getRollupL2BlockProposedLogs = async ({
     logger.info("Rollup CheckpointProposed logs up to date");
     return 0n;
   }
-  const actualToBlock = getActualToBlock(fromBlock, latestHeight, toBlock);
-  setOverrideStoreHeight(getStoreHeightForRange(actualToBlock, latestHeight));
+  const actualToBlock = getActualToBlock(fromBlock, latestHeight);
+  setOverrideStoreHeight(actualToBlock);
   const rollupL2BlockProposedLogs = await client.getContractEvents({
     fromBlock,
     toBlock: actualToBlock,
@@ -232,12 +222,10 @@ const getRollupL2BlockProposedLogs = async ({
 const getRollupL2ProofVerifiedLogs = async ({
   client,
   contracts,
-  toBlock,
   latestHeight,
 }: {
   client: PublicClient;
   contracts: AztecContracts;
-  toBlock: "finalized";
   latestHeight: bigint;
 }) => {
   const {
@@ -257,8 +245,8 @@ const getRollupL2ProofVerifiedLogs = async ({
     logger.info("Rollup L2ProofVerified logs up to date");
     return 0n;
   }
-  const actualToBlock = getActualToBlock(fromBlock, latestHeight, toBlock);
-  setOverrideStoreHeight(getStoreHeightForRange(actualToBlock, latestHeight));
+  const actualToBlock = getActualToBlock(fromBlock, latestHeight);
+  setOverrideStoreHeight(actualToBlock);
   const rollupL2ProofVerifiedLogs = await client.getContractEvents({
     fromBlock,
     toBlock: actualToBlock,
@@ -277,12 +265,10 @@ const getRollupL2ProofVerifiedLogs = async ({
 const getFeeJuicePortalDepositLogs = async ({
   client,
   contracts,
-  toBlock,
   latestHeight,
 }: {
   client: PublicClient;
   contracts: AztecContracts;
-  toBlock: "finalized";
   latestHeight: bigint;
 }) => {
   const {
@@ -302,8 +288,8 @@ const getFeeJuicePortalDepositLogs = async ({
     logger.info("FeeJuicePortal DepositToAztecPublic logs up to date");
     return 0n;
   }
-  const actualToBlock = getActualToBlock(fromBlock, latestHeight, toBlock);
-  setOverrideStoreHeight(getStoreHeightForRange(actualToBlock, latestHeight));
+  const actualToBlock = getActualToBlock(fromBlock, latestHeight);
+  setOverrideStoreHeight(actualToBlock);
   const feeJuicePortalDepositLogs = await client.getContractEvents({
     fromBlock,
     toBlock: actualToBlock,
@@ -323,12 +309,10 @@ const getFeeJuicePortalDepositLogs = async ({
 const getDepositLogs = async ({
   client,
   contracts,
-  toBlock,
   latestHeight,
 }: {
   client: PublicClient;
   contracts: AztecContracts;
-  toBlock: "finalized";
   latestHeight: bigint;
 }) => {
   const {
@@ -348,8 +332,8 @@ const getDepositLogs = async ({
     logger.info("Rollup Deposit logs up to date");
     return 0n;
   }
-  const actualToBlock = getActualToBlock(fromBlock, latestHeight, toBlock);
-  setOverrideStoreHeight(getStoreHeightForRange(actualToBlock, latestHeight));
+  const actualToBlock = getActualToBlock(fromBlock, latestHeight);
+  setOverrideStoreHeight(actualToBlock);
   const depositLogs = await client.getContractEvents({
     fromBlock,
     toBlock: actualToBlock,
@@ -369,12 +353,10 @@ const getDepositLogs = async ({
 const getWithdrawInitiatedLogs = async ({
   client,
   contracts,
-  toBlock,
   latestHeight,
 }: {
   client: PublicClient;
   contracts: AztecContracts;
-  toBlock: "finalized";
   latestHeight: bigint;
 }) => {
   const {
@@ -394,8 +376,8 @@ const getWithdrawInitiatedLogs = async ({
     logger.info("Rollup WithdrawInitiated logs up to date");
     return 0n;
   }
-  const actualToBlock = getActualToBlock(fromBlock, latestHeight, toBlock);
-  setOverrideStoreHeight(getStoreHeightForRange(actualToBlock, latestHeight));
+  const actualToBlock = getActualToBlock(fromBlock, latestHeight);
+  setOverrideStoreHeight(actualToBlock);
   const withdrawInitiatedLogs = await client.getContractEvents({
     fromBlock,
     toBlock: actualToBlock,
@@ -415,12 +397,10 @@ const getWithdrawInitiatedLogs = async ({
 const getWithdrawFinalizedLogs = async ({
   client,
   contracts,
-  toBlock,
   latestHeight,
 }: {
   client: PublicClient;
   contracts: AztecContracts;
-  toBlock: "finalized";
   latestHeight: bigint;
 }) => {
   const {
@@ -440,8 +420,8 @@ const getWithdrawFinalizedLogs = async ({
     logger.info("Rollup WithdrawFinalised logs up to date");
     return 0n;
   }
-  const actualToBlock = getActualToBlock(fromBlock, latestHeight, toBlock);
-  setOverrideStoreHeight(getStoreHeightForRange(actualToBlock, latestHeight));
+  const actualToBlock = getActualToBlock(fromBlock, latestHeight);
+  setOverrideStoreHeight(actualToBlock);
   const withdrawFinalisedLogs = await client.getContractEvents({
     fromBlock,
     toBlock: actualToBlock,
@@ -461,12 +441,10 @@ const getWithdrawFinalizedLogs = async ({
 const getSlashedLogs = async ({
   client,
   contracts,
-  toBlock,
   latestHeight,
 }: {
   client: PublicClient;
   contracts: AztecContracts;
-  toBlock: "finalized";
   latestHeight: bigint;
 }) => {
   const {
@@ -486,8 +464,8 @@ const getSlashedLogs = async ({
     logger.info("Rollup Slashed logs up to date");
     return 0n;
   }
-  const actualToBlock = getActualToBlock(fromBlock, latestHeight, toBlock);
-  setOverrideStoreHeight(getStoreHeightForRange(actualToBlock, latestHeight));
+  const actualToBlock = getActualToBlock(fromBlock, latestHeight);
+  setOverrideStoreHeight(actualToBlock);
   const slashedLogs = await client.getContractEvents({
     fromBlock,
     toBlock: actualToBlock,
@@ -505,13 +483,11 @@ const getSlashedLogs = async ({
 
 // ── Governance structured event fetchers ─────────────────────────────────────
 
-type GovernanceCallbacksFactory = (
-  args: {
-    isFinalized: boolean;
-    updateHeight: (height: bigint) => void;
-    storeHeight: () => Promise<void>;
-  },
-) => {
+type GovernanceCallbacksFactory = (args: {
+  isFinalized: boolean;
+  updateHeight: (height: bigint) => void;
+  storeHeight: () => Promise<void>;
+}) => {
   onError: (e: Error) => void;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   onLogs: (logs: any) => Promise<void>;
@@ -519,7 +495,7 @@ type GovernanceCallbacksFactory = (
 
 type GovernanceGetEventsFn = (
   args: Record<string, unknown>,
-  options: { fromBlock: bigint; toBlock: bigint | "finalized" },
+  options: { fromBlock: bigint; toBlock: bigint },
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ) => Promise<any>;
 
@@ -554,8 +530,8 @@ const getGovernanceStructuredEventLogs = async ({
     return 0n;
   }
 
-  const actualToBlock = getActualToBlock(fromBlock, latestHeight, "finalized");
-  setOverrideStoreHeight(getStoreHeightForRange(actualToBlock, latestHeight));
+  const actualToBlock = getActualToBlock(fromBlock, latestHeight);
+  setOverrideStoreHeight(actualToBlock);
   const callbacks = callbacksFactory({
     isFinalized: GET_EVENTS_DEFAULT_IS_FINALIZED,
     updateHeight,
@@ -566,7 +542,10 @@ const getGovernanceStructuredEventLogs = async ({
     GovernanceGetEventsFn
   >;
   // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-  const logs = await getEvents[eventName]({}, { fromBlock, toBlock: actualToBlock });
+  const logs = await getEvents[eventName](
+    {},
+    { fromBlock, toBlock: actualToBlock },
+  );
   await callbacks.onLogs(logs);
   return latestHeight - getMemoryHeight();
 };
@@ -602,8 +581,8 @@ const getGovernanceProposerStructuredEventLogs = async ({
     return 0n;
   }
 
-  const actualToBlock = getActualToBlock(fromBlock, latestHeight, "finalized");
-  setOverrideStoreHeight(getStoreHeightForRange(actualToBlock, latestHeight));
+  const actualToBlock = getActualToBlock(fromBlock, latestHeight);
+  setOverrideStoreHeight(actualToBlock);
   const callbacks = callbacksFactory({
     isFinalized: GET_EVENTS_DEFAULT_IS_FINALIZED,
     updateHeight,
@@ -614,18 +593,19 @@ const getGovernanceProposerStructuredEventLogs = async ({
     GovernanceGetEventsFn
   >;
   // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-  const logs = await getEvents[eventName]({}, { fromBlock, toBlock: actualToBlock });
+  const logs = await getEvents[eventName](
+    {},
+    { fromBlock, toBlock: actualToBlock },
+  );
   await callbacks.onLogs(logs);
   return latestHeight - getMemoryHeight();
 };
 
 export const getAllContractsEvents = async ({
   contracts,
-  toBlock,
   latestHeight,
 }: {
   contracts: AztecContracts;
-  toBlock: "finalized";
   latestHeight: bigint;
 }) => {
   const client = getPublicHttpClient();
@@ -637,7 +617,6 @@ export const getAllContractsEvents = async ({
         poll: getRollupL2BlockProposedLogs({
           client,
           contracts,
-          toBlock,
           latestHeight,
         }),
       },
@@ -646,7 +625,6 @@ export const getAllContractsEvents = async ({
         poll: getRollupL2ProofVerifiedLogs({
           client,
           contracts,
-          toBlock,
           latestHeight,
         }),
       },
@@ -654,25 +632,21 @@ export const getAllContractsEvents = async ({
       //getDepositLogs({
       //  client,
       //  contracts,
-      //  toBlock,
       //  latestHeight,
       //}),
       //getWithdrawInitiatedLogs({
       //  client,
       //  contracts,
-      //  toBlock,
       //  latestHeight,
       //}),
       //getWithdrawFinalisedLogs({
       //  client,
       //  contracts,
-      //  toBlock,
       //  latestHeight,
       //}),
       //getSlashedLogs({
       //  client,
       //  contracts,
-      //  toBlock,
       //  latestHeight,
       //}),
     ],
@@ -732,7 +706,6 @@ export const getAllContractsEvents = async ({
         poll: getFeeJuicePortalDepositLogs({
           client,
           contracts,
-          toBlock,
           latestHeight,
         }),
       },
