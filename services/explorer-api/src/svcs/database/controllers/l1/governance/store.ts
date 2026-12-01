@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { eq, and, sql } from "drizzle-orm";
+import { type AnyPgColumn } from "drizzle-orm/pg-core";
 import { getDb as db } from "@chicmoz-pkg/postgres-helper";
 import {
   l1GovernanceProposalsTable,
@@ -9,6 +10,7 @@ import {
   l1GovernanceConfigurationsTable,
   l1GovernanceProposerHistoryTable,
 } from "../../../schema/l1/governance.js";
+import { replacesStoredRow } from "../once-per-log.js";
 import type {
   ChicmozL1GovernanceProposed,
   ChicmozL1GovernanceVoteCast,
@@ -26,6 +28,9 @@ const toNumericString = (value: bigint | string | number | null | undefined) =>
 
 const toTimestamp = (value: number | null | undefined) =>
   value === null || value === undefined ? null : new Date(value).getTime();
+
+const orStored = <T>(value: T | null | undefined, column: AnyPgColumn) =>
+  value ?? sql`${column}`;
 
 const serializeConfiguration = (configuration: Record<string, unknown> | null) => {
   if (!configuration) {
@@ -126,33 +131,70 @@ export const storeGovernanceProposed = async (
     })
     .onConflictDoUpdate({
       target: [l1GovernanceProposalsTable.proposalId],
+      // Each copy reads the snapshot when it is published, so a copy that
+      // replaces the row brings its own; a value it lacks keeps the stored one.
       set: {
         payloadAddress: event.proposalAddress,
-        originalPayloadAddress:
-          event.originalPayloadAddress ??
-          sql`${l1GovernanceProposalsTable.originalPayloadAddress}`,
-        proposer: event.proposer ?? null,
-        governanceProposerAddress: event.governanceProposerAddress ?? null,
-        state: event.state ?? "Pending",
-        cachedState: event.cachedState ?? "Pending",
-        pendingThrough: toTimestamp(event.pendingThrough),
-        activeThrough: toTimestamp(event.activeThrough),
-        queuedThrough: toTimestamp(event.queuedThrough),
-        executableThrough: toTimestamp(event.executableThrough),
-        summedYea: toNumericString(event.summedYea ?? 0n) ?? "0",
-        summedNay: toNumericString(event.summedNay ?? 0n) ?? "0",
-        snapshotTotalPower: toNumericString(event.snapshotTotalPower),
-        votesNeeded: toNumericString(event.votesNeeded),
-        configuration:
-          proposalConfiguration ?? sql`${l1GovernanceProposalsTable.configuration}`,
-        uri: event.uri ?? sql`${l1GovernanceProposalsTable.uri}`,
-        metadata: metadata ?? sql`${l1GovernanceProposalsTable.metadata}`,
+        originalPayloadAddress: orStored(
+          event.originalPayloadAddress,
+          l1GovernanceProposalsTable.originalPayloadAddress,
+        ),
+        proposer: orStored(event.proposer, l1GovernanceProposalsTable.proposer),
+        governanceProposerAddress: orStored(
+          event.governanceProposerAddress,
+          l1GovernanceProposalsTable.governanceProposerAddress,
+        ),
+        state: orStored(event.state, l1GovernanceProposalsTable.state),
+        cachedState: orStored(
+          event.cachedState,
+          l1GovernanceProposalsTable.cachedState,
+        ),
+        createdAt,
+        pendingThrough: orStored(
+          toTimestamp(event.pendingThrough),
+          l1GovernanceProposalsTable.pendingThrough,
+        ),
+        activeThrough: orStored(
+          toTimestamp(event.activeThrough),
+          l1GovernanceProposalsTable.activeThrough,
+        ),
+        queuedThrough: orStored(
+          toTimestamp(event.queuedThrough),
+          l1GovernanceProposalsTable.queuedThrough,
+        ),
+        executableThrough: orStored(
+          toTimestamp(event.executableThrough),
+          l1GovernanceProposalsTable.executableThrough,
+        ),
+        summedYea: orStored(
+          toNumericString(event.summedYea),
+          l1GovernanceProposalsTable.summedYea,
+        ),
+        summedNay: orStored(
+          toNumericString(event.summedNay),
+          l1GovernanceProposalsTable.summedNay,
+        ),
+        snapshotTotalPower: orStored(
+          toNumericString(event.snapshotTotalPower),
+          l1GovernanceProposalsTable.snapshotTotalPower,
+        ),
+        votesNeeded: orStored(
+          toNumericString(event.votesNeeded),
+          l1GovernanceProposalsTable.votesNeeded,
+        ),
+        configuration: orStored(
+          proposalConfiguration,
+          l1GovernanceProposalsTable.configuration,
+        ),
+        uri: orStored(event.uri, l1GovernanceProposalsTable.uri),
+        metadata: orStored(metadata, l1GovernanceProposalsTable.metadata),
         l1BlockNumber: event.l1BlockNumber,
         l1BlockHash: event.l1BlockHash,
         l1BlockTimestamp: event.l1BlockTimestamp,
         l1TransactionHash: event.l1TransactionHash ?? null,
         isFinalized: event.isFinalized,
       },
+      setWhere: replacesStoredRow(l1GovernanceProposalsTable, "latest"),
     });
 };
 
