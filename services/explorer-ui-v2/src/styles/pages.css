@@ -570,6 +570,11 @@ a.block-tx-row:focus-visible {
   color: var(--ink-3);
   text-align: right;
 }
+/* A number of a numbered page that the list does not hold. */
+.trow.missing-row .missing-note {
+  grid-column: 2 / -1;
+  color: var(--ink-3);
+}
 /* A link inside a row reads as one, as in a detail panel; a unit suffix keeps its colour. */
 .trow a:not(.u) {
   color: var(--purple);

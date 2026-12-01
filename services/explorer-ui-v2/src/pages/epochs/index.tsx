@@ -1,29 +1,67 @@
+import { type ChicmozL2EpochSummary } from "@chicmoz-pkg/types";
 import { Link } from "@tanstack/react-router";
-import { type FC, useState } from "react";
+import { type FC } from "react";
 import {
   LoadStateMessage,
+  MissingNumberRow,
   Pagination,
   SkeletonRows,
   StatusPill,
 } from "~/components/common";
 import { ConsoleHead, Shell } from "~/components/layout";
-import { useEpochs } from "~/hooks/api";
+import { useEpochs, useGetCheckpoint } from "~/hooks/api";
+import { useNumberPages } from "~/hooks/use-number-pages";
 import { blockStatusToDisplay } from "~/lib/block-status";
 import { fmtNum } from "~/lib/utils";
-import { PAGE_REQUEST, PAGE_SIZE, nextPageFrom, turnPage } from "./paging";
+import { LOWEST_CHECKPOINT } from "~/pages/checkpoints/paging";
+import { PAGE_SIZE, epochNumberOf } from "./paging";
+
+const EpochRow: FC<{ epoch: ChicmozL2EpochSummary }> = ({ epoch }) => (
+  <Link
+    className="trow epochs-cols"
+    to="/epochs/$epochNumber"
+    params={{ epochNumber: epoch.epochNumber.toString() }}
+  >
+    <span className="h">
+      <span className="pfx">#</span>
+      {fmtNum(epoch.epochNumber)}
+    </span>
+    <span>
+      {fmtNum(epoch.firstSlot)} – {fmtNum(epoch.lastSlot)}
+    </span>
+    <span className="num">{fmtNum(epoch.checkpointCount)}</span>
+    <span className="num">{fmtNum(epoch.blockCount)}</span>
+    <span className="num">{fmtNum(epoch.txCount)}</span>
+    <span className="status-cell">
+      <StatusPill status={blockStatusToDisplay(epoch.status)} />
+    </span>
+    <span className="num">
+      {new Set(epoch.proofs.map((proof) => proof.proverId.toLowerCase())).size}
+    </span>
+  </Link>
+);
 
 export const EpochsPage: FC = () => {
-  const [froms, setFroms] = useState<readonly (bigint | undefined)[]>([
-    undefined,
-  ]);
-  const page = froms.length - 1;
-  const { data, isPending, isError, isFetching, isPlaceholderData, refetch } =
-    useEpochs(froms[page], PAGE_REQUEST);
-  const epochs = data?.slice(0, PAGE_SIZE);
-  const nextFrom = nextPageFrom(data, isPlaceholderData);
-
-  const onPageChange = (next: number) =>
-    setFroms(turnPage(froms, next, nextFrom));
+  // No epoch lies below the first checkpoint's.
+  const { data: firstCheckpoint } = useGetCheckpoint(
+    LOWEST_CHECKPOINT.toString(),
+  );
+  const {
+    page,
+    totalPages,
+    setPage,
+    slots,
+    isEmpty,
+    isPending,
+    isError,
+    isFetching,
+    refetch,
+  } = useNumberPages({
+    useList: useEpochs,
+    size: PAGE_SIZE,
+    bottom: BigInt(firstCheckpoint?.epoch ?? 0),
+    numberOf: epochNumberOf,
+  });
 
   return (
     <Shell active="epochs">
@@ -51,57 +89,35 @@ export const EpochsPage: FC = () => {
           <div className="right">Provers</div>
         </div>
         <div>
-          {epochs?.map((epoch) => (
-            <Link
-              key={epoch.epochNumber}
-              className="trow epochs-cols"
-              to="/epochs/$epochNumber"
-              params={{ epochNumber: epoch.epochNumber.toString() }}
-            >
-              <span className="h">
-                <span className="pfx">#</span>
-                {fmtNum(epoch.epochNumber)}
-              </span>
-              <span>
-                {fmtNum(epoch.firstSlot)} – {fmtNum(epoch.lastSlot)}
-              </span>
-              <span className="num">{fmtNum(epoch.checkpointCount)}</span>
-              <span className="num">{fmtNum(epoch.blockCount)}</span>
-              <span className="num">{fmtNum(epoch.txCount)}</span>
-              <span className="status-cell">
-                <StatusPill status={blockStatusToDisplay(epoch.status)} />
-              </span>
-              <span className="num">
-                {
-                  new Set(
-                    epoch.proofs.map((proof) => proof.proverId.toLowerCase()),
-                  ).size
-                }
-              </span>
-            </Link>
-          ))}
-          {isPending && (
-            <SkeletonRows
-              count={PAGE_SIZE}
-              columns="90px minmax(0,1fr) 90px 70px 70px 112px 70px"
-              cells={7}
-            />
+          {slots?.map(({ number, row }) =>
+            row ? (
+              <EpochRow key={number.toString()} epoch={row} />
+            ) : (
+              <MissingNumberRow
+                key={number.toString()}
+                number={number}
+                columns="epochs-cols"
+                note="no checkpoint of this epoch is stored"
+              />
+            ),
           )}
-          {!isPending && isError && !epochs?.length && (
+          {isPending && (
+            <SkeletonRows count={PAGE_SIZE} colsClass="epochs-cols" cells={7} />
+          )}
+          {isError && !slots && (
             <LoadStateMessage
               message="couldn't load epochs"
               onRetry={() => void refetch()}
               retrying={isFetching}
             />
           )}
-          {!isPending && !isError && epochs?.length === 0 && (
-            <div className="empty-state">no epochs found</div>
-          )}
+          {isEmpty && <div className="empty-state">no epochs found</div>}
         </div>
         <Pagination
           page={page}
-          hasMore={nextFrom !== undefined}
-          onPageChange={onPageChange}
+          totalPages={totalPages}
+          hasMore={false}
+          onPageChange={setPage}
         />
       </div>
     </Shell>

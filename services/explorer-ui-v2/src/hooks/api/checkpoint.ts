@@ -28,6 +28,5 @@ export const useCheckpoints = (
     queryKey: queryKeyGenerator.checkpoints(from?.toString(), limit),
     queryFn: () => CheckpointAPI.getCheckpoints(from, limit),
     refetchInterval: SLOW_REFETCH_INTERVAL,
-    placeholderData: (previousData) => previousData,
   });
 };

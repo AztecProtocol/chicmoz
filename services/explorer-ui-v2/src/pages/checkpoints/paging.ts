@@ -1,13 +1,13 @@
 import { type ChicmozL2CheckpointSummary } from "@chicmoz-pkg/types";
-import { nextPageFrom as nextFrom } from "~/lib/descending-pages";
-
-export { turnPage } from "~/lib/descending-pages";
 
 export const PAGE_SIZE = 20;
-export const PAGE_REQUEST = PAGE_SIZE + 1;
 
-export const nextPageFrom = (
-  rows: readonly ChicmozL2CheckpointSummary[] | undefined,
-  isPlaceholderData: boolean,
-): bigint | undefined =>
-  nextFrom(rows, isPlaceholderData, PAGE_SIZE, (row) => row.checkpointNumber);
+/** The rollup's first proposed checkpoint, the lowest number the list holds. */
+export const LOWEST_CHECKPOINT = 1n;
+
+/** The row grid of a checkpoint list; one epoch's has no epoch column. */
+export const checkpointColumns = (ofOneEpoch: boolean | undefined) =>
+  ofOneEpoch ? "epoch-checkpoint-cols" : "checkpoints-cols";
+
+export const checkpointNumberOf = (row: ChicmozL2CheckpointSummary) =>
+  row.checkpointNumber;
