@@ -15,6 +15,27 @@ export const getSearchResultCount = (
   );
 };
 
+type SearchBlock = ChicmozSearchResults["results"]["blocks"][number];
+
+/**
+ * The blocks a decimal query matched, by what matched: its height and its
+ * slot. A block of both is in both; undefined for any other query.
+ */
+export const blocksByNumberMatch = (
+  query: string,
+  blocks: readonly SearchBlock[],
+): { atHeight: SearchBlock[]; inSlot: SearchBlock[] } | undefined => {
+  if (!/^\d+$/.test(query)) {
+    return undefined;
+  }
+  const number = BigInt(query);
+  return {
+    atHeight: blocks.filter((block) => BigInt(block.blockNumber) === number),
+    inSlot: blocks.filter((block) => BigInt(block.slotNumber) === number),
+  };
+};
+
+/** The page of the one match; undefined unless exactly one thing matched. */
 export const getSingleSearchDestination = (
   results: ChicmozSearchResults["results"],
 ): SearchDestination | undefined => {
@@ -28,6 +49,24 @@ export const getSingleSearchDestination = (
       label: "block",
       href: `/blocks/${block.blockNumber}`,
       params: { blockNumber: String(block.blockNumber) },
+    };
+  }
+
+  const [checkpoint] = results.checkpoints;
+  if (checkpoint) {
+    return {
+      label: "checkpoint",
+      href: `/checkpoints/${checkpoint.checkpointNumber}`,
+      params: { checkpointNumber: String(checkpoint.checkpointNumber) },
+    };
+  }
+
+  const [epoch] = results.epochs;
+  if (epoch) {
+    return {
+      label: "epoch",
+      href: `/epochs/${epoch.epochNumber}`,
+      params: { epochNumber: String(epoch.epochNumber) },
     };
   }
 

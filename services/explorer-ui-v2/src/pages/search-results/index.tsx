@@ -1,12 +1,15 @@
+import { type ChicmozSearchResults } from "@chicmoz-pkg/types";
 import { Link, useSearch as useRouteSearch } from "@tanstack/react-router";
 import { type FC, type ReactNode, useEffect } from "react";
 import { HashCell } from "~/components/common";
 import { ConsoleHead, Shell } from "~/components/layout";
 import { useSearch } from "~/hooks/api";
 import {
+  blocksByNumberMatch,
   getSearchResultCount,
   getSingleSearchDestination,
 } from "~/lib/search-results";
+import { fmtNum } from "~/lib/utils";
 
 type SearchRouteSearch = {
   q?: unknown;
@@ -24,8 +27,12 @@ type SearchResultLinkProps = {
   details?: ReactNode;
   to: string;
   params: Record<string, string>;
-  value: string;
-};
+} & (
+  | { value: string; number?: never }
+  | { number: bigint | number; value?: never }
+);
+
+type SearchBlock = ChicmozSearchResults["results"]["blocks"][number];
 
 const SearchResultSection: FC<SearchResultSectionProps> = ({
   title,
@@ -50,13 +57,81 @@ const SearchResultLink: FC<SearchResultLinkProps> = ({
   to,
   params,
   value,
+  number,
 }) => (
   <Link className="trow search-result-row" to={to} params={params}>
     <span className="search-result-kind">{label}</span>
-    <HashCell value={value} />
-    {details ? <span className="search-result-details">{details}</span> : null}
-    <span className="search-result-meta">{meta ?? "open →"}</span>
+    {value === undefined ? (
+      <span className="h">
+        <span className="pfx">#</span>
+        {fmtNum(number)}
+      </span>
+    ) : (
+      <HashCell value={value} />
+    )}
+    <span className="search-result-details">{details}</span>
+    <span className="search-result-meta">{meta}</span>
   </Link>
+);
+
+const BlockResultLink: FC<{ block: SearchBlock }> = ({ block }) => (
+  <SearchResultLink
+    label="block"
+    to="/blocks/$blockNumber"
+    params={{ blockNumber: String(block.blockNumber) }}
+    value={block.hash}
+    details={
+      <>
+        <span>block #{fmtNum(block.blockNumber)}</span>
+        <span>slot #{fmtNum(block.slotNumber)}</span>
+      </>
+    }
+  />
+);
+
+/** A decimal query's matches, one group for each thing the number can be. */
+const NumberResults: FC<{
+  atHeight: SearchBlock[];
+  inSlot: SearchBlock[];
+  results: ChicmozSearchResults["results"];
+}> = ({ atHeight, inSlot, results }) => (
+  <div className="search-results-grid">
+    <SearchResultSection title="As a block height" count={atHeight.length}>
+      {atHeight.map((block) => (
+        <BlockResultLink key={block.hash} block={block} />
+      ))}
+    </SearchResultSection>
+    <SearchResultSection title="As a slot" count={inSlot.length}>
+      {inSlot.map((block) => (
+        <BlockResultLink key={block.hash} block={block} />
+      ))}
+    </SearchResultSection>
+    <SearchResultSection
+      title="As a checkpoint"
+      count={results.checkpoints.length}
+    >
+      {results.checkpoints.map(({ checkpointNumber }) => (
+        <SearchResultLink
+          key={checkpointNumber.toString()}
+          label="checkpoint"
+          to="/checkpoints/$checkpointNumber"
+          params={{ checkpointNumber: checkpointNumber.toString() }}
+          number={checkpointNumber}
+        />
+      ))}
+    </SearchResultSection>
+    <SearchResultSection title="As an epoch" count={results.epochs.length}>
+      {results.epochs.map(({ epochNumber }) => (
+        <SearchResultLink
+          key={epochNumber}
+          label="epoch"
+          to="/epochs/$epochNumber"
+          params={{ epochNumber: String(epochNumber) }}
+          number={epochNumber}
+        />
+      ))}
+    </SearchResultSection>
+  </div>
 );
 
 export const SearchResultsPage: FC = () => {
@@ -76,6 +151,9 @@ export const SearchResultsPage: FC = () => {
   }, [singleDestination]);
 
   const totalResults = data ? getSearchResultCount(data.results) : 0;
+  const numberMatches = data
+    ? blocksByNumberMatch(query, data.results.blocks)
+    : undefined;
 
   return (
     <Shell>
@@ -121,6 +199,8 @@ export const SearchResultsPage: FC = () => {
         <div className="panel">
           <div className="empty-state">no results found</div>
         </div>
+      ) : numberMatches ? (
+        <NumberResults {...numberMatches} results={data.results} />
       ) : (
         <div className="search-results-grid">
           <SearchResultSection
@@ -128,19 +208,7 @@ export const SearchResultsPage: FC = () => {
             count={data.results.blocks.length}
           >
             {data.results.blocks.map((block) => (
-              <SearchResultLink
-                key={block.hash}
-                label="block"
-                to="/blocks/$blockNumber"
-                params={{ blockNumber: String(block.blockNumber) }}
-                value={block.hash}
-                details={
-                  <>
-                    <span>block #{block.blockNumber.toLocaleString()}</span>
-                    <span>slot #{block.slotNumber.toLocaleString()}</span>
-                  </>
-                }
-              />
+              <BlockResultLink key={block.hash} block={block} />
             ))}
           </SearchResultSection>
 
@@ -246,7 +314,7 @@ export const SearchResultsPage: FC = () => {
               <SearchResultLink
                 key={account.address}
                 label="account"
-                meta="activity →"
+                meta="activity"
                 to="/address/$address"
                 params={{ address: account.address }}
                 value={account.address}

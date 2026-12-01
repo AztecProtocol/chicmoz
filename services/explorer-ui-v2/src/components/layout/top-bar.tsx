@@ -304,7 +304,7 @@ export const TopBar: FC<Props> = ({ active = "home" }) => {
         <span className="prompt">{"›"}</span>
         <input
           ref={searchInputRef}
-          placeholder="search block height · hash · tx · contract · class · address…"
+          placeholder="search height · slot · checkpoint · epoch · hash · tx · contract · class · address…"
           spellCheck={false}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
