@@ -973,6 +973,13 @@
                         ],
                         "type": "object"
                       },
+                      "checkpointNumber": {
+                        "description": "Number of the checkpoint that holds the block, as a decimal string. A block can carry it before the checkpoint is published to L1. Null when the block was stored without a checkpoint number and index from its node.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "hash": {},
                       "header": {
                         "properties": {
@@ -1179,6 +1186,19 @@
                       },
                       "height": {
                         "type": "string"
+                      },
+                      "indexWithinCheckpoint": {
+                        "anyOf": [
+                          {
+                            "maximum": 2147483647,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Position of the block in its checkpoint, from 0. Null exactly when checkpointNumber is."
                       },
                       "nativeStatus": {
                         "description": "Product-facing Aztec-native block status derived from current L2 tips. `checkpointed` is a native L2 tip bucket; on Aztec v4, upstream `finalized` may equal `proven`.",
@@ -1343,6 +1363,13 @@
                         ],
                         "type": "object"
                       },
+                      "checkpointNumber": {
+                        "description": "Number of the checkpoint that holds the block, as a decimal string. A block can carry it before the checkpoint is published to L1. Null when the block was stored without a checkpoint number and index from its node.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "hash": {},
                       "header": {
                         "properties": {
@@ -1550,6 +1577,19 @@
                       "height": {
                         "type": "string"
                       },
+                      "indexWithinCheckpoint": {
+                        "anyOf": [
+                          {
+                            "maximum": 2147483647,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Position of the block in its checkpoint, from 0. Null exactly when checkpointNumber is."
+                      },
                       "nativeStatus": {
                         "description": "Product-facing Aztec-native block status derived from current L2 tips. `checkpointed` is a native L2 tip bucket; on Aztec v4, upstream `finalized` may equal `proven`.",
                         "enum": [
@@ -1711,6 +1751,13 @@
                         "txEffects"
                       ],
                       "type": "object"
+                    },
+                    "checkpointNumber": {
+                      "description": "Number of the checkpoint that holds the block, as a decimal string. A block can carry it before the checkpoint is published to L1. Null when the block was stored without a checkpoint number and index from its node.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "hash": {},
                     "header": {
@@ -1919,6 +1966,19 @@
                     "height": {
                       "type": "string"
                     },
+                    "indexWithinCheckpoint": {
+                      "anyOf": [
+                        {
+                          "maximum": 2147483647,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Position of the block in its checkpoint, from 0. Null exactly when checkpointNumber is."
+                    },
                     "nativeStatus": {
                       "description": "Product-facing Aztec-native block status derived from current L2 tips. `checkpointed` is a native L2 tip bucket; on Aztec v4, upstream `finalized` may equal `proven`.",
                       "enum": [
@@ -2079,6 +2139,13 @@
                           "txEffects"
                         ],
                         "type": "object"
+                      },
+                      "checkpointNumber": {
+                        "description": "Number of the checkpoint that holds the block, as a decimal string. A block can carry it before the checkpoint is published to L1. Null when the block was stored without a checkpoint number and index from its node.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       },
                       "hash": {},
                       "header": {
@@ -2286,6 +2353,19 @@
                       },
                       "height": {
                         "type": "string"
+                      },
+                      "indexWithinCheckpoint": {
+                        "anyOf": [
+                          {
+                            "maximum": 2147483647,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Position of the block in its checkpoint, from 0. Null exactly when checkpointNumber is."
                       },
                       "nativeStatus": {
                         "description": "Product-facing Aztec-native block status derived from current L2 tips. `checkpointed` is a native L2 tip bucket; on Aztec v4, upstream `finalized` may equal `proven`.",
@@ -2450,6 +2530,13 @@
                         ],
                         "type": "object"
                       },
+                      "checkpointNumber": {
+                        "description": "Number of the checkpoint that holds the block, as a decimal string. A block can carry it before the checkpoint is published to L1. Null when the block was stored without a checkpoint number and index from its node.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "hash": {},
                       "header": {
                         "properties": {
@@ -2656,6 +2743,19 @@
                       },
                       "height": {
                         "type": "string"
+                      },
+                      "indexWithinCheckpoint": {
+                        "anyOf": [
+                          {
+                            "maximum": 2147483647,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Position of the block in its checkpoint, from 0. Null exactly when checkpointNumber is."
                       },
                       "nativeStatus": {
                         "description": "Product-facing Aztec-native block status derived from current L2 tips. `checkpointed` is a native L2 tip bucket; on Aztec v4, upstream `finalized` may equal `proven`.",
@@ -3432,6 +3532,13 @@
                       ],
                       "type": "object"
                     },
+                    "checkpointNumber": {
+                      "description": "Number of the checkpoint that holds the block, as a decimal string. A block can carry it before the checkpoint is published to L1. Null when the block was stored without a checkpoint number and index from its node.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "hash": {},
                     "header": {
                       "properties": {
@@ -3638,6 +3745,19 @@
                     },
                     "height": {
                       "type": "string"
+                    },
+                    "indexWithinCheckpoint": {
+                      "anyOf": [
+                        {
+                          "maximum": 2147483647,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Position of the block in its checkpoint, from 0. Null exactly when checkpointNumber is."
                     },
                     "nativeStatus": {
                       "description": "Product-facing Aztec-native block status derived from current L2 tips. `checkpointed` is a native L2 tip bucket; on Aztec v4, upstream `finalized` may equal `proven`.",
@@ -10183,6 +10303,13 @@
                   "items": {
                     "properties": {
                       "blockHash": {},
+                      "checkpointNumber": {
+                        "description": "Number of the checkpoint that holds the block, as a decimal string. A block can carry it before the checkpoint is published to L1. Null when the block was stored without a checkpoint number and index from its node.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "coinbase": {
                         "maxLength": 42,
                         "minLength": 42,

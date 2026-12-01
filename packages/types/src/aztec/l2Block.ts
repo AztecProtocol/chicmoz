@@ -93,6 +93,21 @@ export type ChicmozL2TipsHealth = z.infer<typeof chicmozL2TipsHealthSchema>;
 export const chicmozL2BlockSchema = z.object({
   hash: hexStringSchema,
   height: z.coerce.bigint().nonnegative(),
+  // A value the database columns cannot hold becomes null: a block that fails
+  // this parse is dropped.
+  checkpointNumber: z.coerce
+    .bigint()
+    .nonnegative()
+    .max(2n ** 63n - 1n)
+    .nullish()
+    .catch(null),
+  indexWithinCheckpoint: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(2 ** 31 - 1)
+    .nullish()
+    .catch(null),
   nativeStatus: chicmozL2NativeBlockStatusSchema.optional(),
   proposedOnL1: z.lazy(() =>
     chicmozL1L2BlockProposedSchema.omit({ l2BlockNumber: true }).optional(),

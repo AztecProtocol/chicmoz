@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   index,
+  integer,
   pgTable,
   uniqueIndex,
   varchar,
@@ -23,6 +24,9 @@ export const l2Block = pgTable(
     version: generateBoundedIntegerColumn("version").notNull(),
     orphan_timestamp: generateTimestampColumn("orphan_timestamp"),
     orphan_hasOrphanedParent: boolean("orphan_hasOrphanedParent"),
+    // Every writer sets both or neither; nothing in the database checks it.
+    checkpointNumber: bigint("checkpoint_number", { mode: "bigint" }),
+    indexWithinCheckpoint: integer("index_within_checkpoint"),
   },
   (t) => ({
     heightIdx: index("height_idx").on(t.height),
@@ -44,6 +48,9 @@ export const l2Block = pgTable(
       "l2block_one_canonical_per_height_idx",
     )
       .on(t.version, t.height)
+      .where(sql`${t.orphan_timestamp} IS NULL`),
+    canonicalCheckpointIdx: index("l2block_canonical_checkpoint_idx")
+      .on(t.version, t.checkpointNumber, t.indexWithinCheckpoint)
       .where(sql`${t.orphan_timestamp} IS NULL`),
   }),
 );

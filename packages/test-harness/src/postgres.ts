@@ -119,6 +119,59 @@ export const migrateDir = async (
   }
 };
 
+const withPool = async <T>(
+  stack: StackInfo,
+  database: string,
+  use: (pool: pg.Pool) => Promise<T>,
+): Promise<T> => {
+  const pool = new pg.Pool({ ...credentials(stack, database), max: 1 });
+  try {
+    return await use(pool);
+  } finally {
+    await pool.end();
+  }
+};
+
+/** Runs a whole SQL file, such as a hand-run down file, as one simple query. */
+export const runSqlFile = async (
+  stack: StackInfo,
+  database: string,
+  file: string,
+): Promise<void> => {
+  await withPool(stack, database, (pool) =>
+    pool.query(readFileSync(file, "utf8")),
+  );
+};
+
+export const appliedMigrations = (
+  stack: StackInfo,
+  database: string,
+): Promise<{ hash: string; created_at: string }[]> =>
+  withPool(
+    stack,
+    database,
+    async (pool) =>
+      (
+        await pool.query<{ hash: string; created_at: string }>(
+          `SELECT hash, created_at::text FROM drizzle.__drizzle_migrations ORDER BY created_at, hash`,
+        )
+      ).rows,
+  );
+
+/** Adds a journal row as Drizzle does after applying a migration. */
+export const recordMigration = async (
+  stack: StackInfo,
+  database: string,
+  { hash, createdAt }: { hash: string; createdAt: number },
+): Promise<void> => {
+  await withPool(stack, database, (pool) =>
+    pool.query(
+      `INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ($1, $2)`,
+      [hash, createdAt],
+    ),
+  );
+};
+
 const runNode = (script: string, cwd: string, env: Record<string, string>) =>
   new Promise<{ code: number | null; output: string }>((resolve, reject) => {
     const child = spawn(process.execPath, [script], {

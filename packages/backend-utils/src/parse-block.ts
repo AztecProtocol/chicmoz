@@ -42,7 +42,7 @@ export const parseBlock = async (b: L2Block): Promise<ChicmozL2Block> => {
       txEffects: getTxEffectWithHashes(b.body.txEffects),
     },
   };
-  return chicmozL2BlockSchema.parse({
+  const parsed = chicmozL2BlockSchema.parse({
     hash: blockHash.toString(),
     height: b.number,
     ...blockWithTxEffectsHashesAdded,
@@ -61,4 +61,8 @@ export const parseBlock = async (b: L2Block): Promise<ChicmozL2Block> => {
       },
     },
   });
+  // A number without an index places nothing: every consumer gets both or neither.
+  return parsed.checkpointNumber == null || parsed.indexWithinCheckpoint == null
+    ? { ...parsed, checkpointNumber: null, indexWithinCheckpoint: null }
+    : parsed;
 };

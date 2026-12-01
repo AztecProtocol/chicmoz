@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { ethAddressSchema, hexStringSchema } from "../general.js";
-import { chicmozL2NativeBlockStatusSchema } from "./l2Block.js";
+import {
+  chicmozL2BlockSchema,
+  chicmozL2NativeBlockStatusSchema,
+} from "./l2Block.js";
 import { frDecimalStringSchema, frTimestampSchema } from "./utils.js";
 
 export const uiBlockStatusFilterSchema = z.enum([
@@ -17,6 +20,7 @@ export type UiBlockStatusFilter = z.infer<typeof uiBlockStatusFilterSchema>;
 export const uiBlockTableSchema = z.object({
   blockHash: hexStringSchema,
   height: z.coerce.bigint().nonnegative(),
+  checkpointNumber: chicmozL2BlockSchema.shape.checkpointNumber,
   timestamp: frTimestampSchema,
   txEffectsLength: z.number(),
   nativeStatus: chicmozL2NativeBlockStatusSchema

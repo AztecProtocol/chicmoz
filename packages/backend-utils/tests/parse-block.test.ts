@@ -25,6 +25,8 @@ describe("parseBlock on recorded blocks", () => {
     const parsed = await parseBlock(block);
     expect(parsed.hash).toBe(expected.hash);
     expect(parsed.height).toBe(BigInt(expected.height));
+    expect(parsed.checkpointNumber).toBe(BigInt(expected.checkpointNumber));
+    expect(parsed.indexWithinCheckpoint).toBe(expected.indexWithinCheckpoint);
     expect(parsed.archive.root).toBe(expected.archiveRoot);
     const txs = parsed.body.txEffects;
     expect(txs.map((t) => t.txHash)).toEqual(expected.txHashes);

@@ -22,7 +22,20 @@ import {
   state,
   txEffect,
 } from "../../../database/schema/l2block/index.js";
+import { logger } from "../../../../logger.js";
 import { type DbTx } from "../utils.js";
+
+/** A number without an index places nothing, so a block gets both or neither. */
+export const checkpointPlacement = ({
+  checkpointNumber,
+  indexWithinCheckpoint,
+}: ChicmozL2Block): {
+  checkpointNumber: bigint | null;
+  indexWithinCheckpoint: number | null;
+} =>
+  checkpointNumber != null && indexWithinCheckpoint != null
+    ? { checkpointNumber, indexWithinCheckpoint }
+    : { checkpointNumber: null, indexWithinCheckpoint: null };
 
 /**
  * Inserts every row of a block except its tx effects, off the chain since
@@ -34,12 +47,19 @@ export const store = async (
   block: ChicmozL2Block,
   orphanTimestamp: number,
 ): Promise<string> => {
+  const placement = checkpointPlacement(block);
+  if (placement.checkpointNumber === null) {
+    logger.warn(
+      `Block ${block.height} (${block.hash}) has no valid checkpoint placement (checkpointNumber ${block.checkpointNumber}, indexWithinCheckpoint ${block.indexWithinCheckpoint}); storing it without one`,
+    );
+  }
   await dbTx.insert(l2Block).values({
     hash: block.hash,
     height: BigInt(block.header.globalVariables.blockNumber),
     version: block.header.globalVariables.version,
     orphan_timestamp: orphanTimestamp,
     orphan_hasOrphanedParent: false,
+    ...placement,
   });
 
   const headerId = randomUUID();
