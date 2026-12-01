@@ -134,6 +134,41 @@ describe("node client", () => {
     );
   });
 
+  it("redacts and bounds a node's own JSON-RPC error in the offline warning, still naming the node", async () => {
+    const { node, close } = await keyedNode((req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify([
+          {
+            jsonrpc: "2.0",
+            id: 0,
+            error: {
+              code: -32000,
+              message: `Service Unavailable behind http://127.0.0.1${req.url} ${"x".repeat(300_000)}`,
+            },
+          },
+        ]),
+      );
+    });
+    try {
+      // Named like the pool's configured host, which redaction would blank.
+      await expect(
+        callNodeFunction("getNodeInfo", [], { ...node, name: "gateway" }),
+      ).rejects.toThrow("Service Unavailable");
+    } finally {
+      await close();
+    }
+
+    const warning = logger.warn.mock.calls
+      .map(([message]) => String(message))
+      .find((message) => message.includes("failed to call"));
+    expect(warning).toContain("Node gateway failed to call getNodeInfo");
+    expect(warning).toContain('Cause: {"code":-32000,"message":"Service');
+    expect(warning).toMatch(/…\[cut\] marking it as offline\.$/);
+    expect(warning?.length).toBeLessThan(2_200);
+    expect(ours()).not.toMatch(KEYS);
+  });
+
   it("still marks a node offline on Bad Gateway when a pool host is named gateway", async () => {
     const url = "http://gateway:8080";
     vi.stubGlobal("fetch", () =>
@@ -176,5 +211,27 @@ describe("node client", () => {
     const thrown = inspect(failure, { depth: Infinity });
     expect(thrown).toContain("includes credentials: <url>");
     expect(thrown + sdkOutput.join("")).not.toMatch(KEYS);
+  });
+
+  it("fails an election probe past its deadline with the fetch's TimeoutError", async () => {
+    const { node, close } = await keyedNode(() => undefined);
+    let failure: unknown;
+    try {
+      failure = await boundedElectionReaders(50)(node)
+        .getChainTips()
+        .catch((e: unknown) => e);
+    } finally {
+      await close();
+    }
+
+    expect((failure as Error).message).toBe(
+      "The operation was aborted due to timeout",
+    );
+    const { data } = (failure as Error).cause as { data: unknown };
+    expect(data).toBeInstanceOf(DOMException);
+    expect((data as DOMException).name).toBe("TimeoutError");
+    expect(
+      inspect(failure, { depth: Infinity }) + sdkOutput.join(""),
+    ).not.toMatch(KEYS);
   });
 });
