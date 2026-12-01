@@ -9,11 +9,10 @@ import {
   StatusPill,
 } from "~/components/common";
 import { ConsoleHead, Shell } from "~/components/layout";
-import { useEpochs, useGetCheckpoint } from "~/hooks/api";
+import { useEpochs, useFirstCheckpointEpoch } from "~/hooks/api";
 import { useNumberPages } from "~/hooks/use-number-pages";
 import { blockStatusToDisplay } from "~/lib/block-status";
 import { fmtNum } from "~/lib/utils";
-import { LOWEST_CHECKPOINT } from "~/pages/checkpoints/paging";
 import { PAGE_SIZE, epochNumberOf } from "./paging";
 
 const EpochRow: FC<{ epoch: ChicmozL2EpochSummary }> = ({ epoch }) => (
@@ -43,9 +42,7 @@ const EpochRow: FC<{ epoch: ChicmozL2EpochSummary }> = ({ epoch }) => (
 
 export const EpochsPage: FC = () => {
   // No epoch lies below the first checkpoint's.
-  const { data: firstCheckpoint } = useGetCheckpoint(
-    LOWEST_CHECKPOINT.toString(),
-  );
+  const firstEpoch = useFirstCheckpointEpoch();
   const {
     page,
     totalPages,
@@ -59,7 +56,7 @@ export const EpochsPage: FC = () => {
   } = useNumberPages({
     useList: useEpochs,
     size: PAGE_SIZE,
-    bottom: BigInt(firstCheckpoint?.epoch ?? 0),
+    bottom: BigInt(firstEpoch ?? 0),
     numberOf: epochNumberOf,
   });
 

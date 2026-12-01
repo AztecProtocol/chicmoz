@@ -7,17 +7,19 @@ const shown = vi.hoisted(() => ({
   // The list's answer by `from`, "newest" when unset.
   lists: {} as Record<string, Record<string, unknown>>,
   requests: [] as string[],
-  page: 0,
-  firstCheckpoint: undefined as unknown,
+  view: { page: 0 } as { page: number; top?: bigint },
+  firstEpoch: undefined as number | undefined,
 }));
 
-// The page a reader turned to is the list's only state.
+// The page a reader is on is the list's only state.
 vi.mock("react", async (importOriginal) => {
   const react = await importOriginal<{ useState: typeof useState }>();
   return {
     ...react,
     useState: (initial: unknown) =>
-      initial === 0 ? [shown.page, () => undefined] : react.useState(initial),
+      typeof initial === "object" && initial !== null && "page" in initial
+        ? [shown.view, () => undefined]
+        : react.useState(initial),
   };
 });
 vi.mock("@tanstack/react-router", async () => {
@@ -54,9 +56,7 @@ vi.mock("~/hooks/api", () => ({
     shown.requests.push(`${key}/${limit}`);
     return shown.lists[key] ?? { isPending: true };
   },
-  useGetCheckpoint: (checkpointNumber: string) => ({
-    data: checkpointNumber === "1" ? shown.firstCheckpoint : undefined,
-  }),
+  useFirstCheckpointEpoch: () => shown.firstEpoch,
 }));
 
 // The components read these from the env at import.
@@ -107,13 +107,13 @@ const answered = (data: unknown) => ({
 
 const render = (
   lists: Record<string, Record<string, unknown>>,
-  page = 0,
-  firstCheckpointEpoch: number | null = 0,
+  view: { page: number; top?: bigint } = { page: 0 },
+  firstEpoch: number | undefined = 0,
 ) => {
   shown.lists = lists;
-  shown.page = page;
+  shown.view = view;
   shown.requests = [];
-  shown.firstCheckpoint = { epoch: firstCheckpointEpoch };
+  shown.firstEpoch = firstEpoch;
   const html = renderToStaticMarkup(<EpochsPage />);
   return {
     numbers: [...html.matchAll(/href="\/epochs\/(\d+)"/g)].map(([, number]) =>
@@ -126,7 +126,11 @@ const render = (
 
 describe("EpochsPage", () => {
   it("numbers its pages from the newest epoch down to the first checkpoint's, and lists the first", () => {
-    const page = render({ newest: answered(rows(...down(27, 10))) }, 0, 3);
+    const page = render(
+      { newest: answered(rows(...down(27, 10))) },
+      { page: 0 },
+      3,
+    );
 
     expect(page.text).toContain("page 1 of 3");
     expect(page.numbers).toEqual(down(27, 10));
@@ -139,12 +143,39 @@ describe("EpochsPage", () => {
         newest: answered(rows(...down(27, 10))),
         "7": answered(rows(...down(7, 5))),
       },
-      2,
+      { page: 2, top: 27n },
       3,
     );
 
     expect(page.requests).toEqual(["newest/10", "7/10"]);
     expect(page.numbers).toEqual([7, 6, 5, 4, 3]);
+  });
+
+  it("keeps a later page's numbers when a newer epoch arrives", () => {
+    const page = render(
+      {
+        newest: answered(rows(...down(28, 10))),
+        "7": answered(rows(...down(7, 5))),
+      },
+      { page: 2, top: 27n },
+      3,
+    );
+
+    expect(page.text).toContain("page 3 of 3");
+    expect(page.requests).toEqual(["newest/10", "7/10"]);
+    expect(page.numbers).toEqual([7, 6, 5, 4, 3]);
+  });
+
+  it("pages a list whose newest epoch lies below the first checkpoint's down to 0, from the newest", () => {
+    const page = render(
+      { newest: answered(rows(2, 1, 0)) },
+      { page: 3, top: 2n },
+      5,
+    );
+
+    expect(page.text).toContain("Epochs · page 1 ");
+    expect(page.requests).toEqual(["newest/10"]);
+    expect(page.numbers).toEqual([2, 1, 0]);
   });
 
   it("keeps an epoch with no stored checkpoint in its place, as a row that links nowhere", () => {

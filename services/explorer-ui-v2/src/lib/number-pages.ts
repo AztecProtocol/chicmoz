@@ -5,9 +5,17 @@
 
 export type NumberPage = { high: bigint; low: bigint };
 
-/** The pages that cover `bottom..top`. */
+/** The page a reader is on, and on a later page the newest number when they left the first. */
+export type PageView = { page: number; top?: bigint };
+
+// A bottom above the top (a list whose only numbers lie below it) is not
+// that list's bottom: its pages run down to 0, so there is always a first
+// page and none above the top.
+const floorOf = (top: bigint, bottom: bigint) => (bottom > top ? 0n : bottom);
+
+/** The pages that cover `bottom..top`, at least one. */
 export const pageCount = (top: bigint, bottom: bigint, size: number): number =>
-  top < bottom ? 0 : Number((top - bottom) / BigInt(size)) + 1;
+  Number((top - floorOf(top, bottom)) / BigInt(size)) + 1;
 
 /** The numbers of `page`, at most `size` of them and none below `bottom`. */
 export const pageNumbers = (
@@ -16,10 +24,23 @@ export const pageNumbers = (
   size: number,
   page: number,
 ): NumberPage => {
+  const floor = floorOf(top, bottom);
   const high = top - BigInt(page) * BigInt(size);
   const low = high - BigInt(size - 1);
-  return { high, low: low < bottom ? bottom : low };
+  return { high, low: low < floor ? floor : low };
 };
+
+/**
+ * The view after turning to `next`: a later page keeps the newest number of
+ * the moment the reader left the first page, so a new row shifts no page;
+ * the first page follows the newest row again.
+ */
+export const turnPage = (
+  view: PageView,
+  next: number,
+  headTop: bigint | undefined,
+): PageView =>
+  next === 0 ? { page: 0 } : { page: next, top: view.top ?? headTop };
 
 /** Each number of `page`, highest first, with the row of that number or undefined. */
 export const pageSlots = <T>(

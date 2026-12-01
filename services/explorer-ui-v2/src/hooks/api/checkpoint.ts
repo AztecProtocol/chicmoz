@@ -20,6 +20,23 @@ export const useGetCheckpoint = (
   });
 };
 
+/**
+ * The epoch of checkpoint 1, the lowest epoch a list holds. It never changes
+ * once known, so it is read until then and not again.
+ */
+export const useFirstCheckpointEpoch = (): number | undefined => {
+  const { data } = useQuery<ChicmozL2Checkpoint | null, Error>({
+    queryKey: queryKeyGenerator.checkpoint("1"),
+    queryFn: () => CheckpointAPI.getCheckpoint("1"),
+    staleTime: Infinity,
+    refetchInterval: (query) =>
+      typeof query.state.data?.epoch === "number"
+        ? false
+        : SLOW_REFETCH_INTERVAL,
+  });
+  return data?.epoch ?? undefined;
+};
+
 export const useCheckpoints = (
   from: bigint | undefined,
   limit: number,

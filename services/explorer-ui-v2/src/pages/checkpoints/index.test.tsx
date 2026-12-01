@@ -10,13 +10,15 @@ const shown = vi.hoisted(() => ({
   page: 0,
 }));
 
-// The page a reader turned to is the list's only state.
+// The page a reader is on is the list's only state.
 vi.mock("react", async (importOriginal) => {
   const react = await importOriginal<{ useState: typeof useState }>();
   return {
     ...react,
     useState: (initial: unknown) =>
-      initial === 0 ? [shown.page, () => undefined] : react.useState(initial),
+      typeof initial === "object" && initial !== null && "page" in initial
+        ? [{ page: shown.page }, () => undefined]
+        : react.useState(initial),
   };
 });
 vi.mock("@tanstack/react-router", async () => {
