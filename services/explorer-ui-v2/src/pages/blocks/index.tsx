@@ -228,7 +228,7 @@ export const BlocksPage: FC = () => {
                   {b.checkpointNumber === null ||
                   b.checkpointNumber === undefined
                     ? "—"
-                    : b.checkpointNumber.toString()}
+                    : `#${fmtNum(b.checkpointNumber)}`}
                 </span>
                 <span className="num">{b.txEffectsLength}</span>
                 <span className="status-cell">

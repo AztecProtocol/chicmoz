@@ -44,12 +44,12 @@ export const CheckpointSummaryRows: FC<Props> = ({
       >
         <span className="h">
           <span className="pfx">#</span>
-          {checkpoint.checkpointNumber.toString()}
+          {fmtNum(checkpoint.checkpointNumber)}
         </span>
         <span>
           #{fmtNum(checkpoint.firstBlock)} – #{fmtNum(checkpoint.lastBlock)}
         </span>
-        <span className="num">{checkpoint.blockCount}</span>
+        <span className="num">{fmtNum(checkpoint.blockCount)}</span>
         <span className="num">{fmtNum(checkpoint.slot)}</span>
         {!ofOneEpoch && (
           // The row is a link, so the epoch is plain text here.

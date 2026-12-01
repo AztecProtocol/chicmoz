@@ -222,7 +222,7 @@ describe("BlockDetailPage checkpoint row", () => {
       renderCheckpointRows(IN_CHECKPOINT, listing(BLOCK_SECOND_OF_SIX)),
     ).toMatchObject({
       checkpoint:
-        '<a href="/checkpoints/33600">Checkpoint 33600 · block 2 of 6</a>',
+        '<a href="/checkpoints/33600">Checkpoint #33,600 · block 2 of 6</a>',
       // Finalized on Ethereum goes without saying.
       proposalTx: "<span>0xa5a5a5a5a5a5…a5a5a5a5a5a5</span>",
     });
@@ -257,14 +257,14 @@ describe("BlockDetailPage checkpoint row", () => {
     "omits the count of a checkpoint that %s",
     (_, block, checkpoint, position) => {
       expect(renderCheckpointRows(block, checkpoint).checkpoint).toBe(
-        `<a href="/checkpoints/33600">Checkpoint 33600 · ${position}</a>`,
+        `<a href="/checkpoints/33600">Checkpoint #33,600 · ${position}</a>`,
       );
     },
   );
 
   it("links the checkpoint with the block's position alone until the checkpoint arrives", () => {
     expect(renderCheckpointRows(IN_CHECKPOINT).checkpoint).toBe(
-      '<a href="/checkpoints/33600">Checkpoint 33600 · block 2</a>',
+      '<a href="/checkpoints/33600">Checkpoint #33,600 · block 2</a>',
     );
   });
 
@@ -281,7 +281,8 @@ describe("BlockDetailPage checkpoint row", () => {
         listing(OTHER_BLOCKS),
       ),
     ).toMatchObject({
-      checkpoint: '<a href="/checkpoints/33600">Checkpoint 33600 · block 7</a>',
+      checkpoint:
+        '<a href="/checkpoints/33600">Checkpoint #33,600 · block 7</a>',
       proposalTx: "<span>—</span>",
       proofTx: '<span class="mute">not proven yet</span>',
     });
@@ -307,7 +308,7 @@ describe("BlockDetailPage checkpoint row", () => {
         { ...IN_CHECKPOINT, orphan: ORPHAN, proposedOnL1: undefined },
         listing([BLOCK]),
       ).checkpoint,
-    ).toBe("Checkpoint 33600 · block 2");
+    ).toBe("Checkpoint #33,600 · block 2");
   });
 
   it("shows the checkpoint number and rollup version of a block of an older rollup as plain text, with no count", () => {
@@ -318,7 +319,7 @@ describe("BlockDetailPage checkpoint row", () => {
     expect(
       renderCheckpointRows(IN_CHECKPOINT, listing(BLOCK_SECOND_OF_SIX)),
     ).toMatchObject({
-      checkpoint: "Checkpoint 33600 · block 2",
+      checkpoint: "Checkpoint #33,600 · block 2",
       rollupVersion: '1<span class="mute"> · current 2</span>',
     });
   });

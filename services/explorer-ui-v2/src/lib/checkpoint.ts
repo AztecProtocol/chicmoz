@@ -1,4 +1,5 @@
 import { type BlockStatusKey } from "~/components/common";
+import { fmtNum } from "~/lib/utils";
 
 export const NOT_PROVEN_YET = "not proven yet";
 
@@ -30,7 +31,7 @@ export const l1FinalityLabel = (isFinalized: boolean): string =>
   isFinalized ? "finalized on Ethereum" : "not yet finalized on Ethereum";
 
 /**
- * "Checkpoint 33600 · block 2 of 6". The index is 0-based on the wire; the
+ * "Checkpoint #33,600 · block 2 of 6". The index is 0-based on the wire; the
  * count is shown only when the caller knows the checkpoint lists the block.
  */
 export const checkpointPositionLabel = (
@@ -38,7 +39,7 @@ export const checkpointPositionLabel = (
   indexWithinCheckpoint: number | null | undefined,
   blockCount?: number,
 ): string => {
-  const checkpoint = `Checkpoint ${checkpointNumber.toString()}`;
+  const checkpoint = `Checkpoint #${fmtNum(checkpointNumber)}`;
   if (indexWithinCheckpoint === null || indexWithinCheckpoint === undefined) {
     return checkpoint;
   }

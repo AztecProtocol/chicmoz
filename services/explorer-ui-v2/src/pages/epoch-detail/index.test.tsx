@@ -139,13 +139,13 @@ describe("EpochDetailPage", () => {
       "Slots 33,856 – 33,887 · 32 slots · in progress Status finalized",
     );
     expect(text).toContain(
-      "Checkpoints #33600 – #33601 · 2 checkpoints Blocks #46,972 – #46,979 · 8 blocks Transactions 7",
+      "Checkpoints #33,600 – #33,601 · 2 checkpoints Blocks #46,972 – #46,979 · 8 blocks Transactions 7",
     );
     expect(text).toContain(
       "0xa0a0a0a0…a0a0a0a0 0x87878787…87878787 #33,608 #12,169,799",
     );
     expect(text).toContain(
-      "# 33600 #46,972 – #46,977 6 33,877 finalized #12,169,706 # 33601 #46,978 – #46,979 2 33,878 finalized #12,169,707",
+      "# 33,600 #46,972 – #46,977 6 33,877 finalized #12,169,706 # 33,601 #46,978 – #46,979 2 33,878 finalized #12,169,707",
     );
     expect(links).toEqual(
       expect.arrayContaining(["/blocks/46972", "/blocks/46979"]),

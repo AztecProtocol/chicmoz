@@ -60,12 +60,12 @@ export const EpochsPage: FC = () => {
             >
               <span className="h">
                 <span className="pfx">#</span>
-                {epoch.epochNumber}
+                {fmtNum(epoch.epochNumber)}
               </span>
               <span>
                 {fmtNum(epoch.firstSlot)} – {fmtNum(epoch.lastSlot)}
               </span>
-              <span className="num">{epoch.checkpointCount}</span>
+              <span className="num">{fmtNum(epoch.checkpointCount)}</span>
               <span className="num">{fmtNum(epoch.blockCount)}</span>
               <span className="num">{fmtNum(epoch.txCount)}</span>
               <span className="status-cell">

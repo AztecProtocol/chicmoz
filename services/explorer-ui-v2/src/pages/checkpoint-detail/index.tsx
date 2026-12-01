@@ -137,7 +137,7 @@ export const CheckpointDetailPage: FC = () => {
         crumbs={[
           { label: "aztec-scan", to: "/" },
           { label: "checkpoints", to: "/checkpoints" },
-          { label: `#${number.toString()}`, active: true },
+          { label: `#${fmtNum(number)}`, active: true },
         ]}
         comment={`/api/l2/checkpoints/${number.toString()}`}
       />
@@ -147,7 +147,7 @@ export const CheckpointDetailPage: FC = () => {
           <div className="kicker">Checkpoint · {ageStr(lastTimestamp)}</div>
           <h1>
             <span className="pfx">#</span>
-            {number.toString()}
+            {fmtNum(number)}
           </h1>
           <div className="meta-row">
             <StatusPill status={status} />
@@ -162,7 +162,7 @@ export const CheckpointDetailPage: FC = () => {
               to="/checkpoints/$checkpointNumber"
               params={{ checkpointNumber: (number - 1n).toString() }}
             >
-              ‹ #{(number - 1n).toString()}
+              ‹ #{fmtNum(number - 1n)}
             </Link>
           )}
           {isCheckpointNumberString(next) && (
@@ -170,7 +170,7 @@ export const CheckpointDetailPage: FC = () => {
               to="/checkpoints/$checkpointNumber"
               params={{ checkpointNumber: next }}
             >
-              #{next} ›
+              #{fmtNum(number + 1n)} ›
             </Link>
           )}
         </div>
@@ -185,7 +185,7 @@ export const CheckpointDetailPage: FC = () => {
           </div>
           <div className="kv-grid">
             <DetailField label="Number" width="wide">
-              {number.toString()}
+              #{fmtNum(number)}
             </DetailField>
             <DetailField label="Slot" width="wide">
               {fmtNum(checkpoint.slot)}
