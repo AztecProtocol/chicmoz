@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { type FC } from "react";
+import { ExternalAnchor } from "~/components/common/external-anchor";
 import { VERSION_STRING } from "~/service/constants";
 
 const YEAR = new Date().getFullYear();
@@ -14,13 +15,9 @@ export const Footer: FC = () => (
       <span className="sep">·</span>
       <Link to="/terms-and-conditions">Terms</Link>
       <span className="sep">·</span>
-      <a
-        href="https://github.com/AztecProtocol/chicmoz"
-        target="_blank"
-        rel="noreferrer"
-      >
-        GitHub ↗
-      </a>
+      <ExternalAnchor href="https://github.com/AztecProtocol/chicmoz">
+        GitHub
+      </ExternalAnchor>
     </div>
     <div className="footer-copy">
       © {YEAR} Aztec-Scan · open-source block explorer for Aztec

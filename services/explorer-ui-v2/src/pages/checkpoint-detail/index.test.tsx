@@ -47,7 +47,7 @@ vi.stubEnv("VITE_API_URL", "https://api.test");
 vi.stubEnv("VITE_API_KEY", "dev-api-key");
 
 const { CheckpointDetailPage } = await import("./index");
-const { PROOF_AWAITS_FINALITY } = await import("~/lib/checkpoint");
+const { unlistedProofNote } = await import("~/lib/checkpoint");
 
 const hex = (byte: string, bytes = 32) => `0x${byte.repeat(bytes)}` as const;
 const PROPOSAL_TX = hex("a5");
@@ -120,21 +120,25 @@ const render = (
   return {
     text: html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
     links: [...html.matchAll(/href="([^"]+)"/g)].map(([, href]) => href),
+    statusChip: html.includes(
+      `<span class="k">Status</span><span class="v"><span class="status-pill ${checkpoint?.status}">`,
+    ),
   };
 };
 
-const PROPOSAL =
-  "Proposal tx 0xa5a5a5a5a5a5…a5a5a5a5a5a5 Finality finalized on Ethereum";
+const PROPOSAL = "Proposal tx 0xa5a5a5a5a5a5…a5a5a5a5a5a5 ";
 
 describe("CheckpointDetailPage", () => {
   it("shows a checkpoint on L1 with its blocks, its finalized proposal and each proof", () => {
-    const { text, links } = render(onL1);
+    const { text, links, statusChip } = render(onL1);
 
     expect(text).toContain("Epoch 1,058");
+    expect(statusChip).toBe(true);
     expect(text).toContain("Blocks #46,972 – #46,977 · 6 blocks");
-    expect(text).toContain(PROPOSAL);
+    // The status chip says finalized, so no finality row repeats it.
+    expect(text).toContain(`${PROPOSAL}L1 block #12,169,706 L1 block hash`);
     expect(text).toContain(
-      "0xa0a0a0a0…a0a0a0a0 0x87878787…87878787 33608 #12,169,799",
+      "0xa0a0a0a0…a0a0a0a0 0x87878787…87878787 #33,608 #12,169,799",
     );
     expect(links.filter((href) => href.startsWith("/blocks/"))).toEqual([
       "/blocks/46972",
@@ -152,7 +156,7 @@ describe("CheckpointDetailPage", () => {
   it("shows a checkpoint not on L1 yet as a normal state, with no epoch and no proof", () => {
     const { text, links } = render(notOnL1);
 
-    expect(text).toContain("Settlement L1 proposal not on L1 yet");
+    expect(text).toContain("Ethereum anchor proposal not on L1 yet");
     expect(text).toContain("Epoch not known yet");
     expect(links.some((href) => href.startsWith("/epochs/"))).toBe(false);
     expect(text).toContain("Blocks #46,972 – #46,972 · 1 block ");
@@ -160,18 +164,18 @@ describe("CheckpointDetailPage", () => {
     expect(text).not.toContain("couldn't load");
   });
 
-  it("says that the proof appears once Ethereum finalizes it while a proven checkpoint lists none", () => {
+  it("says that the node reports a proven checkpoint proven while it lists no proof, and shows its proposal's finality", () => {
     const { text } = render({ ...onL1, status: "proven", proofs: [] });
 
     expect(text).toContain(
-      `Proofs finalized on Ethereum ${PROOF_AWAITS_FINALITY}`,
+      "Proofs finalized on Ethereum the node reports this checkpoint proven; its proof transaction is listed once Ethereum finalizes it",
     );
-    expect(text).toContain(PROPOSAL);
+    expect(text).toContain(`${PROPOSAL}Finality finalized on Ethereum`);
   });
 
-  it("says that no finalized proof transaction is available while a finalized checkpoint lists none", () => {
+  it("says that no proof transaction is stored while a finalized checkpoint lists none", () => {
     expect(render({ ...onL1, proofs: [] }).text).toContain(
-      "Proofs finalized on Ethereum no finalized proof transaction available",
+      `Proofs finalized on Ethereum ${unlistedProofNote("finalized", "checkpoint")}`,
     );
   });
 
@@ -187,6 +191,7 @@ describe("CheckpointDetailPage", () => {
     expect(
       render({
         ...onL1,
+        status: "checkpointed",
         proposedOnL1: { ...PROPOSED_ON_L1, isFinalized: false },
       }).text,
     ).toContain("Finality not yet finalized on Ethereum");

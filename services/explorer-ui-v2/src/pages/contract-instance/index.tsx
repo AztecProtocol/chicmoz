@@ -6,6 +6,7 @@ import {
   DetailEmptyState,
   DetailField,
   EtherscanAddressLink,
+  ExternalAnchor,
   HashCell,
   L2AddressLink,
   TokenEtherscanLink,
@@ -365,24 +366,16 @@ export const ContractInstancePage: FC = () => {
             </DetailField>
             {instance.deployerMetadata.appUrl && (
               <DetailField label="App" width="extra-wide">
-                <a
-                  href={instance.deployerMetadata.appUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {instance.deployerMetadata.appUrl} ↗
-                </a>
+                <ExternalAnchor href={instance.deployerMetadata.appUrl}>
+                  {instance.deployerMetadata.appUrl}
+                </ExternalAnchor>
               </DetailField>
             )}
             {instance.deployerMetadata.repoUrl && (
               <DetailField label="Repository" width="extra-wide">
-                <a
-                  href={instance.deployerMetadata.repoUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {instance.deployerMetadata.repoUrl} ↗
-                </a>
+                <ExternalAnchor href={instance.deployerMetadata.repoUrl}>
+                  {instance.deployerMetadata.repoUrl}
+                </ExternalAnchor>
               </DetailField>
             )}
             <DetailField label="Uploaded" width="extra-wide">

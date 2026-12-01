@@ -1,26 +1,38 @@
-import { type FC, useState } from "react";
+import { type FC } from "react";
 import {
   LoadStateMessage,
+  MissingNumberRow,
   Pagination,
   SkeletonRows,
 } from "~/components/common";
 import { ConsoleHead, Shell } from "~/components/layout";
 import { useCheckpoints } from "~/hooks/api";
-import { PAGE_REQUEST, PAGE_SIZE, nextPageFrom, turnPage } from "./paging";
-import { CheckpointSummaryHead, CheckpointSummaryRows } from "./summary-rows";
+import { useNumberPages } from "~/hooks/use-number-pages";
+import {
+  LOWEST_CHECKPOINT,
+  PAGE_SIZE,
+  checkpointColumns,
+  checkpointNumberOf,
+} from "./paging";
+import { CheckpointSummaryHead, CheckpointSummaryRow } from "./summary-rows";
 
 export const CheckpointsPage: FC = () => {
-  const [froms, setFroms] = useState<readonly (bigint | undefined)[]>([
-    undefined,
-  ]);
-  const page = froms.length - 1;
-  const { data, isPending, isError, isFetching, isPlaceholderData, refetch } =
-    useCheckpoints(froms[page], PAGE_REQUEST);
-  const checkpoints = data?.slice(0, PAGE_SIZE);
-  const nextFrom = nextPageFrom(data, isPlaceholderData);
-
-  const onPageChange = (next: number) =>
-    setFroms(turnPage(froms, next, nextFrom));
+  const {
+    page,
+    totalPages,
+    setPage,
+    slots,
+    isEmpty,
+    isPending,
+    isError,
+    isFetching,
+    refetch,
+  } = useNumberPages({
+    useList: useCheckpoints,
+    size: PAGE_SIZE,
+    bottom: LOWEST_CHECKPOINT,
+    numberOf: checkpointNumberOf,
+  });
 
   return (
     <Shell active="checkpoints">
@@ -40,29 +52,39 @@ export const CheckpointsPage: FC = () => {
         </div>
         <CheckpointSummaryHead />
         <div>
-          <CheckpointSummaryRows checkpoints={checkpoints ?? []} />
+          {slots?.map(({ number, row }) =>
+            row ? (
+              <CheckpointSummaryRow key={number.toString()} checkpoint={row} />
+            ) : (
+              <MissingNumberRow
+                key={number.toString()}
+                number={number}
+                columns={checkpointColumns(false)}
+                note="no stored block carries this checkpoint number"
+              />
+            ),
+          )}
           {isPending && (
             <SkeletonRows
               count={PAGE_SIZE}
-              columns="110px minmax(0,1fr) 50px 80px 60px 112px 110px"
+              colsClass={checkpointColumns(false)}
               cells={7}
             />
           )}
-          {!isPending && isError && !checkpoints?.length && (
+          {isError && !slots && (
             <LoadStateMessage
               message="couldn't load checkpoints"
               onRetry={() => void refetch()}
               retrying={isFetching}
             />
           )}
-          {!isPending && !isError && checkpoints?.length === 0 && (
-            <div className="empty-state">no checkpoints found</div>
-          )}
+          {isEmpty && <div className="empty-state">no checkpoints found</div>}
         </div>
         <Pagination
           page={page}
-          hasMore={nextFrom !== undefined}
-          onPageChange={onPageChange}
+          totalPages={totalPages}
+          hasMore={false}
+          onPageChange={setPage}
         />
       </div>
     </Shell>

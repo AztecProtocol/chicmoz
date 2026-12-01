@@ -97,7 +97,7 @@ export const LatestLists: FC<Props> = ({
           Latest blocks<span className="count">· last {blocks.length}</span>
         </h3>
         <Link to="/blocks" className="view-all">
-          all blocks ↗
+          all blocks
         </Link>
       </div>
       <div className="row-head block-cols">
@@ -109,11 +109,7 @@ export const LatestLists: FC<Props> = ({
       </div>
       <div className="rows">
         {isLoadingBlocks && blocks.length === 0 && (
-          <SkeletonRows
-            count={10}
-            columns="100px minmax(0,1fr) 40px 112px 80px"
-            cells={5}
-          />
+          <SkeletonRows count={10} colsClass="row-block" cells={5} />
         )}
         {blocks.map((b) => {
           const status = blockStatusToDisplay(b.nativeStatus, b.orphan);
@@ -150,7 +146,7 @@ export const LatestLists: FC<Props> = ({
           Latest tx-effects<span className="count">· last {txs.length}</span>
         </h3>
         <Link to="/tx-effects" className="view-all">
-          all txs ↗
+          all txs
         </Link>
       </div>
       <div className="row-head tx-cols">
@@ -161,11 +157,7 @@ export const LatestLists: FC<Props> = ({
       </div>
       <div className="rows">
         {isLoadingTxs && txs.length === 0 && (
-          <SkeletonRows
-            count={10}
-            columns="minmax(0,1fr) 100px 110px 80px"
-            cells={4}
-          />
+          <SkeletonRows count={10} colsClass="row-tx" cells={4} />
         )}
         {txs.map((t) => (
           <LatestTxRow

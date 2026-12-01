@@ -132,6 +132,19 @@ describe("the epoch routes", () => {
   const page = async (query: string) =>
     (await get(`/l2/epochs?${query}`)) as Message[];
   const statusOf = async (path: string) => (await api.request.get(path)).status;
+  /** For `n` as a checkpoint and as an epoch: whether a number search lists it, and its page's status. */
+  const foundAs = async (n: number | string) => {
+    const { results } = (await get(`/l2/search?q=${n}`)) as {
+      results: Record<string, unknown[]>;
+    };
+    return {
+      checkpoint: [
+        results.checkpoints.length > 0,
+        await statusOf(`/l2/checkpoints/${n}`),
+      ],
+      epoch: [results.epochs.length > 0, await statusOf(`/l2/epochs/${n}`)],
+    };
+  };
   /** The checkpoint detail without the fields a summary leaves out. */
   const checkpointSummary = async (checkpointNumber: number) =>
     Object.fromEntries(
@@ -401,7 +414,11 @@ describe("the epoch routes", () => {
     const numbersOf = async (query: string) =>
       (await page(query)).map((e) => e.epochNumber);
 
-    expect(await statusOf("/l2/epochs/46000")).toBe(404);
+    expect(await foundAs(46000)).toEqual({
+      checkpoint: [false, 404],
+      epoch: [false, 404],
+    });
+    expect((await foundAs(45999)).epoch).toEqual([true, 200]);
     expect(await numbersOf("from=46000&limit=1")).toEqual([45999]);
     expect(await numbersOf("from=46000&limit=2")).toEqual([45999, 45998]);
   });
@@ -456,6 +473,41 @@ describe("the epoch routes", () => {
       1, 0,
     ]);
     expect((await page("from=0")).map((e) => e.epochNumber)).toEqual([0]);
+  });
+
+  it("a number search lists the checkpoint and the epoch of the number while their pages are found, and nothing for a number past int8", async () => {
+    await checkpoint({
+      height: 48000n,
+      checkpointNumber: 1100,
+      slotNumber: first(1100) + 2,
+    });
+    const [orphaned] = await checkpoint({
+      height: 48010n,
+      checkpointNumber: 1101,
+      slotNumber: first(1101),
+    });
+    await execute(
+      sql`UPDATE "l2Block" SET "orphan_timestamp" = ${1_700_000_000_000} WHERE "hash" = ${orphaned.hash}`,
+    );
+
+    expect(await foundAs(1100)).toEqual({
+      checkpoint: [true, 200],
+      epoch: [true, 200],
+    });
+    expect(await foundAs(1101)).toEqual({
+      checkpoint: [false, 404],
+      epoch: [false, 404],
+    });
+    const search = async (q: string) =>
+      ((await get(`/l2/search?q=${q}`)) as { results: Record<string, unknown> })
+        .results;
+    expect(await search("1100")).toMatchObject({
+      checkpoints: [{ checkpointNumber: "1100" }],
+      epochs: [{ epochNumber: 1100 }],
+    });
+    expect(Object.values(await search("9223372036854775808")).flat()).toEqual(
+      [],
+    );
   });
 
   it("an epoch read sets the statement timeout to its time left before each of its statements, down to 1 ms past its deadline, and only in its transaction", async () => {

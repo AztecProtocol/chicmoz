@@ -2,7 +2,6 @@ import { type FC } from "react";
 import { TokenEtherscanLink } from "~/components/common";
 import { Shell } from "~/components/layout";
 import {
-  useAverageBlockTime,
   useAverageFees,
   useChainErrors,
   useChainInfo,
@@ -17,13 +16,18 @@ import {
   useTotalTxEffects,
   useTotalTxEffectsLast24h,
 } from "~/hooks/api";
+import { blockRhythm, msPerBlock } from "~/lib/block-time";
 import { fmtNum, formatFees, getFeeJuiceSymbol } from "~/lib/utils";
 import { ChainInfoBand } from "./chain-info-band";
 import { HeroTip } from "./hero-tip";
 import { LatestLists } from "./latest-lists";
 
 export const Landing: FC = () => {
-  const { data: tableBlocks, isPending: blocksLoading } = useLatestTableBlocks();
+  const {
+    data: tableBlocks,
+    isPending: blocksLoading,
+    dataUpdatedAt: blocksObservedAt,
+  } = useLatestTableBlocks();
   const { data: provenBlocks } = useLatestTableBlocksByStatus("proven");
   const { data: finalizedBlocks } = useLatestTableBlocksByStatus("finalized");
   const { data: tableTxs, isPending: txsLoading } = useLatestTableTxEffects();
@@ -38,11 +42,12 @@ export const Landing: FC = () => {
   const { data: totalContracts } = useTotalContracts();
   const { data: contracts24h } = useTotalContractsLast24h();
   const { data: averageFees } = useAverageFees();
-  const { data: averageBlockTime } = useAverageBlockTime();
 
   const blockRows = (tableBlocks ?? []).slice(0, 10);
   const txRows = (tableTxs ?? []).slice(0, 10);
   const latestBlock = blockRows.find((block) => !block.orphan);
+  const rhythm = blockRhythm(tableBlocks ?? []);
+  const avgBlockMs = msPerBlock(tableBlocks ?? []);
   const provenBlock = provenBlocks?.[0];
   const finalizedBlock = finalizedBlocks?.[0];
   const feeJuiceDecimals = chainInfo?.feeJuiceDecimals ?? 18;
@@ -54,9 +59,11 @@ export const Landing: FC = () => {
       <HeroTip
         finalizedBlock={finalizedBlock}
         latestBlock={latestBlock}
+        listedHashes={(tableBlocks ?? []).map((block) => block.blockHash)}
         provenBlock={provenBlock}
         chainInfo={chainInfo}
-        averageBlockTime={averageBlockTime}
+        rhythm={rhythm}
+        observedAt={blocksObservedAt}
       />
 
       <div className="stats-strip">
@@ -111,7 +118,7 @@ export const Landing: FC = () => {
         pendingTxs={pendingTxs}
         reorgs={reorgs}
         chainErrors={chainErrors}
-        averageBlockTime={averageBlockTime}
+        avgBlockMs={avgBlockMs}
         droppedTxs24h={droppedTxs24h}
       />
     </Shell>

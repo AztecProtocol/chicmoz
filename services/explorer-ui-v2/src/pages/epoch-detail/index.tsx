@@ -26,6 +26,8 @@ const Time: FC<{ timestamp: number }> = ({ timestamp }) => (
   </>
 );
 
+const NO_CHECKPOINT = "no checkpoint of this epoch is stored";
+
 export const EpochDetailPage: FC = () => {
   const { epochNumber = "" } = useParams({ strict: false });
   const {
@@ -62,12 +64,15 @@ export const EpochDetailPage: FC = () => {
       />
     );
   }
+  // The API answers 404 for an epoch whose slots hold no stored checkpoint.
   if (!epoch) {
     return (
       <DetailEmptyState
         active="epochs"
         crumbs={stubCrumbs}
-        message="epoch not found"
+        message={
+          isEpochNumberString(epochNumber) ? NO_CHECKPOINT : "epoch not found"
+        }
       />
     );
   }
@@ -84,7 +89,7 @@ export const EpochDetailPage: FC = () => {
         crumbs={[
           { label: "aztec-scan", to: "/" },
           { label: "epochs", to: "/epochs" },
-          { label: `#${number.toString()}`, active: true },
+          { label: `#${fmtNum(number)}`, active: true },
         ]}
         comment={`/api/l2/epochs/${number.toString()}`}
       />
@@ -96,7 +101,7 @@ export const EpochDetailPage: FC = () => {
           </div>
           <h1>
             <span className="pfx">#</span>
-            {number.toString()}
+            {fmtNum(number)}
           </h1>
           <div className="meta-row">
             <StatusPill status={status} />
@@ -112,12 +117,12 @@ export const EpochDetailPage: FC = () => {
               to="/epochs/$epochNumber"
               params={{ epochNumber: (number - 1n).toString() }}
             >
-              ‹ #{(number - 1n).toString()}
+              ‹ #{fmtNum(number - 1n)}
             </Link>
           )}
           {epoch.ended && isEpochNumberString(next) && (
             <Link to="/epochs/$epochNumber" params={{ epochNumber: next }}>
-              #{next} ›
+              #{fmtNum(number + 1n)} ›
             </Link>
           )}
         </div>
@@ -131,7 +136,7 @@ export const EpochDetailPage: FC = () => {
         </div>
         <div className="kv-grid">
           <DetailField label="Number" width="wide">
-            {number.toString()}
+            #{fmtNum(number)}
           </DetailField>
           <DetailField label="Slots" width="wide">
             {fmtNum(epoch.firstSlot)} – {fmtNum(epoch.lastSlot)}
@@ -142,21 +147,21 @@ export const EpochDetailPage: FC = () => {
             </span>
           </DetailField>
           <DetailField label="Status" width="wide">
-            {status}
+            <StatusPill status={status} />
           </DetailField>
           <DetailField label="Checkpoints" width="wide">
             <Link
               to="/checkpoints/$checkpointNumber"
               params={{ checkpointNumber: epoch.firstCheckpoint.toString() }}
             >
-              #{epoch.firstCheckpoint.toString()}
+              #{fmtNum(epoch.firstCheckpoint)}
             </Link>
             {" – "}
             <Link
               to="/checkpoints/$checkpointNumber"
               params={{ checkpointNumber: epoch.lastCheckpoint.toString() }}
             >
-              #{epoch.lastCheckpoint.toString()}
+              #{fmtNum(epoch.lastCheckpoint)}
             </Link>
             <span className="mute"> · {checkpointsLabel}</span>
           </DetailField>
@@ -198,7 +203,7 @@ export const EpochDetailPage: FC = () => {
           <ProofsTable proofs={epoch.proofs} />
         ) : (
           <div className="empty-state">
-            {unlistedProofNote(status) ?? "no proof finalized on Ethereum yet"}
+            {unlistedProofNote(status, "epoch") ?? "—"}
           </div>
         )}
       </div>
@@ -209,8 +214,14 @@ export const EpochDetailPage: FC = () => {
             Checkpoints<span className="c">{epoch.checkpoints.length}</span>
           </h3>
         </div>
-        <CheckpointSummaryHead ofOneEpoch />
-        <CheckpointSummaryRows checkpoints={epoch.checkpoints} ofOneEpoch />
+        {epoch.checkpoints.length > 0 ? (
+          <>
+            <CheckpointSummaryHead ofOneEpoch />
+            <CheckpointSummaryRows checkpoints={epoch.checkpoints} ofOneEpoch />
+          </>
+        ) : (
+          <div className="empty-state">{NO_CHECKPOINT}</div>
+        )}
       </div>
     </Shell>
   );

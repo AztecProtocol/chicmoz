@@ -20,6 +20,38 @@ export const useGetCheckpoint = (
   });
 };
 
+// Until a stored proposal matches one of its blocks, a checkpoint's head is
+// its highest labelled block, whose epoch can lie above the final one.
+const hasFinalEpoch = (checkpoint: ChicmozL2Checkpoint | null | undefined) =>
+  typeof checkpoint?.epoch === "number" && !!checkpoint.proposedOnL1;
+
+/**
+ * The lowest epoch the epochs list holds: checkpoint 1's; 0 while there is no
+ * checkpoint 1, its epoch is not known yet, or no read of it has succeeded;
+ * undefined until a read first succeeds or fails. It is read until a stored
+ * proposal fixes that epoch, under a key the chain refresh does not reach: a
+ * checkpoint 1 proposed again lands in a later epoch, so a kept bottom can
+ * only lie below the true one.
+ */
+export const useFirstCheckpointEpoch = (): bigint | undefined => {
+  const { data, errorUpdateCount } = useQuery<
+    ChicmozL2Checkpoint | null,
+    Error
+  >({
+    queryKey: queryKeyGenerator.firstCheckpointEpoch,
+    queryFn: () => CheckpointAPI.getCheckpoint("1"),
+    staleTime: Infinity,
+    refetchInterval: (query) =>
+      hasFinalEpoch(query.state.data) ? false : SLOW_REFETCH_INTERVAL,
+  });
+  // Not the current status: a query with no data is pending again, its error
+  // cleared, while a later read runs.
+  if (data === undefined) {
+    return errorUpdateCount > 0 ? 0n : undefined;
+  }
+  return BigInt(data?.epoch ?? 0);
+};
+
 export const useCheckpoints = (
   from: bigint | undefined,
   limit: number,
@@ -28,6 +60,5 @@ export const useCheckpoints = (
     queryKey: queryKeyGenerator.checkpoints(from?.toString(), limit),
     queryFn: () => CheckpointAPI.getCheckpoints(from, limit),
     refetchInterval: SLOW_REFETCH_INTERVAL,
-    placeholderData: (previousData) => previousData,
   });
 };

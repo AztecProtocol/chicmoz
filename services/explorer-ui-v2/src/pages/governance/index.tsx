@@ -1,6 +1,11 @@
 import { type FC, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { DashtecAddressLink, Pagination, ProposalAddressLink } from "~/components/common";
+import {
+  DashtecAddressLink,
+  ExternalAnchor,
+  Pagination,
+  ProposalAddressLink,
+} from "~/components/common";
 import { ConsoleHead, Shell } from "~/components/layout";
 import {
   useChainInfo,
@@ -296,18 +301,18 @@ export const GovernancePage: FC = () => {
                   </Link>
                   <span className="forum-link">
                     {forumHref ? (
-                      <a href={forumHref} target="_blank" rel="noopener noreferrer" className="external-link">
+                      <ExternalAnchor href={forumHref} className="external-link">
                         Link
-                      </a>
+                      </ExternalAnchor>
                     ) : (
                       "—"
                     )}
                   </span>
                   <span className="github-pr">
                     {p.github_pr && githubPrHref ? (
-                      <a href={githubPrHref} target="_blank" rel="noopener noreferrer" className="external-link">
+                      <ExternalAnchor href={githubPrHref} className="external-link">
                         #{p.github_pr.number}
-                      </a>
+                      </ExternalAnchor>
                     ) : (
                       "—"
                     )}

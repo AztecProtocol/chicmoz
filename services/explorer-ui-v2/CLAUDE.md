@@ -29,7 +29,7 @@ stack and UI build). The network picker links each network to its
 `canonical` deployment; the version picker lists the current network's
 versions and opens a version's landing page. A non-canonical build shows a
 banner pointing at the canonical one, and an `archived` build drops live
-features (WebSocket, next-block countdown). Its API runs with
+features (WebSocket, the latest-block clock). Its API runs with
 `ARCHIVE_MODE=true`. Example:
 `Mainnet|https://aztecscan.xyz,Testnet|https://testnet.aztecscan.xyz|v6|canonical,Testnet|https://v5.testnet.aztecscan.xyz|v5|archived`.
 

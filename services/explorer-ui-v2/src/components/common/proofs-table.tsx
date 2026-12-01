@@ -2,7 +2,11 @@ import { type ChicmozL2CheckpointProof } from "@chicmoz-pkg/types";
 import { Link } from "@tanstack/react-router";
 import { type FC } from "react";
 import { ageStr, fmtNum, truncateHashString } from "~/lib/utils";
-import { AddressEtherscanLink, TxEtherscanLink } from "./token-etherscan-link";
+import {
+  AddressEtherscanLink,
+  EtherscanResourceLink,
+  TxEtherscanLink,
+} from "./token-etherscan-link";
 
 type Props = {
   proofs: readonly ChicmozL2CheckpointProof[];
@@ -42,7 +46,7 @@ export const ProofsTable: FC<Props> = ({ proofs, checkpointNumber }) => (
         />
         <span className="num">
           {proof.lastCheckpointNumber === checkpointNumber ? (
-            proof.lastCheckpointNumber.toString()
+            `#${fmtNum(proof.lastCheckpointNumber)}`
           ) : (
             <Link
               to="/checkpoints/$checkpointNumber"
@@ -50,11 +54,18 @@ export const ProofsTable: FC<Props> = ({ proofs, checkpointNumber }) => (
                 checkpointNumber: proof.lastCheckpointNumber.toString(),
               }}
             >
-              {proof.lastCheckpointNumber.toString()}
+              #{fmtNum(proof.lastCheckpointNumber)}
             </Link>
           )}
         </span>
-        <span className="num">#{fmtNum(proof.l1BlockNumber)}</span>
+        <span className="num">
+          <EtherscanResourceLink
+            content={`#${fmtNum(proof.l1BlockNumber)}`}
+            address={proof.l1BlockNumber.toString()}
+            resource="block"
+            title="View L1 block on Etherscan"
+          />
+        </span>
         <span className="age">{ageStr(proof.l1BlockTimestamp)}</span>
       </div>
     ))}

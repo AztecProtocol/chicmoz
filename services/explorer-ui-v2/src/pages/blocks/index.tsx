@@ -228,7 +228,7 @@ export const BlocksPage: FC = () => {
                   {b.checkpointNumber === null ||
                   b.checkpointNumber === undefined
                     ? "—"
-                    : b.checkpointNumber.toString()}
+                    : `#${fmtNum(b.checkpointNumber)}`}
                 </span>
                 <span className="num">{b.txEffectsLength}</span>
                 <span className="status-cell">
@@ -244,11 +244,7 @@ export const BlocksPage: FC = () => {
             );
           })}
           {blocksLoading && (
-            <SkeletonRows
-              count={PAGE_SIZE}
-              columns="100px minmax(0,1fr) 90px 40px 112px minmax(0,80px) 80px"
-              cells={7}
-            />
+            <SkeletonRows count={PAGE_SIZE} colsClass="blocks-cols" cells={7} />
           )}
           {!blocksLoading && blocksError && !blocks && (
             <LoadStateMessage

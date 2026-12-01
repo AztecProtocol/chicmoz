@@ -187,7 +187,9 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-.version-banner-tag {
+/* A rollup version marker: the banner's, and an old-rollup block's. */
+.version-banner-tag,
+.rollup-tag {
   font-family: var(--mono);
   font-size: 10px;
   letter-spacing: 0.1em;
@@ -197,7 +199,8 @@
   border-radius: 999px;
   padding: 2px 8px;
 }
-.light .version-banner-tag {
+.light .version-banner-tag,
+.light .rollup-tag {
   color: #8a6400;
 }
 
@@ -1199,6 +1202,18 @@
 }
 .etherscan-link svg {
   flex-shrink: 0;
+}
+/* The icon ExternalAnchor appends; flex links space it with their gap. */
+a svg.ext {
+  display: inline-block;
+  flex-shrink: 0;
+  margin-left: 3px;
+  vertical-align: -1px;
+}
+.etherscan-link svg.ext,
+.eco-link svg.ext,
+.dd-link svg.ext {
+  margin-left: 0;
 }
 
 /* ===== skeleton shimmer ===== */

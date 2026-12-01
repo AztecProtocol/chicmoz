@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { searchL2Api } from "~/api";
+import { ExternalAnchor } from "~/components/common/external-anchor";
 import { useChainHealth } from "~/hooks/use-chain-health";
 import {
   type ResponsiveBreakpoint,
@@ -244,9 +245,7 @@ export const TopBar: FC<Props> = ({ active = "home" }) => {
 
     try {
       const searchResults = await searchL2Api.search(q);
-      const singleDestination = getSingleSearchDestination(
-        searchResults.results,
-      );
+      const singleDestination = getSingleSearchDestination(searchResults);
       if (singleDestination) {
         window.location.assign(singleDestination.href);
         return;
@@ -303,7 +302,7 @@ export const TopBar: FC<Props> = ({ active = "home" }) => {
         <span className="prompt">{"›"}</span>
         <input
           ref={searchInputRef}
-          placeholder="search block height · hash · tx · contract · class · address…"
+          placeholder="search height · slot · checkpoint · epoch · hash · tx · contract · class · address…"
           spellCheck={false}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -346,18 +345,15 @@ export const TopBar: FC<Props> = ({ active = "home" }) => {
               <div className="dd-section" key={section.group}>
                 {section.items.map((item) =>
                   item.external ? (
-                    <a
+                    <ExternalAnchor
                       key={item.key}
                       href={item.to}
-                      target="_blank"
-                      rel="noreferrer"
                       role="menuitem"
                       className="dd-link external"
                       onClick={() => setMenuOpen(false)}
                     >
                       {item.label}
-                      <span className="ext">↗</span>
-                    </a>
+                    </ExternalAnchor>
                   ) : (
                     <Link
                       key={item.key}

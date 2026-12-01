@@ -164,5 +164,5 @@ export const VERSION_STRING =
 export const V5_RETIRED_NOTICE =
   import.meta.env.VITE_CHICMOZ_V5_RETIRED_NOTICE === "true";
 
-/** Target block cadence for the countdown (seconds). */
+/** Block cadence the health page shows (seconds). */
 export const BLOCK_TIME_TARGET_SECONDS = 36;

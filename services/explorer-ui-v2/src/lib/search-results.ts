@@ -15,19 +15,71 @@ export const getSearchResultCount = (
   );
 };
 
-export const getSingleSearchDestination = (
-  results: ChicmozSearchResults["results"],
-): SearchDestination | undefined => {
+type SearchBlock = ChicmozSearchResults["results"]["blocks"][number];
+
+/**
+ * The blocks a decimal query matched, by what matched: its height and its
+ * slot. A block of both is in both; undefined for any other query.
+ */
+export const blocksByNumberMatch = (
+  query: string,
+  blocks: readonly SearchBlock[],
+): { atHeight: SearchBlock[]; inSlot: SearchBlock[] } | undefined => {
+  if (!/^\d+$/.test(query)) {
+    return undefined;
+  }
+  const number = BigInt(query);
+  return {
+    atHeight: blocks.filter((block) => BigInt(block.blockNumber) === number),
+    inSlot: blocks.filter((block) => BigInt(block.slotNumber) === number),
+  };
+};
+
+/**
+ * The block route's parameter for a block `searchPhrase` matched: its hash
+ * unless the phrase was a number, since a hash can match an orphaned block,
+ * whose height opens the canonical block there.
+ */
+export const blockRouteParam = (
+  block: SearchBlock,
+  searchPhrase: string,
+): string =>
+  /^\d+$/.test(searchPhrase) ? String(block.blockNumber) : block.hash;
+
+/** The page of the one match; undefined unless exactly one thing matched. */
+export const getSingleSearchDestination = ({
+  searchPhrase,
+  results,
+}: ChicmozSearchResults): SearchDestination | undefined => {
   if (getSearchResultCount(results) !== 1) {
     return undefined;
   }
 
   const [block] = results.blocks;
   if (block) {
+    const blockNumber = blockRouteParam(block, searchPhrase);
     return {
       label: "block",
-      href: `/blocks/${block.blockNumber}`,
-      params: { blockNumber: String(block.blockNumber) },
+      href: `/blocks/${blockNumber}`,
+      params: { blockNumber },
+    };
+  }
+
+  const [checkpoint] = results.checkpoints;
+  if (checkpoint) {
+    return {
+      label: "checkpoint",
+      href: `/checkpoints/${checkpoint.checkpointNumber}`,
+      params: { checkpointNumber: String(checkpoint.checkpointNumber) },
+    };
+  }
+
+  const [epoch] = results.epochs;
+  if (epoch) {
+    return {
+      label: "epoch",
+      href: `/epochs/${epoch.epochNumber}`,
+      params: { epochNumber: String(epoch.epochNumber) },
     };
   }
 

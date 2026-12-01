@@ -22,7 +22,9 @@ import { ageStr, fmtNum, toIsoUtc, truncateHashString } from "~/lib/utils";
 
 const ProposalFields: FC<{
   proposal: NonNullable<ChicmozL2Checkpoint["proposedOnL1"]>;
-}> = ({ proposal }) => (
+  /** The status chip already says so once the checkpoint is finalized. */
+  showFinality: boolean;
+}> = ({ proposal, showFinality }) => (
   <>
     <DetailField label="Proposal tx" width="wide">
       <TxEtherscanLink
@@ -36,12 +38,14 @@ const ProposalFields: FC<{
         title="View checkpoint proposal transaction on Etherscan"
       />
     </DetailField>
-    <DetailField label="Finality" width="wide">
-      {l1FinalityLabel(proposal.isFinalized)}
-    </DetailField>
+    {showFinality && (
+      <DetailField label="Finality" width="wide">
+        {l1FinalityLabel(proposal.isFinalized)}
+      </DetailField>
+    )}
     <DetailField label="L1 block" width="wide">
       <EtherscanResourceLink
-        content={`#${fmtNum(proposal.l1BlockNumber)} · ethereum`}
+        content={`#${fmtNum(proposal.l1BlockNumber)}`}
         address={proposal.l1BlockNumber.toString()}
         resource="block"
         title="View L1 block on Etherscan"
@@ -133,7 +137,7 @@ export const CheckpointDetailPage: FC = () => {
         crumbs={[
           { label: "aztec-scan", to: "/" },
           { label: "checkpoints", to: "/checkpoints" },
-          { label: `#${number.toString()}`, active: true },
+          { label: `#${fmtNum(number)}`, active: true },
         ]}
         comment={`/api/l2/checkpoints/${number.toString()}`}
       />
@@ -143,7 +147,7 @@ export const CheckpointDetailPage: FC = () => {
           <div className="kicker">Checkpoint · {ageStr(lastTimestamp)}</div>
           <h1>
             <span className="pfx">#</span>
-            {number.toString()}
+            {fmtNum(number)}
           </h1>
           <div className="meta-row">
             <StatusPill status={status} />
@@ -158,7 +162,7 @@ export const CheckpointDetailPage: FC = () => {
               to="/checkpoints/$checkpointNumber"
               params={{ checkpointNumber: (number - 1n).toString() }}
             >
-              ‹ #{(number - 1n).toString()}
+              ‹ #{fmtNum(number - 1n)}
             </Link>
           )}
           {isCheckpointNumberString(next) && (
@@ -166,7 +170,7 @@ export const CheckpointDetailPage: FC = () => {
               to="/checkpoints/$checkpointNumber"
               params={{ checkpointNumber: next }}
             >
-              #{next} ›
+              #{fmtNum(number + 1n)} ›
             </Link>
           )}
         </div>
@@ -181,7 +185,7 @@ export const CheckpointDetailPage: FC = () => {
           </div>
           <div className="kv-grid">
             <DetailField label="Number" width="wide">
-              {number.toString()}
+              #{fmtNum(number)}
             </DetailField>
             <DetailField label="Slot" width="wide">
               {fmtNum(checkpoint.slot)}
@@ -199,7 +203,7 @@ export const CheckpointDetailPage: FC = () => {
               )}
             </DetailField>
             <DetailField label="Status" width="wide">
-              {status}
+              <StatusPill status={status} />
             </DetailField>
             <DetailField label="Blocks" width="wide">
               <Link
@@ -225,12 +229,15 @@ export const CheckpointDetailPage: FC = () => {
         <div className="panel">
           <div className="panel-head">
             <h3>
-              Settlement<span className="tag">L1 proposal</span>
+              Ethereum anchor<span className="tag">proposal</span>
             </h3>
           </div>
           {proposal ? (
             <div className="kv-grid">
-              <ProposalFields proposal={proposal} />
+              <ProposalFields
+                proposal={proposal}
+                showFinality={status !== "finalized"}
+              />
             </div>
           ) : (
             <div className="empty-state">not on L1 yet</div>
@@ -274,7 +281,7 @@ export const CheckpointDetailPage: FC = () => {
         ))}
       </div>
 
-      <div className="panel">
+      <div className="panel" id="proofs">
         <div className="panel-head">
           <h3>
             Proofs<span className="tag">finalized on Ethereum</span>
@@ -284,7 +291,7 @@ export const CheckpointDetailPage: FC = () => {
           <ProofsTable proofs={checkpoint.proofs} checkpointNumber={number} />
         ) : (
           <div className="empty-state">
-            {unlistedProofNote(status) ?? "not proven yet"}
+            {unlistedProofNote(status, "checkpoint") ?? "—"}
           </div>
         )}
       </div>
@@ -319,7 +326,14 @@ export const CheckpointDetailPage: FC = () => {
                 eventLog
                 title="View proposal transaction on Etherscan"
               />
-              <span className="num">#{fmtNum(other.l1BlockNumber)}</span>
+              <span className="num">
+                <EtherscanResourceLink
+                  content={`#${fmtNum(other.l1BlockNumber)}`}
+                  address={other.l1BlockNumber.toString()}
+                  resource="block"
+                  title="View L1 block on Etherscan"
+                />
+              </span>
             </div>
           ))}
         </div>

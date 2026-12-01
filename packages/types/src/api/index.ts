@@ -2,8 +2,10 @@ import { z } from "zod";
 import {
   chicmozL1L2ValidatorSchema,
   chicmozL2BlockSchema,
+  chicmozL2CheckpointSummarySchema,
   chicmozL2ContractClassRegisteredEventSchema,
   chicmozL2ContractInstanceDeployedEventSchema,
+  chicmozL2EpochSummarySchema,
   chicmozL2TxEffectSchema,
   chicmozL2PendingTxSchema,
   hexStringSchema,
@@ -81,6 +83,22 @@ export const chicmozSearchResultsSchema = z.lazy(() =>
           address: chicmozL2PendingTxSchema.shape.feePayer,
         }),
       ),
+      // Defaults keep a response from an API without number search valid.
+      checkpoints: z
+        .array(
+          z.object({
+            checkpointNumber:
+              chicmozL2CheckpointSummarySchema.shape.checkpointNumber,
+          }),
+        )
+        .default([]),
+      epochs: z
+        .array(
+          z.object({
+            epochNumber: chicmozL2EpochSummarySchema.shape.epochNumber,
+          }),
+        )
+        .default([]),
     }),
   }),
 );

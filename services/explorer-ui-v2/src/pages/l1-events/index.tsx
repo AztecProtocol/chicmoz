@@ -349,8 +349,7 @@ export const L1EventsPage: FC = () => {
               {activeAddr && (
                 <AddressEtherscanLink
                   address={activeAddr}
-                  content="etherscan ↗"
-                  showExternalLinkIcon={false}
+                  content="etherscan"
                   title={`View ${activeContract.name.toLowerCase()} address on Etherscan`}
                 />
               )}
@@ -470,9 +469,8 @@ export const L1EventsPage: FC = () => {
                   {e.l1TransactionHash ? (
                     <TxEtherscanLink
                       txHash={e.l1TransactionHash}
-                      content={`${truncateHashString(e.l1TransactionHash, 4, 4)} ↗`}
+                      content={truncateHashString(e.l1TransactionHash, 4, 4)}
                       eventLog
-                      showExternalLinkIcon={false}
                       title="View transaction event log on Etherscan"
                     />
                   ) : (

@@ -1,13 +1,27 @@
 import { type ChicmozL2EpochSummary } from "@chicmoz-pkg/types";
-import { type ReactNode } from "react";
+import { type ReactNode, type useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 const shown = vi.hoisted(() => ({
-  query: {} as Record<string, unknown>,
-  limits: [] as number[],
+  // The list's answer by `from`, "newest" when unset.
+  lists: {} as Record<string, Record<string, unknown>>,
+  requests: [] as string[],
+  view: { page: 0 } as { page: number; top?: bigint },
+  firstEpoch: undefined as bigint | undefined,
 }));
 
+// The page a reader is on is the list's only state.
+vi.mock("react", async (importOriginal) => {
+  const react = await importOriginal<{ useState: typeof useState }>();
+  return {
+    ...react,
+    useState: (initial: unknown) =>
+      typeof initial === "object" && initial !== null && "page" in initial
+        ? [shown.view, () => undefined]
+        : react.useState(initial),
+  };
+});
 vi.mock("@tanstack/react-router", async () => {
   const { createElement } = await import("react");
   return {
@@ -37,10 +51,12 @@ vi.mock("~/components/layout", () => ({
   ConsoleHead: () => null,
 }));
 vi.mock("~/hooks/api", () => ({
-  useEpochs: (_from: bigint | undefined, limit: number) => {
-    shown.limits.push(limit);
-    return shown.query;
+  useEpochs: (from: bigint | undefined, limit: number) => {
+    const key = from?.toString() ?? "newest";
+    shown.requests.push(`${key}/${limit}`);
+    return shown.lists[key] ?? { isPending: true };
   },
+  useFirstCheckpointEpoch: () => shown.firstEpoch,
 }));
 
 // The components read these from the env at import.
@@ -49,7 +65,6 @@ vi.stubEnv("VITE_API_URL", "https://api.test");
 vi.stubEnv("VITE_API_KEY", "dev-api-key");
 
 const { EpochsPage } = await import("./index");
-const { nextPageFrom } = await import("./paging");
 
 const proof = (proverId: `0x${string}`, lastCheckpointNumber: bigint) => ({
   proverId,
@@ -61,61 +76,134 @@ const proof = (proverId: `0x${string}`, lastCheckpointNumber: bigint) => ({
   isFinalized: true,
 });
 
-// `count` epochs of 4 slots and one single-block checkpoint each, numbered
-// down from `top`.
-const rows = (top: number, count: number): ChicmozL2EpochSummary[] =>
-  Array.from({ length: count }, (_, i) => ({
-    epochNumber: top - i,
+// Epochs of 4 slots and one single-block checkpoint each, of `numbers`.
+const rows = (...numbers: number[]): ChicmozL2EpochSummary[] =>
+  numbers.map((n, i) => ({
+    epochNumber: n,
     epochDuration: 4,
-    firstSlot: (top - i) * 4,
-    lastSlot: (top - i) * 4 + 3,
+    firstSlot: n * 4,
+    lastSlot: n * 4 + 3,
     ended: i > 0,
     status: "proposed",
-    firstCheckpoint: BigInt(top - i),
-    lastCheckpoint: BigInt(top - i),
+    firstCheckpoint: BigInt(n),
+    lastCheckpoint: BigInt(n),
     checkpointCount: 1,
-    firstBlock: BigInt(top - i),
-    lastBlock: BigInt(top - i),
+    firstBlock: BigInt(n),
+    lastBlock: BigInt(n),
     blockCount: 1,
     txCount: 0,
     firstBlockTimestamp: 1795107396000,
     lastBlockTimestamp: 1795107396000,
     proofs: [],
   }));
+const down = (top: number, count: number) =>
+  Array.from({ length: count }, (_, i) => top - i);
 
-const render = (query: Record<string, unknown>) => {
-  shown.query = {
-    isPending: false,
-    isError: false,
-    isPlaceholderData: false,
-    ...query,
-  };
-  shown.limits = [];
+const answered = (data: unknown) => ({
+  data,
+  isPending: false,
+  isError: false,
+});
+
+// `firstEpoch` null: the first checkpoint's epoch is not known yet.
+const render = (
+  lists: Record<string, Record<string, unknown>>,
+  view: { page: number; top?: bigint } = { page: 0 },
+  firstEpoch: bigint | null = 0n,
+) => {
+  shown.lists = lists;
+  shown.view = view;
+  shown.requests = [];
+  shown.firstEpoch = firstEpoch ?? undefined;
   const html = renderToStaticMarkup(<EpochsPage />);
   return {
     numbers: [...html.matchAll(/href="\/epochs\/(\d+)"/g)].map(([, number]) =>
       Number(number),
     ),
-    nextEnabled: html.includes('<button title="next page">'),
+    placeholders: html.match(/skeleton-row/g)?.length ?? 0,
     text: html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
-    limits: shown.limits,
+    requests: [...new Set(shown.requests)],
   };
 };
 
 describe("EpochsPage", () => {
-  it("requests one row more than a page, lists the page and offers the next", () => {
-    const page = render({ data: rows(100, 11) });
+  it("numbers its pages from the newest epoch down to the first checkpoint's, and lists the first", () => {
+    const page = render(
+      { newest: answered(rows(...down(27, 10))) },
+      { page: 0 },
+      3n,
+    );
 
-    expect(page.limits).toEqual([11]);
-    expect(page.numbers).toEqual(rows(100, 10).map((r) => r.epochNumber));
-    expect(page.nextEnabled).toBe(true);
-    expect(page.text).toContain("# 100 400 – 403 1 1 0 proposed 0");
+    expect(page.text).toContain("page 1 of 3");
+    expect(page.numbers).toEqual(down(27, 10));
+    expect(page.text).toContain("# 27 108 – 111 1 1 0 proposed 0");
+  });
+
+  it("ends the last page at the first checkpoint's epoch", () => {
+    const page = render(
+      {
+        newest: answered(rows(...down(27, 10))),
+        "7": answered(rows(...down(7, 5))),
+      },
+      { page: 2, top: 27n },
+      3n,
+    );
+
+    expect(page.requests).toEqual(["newest/10", "7/10"]);
+    expect(page.numbers).toEqual([7, 6, 5, 4, 3]);
+  });
+
+  it("keeps a later page's numbers when a newer epoch arrives", () => {
+    const page = render(
+      {
+        newest: answered(rows(...down(28, 10))),
+        "7": answered(rows(...down(7, 5))),
+      },
+      { page: 2, top: 27n },
+      3n,
+    );
+
+    expect(page.text).toContain("page 3 of 3");
+    expect(page.requests).toEqual(["newest/10", "7/10"]);
+    expect(page.numbers).toEqual([7, 6, 5, 4, 3]);
+  });
+
+  it("pages a list whose newest epoch lies below the first checkpoint's down to 0, from the newest", () => {
+    const page = render(
+      { newest: answered(rows(2, 1, 0)) },
+      { page: 3, top: 2n },
+      5n,
+    );
+
+    expect(page.text).toContain("Epochs · page 1 ");
+    expect(page.requests).toEqual(["newest/10"]);
+    expect(page.numbers).toEqual([2, 1, 0]);
+  });
+
+  it("shows placeholder rows and no page count until the first checkpoint's epoch is known", () => {
+    const page = render(
+      { newest: answered(rows(...down(19, 10))) },
+      { page: 0 },
+      null,
+    );
+
+    expect([page.numbers, page.placeholders]).toEqual([[], 10]);
+    expect(page.text).not.toContain(" of ");
+  });
+
+  it("keeps an epoch with no stored checkpoint in its place, as a row that links nowhere", () => {
+    const page = render({ newest: answered(rows(12, 10, 9)) });
+
+    expect(page.numbers).toEqual([12, 10, 9]);
+    expect(page.text).toContain(
+      "# 11 no checkpoint of this epoch is stored # 10",
+    );
   });
 
   it("counts each prover of an epoch once, whatever the case of its address", () => {
-    const [epoch] = rows(7, 1);
+    const [epoch] = rows(7);
     const page = render({
-      data: [
+      newest: answered([
         {
           ...epoch,
           proofs: [
@@ -124,31 +212,19 @@ describe("EpochsPage", () => {
             proof(`0x${"cd".repeat(20)}`, 8n),
           ],
         },
-      ],
+      ]),
     });
 
     expect(page.text).toContain("# 7 28 – 31 1 1 0 proposed 2");
   });
 
-  it("offers no next page after exactly a page of rows, nor while the rows are the previous page's", () => {
-    expect(render({ data: rows(10, 10) }).nextEnabled).toBe(false);
-    expect(
-      render({ data: rows(100, 11), isPlaceholderData: true }).nextEnabled,
-    ).toBe(false);
-  });
-
-  it("starts the next page one below the last epoch shown, also across a gap before the extra row", () => {
-    expect(nextPageFrom([...rows(100, 10), ...rows(80, 1)], false)).toBe(90n);
-  });
-
   it("shows a failed load with a retry", () => {
-    expect(render({ isError: true }).text).toContain("load epochs · retry");
+    expect(
+      render({ newest: { isPending: false, isError: true } }).text,
+    ).toContain("load epochs · retry");
   });
 
   it("shows an empty list as no epochs", () => {
-    const page = render({ data: [] });
-
-    expect(page.text).toContain("no epochs found");
-    expect(page.nextEnabled).toBe(false);
+    expect(render({ newest: answered([]) }).text).toContain("no epochs found");
   });
 });

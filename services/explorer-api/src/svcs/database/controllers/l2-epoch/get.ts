@@ -150,20 +150,17 @@ export type EpochRead = {
 };
 
 /**
- * Each epoch of `epochNumbers` that holds a checkpoint, in their order: its
- * checkpoints, those whose head lies in its slots (the epoch their own
- * responses give), and the finalized proofs credited to them. Call with
- * `epochNumber * epochDuration` within int8 for each.
+ * The heads of each epoch's checkpoints by epoch of `epochNumbers`, lowest
+ * number first: those whose head lies in its slots (the epoch their own
+ * responses give), at most 32. Call with `epochNumber * epochDuration`
+ * within int8 for each.
  */
-export const readEpochs = async (
+const readEpochHeads = async (
   dbTx: DbReader,
   version: number,
   epochDuration: number,
   epochNumbers: readonly bigint[],
-): Promise<EpochRead[]> => {
-  if (epochNumbers.length === 0) {
-    return [];
-  }
+): Promise<Map<bigint, CheckpointHead[]>> => {
   const duration = BigInt(epochDuration);
   const heads = await readCheckpointHeads(
     dbTx,
@@ -187,6 +184,29 @@ export const readEpochs = async (
       ofEpoch.push(head);
     }
   }
+  return headsOf;
+};
+
+/**
+ * Each epoch of `epochNumbers` that holds a checkpoint, in their order: its
+ * checkpoints (see readEpochHeads) and the finalized proofs credited to
+ * them. Call with `epochNumber * epochDuration` within int8 for each.
+ */
+export const readEpochs = async (
+  dbTx: DbReader,
+  version: number,
+  epochDuration: number,
+  epochNumbers: readonly bigint[],
+): Promise<EpochRead[]> => {
+  if (epochNumbers.length === 0) {
+    return [];
+  }
+  const headsOf = await readEpochHeads(
+    dbTx,
+    version,
+    epochDuration,
+    epochNumbers,
+  );
   const epochs = [...headsOf].filter(([, ofEpoch]) => ofEpoch.length > 0);
   const members = await readCheckpointMembers(
     dbTx,
@@ -307,6 +327,28 @@ export const startEpochRead = async (
       return dbTx.execute<TRow>(query);
     },
   };
+};
+
+/**
+ * Whether getEpoch finds the epoch: a checkpoint of the current rollup
+ * version is headed in its slots. Reads the heads only, in one snapshot.
+ */
+export const hasEpoch = async (epochNumber: bigint): Promise<boolean> => {
+  const version = await checkpointRollupVersion();
+  if (version === null) {
+    return false;
+  }
+  return db().transaction(async (tx) => {
+    const dbTx = await startEpochRead(tx);
+    const frame = await readEpochFrame(dbTx, version);
+    if (!frame || epochNumber * BigInt(frame.epochDuration) > INT8_MAX) {
+      return false;
+    }
+    const headsOf = await readEpochHeads(dbTx, version, frame.epochDuration, [
+      epochNumber,
+    ]);
+    return (headsOf.get(epochNumber)?.length ?? 0) > 0;
+  }, READ_ONLY_SNAPSHOT);
 };
 
 /**

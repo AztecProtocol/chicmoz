@@ -50,7 +50,6 @@ vi.stubEnv("VITE_API_URL", "https://api.test");
 vi.stubEnv("VITE_API_KEY", "dev-api-key");
 
 const { EpochDetailPage } = await import("./index");
-const { PROOF_AWAITS_FINALITY } = await import("~/lib/checkpoint");
 
 const hex = (byte: string, bytes = 32) => `0x${byte.repeat(bytes)}` as const;
 const PROOF_TX = hex("87");
@@ -126,6 +125,9 @@ const render = (
   return {
     text: html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
     links: [...html.matchAll(/href="([^"]+)"/g)].map(([, href]) => href),
+    statusChip: html.includes(
+      `<span class="k">Status</span><span class="v"><span class="status-pill ${shownEpoch?.status}">`,
+    ),
   };
 };
 
@@ -134,19 +136,20 @@ const epochLinks = (links: string[]) =>
 
 describe("EpochDetailPage", () => {
   it("shows an epoch with its slots, its checkpoints and blocks, each finalized proof and the previous epoch", () => {
-    const { text, links } = render(epoch);
+    const { text, links, statusChip } = render(epoch);
 
     expect(text).toContain(
       "Slots 33,856 – 33,887 · 32 slots · in progress Status finalized",
     );
+    expect(statusChip).toBe(true);
     expect(text).toContain(
-      "Checkpoints #33600 – #33601 · 2 checkpoints Blocks #46,972 – #46,979 · 8 blocks Transactions 7",
+      "Checkpoints #33,600 – #33,601 · 2 checkpoints Blocks #46,972 – #46,979 · 8 blocks Transactions 7",
     );
     expect(text).toContain(
-      "0xa0a0a0a0…a0a0a0a0 0x87878787…87878787 33608 #12,169,799",
+      "0xa0a0a0a0…a0a0a0a0 0x87878787…87878787 #33,608 #12,169,799",
     );
     expect(text).toContain(
-      "# 33600 #46,972 – #46,977 6 33,877 finalized #12,169,706 # 33601 #46,978 – #46,979 2 33,878 finalized #12,169,707",
+      "# 33,600 #46,972 – #46,977 6 33,877 finalized #12,169,706 # 33,601 #46,978 – #46,979 2 33,878 finalized #12,169,707",
     );
     expect(links).toEqual(
       expect.arrayContaining(["/blocks/46972", "/blocks/46979"]),
@@ -172,9 +175,15 @@ describe("EpochDetailPage", () => {
   });
 
   it.each([
-    ["proven", PROOF_AWAITS_FINALITY],
-    ["finalized", "no finalized proof transaction available"],
-    ["proposed", "no proof finalized on Ethereum yet"],
+    [
+      "proven",
+      "the node reports this epoch proven; its proof transaction is listed once Ethereum finalizes it",
+    ],
+    [
+      "finalized",
+      "finalized, but no proof transaction is stored for this epoch",
+    ],
+    ["checkpointed", "not proven yet"],
   ] as const)("says why a %s epoch lists no proof", (status, note) => {
     expect(render({ ...epoch, status, proofs: [] }).text).toContain(
       `Proofs finalized on Ethereum ${note}`,
@@ -190,8 +199,22 @@ describe("EpochDetailPage", () => {
   it.each([
     ["loading", undefined, { isLoading: true }, "loading epoch…"],
     ["failed", undefined, { isError: true }, "load epoch · retry"],
-    ["unknown", null, {}, "epoch not found"],
+    [
+      "without a stored checkpoint",
+      null,
+      {},
+      "no checkpoint of this epoch is stored",
+    ],
   ] as const)("shows an epoch %s as such", (_state, data, query, message) => {
     expect(render(data, query).text).toContain(message);
+  });
+
+  it("says so in place of the checkpoint rows when the epoch lists none", () => {
+    const { text } = render({ ...epoch, checkpoints: [] });
+
+    expect(text).toContain(
+      "Checkpoints 0 no checkpoint of this epoch is stored",
+    );
+    expect(text).not.toContain("Blocks Count Slot");
   });
 });

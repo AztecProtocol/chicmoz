@@ -39,6 +39,7 @@ export const queryKeyGenerator = {
   orphanedBlocks: ["blocks", "orphaned"],
   reorgs: ["reorgs"],
   checkpoint: (checkpointNumber: string) => ["checkpoint", checkpointNumber],
+  firstCheckpointEpoch: ["firstCheckpointEpoch"],
   checkpoints: (from: string | undefined, limit: number) => [
     "checkpoints",
     from,

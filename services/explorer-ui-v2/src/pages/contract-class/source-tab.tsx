@@ -14,6 +14,7 @@ import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
 import { toast } from "sonner";
 import { type ContractClassSourceResponse } from "~/api/contract";
+import { ExternalAnchor } from "~/components/common";
 import { cn } from "~/lib/utils";
 
 type SourceFile = ContractClassSourceResponse["sourceCode"][number];
@@ -303,9 +304,9 @@ export const SourceTab: FC<Props> = ({ source, verified }) => {
         {source?.sourceCodeUrl ? (
           <div>
             <span className="k">Source</span>
-            <a href={source.sourceCodeUrl} target="_blank" rel="noreferrer">
+            <ExternalAnchor href={source.sourceCodeUrl}>
               {source.sourceCodeUrl.replace("https://", "")}
-            </a>
+            </ExternalAnchor>
           </div>
         ) : null}
         {source?.sourceCodeCommitHash ? (

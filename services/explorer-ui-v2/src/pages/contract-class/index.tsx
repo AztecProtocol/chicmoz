@@ -5,6 +5,7 @@ import { isNotFoundError } from "~/api/client";
 import {
   DetailEmptyState,
   DetailField,
+  ExternalAnchor,
   HashCell,
   VerificationPillLink,
 } from "~/components/common";
@@ -179,9 +180,9 @@ export const ContractClassPage: FC = () => {
           </DetailField>
           {classData.sourceCodeUrl && (
             <DetailField label="Source" width="extra-wide">
-              <a href={classData.sourceCodeUrl} target="_blank" rel="noreferrer">
+              <ExternalAnchor href={classData.sourceCodeUrl}>
                 {classData.sourceCodeUrl}
-              </a>
+              </ExternalAnchor>
             </DetailField>
           )}
         </div>

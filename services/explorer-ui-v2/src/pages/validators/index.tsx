@@ -38,7 +38,8 @@ const PAGE_SIZE = 20;
 
 export const ValidatorsPage: FC = () => {
   const navigate = useNavigate();
-  const { data: validators, isPending: validatorsLoading } = useL1L2Validators();
+  const { data: validators, isPending: validatorsLoading } =
+    useL1L2Validators();
   const { data: totals } = useValidatorTotals();
   const { data: chainInfo } = useChainInfo();
   const stakingAssetDecimals = chainInfo?.stakingAssetDecimals ?? 18;
@@ -288,7 +289,7 @@ export const ValidatorsPage: FC = () => {
           {validatorsLoading && (
             <SkeletonRows
               count={PAGE_SIZE}
-              columns="40px minmax(0,1fr) 160px 90px 90px 90px"
+              colsClass="validator-cols"
               cells={6}
             />
           )}
@@ -323,10 +324,7 @@ export const ValidatorsPage: FC = () => {
                   onClick={(e) => e.stopPropagation()}
                   onKeyDown={(e) => e.stopPropagation()}
                 >
-                  <AddressEtherscanLink
-                    address={v.attester}
-                    showExternalLinkIcon={false}
-                  />
+                  <AddressEtherscanLink address={v.attester} />
                 </span>
                 <span className="stakebar">
                   <span className="bar">
@@ -342,11 +340,8 @@ export const ValidatorsPage: FC = () => {
                   </span>
                   <span className="v">
                     {formatStake(v.stake, stakingAssetDecimals, 1)}
-                    <TokenEtherscanLink
-                      symbol={stakingAssetSymbol}
-                      address={stakingAssetAddress}
-                      className="u"
-                    />
+                    {/* The row is a link, so its unit is plain text. */}
+                    <span className="u">{stakingAssetSymbol}</span>
                   </span>
                 </span>
                 <span className="status-cell">

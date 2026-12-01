@@ -28,6 +28,5 @@ export const useEpochs = (
     queryKey: queryKeyGenerator.epochs(from?.toString(), limit),
     queryFn: () => EpochAPI.getEpochs(from, limit),
     refetchInterval: SLOW_REFETCH_INTERVAL,
-    placeholderData: (previousData) => previousData,
   });
 };

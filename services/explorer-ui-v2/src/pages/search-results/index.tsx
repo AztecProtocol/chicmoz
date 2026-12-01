@@ -1,16 +1,16 @@
+import { type ChicmozSearchResults } from "@chicmoz-pkg/types";
 import { Link, useSearch as useRouteSearch } from "@tanstack/react-router";
 import { type FC, type ReactNode, useEffect } from "react";
 import { HashCell } from "~/components/common";
 import { ConsoleHead, Shell } from "~/components/layout";
 import { useSearch } from "~/hooks/api";
 import {
+  blockRouteParam,
+  blocksByNumberMatch,
   getSearchResultCount,
   getSingleSearchDestination,
 } from "~/lib/search-results";
-
-type SearchRouteSearch = {
-  q?: unknown;
-};
+import { fmtNum } from "~/lib/utils";
 
 type SearchResultSectionProps = {
   title: string;
@@ -24,8 +24,12 @@ type SearchResultLinkProps = {
   details?: ReactNode;
   to: string;
   params: Record<string, string>;
-  value: string;
-};
+} & (
+  | { value: string; number?: never }
+  | { number: bigint | number; value?: never }
+);
+
+type SearchBlock = ChicmozSearchResults["results"]["blocks"][number];
 
 const SearchResultSection: FC<SearchResultSectionProps> = ({
   title,
@@ -50,22 +54,99 @@ const SearchResultLink: FC<SearchResultLinkProps> = ({
   to,
   params,
   value,
+  number,
 }) => (
   <Link className="trow search-result-row" to={to} params={params}>
     <span className="search-result-kind">{label}</span>
-    <HashCell value={value} />
-    {details ? <span className="search-result-details">{details}</span> : null}
-    <span className="search-result-meta">{meta ?? "open →"}</span>
+    {value === undefined ? (
+      <span className="h">
+        <span className="pfx">#</span>
+        {fmtNum(number)}
+      </span>
+    ) : (
+      <HashCell value={value} />
+    )}
+    <span className="search-result-details">{details}</span>
+    <span className="search-result-meta">{meta}</span>
   </Link>
 );
 
+const BlockResultLink: FC<{ block: SearchBlock; searchPhrase: string }> = ({
+  block,
+  searchPhrase,
+}) => (
+  <SearchResultLink
+    label="block"
+    to="/blocks/$blockNumber"
+    params={{ blockNumber: blockRouteParam(block, searchPhrase) }}
+    value={block.hash}
+    details={
+      <>
+        <span>block #{fmtNum(block.blockNumber)}</span>
+        <span>slot #{fmtNum(block.slotNumber)}</span>
+      </>
+    }
+  />
+);
+
+/** A decimal query's matches, one group for each thing the number can be. */
+const NumberResults: FC<{
+  atHeight: SearchBlock[];
+  inSlot: SearchBlock[];
+  search: ChicmozSearchResults;
+}> = ({ atHeight, inSlot, search: { searchPhrase, results } }) => (
+  <div className="search-results-grid">
+    <SearchResultSection title="As a block height" count={atHeight.length}>
+      {atHeight.map((block) => (
+        <BlockResultLink
+          key={block.hash}
+          block={block}
+          searchPhrase={searchPhrase}
+        />
+      ))}
+    </SearchResultSection>
+    <SearchResultSection title="As a slot" count={inSlot.length}>
+      {inSlot.map((block) => (
+        <BlockResultLink
+          key={block.hash}
+          block={block}
+          searchPhrase={searchPhrase}
+        />
+      ))}
+    </SearchResultSection>
+    <SearchResultSection
+      title="As a checkpoint"
+      count={results.checkpoints.length}
+    >
+      {results.checkpoints.map(({ checkpointNumber }) => (
+        <SearchResultLink
+          key={checkpointNumber.toString()}
+          label="checkpoint"
+          to="/checkpoints/$checkpointNumber"
+          params={{ checkpointNumber: checkpointNumber.toString() }}
+          number={checkpointNumber}
+        />
+      ))}
+    </SearchResultSection>
+    <SearchResultSection title="As an epoch" count={results.epochs.length}>
+      {results.epochs.map(({ epochNumber }) => (
+        <SearchResultLink
+          key={epochNumber}
+          label="epoch"
+          to="/epochs/$epochNumber"
+          params={{ epochNumber: String(epochNumber) }}
+          number={epochNumber}
+        />
+      ))}
+    </SearchResultSection>
+  </div>
+);
+
 export const SearchResultsPage: FC = () => {
-  const { q }: SearchRouteSearch = useRouteSearch({ strict: false });
-  const query = typeof q === "string" ? q.trim() : q ? String(q).trim() : "";
+  const { q }: { q?: string } = useRouteSearch({ strict: false });
+  const query = q?.trim() ?? "";
   const { data, isLoading, isError } = useSearch(query, query.length > 0);
-  const singleDestination = data
-    ? getSingleSearchDestination(data.results)
-    : undefined;
+  const singleDestination = data ? getSingleSearchDestination(data) : undefined;
 
   useEffect(() => {
     if (!singleDestination) {
@@ -76,6 +157,9 @@ export const SearchResultsPage: FC = () => {
   }, [singleDestination]);
 
   const totalResults = data ? getSearchResultCount(data.results) : 0;
+  const numberMatches = data
+    ? blocksByNumberMatch(query, data.results.blocks)
+    : undefined;
 
   return (
     <Shell>
@@ -121,6 +205,8 @@ export const SearchResultsPage: FC = () => {
         <div className="panel">
           <div className="empty-state">no results found</div>
         </div>
+      ) : numberMatches ? (
+        <NumberResults {...numberMatches} search={data} />
       ) : (
         <div className="search-results-grid">
           <SearchResultSection
@@ -128,18 +214,10 @@ export const SearchResultsPage: FC = () => {
             count={data.results.blocks.length}
           >
             {data.results.blocks.map((block) => (
-              <SearchResultLink
+              <BlockResultLink
                 key={block.hash}
-                label="block"
-                to="/blocks/$blockNumber"
-                params={{ blockNumber: String(block.blockNumber) }}
-                value={block.hash}
-                details={
-                  <>
-                    <span>block #{block.blockNumber.toLocaleString()}</span>
-                    <span>slot #{block.slotNumber.toLocaleString()}</span>
-                  </>
-                }
+                block={block}
+                searchPhrase={data.searchPhrase}
               />
             ))}
           </SearchResultSection>
@@ -246,7 +324,7 @@ export const SearchResultsPage: FC = () => {
               <SearchResultLink
                 key={account.address}
                 label="account"
-                meta="activity →"
+                meta="activity"
                 to="/address/$address"
                 params={{ address: account.address }}
                 value={account.address}

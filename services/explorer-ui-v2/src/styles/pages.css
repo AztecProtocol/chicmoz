@@ -134,14 +134,18 @@
   color: var(--red);
 }
 
-/* next-block countdown */
-.countdown-row {
+/* latest-block clock */
+/* Room for the state label on its own line, so the bar below never moves
+ * when the label appears or wraps under a wider count. */
+.clock-count {
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
   align-items: baseline;
-  margin-bottom: 2px;
+  column-gap: 10px;
+  row-gap: 4px;
+  min-height: 62px;
 }
-.countdown-num {
+.clock-num {
   font-family: var(--sans);
   font-weight: 400;
   font-size: 44px;
@@ -150,25 +154,52 @@
   color: var(--ink-1);
   font-variant-numeric: tabular-nums;
 }
-.countdown-num .unit {
+.clock-num .unit {
   color: var(--ink-3);
   font-size: 20px;
   margin-left: 4px;
   font-weight: 400;
 }
-.countdown-state {
+/* A new latest block restarts the count: the number lights up, then settles. */
+.clock-num.fresh {
+  animation: clockreset 1.2s ease-out 1;
+}
+@keyframes clockreset {
+  0% {
+    color: var(--purple-soft);
+    text-shadow: 0 0 18px var(--purple-glow);
+  }
+  100% {
+    color: var(--ink-1);
+    text-shadow: none;
+  }
+}
+.clock-state {
   font-family: var(--mono);
   font-size: 10px;
+  line-height: 14px;
   color: var(--ink-3);
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  margin-left: 10px;
 }
-.countdown-state.soon {
-  color: var(--green);
+.clock-state.quiet {
+  color: #c99800;
 }
-.countdown-state.overdue {
+.light .clock-state.quiet {
+  color: #8b6a00;
+}
+.clock-state.stalled {
   color: var(--red);
+}
+.light .clock-state.stalled {
+  color: #c0321f;
+}
+.clock-rhythm {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--ink-2);
+  letter-spacing: 0.06em;
+  margin-top: 10px;
 }
 .progress {
   position: relative;
@@ -197,6 +228,30 @@
   width: 2px;
   background: var(--purple-soft);
   box-shadow: 0 0 8px var(--purple-soft);
+}
+.progress-fill.quiet {
+  background: #c99800;
+  box-shadow: 0 0 10px rgba(201, 152, 0, 0.3);
+}
+.progress-fill.quiet::after {
+  background: #e3b61e;
+  box-shadow: none;
+}
+.progress-fill.stalled {
+  background: linear-gradient(90deg, var(--red), #ffb1a7);
+  box-shadow: 0 0 10px rgba(255, 119, 100, 0.3);
+}
+.progress-fill.stalled::after {
+  background: #ffb1a7;
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .clock-num.fresh {
+    animation: none;
+  }
+  .progress-fill {
+    transition: none;
+  }
 }
 .progress-ticks {
   display: flex;
@@ -517,8 +572,25 @@
   text-decoration: none;
   align-items: center;
 }
-.trow:hover {
+/* Only a row that opens a page reacts to the pointer and shows focus. */
+a.trow:hover,
+.trow[role="link"]:hover {
   background: var(--bg-2);
+}
+.trow[role="link"] {
+  cursor: pointer;
+}
+a.trow .h,
+.trow[role="link"] .h {
+  color: var(--purple-soft);
+}
+a.trow:focus-visible,
+.trow[role="link"]:focus-visible,
+a.row:focus-visible,
+.row[role="link"]:focus-visible,
+a.block-tx-row:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: -2px;
 }
 .trow.new {
   animation: rowflash 1.4s ease-out 1;
@@ -553,6 +625,18 @@
   color: var(--ink-3);
   text-align: right;
 }
+/* A number of a numbered page that the list does not hold. */
+.trow.missing-row .missing-note {
+  grid-column: 2 / -1;
+  color: var(--ink-3);
+}
+/* A link inside a row reads as one, as in a detail panel; a unit suffix keeps its colour. */
+.trow a:not(.u) {
+  color: var(--purple);
+}
+.trow a:not(.u):hover {
+  color: var(--purple-soft);
+}
 
 .blocks-cols {
   grid-template-columns: 100px minmax(0, 1fr) 90px 70px 110px 130px 90px;
@@ -565,6 +649,19 @@
 }
 .checkpoint-proof-cols {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 120px 110px 90px;
+}
+/* A link cell narrower than its text ends in an ellipsis, past the icon. */
+.checkpoint-proof-cols > .etherscan-link,
+.checkpoint-proposal-cols > .etherscan-link {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.checkpoint-proof-cols > .etherscan-link svg.ext,
+.checkpoint-proposal-cols > .etherscan-link svg.ext {
+  margin-left: 4px;
 }
 .checkpoint-proposal-cols {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 110px;
@@ -741,6 +838,9 @@
   font-family: var(--mono);
   font-size: 11px;
   color: var(--ink-3);
+}
+.detail-header .meta-row + .hash {
+  margin-top: 10px;
 }
 .detail-header .meta-line a {
   color: var(--purple);
@@ -1832,25 +1932,40 @@
     grid-template-columns: repeat(2, 1fr);
   }
   .blocks-cols,
-  .checkpoints-cols,
-  .checkpoint-block-cols,
-  .checkpoint-proof-cols,
-  .checkpoint-proposal-cols,
-  .epochs-cols,
-  .epoch-checkpoint-cols,
   .validator-cols,
   .txs-cols {
     grid-template-columns: 1fr 110px;
   }
   .blocks-cols > :nth-child(n + 3),
-  .checkpoints-cols > :nth-child(n + 3),
-  .checkpoint-block-cols > :nth-child(n + 3),
-  .checkpoint-proof-cols > :nth-child(n + 3),
-  .checkpoint-proposal-cols > :nth-child(n + 3),
-  .epochs-cols > :nth-child(n + 3),
-  .epoch-checkpoint-cols > :nth-child(n + 3),
   .validator-cols > :nth-child(n + 3),
   .txs-cols > :nth-child(n + 3) {
+    display: none;
+  }
+  /* Checkpoint and epoch lists keep their number, range and status; a range wraps. */
+  .checkpoints-cols,
+  .epoch-checkpoint-cols,
+  .epochs-cols {
+    grid-template-columns: 90px minmax(0, 1fr) 112px;
+  }
+  .checkpoints-cols
+    > :is(:nth-child(3), :nth-child(4), :nth-child(5), :nth-child(7)),
+  .epoch-checkpoint-cols > :is(:nth-child(3), :nth-child(4), :nth-child(6)),
+  .epochs-cols
+    > :is(:nth-child(3), :nth-child(4), :nth-child(5), :nth-child(7)) {
+    display: none;
+  }
+  /* A checkpoint's blocks: height, hash and place in the checkpoint. */
+  .checkpoint-block-cols {
+    grid-template-columns: 90px minmax(0, 1fr) 60px;
+  }
+  .checkpoint-block-cols > :nth-child(n + 4) {
+    display: none;
+  }
+  /* Proofs: prover, proof tx and L1 block; other proposals keep all three columns. */
+  .checkpoint-proof-cols {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 110px;
+  }
+  .checkpoint-proof-cols > :is(:nth-child(3), :nth-child(5)) {
     display: none;
   }
   .detail-header.with-nav {
@@ -2156,7 +2271,23 @@
   letter-spacing: 0.06em;
   margin-left: auto;
 }
+/* A verified card opens through its name, whose link covers the card, so
+   the source link sits above it instead of inside it. */
+.eco-card .card-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.eco-card .card-link:focus-visible {
+  outline: none;
+}
+.eco-card:has(.card-link:focus-visible) {
+  outline: 2px solid var(--purple);
+  outline-offset: 2px;
+}
 .eco-card.verified .src-link {
+  position: relative;
+  z-index: 1;
   font-family: var(--mono);
   font-size: 11px;
   color: var(--ink-2);
