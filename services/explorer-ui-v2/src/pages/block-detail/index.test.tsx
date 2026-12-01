@@ -404,10 +404,10 @@ describe("BlockDetailPage checkpoint row", () => {
     [1, ""],
     [
       3,
-      '<span class="mute"> · </span><a href="/checkpoints/33600#proofs">all the checkpoint&#x27;s proofs</a>',
+      '<span class="mute"> · </span><a href="/checkpoints/33600#proofs">other proofs of its checkpoint</a>',
     ],
   ])(
-    "calls the block's proof the earliest finalized one, and links the checkpoint's proofs, uncounted, when it has %i",
+    "calls the block's proof the earliest finalized one, and links other proofs of its checkpoint, neither counted nor called all, when it has %i",
     (count, link) => {
       expect(
         renderCheckpointRows(

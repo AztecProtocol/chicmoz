@@ -169,7 +169,8 @@ export const BlockDetailPage: FC = () => {
       ? unlistedProofNote(status, "block")
       : undefined;
   // The block shows its checkpoint's earliest finalized proof; the
-  // checkpoint lists the others, up to its cap, so the link counts none.
+  // checkpoint lists the others up to a cap, so the link neither counts
+  // them nor promises all of them.
   const checkpointHasOtherProofs =
     !!block.proofVerifiedOnL1 &&
     !!checkpoint?.proposedOnL1 &&
@@ -438,7 +439,7 @@ export const BlockDetailPage: FC = () => {
                         }}
                         hash="proofs"
                       >
-                        all the checkpoint&apos;s proofs
+                        other proofs of its checkpoint
                       </Link>
                     </>
                   ) : null}
