@@ -3,8 +3,15 @@ import { type ChicmozL2RpcNodeError } from "@chicmoz-pkg/types";
 // A node's URL can carry a key in its userinfo, path or query. The last
 // character class keeps a trailing colon or period out of the match. Node
 // prints an ES module's stack frames as file URLs, which name no node.
+//
+// A URL starts at a letter on a word boundary: one that follows no letter,
+// digit or `_`. A match is tried only where a run of scheme characters
+// starts; `lead` takes the run up to its first such letter, in a lookahead,
+// so no backtracking re-enters it, and the replaced span leaves it out. Each
+// run is then scanned once, where a `\b` start rescans the rest of a run from
+// each boundary inside it: time in the square of the run's length.
 const URL_PATTERN =
-  /\b(?!file:)[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]*[^\s"'<>.,:;)]/gi;
+  /(?<![a-z0-9+.-])(?=(?<lead>(?:(?<=_)[a-z])?(?:[0-9+.-]|(?<=[a-z0-9])[a-z])*))\k<lead>(?!file:)[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]*[^\s"'<>.,:;)]/gi;
 
 // Below this, a path segment or query value is redacted only as part of its
 // URL, so a segment like `v1` does not blank every line.
@@ -56,8 +63,8 @@ const partsOf = (configured: string) => {
 type Span = { start: number; end: number };
 
 const spansOf = (pattern: RegExp, text: string): Span[] =>
-  [...text.matchAll(pattern)].map(({ index, 0: match }) => ({
-    start: index,
+  [...text.matchAll(pattern)].map(({ index, 0: match, groups }) => ({
+    start: index + (groups?.lead.length ?? 0),
     end: index + match.length,
   }));
 
