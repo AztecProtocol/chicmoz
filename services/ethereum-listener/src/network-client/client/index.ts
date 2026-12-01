@@ -1,12 +1,23 @@
 import { RollupAbi } from "@aztec-foundation/l1-artifacts";
 import { L2NetworkId, getL1NetworkId } from "@chicmoz-pkg/types";
+import { backOff } from "exponential-backoff";
 import {
+  BaseError,
+  BlockNotFoundError,
+  type Hash,
+  HttpRequestError,
+  InternalRpcError,
+  LimitExceededRpcError,
+  MethodNotSupportedRpcError,
   PublicClient,
+  RpcRequestError,
+  TimeoutError,
   createPublicClient,
   defineChain,
   http,
   maxInt256,
 } from "viem";
+import { z } from "zod";
 import { foundry, mainnet, sepolia } from "viem/chains";
 import {
   ETHEREUM_ALCHEMY_HTTP_URL,
@@ -83,19 +94,138 @@ export const getLatestFinalizedHeight = async () => {
   return block.number;
 };
 
-export const getBlock = async (blockNumber: number | bigint) => {
-  return await getPublicHttpClient().getBlock({
-    blockNumber: BigInt(blockNumber),
+// Twelve hex digits at most, so the number is exact.
+const hexQuantitySchema = z
+  .string()
+  .regex(/^0x[\da-f]{1,12}$/i)
+  .transform((hex) => Number.parseInt(hex, 16));
+
+// Block 1 of Ethereum mainnet, 2015-07-30 15:26:28 UTC; genesis is dated 0.
+const FIRST_BLOCK_SECONDS = 1_438_269_988;
+// Allows for a listener clock behind the chain's.
+const MAX_SECONDS_AHEAD_OF_CLOCK = 15 * 60;
+
+const isPlausibleBlockSeconds = (seconds: number) =>
+  seconds >= FIRST_BLOCK_SECONDS &&
+  seconds <= Date.now() / 1_000 + MAX_SECONDS_AHEAD_OF_CLOCK;
+
+// Current nodes put the block's timestamp in seconds on every log; viem passes
+// the field through untyped and unparsed.
+const logBlockTimestampSchema = z.object({
+  blockTimestamp: hexQuantitySchema.refine(isPlausibleBlockSeconds),
+});
+
+const blockByHashSchema = z.object({ timestamp: hexQuantitySchema }).nullable();
+
+const secondsToMs = (seconds: number) => seconds * 1_000;
+
+// The statuses viem's own retry retries.
+const RETRIED_HTTP_STATUSES = new Set([403, 408, 413, 429, 500, 502, 503, 504]);
+
+// Retried: a null block, a server error (-32000 to -32099) other than method
+// not supported (-32004) and limit exceeded (-32005), an internal error, a
+// timeout, and the HTTP failures viem's own retry retries. A node behind a
+// balancer that has not imported the block yet answers with one of the first
+// three.
+const isRetriedBlockReadError = (error: unknown) => {
+  if (error instanceof BlockNotFoundError || error instanceof TimeoutError) {
+    return true;
+  }
+  if (error instanceof HttpRequestError) {
+    return (
+      error.status === undefined || RETRIED_HTTP_STATUSES.has(error.status)
+    );
+  }
+  const answer =
+    error instanceof BaseError
+      ? error.walk((cause) => cause instanceof RpcRequestError)
+      : null;
+  if (!(answer instanceof RpcRequestError)) {
+    return false;
+  }
+  return (
+    answer.code === InternalRpcError.code ||
+    (answer.code <= -32_000 &&
+      answer.code >= -32_099 &&
+      answer.code !== MethodNotSupportedRpcError.code &&
+      answer.code !== LimitExceededRpcError.code)
+  );
+};
+
+// The only retry layer: viem's is off for the read. At most 4 requests, 1, 2
+// and 4 s apart, and none starts more than 20 s after the first; with viem's
+// 10 s HTTP timeout a read gives up within 30 s.
+const LOGGED_BLOCK_READ_ATTEMPTS = 4;
+const LOGGED_BLOCK_FIRST_RETRY_DELAY_MS = 1_000;
+const LOGGED_BLOCK_READ_BUDGET_MS = 20_000;
+
+// The request URL and body stay out of the line: viem's message carries both.
+const reasonOf = (error: unknown) =>
+  error instanceof BaseError
+    ? [error.shortMessage, error.details].filter(Boolean).join(" ")
+    : String(error);
+
+const readBlockSecondsOnce = async (blockHash: Hash) => {
+  const block = blockByHashSchema.parse(
+    await getPublicHttpClient().request(
+      { method: "eth_getBlockByHash", params: [blockHash, false] },
+      { retryCount: 0 },
+    ),
+  );
+  if (block === null) {
+    throw new BlockNotFoundError({ blockHash });
+  }
+  return block.timestamp;
+};
+
+const readLoggedBlockSeconds = (
+  blockHash: Hash,
+  blockNumber: bigint | null,
+) => {
+  const firstAttemptAt = Date.now();
+  return backOff(() => readBlockSecondsOnce(blockHash), {
+    numOfAttempts: LOGGED_BLOCK_READ_ATTEMPTS,
+    startingDelay: LOGGED_BLOCK_FIRST_RETRY_DELAY_MS,
+    retry: (error: unknown, attempt: number) => {
+      // exponential-backoff waits startingDelay * 2^(attempt - 1) before the next.
+      const nextAttemptAt =
+        Date.now() + LOGGED_BLOCK_FIRST_RETRY_DELAY_MS * 2 ** (attempt - 1);
+      if (
+        attempt >= LOGGED_BLOCK_READ_ATTEMPTS ||
+        nextAttemptAt - firstAttemptAt > LOGGED_BLOCK_READ_BUDGET_MS ||
+        !isRetriedBlockReadError(error)
+      ) {
+        return false;
+      }
+      logger.warn(
+        `L1 block ${blockNumber} ${blockHash} read ${attempt} of ${LOGGED_BLOCK_READ_ATTEMPTS} failed, retrying: ${reasonOf(error)}`,
+      );
+      return true;
+    },
   });
 };
 
-export const getBlockTimestamp = async (
-  blockNumber: number | bigint | null,
-) => {
-  if (!blockNumber) {
+/**
+ * Timestamp in ms of the block a log names, or null for a log without a block:
+ * the log's own `blockTimestamp` when the node supplied a plausible one,
+ * otherwise read by the block's hash, so a reorg cannot substitute another
+ * block's. Rejects with the read's error once the read gives up.
+ */
+export const getBlockTimestamp = async (log: {
+  blockHash: Hash | null;
+  blockNumber: bigint | null;
+}) => {
+  const { blockHash, blockNumber } = log;
+  if (blockHash === null) {
     return null;
   }
-  return getCachedBlockTimestamp(blockNumber, getBlock);
+  const fromLog = logBlockTimestampSchema.safeParse(log);
+  if (fromLog.success) {
+    return secondsToMs(fromLog.data.blockTimestamp);
+  }
+  return getCachedBlockTimestamp(blockHash, () =>
+    readLoggedBlockSeconds(blockHash, blockNumber).then(secondsToMs),
+  );
 };
 
 export const getEarliestRollupBlockNumber = async () => {

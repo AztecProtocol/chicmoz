@@ -299,6 +299,10 @@ const formatError = (error: unknown) => {
 
 // ── Governance (formal proposal) callbacks ──────────────────────────────────
 
+// Each callback awaits the block timestamp before reading the state it
+// publishes: a wait in between would let a later batch publish newer state
+// first, which this batch would then overwrite with older state.
+
 type ProposedGetEventsResult = Awaited<
   ReturnType<import("../utils.js").GovernanceContract["getEvents"]["Proposed"]>
 >;
@@ -312,6 +316,7 @@ const proposedOnLogs =
       }
 
       const proposalId = requireProposalId(log.args.proposalId, "Proposed");
+      const l1BlockTimestamp = await getBlockTimestamp(log);
       const [
         uri,
         snapshot,
@@ -349,7 +354,7 @@ const proposedOnLogs =
           uri: uri ?? null,
           l1BlockNumber: log.blockNumber,
           l1BlockHash: log.blockHash,
-          l1BlockTimestamp: await getBlockTimestamp(log.blockNumber),
+          l1BlockTimestamp,
           l1TransactionHash: log.transactionHash,
           l1LogIndex: log.logIndex,
           isFinalized: wrapperArgs.isFinalized,
@@ -376,6 +381,7 @@ const voteCastOnLogs =
   async (logs: VoteCastGetEventsResult) => {
     await asyncForEach(logs, async (log) => {
       const proposalId = requireProposalId(log.args.proposalId, "VoteCast");
+      const l1BlockTimestamp = await getBlockTimestamp(log);
       const snapshot = await readProposalSnapshot(log.address, proposalId);
       await emit.governanceVoteCast(
         chicmozL1GovernanceVoteCastSchema.parse({
@@ -391,7 +397,7 @@ const voteCastOnLogs =
           votesNeeded: snapshot.votesNeeded,
           l1BlockNumber: log.blockNumber,
           l1BlockHash: log.blockHash,
-          l1BlockTimestamp: await getBlockTimestamp(log.blockNumber),
+          l1BlockTimestamp,
           l1TransactionHash: log.transactionHash,
           l1LogIndex: log.logIndex,
           isFinalized: wrapperArgs.isFinalized,
@@ -420,6 +426,7 @@ const proposalExecutedOnLogs =
   async (logs: ProposalExecutedGetEventsResult) => {
     await asyncForEach(logs, async (log) => {
       const proposalId = requireProposalId(log.args.proposalId, "ProposalExecuted");
+      const l1BlockTimestamp = await getBlockTimestamp(log);
       const snapshot = await readProposalSnapshot(log.address, proposalId);
       await emit.governanceProposalExecuted(
         chicmozL1GovernanceProposalExecutedSchema.parse({
@@ -432,7 +439,7 @@ const proposalExecutedOnLogs =
           votesNeeded: snapshot.votesNeeded,
           l1BlockNumber: log.blockNumber,
           l1BlockHash: log.blockHash,
-          l1BlockTimestamp: await getBlockTimestamp(log.blockNumber),
+          l1BlockTimestamp,
           l1TransactionHash: log.transactionHash,
           l1LogIndex: log.logIndex,
           isFinalized: wrapperArgs.isFinalized,
@@ -463,6 +470,7 @@ const proposalDroppedOnLogs =
   async (logs: ProposalDroppedGetEventsResult) => {
     await asyncForEach(logs, async (log) => {
       const proposalId = requireProposalId(log.args.proposalId, "ProposalDropped");
+      const l1BlockTimestamp = await getBlockTimestamp(log);
       const snapshot = await readProposalSnapshot(log.address, proposalId);
       await emit.governanceProposalDropped(
         chicmozL1GovernanceProposalDroppedSchema.parse({
@@ -475,7 +483,7 @@ const proposalDroppedOnLogs =
           votesNeeded: snapshot.votesNeeded,
           l1BlockNumber: log.blockNumber,
           l1BlockHash: log.blockHash,
-          l1BlockTimestamp: await getBlockTimestamp(log.blockNumber),
+          l1BlockTimestamp,
           l1TransactionHash: log.transactionHash,
           l1LogIndex: log.logIndex,
           isFinalized: wrapperArgs.isFinalized,
@@ -505,6 +513,7 @@ const configurationUpdatedOnLogs =
   (wrapperArgs: OnLogsCallbackWrapperArgs) =>
   async (logs: ConfigurationUpdatedGetEventsResult) => {
     await asyncForEach(logs, async (log) => {
+      const l1BlockTimestamp = await getBlockTimestamp(log);
       const configuration = await readGovernanceConfiguration(
         log.address,
         log.blockNumber,
@@ -514,7 +523,7 @@ const configurationUpdatedOnLogs =
           configuration: governanceConfigurationForEvent(configuration),
           l1BlockNumber: log.blockNumber,
           l1BlockHash: log.blockHash,
-          l1BlockTimestamp: await getBlockTimestamp(log.blockNumber),
+          l1BlockTimestamp,
           l1TransactionHash: log.transactionHash,
           l1LogIndex: log.logIndex,
           isFinalized: wrapperArgs.isFinalized,
@@ -555,7 +564,7 @@ const governanceProposerUpdatedOnLogs =
           governanceProposerAddress: log.args.governanceProposer,
           l1BlockNumber: log.blockNumber,
           l1BlockHash: log.blockHash,
-          l1BlockTimestamp: await getBlockTimestamp(log.blockNumber),
+          l1BlockTimestamp: await getBlockTimestamp(log),
           l1TransactionHash: log.transactionHash,
           l1LogIndex: log.logIndex,
           isFinalized: wrapperArgs.isFinalized,
@@ -592,7 +601,7 @@ const signalCastOnLogs =
           signaler: log.args.signaler,
           l1BlockNumber: log.blockNumber,
           l1BlockHash: log.blockHash,
-          l1BlockTimestamp: await getBlockTimestamp(log.blockNumber),
+          l1BlockTimestamp: await getBlockTimestamp(log),
           l1TransactionHash: log.transactionHash,
           l1LogIndex: log.logIndex,
           isFinalized: wrapperArgs.isFinalized,
@@ -626,7 +635,7 @@ const payloadSubmittableOnLogs =
           round: log.args.round,
           l1BlockNumber: log.blockNumber,
           l1BlockHash: log.blockHash,
-          l1BlockTimestamp: await getBlockTimestamp(log.blockNumber),
+          l1BlockTimestamp: await getBlockTimestamp(log),
           l1TransactionHash: log.transactionHash,
           l1LogIndex: log.logIndex,
           isFinalized: wrapperArgs.isFinalized,
@@ -662,7 +671,7 @@ const payloadSubmittedOnLogs =
           round: log.args.round,
           l1BlockNumber: log.blockNumber,
           l1BlockHash: log.blockHash,
-          l1BlockTimestamp: await getBlockTimestamp(log.blockNumber),
+          l1BlockTimestamp: await getBlockTimestamp(log),
           l1TransactionHash: log.transactionHash,
           l1LogIndex: log.logIndex,
           isFinalized: wrapperArgs.isFinalized,

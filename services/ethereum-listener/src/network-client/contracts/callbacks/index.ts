@@ -75,7 +75,7 @@ export const genericOnLogs = async ({
       chicmozL1GenericContractEventSchema.parse({
         l1BlockNumber: log.blockNumber,
         l1BlockHash: log.blockHash,
-        l1BlockTimestamp: await getBlockTimestamp(log.blockNumber),
+        l1BlockTimestamp: await getBlockTimestamp(log),
         l1ContractAddress: log.address,
         l1TransactionHash: log.transactionHash,
         l1LogIndex: log.logIndex,
