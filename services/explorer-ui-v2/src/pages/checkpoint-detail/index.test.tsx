@@ -134,7 +134,7 @@ describe("CheckpointDetailPage", () => {
     // The status chip says finalized, so no finality row repeats it.
     expect(text).toContain(`${PROPOSAL}L1 block #12,169,706 L1 block hash`);
     expect(text).toContain(
-      "0xa0a0a0a0…a0a0a0a0 0x87878787…87878787 33608 #12,169,799",
+      "0xa0a0a0a0…a0a0a0a0 0x87878787…87878787 #33,608 #12,169,799",
     );
     expect(links.filter((href) => href.startsWith("/blocks/"))).toEqual([
       "/blocks/46972",

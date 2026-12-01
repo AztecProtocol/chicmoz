@@ -326,7 +326,14 @@ export const CheckpointDetailPage: FC = () => {
                 eventLog
                 title="View proposal transaction on Etherscan"
               />
-              <span className="num">#{fmtNum(other.l1BlockNumber)}</span>
+              <span className="num">
+                <EtherscanResourceLink
+                  content={`#${fmtNum(other.l1BlockNumber)}`}
+                  address={other.l1BlockNumber.toString()}
+                  resource="block"
+                  title="View L1 block on Etherscan"
+                />
+              </span>
             </div>
           ))}
         </div>

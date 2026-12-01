@@ -553,6 +553,13 @@
   color: var(--ink-3);
   text-align: right;
 }
+/* A link inside a row reads as one, as in a detail panel; a unit suffix keeps its colour. */
+.trow a:not(.u) {
+  color: var(--purple);
+}
+.trow a:not(.u):hover {
+  color: var(--purple-soft);
+}
 
 .blocks-cols {
   grid-template-columns: 100px minmax(0, 1fr) 90px 70px 110px 130px 90px;
