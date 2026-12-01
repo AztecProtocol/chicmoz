@@ -8,13 +8,16 @@ export type Expected = {
   height: number;
   hash: string;
   archive: string;
+  checkpointNumber: number;
+  indexWithinCheckpoint: number;
   proposal?: { l1BlockNumber: bigint; l1TransactionHash: string };
 };
 
 /**
- * Heights 1..`upTo` from the node, each joined to the rollup's
- * `CheckpointProposed` log carrying its archive root. The local network
- * builds one block per checkpoint, so every block has its own log.
+ * Heights 1..`upTo` from the node, with the checkpoint placement it reports,
+ * each joined to the rollup's `CheckpointProposed` log carrying its archive
+ * root. The local network builds one block per checkpoint, so every block has
+ * its own log.
  */
 export const expectedBlocks = async (
   node: AztecNode,
@@ -51,6 +54,8 @@ export const expectedBlocks = async (
       height,
       hash: block.hash.toString().toLowerCase(),
       archive,
+      checkpointNumber: block.checkpointNumber,
+      indexWithinCheckpoint: block.indexWithinCheckpoint,
       proposal: byArchive.get(archive),
     });
   }

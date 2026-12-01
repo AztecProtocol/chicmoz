@@ -7,11 +7,14 @@ import {
 import { SERVICE_NAME } from "../../constants.js";
 import { L2_NETWORK_ID } from "../../environment.js";
 import { logger } from "../../logger.js";
+import { bumpChainRevision } from "../../svcs/cache/chain-revision.js";
 import { storeChainInfo } from "../../svcs/database/controllers/l2/index.js";
 
 const onChainInfo = async (event: ChicmozChainInfoEvent) => {
   logger.info(`🔗 chain info event ${JSON.stringify(event)}`);
-  await storeChainInfo(event.chainInfo);
+  if (await storeChainInfo(event.chainInfo)) {
+    await bumpChainRevision();
+  }
 };
 
 export const chainInfoHandler: EventHandler = {

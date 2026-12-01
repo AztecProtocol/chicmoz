@@ -55,6 +55,9 @@ vi.mock("../../src/svcs/database/controllers/l2block/add_l1_data.js", () => ({
   addL1L2BlockProposed: seam.record("addL1L2BlockProposed"),
   addL1L2ProofVerified: seam.record("addL1L2ProofVerified"),
 }));
+vi.mock("../../src/svcs/database/controllers/l2-checkpoint/place.js", () => ({
+  placeCheckpointOfProposal: seam.record("placeCheckpointOfProposal"),
+}));
 vi.mock(
   "../../src/svcs/database/controllers/l1/fee-juice-portal-deposit/store.js",
   () => ({ store: seam.record("feeJuicePortalDeposit.store") }),

@@ -44,6 +44,7 @@ export async function getL2ChainInfo(
       stakingAssetDecimals: chainInfo.stakingAssetDecimals ?? undefined,
       feeJuiceSymbol: chainInfo.feeJuiceSymbol ?? undefined,
       feeJuiceDecimals: chainInfo.feeJuiceDecimals ?? undefined,
+      epochDuration: chainInfo.epochDuration ?? undefined,
     }) as ChicmozChainInfoWithTokenMetadata;
   }
 

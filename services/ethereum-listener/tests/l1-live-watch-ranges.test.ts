@@ -311,7 +311,10 @@ describe("live watcher eth_getLogs ranges", () => {
       expect(
         seam.published
           .filter(({ topic }) => topic.endsWith("L1_L2_BLOCK_PROPOSED_EVENT"))
-          .map(({ payload }) => [payload.l2BlockNumber, payload.isFinalized]),
+          .map(({ payload }) => [
+            payload.checkpointNumber,
+            payload.isFinalized,
+          ]),
       ).toEqual([["33600", false]]),
     );
     unwatch();

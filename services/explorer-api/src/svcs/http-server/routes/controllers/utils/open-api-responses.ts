@@ -86,7 +86,10 @@ const cleanedBlockSchema = chicmozL2BlockLightSchema.extend({
       isFinalized: z.boolean(),
       archive: z.string(),
     })
-    .optional(),
+    .optional()
+    .describe(
+      "The L1 proposal of the block's checkpoint under the current rollup: the one whose archive root a canonical block of the block's slot carries, at or above the block and linked to it block by block. Absent for an orphaned block, for a block without a checkpoint number, and for a block above the last one the proposal covers. Shown before Ethereum finalizes it, with `isFinalized` false.",
+    ),
   proofVerifiedOnL1: z
     .object({
       l1ContractAddress: z.string(),
@@ -96,7 +99,10 @@ const cleanedBlockSchema = chicmozL2BlockLightSchema.extend({
       isFinalized: z.boolean(),
       proverId: z.string(),
     })
-    .optional(),
+    .optional()
+    .describe(
+      "The earliest by L1 block of the finalized epoch proofs that cover the block's checkpoint. Absent until Ethereum finalizes such a proof, also while `nativeStatus` already says proven, and whenever `proposedOnL1` is absent.",
+    ),
   header: chicmozL2BlockLightSchema.shape.header.extend({
     totalFees: z.string(),
     totalManaUsed: z.string(), // Convert manaUsed from BigInt to string

@@ -5,6 +5,7 @@ import {
   chicmozL2BlockLightSchema,
 } from "@chicmoz-pkg/types";
 import {
+  type SQL,
   and,
   desc,
   eq,
@@ -16,6 +17,11 @@ import {
 } from "drizzle-orm";
 import { DB_MAX_BLOCKS, L2_NETWORK_ID } from "../../../../environment.js";
 import { l2ReorgBlockTable, l2ReorgTable } from "../../schema/l2/reorg.js";
+import {
+  type CheckpointAnchor,
+  getBlockProposals,
+} from "../l2-checkpoint/matched-block.js";
+import { getCheckpointProofs } from "../l2-checkpoint/proofs.js";
 import { getCurrentRollupVersionNumber } from "../l2/chain-info/rollup-version-cache.js";
 import { deriveNativeStatus, getTips, statusTipHeights } from "../l2/tips.js";
 import { getLatestBlockRollupVersion } from "./get-latest.js";
@@ -25,8 +31,6 @@ import {
   gasFees,
   globalVariables,
   header,
-  l1L2BlockProposedTable,
-  l1L2ProofVerifiedTable,
   l1ToL2MessageTree,
   l2Block,
   lastArchive,
@@ -37,7 +41,11 @@ import {
   state,
   txEffect,
 } from "../../../database/schema/l2block/index.js";
-import { getBlocksWhereRange, getTableColumnsWithoutId } from "../utils.js";
+import {
+  type DbTx,
+  getBlocksWhereRange,
+  getTableColumnsWithoutId,
+} from "../utils.js";
 
 enum GetTypes {
   BlockHeight,
@@ -153,21 +161,20 @@ export const getBlocksByNativeStatus = async (
 
 type GetBlocksArgs = GetBlocksByHeight | GetBlocksByHash | GetBlocksByRange;
 
-const _getBlocks = async (
+const selectBlocks = (
+  dbTx: DbTx,
   args: GetBlocksArgs,
-  options: BlockQueryOptions = {},
-): Promise<ChicmozL2BlockLight[]> => {
-  const { includeOrphaned = false } = options;
-  const whereRange =
-    args.getType === GetTypes.Range ? getBlocksWhereRange(args) : undefined;
-
-  if (args.getType === GetTypes.BlockHeight) {
-    if (args.height < -1) {
-      throw new Error("Invalid height");
-    }
-  }
-
-  const txEffectsSubquery = db()
+  {
+    includeOrphaned,
+    whereRange,
+    versionFilter,
+  }: {
+    includeOrphaned: boolean;
+    whereRange: SQL | undefined;
+    versionFilter: SQL | undefined;
+  },
+) => {
+  const txEffectsSubquery = dbTx
     .select({
       bodyId: txEffect.bodyId,
       txHashes:
@@ -178,12 +185,10 @@ const _getBlocks = async (
     .from(txEffect)
     .groupBy(txEffect.bodyId)
     .as("txEffectsAgg");
-  const joinQuery = db()
+  const joinQuery = dbTx
     .select({
       ...getTableColumns(l2Block),
       archive: getTableColumnsWithoutId(archive),
-      l1L2BlockProposed: getTableColumnsWithoutId(l1L2BlockProposedTable),
-      l1L2ProofVerified: getTableColumnsWithoutId(l1L2ProofVerifiedTable),
       header_LastArchive: getTableColumnsWithoutId(lastArchive),
       header_TotalFees: header.totalFees,
       header_TotalManaUsed: header.totalManaUsed,
@@ -213,72 +218,37 @@ const _getBlocks = async (
     .innerJoin(globalVariables, eq(header.id, globalVariables.headerId))
     .innerJoin(gasFees, eq(globalVariables.id, gasFees.globalVariablesId))
     .innerJoin(body, eq(l2Block.hash, body.blockHash))
-    .leftJoin(
-      l1L2BlockProposedTable,
-      and(
-        eq(l2Block.height, l1L2BlockProposedTable.l2BlockNumber),
-        eq(archive.root, l1L2BlockProposedTable.archive),
-      ),
-    )
-    .leftJoin(
-      l1L2ProofVerifiedTable,
-      and(
-        eq(
-          l1L2ProofVerifiedTable.l2BlockNumber,
-          l1L2BlockProposedTable.l2BlockNumber,
-        ),
-        eq(
-          l1L2ProofVerifiedTable.l1ContractAddress,
-          l1L2BlockProposedTable.l1ContractAddress,
-        ),
-      ),
-    )
     .leftJoin(txEffectsSubquery, eq(txEffectsSubquery.bodyId, body.id));
-
-  // Single source of truth for which rollup version this lookup should filter
-  // on — falls back to whatever's actually in the DB if the compile-time
-  // constant doesn't match (e.g. testnet running an unexpected version).
-  const effectiveVersion = await resolveRollupVersion(options);
-  const versionFilter =
-    effectiveVersion === null
-      ? undefined
-      : eq(l2Block.version, effectiveVersion);
-
-  let whereQuery;
 
   switch (args.getType) {
     case GetTypes.BlockHeight:
       if (args.height === -1n) {
         // Get latest block
-        whereQuery = joinQuery;
-        if (!includeOrphaned) {
-          whereQuery = whereQuery.where(
-            and(isNull(l2Block.orphan_timestamp), versionFilter),
-          );
-        } else {
-          whereQuery = whereQuery.where(versionFilter);
-        }
-        whereQuery = whereQuery.orderBy(desc(l2Block.height)).limit(1);
-      } else {
-        // Get specific height
-        whereQuery = joinQuery
+        return joinQuery
           .where(
-            and(
-              eq(l2Block.height, args.height),
-              includeOrphaned ? undefined : isNull(l2Block.orphan_timestamp),
-              versionFilter,
-            ),
+            includeOrphaned
+              ? versionFilter
+              : and(isNull(l2Block.orphan_timestamp), versionFilter),
           )
+          .orderBy(desc(l2Block.height))
           .limit(1);
       }
-      break;
+      // Get specific height
+      return joinQuery
+        .where(
+          and(
+            eq(l2Block.height, args.height),
+            includeOrphaned ? undefined : isNull(l2Block.orphan_timestamp),
+            versionFilter,
+          ),
+        )
+        .limit(1);
     case GetTypes.BlockHash:
       // When getting by hash, we don't filter orphaned blocks because
       // we might want to retrieve a specific orphaned block
-      whereQuery = joinQuery.where(eq(l2Block.hash, args.hash)).limit(1);
-      break;
+      return joinQuery.where(eq(l2Block.hash, args.hash)).limit(1);
     case GetTypes.Range:
-      whereQuery = joinQuery
+      return joinQuery
         .where(
           and(
             includeOrphaned
@@ -289,9 +259,83 @@ const _getBlocks = async (
         )
         .orderBy(desc(l2Block.height))
         .limit(DB_MAX_BLOCKS);
-      break;
   }
-  const results = await whereQuery.execute();
+};
+
+type BlockL1Data = Pick<
+  ChicmozL2BlockLight,
+  "proposedOnL1" | "proofVerifiedOnL1"
+>;
+
+const anchorKey = (a: CheckpointAnchor) =>
+  `${a.version}:${a.checkpointNumber}:${a.slot}:${a.l1ContractAddress.toLowerCase()}`;
+
+/** The L1 data of any number of blocks in two statements: their proposals, then their checkpoints' proofs. */
+const getL1DataOfBlocks = async (
+  dbTx: DbTx,
+  blocks: {
+    hash: HexString;
+    orphan_timestamp: number | null;
+    checkpointNumber: bigint | null;
+  }[],
+): Promise<Map<HexString, BlockL1Data>> => {
+  const proposals = await getBlockProposals(
+    dbTx,
+    blocks
+      .filter((b) => b.orphan_timestamp === null && b.checkpointNumber !== null)
+      .map((b) => b.hash),
+  );
+  const anchors = new Map<string, CheckpointAnchor>();
+  for (const { anchor } of proposals.values()) {
+    anchors.set(anchorKey(anchor), anchor);
+  }
+  const proofs = await getCheckpointProofs(dbTx, [...anchors.values()], 1);
+  const earliestProof = new Map(
+    [...anchors.keys()].map((key, i) => [key, proofs[i][0]]),
+  );
+  return new Map(
+    [...proposals].map(([hash, { anchor, proposal }]) => [
+      hash,
+      {
+        proposedOnL1: proposal,
+        proofVerifiedOnL1: earliestProof.get(anchorKey(anchor)),
+      },
+    ]),
+  );
+};
+
+const _getBlocks = async (
+  args: GetBlocksArgs,
+  options: BlockQueryOptions = {},
+): Promise<ChicmozL2BlockLight[]> => {
+  const { includeOrphaned = false } = options;
+  const whereRange =
+    args.getType === GetTypes.Range ? getBlocksWhereRange(args) : undefined;
+
+  if (args.getType === GetTypes.BlockHeight) {
+    if (args.height < -1) {
+      throw new Error("Invalid height");
+    }
+  }
+
+  const effectiveVersion = await resolveRollupVersion(options);
+  const versionFilter =
+    effectiveVersion === null
+      ? undefined
+      : eq(l2Block.version, effectiveVersion);
+
+  // One snapshot of the chain for the blocks and the L1 data they show.
+  const { results, l1Data } = await db().transaction(
+    async (dbTx) => {
+      const rows = await selectBlocks(dbTx, args, {
+        includeOrphaned,
+        whereRange,
+        versionFilter,
+      });
+      return { results: rows, l1Data: await getL1DataOfBlocks(dbTx, rows) };
+    },
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
   const l2Tips = await getTips();
   const blocks: ChicmozL2BlockLight[] = [];
   for (const result of results) {
@@ -299,6 +343,7 @@ const _getBlocks = async (
     const txEffectsHashes = result.txEffects
       ? (result.txEffects as HexString[]).map((hash) => ({ txHash: hash }))
       : [];
+    const l1 = l1Data.get(result.hash);
 
     const blockData = {
       hash: result.hash,
@@ -306,12 +351,8 @@ const _getBlocks = async (
       checkpointNumber: result.checkpointNumber,
       indexWithinCheckpoint: result.indexWithinCheckpoint,
       archive: result.archive,
-      proposedOnL1: result.l1L2BlockProposed?.l1BlockTimestamp
-        ? result.l1L2BlockProposed
-        : undefined,
-      proofVerifiedOnL1: result.l1L2ProofVerified?.l1BlockTimestamp
-        ? result.l1L2ProofVerified
-        : undefined,
+      proposedOnL1: l1?.proposedOnL1,
+      proofVerifiedOnL1: l1?.proofVerifiedOnL1,
       // Include orphan information if it exists
       orphan: result.orphan_timestamp
         ? {

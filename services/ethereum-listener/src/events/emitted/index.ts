@@ -3,7 +3,9 @@ import {
   ChicmozL1FeeJuicePortalDeposit,
   ChicmozL1GenericContractEvent,
   ChicmozL1L2BlockProposed,
+  type ChicmozL1L2BlockProposedMessage,
   ChicmozL1L2ProofVerified,
+  type ChicmozL1L2ProofVerifiedMessage,
   ChicmozL1L2Validator,
   ChicmozL1GovernanceSignalCast,
   ChicmozL1GovernancePayloadSubmittable,
@@ -67,24 +69,32 @@ export const l1Validator = async (validators: ChicmozL1L2Validator[]) => {
   await publishMessage("L1_L2_VALIDATOR_EVENT", { validators: objsToSend });
 };
 
+// `l2BlockNumber` repeats the checkpoint number for consumers built before
+// its rename.
 export const l2BlockProposed = async (
   blockProposed: ChicmozL1L2BlockProposed,
 ) => {
+  const checkpointNumber =
+    blockProposed.checkpointNumber.toString() as unknown as bigint;
   await publishMessage("L1_L2_BLOCK_PROPOSED_EVENT", {
     ...blockProposed,
-    l2BlockNumber: blockProposed.l2BlockNumber.toString() as unknown as bigint,
+    checkpointNumber,
+    l2BlockNumber: checkpointNumber,
     l1BlockNumber: blockProposed.l1BlockNumber.toString() as unknown as bigint,
-  });
+  } satisfies ChicmozL1L2BlockProposedMessage);
 };
 
 export const l2ProofVerified = async (
   proofVerified: ChicmozL1L2ProofVerified,
 ) => {
+  const checkpointNumber =
+    proofVerified.checkpointNumber.toString() as unknown as bigint;
   await publishMessage("L1_L2_PROOF_VERIFIED_EVENT", {
     ...proofVerified,
-    l2BlockNumber: proofVerified.l2BlockNumber.toString() as unknown as bigint,
+    checkpointNumber,
+    l2BlockNumber: checkpointNumber,
     l1BlockNumber: proofVerified.l1BlockNumber.toString() as unknown as bigint,
-  });
+  } satisfies ChicmozL1L2ProofVerifiedMessage);
 };
 
 export const genericContractEvent = async (

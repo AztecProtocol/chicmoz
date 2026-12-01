@@ -103,6 +103,14 @@ export const L1_GOVERNANCE_URI_RECONCILIATION_LOOKBACK_DAYS = z.coerce
   .default(30)
   .parse(process.env.L1_GOVERNANCE_URI_RECONCILIATION_LOOKBACK_DAYS);
 
+// Bounds the checkpoint history fill, which runs under the chain lock.
+export const CHECKPOINT_FILL_STATEMENT_TIMEOUT_MS = z.coerce
+  .number()
+  .int()
+  .positive()
+  .default(60_000)
+  .parse(process.env.CHECKPOINT_FILL_STATEMENT_TIMEOUT_MS);
+
 export const L2_NETWORK_ID: L2NetworkId = l2NetworkIdSchema.parse(
   process.env.L2_NETWORK_ID,
 );

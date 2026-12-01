@@ -97,7 +97,7 @@ describe("explorer pipeline on a local Aztec network", () => {
     );
   });
 
-  it("serves every block up to the transaction's with the node's hash and its L1 proposal", async () => {
+  it("serves every block up to the transaction's with the node's hash, checkpoint placement and L1 proposal", async () => {
     const expected = await expectedBlocks(
       node,
       endpoints.anvilUrl,
@@ -122,6 +122,8 @@ describe("explorer pipeline on a local Aztec network", () => {
           const actual = {
             height: Number(block.height),
             hash: block.hash.toLowerCase(),
+            checkpointNumber: block.checkpointNumber ?? null,
+            indexWithinCheckpoint: block.indexWithinCheckpoint ?? null,
             archive: proposed?.archive.toLowerCase(),
             l1BlockNumber: proposed?.l1BlockNumber,
             l1TransactionHash: proposed?.l1TransactionHash?.toLowerCase(),
@@ -129,6 +131,8 @@ describe("explorer pipeline on a local Aztec network", () => {
           const want = {
             height: e.height,
             hash: e.hash,
+            checkpointNumber: BigInt(e.checkpointNumber),
+            indexWithinCheckpoint: e.indexWithinCheckpoint,
             archive: e.archive,
             l1BlockNumber: e.proposal?.l1BlockNumber,
             l1TransactionHash: e.proposal?.l1TransactionHash.toLowerCase(),

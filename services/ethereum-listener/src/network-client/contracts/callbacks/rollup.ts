@@ -105,10 +105,27 @@ type OnLogsWrapper<
     | DepositToAztecPublicEventParameters,
 > = (args: OnLogsCallbackWrapperArgs) => T["onLogs"];
 
+// A log that an L1 reorg removed is skipped, not retracted: the row its first
+// delivery stored stays, not finalized.
+const skipRemoved = (
+  name: string,
+  log: { removed: boolean; blockNumber: bigint; transactionHash: string },
+) => {
+  if (log.removed) {
+    logger.warn(
+      `${name}: skipping a removed log of L1 block ${log.blockNumber}, tx ${log.transactionHash}`,
+    );
+  }
+  return log.removed;
+};
+
 const l2BlockProposedOnLogs: OnLogsWrapper<L2BlockProposedEventParameters> =
   (wrapperArgs) => async (logs) => {
     let failureCount = 0;
     await asyncForEach(logs, async (log) => {
+      if (skipRemoved("🎓 Rollup blockProposed", log)) {
+        return;
+      }
       const l1BlockTimestamp = await getBlockTimestamp(log);
       const blockProposed = parseOrSkip(
         `🎓 Rollup blockProposed failed for block ${log.blockNumber}`,
@@ -119,7 +136,7 @@ const l2BlockProposedOnLogs: OnLogsWrapper<L2BlockProposedEventParameters> =
             l1BlockHash: log.blockHash,
             l1TransactionHash: log.transactionHash,
             isFinalized: wrapperArgs.isFinalized,
-            l2BlockNumber: log.args.checkpointNumber,
+            checkpointNumber: log.args.checkpointNumber,
             archive: log.args.archive,
             l1BlockTimestamp,
           }),
@@ -143,6 +160,9 @@ const l2BlockVerifiedOnLogs: OnLogsWrapper<L2ProofVerifiedEventParameters> =
   (wrapperArgs) => async (logs) => {
     let failureCount = 0;
     await asyncForEach(logs, async (log) => {
+      if (skipRemoved("🎩 Rollup proofVerified", log)) {
+        return;
+      }
       const l1BlockTimestamp = await getBlockTimestamp(log);
       const proofVerified = parseOrSkip(
         `🎩 Rollup proofVerified failed for block ${log.blockNumber}`,
@@ -153,7 +173,7 @@ const l2BlockVerifiedOnLogs: OnLogsWrapper<L2ProofVerifiedEventParameters> =
             l1BlockHash: log.blockHash,
             l1TransactionHash: log.transactionHash,
             isFinalized: wrapperArgs.isFinalized,
-            l2BlockNumber: log.args.checkpointNumber,
+            checkpointNumber: log.args.checkpointNumber,
             proverId: log.args.proverId,
             l1BlockTimestamp,
           }),

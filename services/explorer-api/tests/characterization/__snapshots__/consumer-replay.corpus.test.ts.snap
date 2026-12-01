@@ -285,6 +285,9 @@ exports[`committed frames replayed into the explorer-api consumers > ethereum-li
     "args": [
       {
         "archive": "0x0b1c5bf2ffa43817b11727b5604637684de653b422dd402ced4c41890c25dff3",
+        "checkpointNumber": {
+          "$bigint": "33600",
+        },
         "isFinalized": true,
         "l1BlockHash": "0xed30ba5df691ef19134e947ff3873f86d9770acfd0378e3c111aaae137f95343",
         "l1BlockNumber": {
@@ -293,12 +296,32 @@ exports[`committed frames replayed into the explorer-api consumers > ethereum-li
         "l1BlockTimestamp": 1795107396000,
         "l1ContractAddress": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
         "l1TransactionHash": "0xa5cb3dd8f8b8beddf2e631051ed64498469d8cb30882e9336ef2b77136e05f83",
-        "l2BlockNumber": {
-          "$bigint": "33600",
-        },
       },
     ],
     "seam": "addL1L2BlockProposed",
+  },
+  {
+    "args": [
+      {
+        "archive": "0x0b1c5bf2ffa43817b11727b5604637684de653b422dd402ced4c41890c25dff3",
+        "checkpointNumber": {
+          "$bigint": "33600",
+        },
+        "isFinalized": true,
+        "l1BlockHash": "0xed30ba5df691ef19134e947ff3873f86d9770acfd0378e3c111aaae137f95343",
+        "l1BlockNumber": {
+          "$bigint": "12169706",
+        },
+        "l1BlockTimestamp": 1795107396000,
+        "l1ContractAddress": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+        "l1TransactionHash": "0xa5cb3dd8f8b8beddf2e631051ed64498469d8cb30882e9336ef2b77136e05f83",
+      },
+    ],
+    "seam": "placeCheckpointOfProposal",
+  },
+  {
+    "args": [],
+    "seam": "bumpChainRevision",
   },
 ]
 `;
@@ -423,6 +446,9 @@ exports[`committed frames replayed into the explorer-api consumers > ethereum-li
   {
     "args": [
       {
+        "checkpointNumber": {
+          "$bigint": "33608",
+        },
         "isFinalized": true,
         "l1BlockHash": "0x59aa79c8708f7a9b4774ec9ea9baf282402c61d804dabeb6bc6652cc76d812f1",
         "l1BlockNumber": {
@@ -431,13 +457,14 @@ exports[`committed frames replayed into the explorer-api consumers > ethereum-li
         "l1BlockTimestamp": 1795108524000,
         "l1ContractAddress": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
         "l1TransactionHash": "0x87a37f458fa5d6da03be66ec51600ef0bf0918f9e3bee0cc06fd2d5b7737e2e8",
-        "l2BlockNumber": {
-          "$bigint": "33608",
-        },
         "proverId": "0xA09d54BcFB72099c286c5FBBC044A5d1873e99b2",
       },
     ],
     "seam": "addL1L2ProofVerified",
+  },
+  {
+    "args": [],
+    "seam": "bumpChainRevision",
   },
 ]
 `;

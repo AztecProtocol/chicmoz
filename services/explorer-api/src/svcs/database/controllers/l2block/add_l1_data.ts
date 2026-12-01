@@ -3,88 +3,103 @@ import {
   type ChicmozL1L2BlockProposed,
   type ChicmozL1L2ProofVerified,
 } from "@chicmoz-pkg/types";
-import { eq, isNull, or } from "drizzle-orm";
-import { type AnyPgColumn } from "drizzle-orm/pg-core";
+import { type SQL, sql } from "drizzle-orm";
+import { type PgColumn } from "drizzle-orm/pg-core";
 import {
   l1L2BlockProposedTable,
   l1L2ProofVerifiedTable,
 } from "../../schema/index.js";
 
-/** Live frames are redelivered, also after the finalized frame of the same log. */
-const replaceableBy = (isFinalized: boolean, stored: AnyPgColumn) =>
-  isFinalized ? undefined : or(isNull(stored), eq(stored, false));
+const excluded = (column: PgColumn): SQL =>
+  sql`excluded.${sql.identifier(column.name)}`;
+
+/**
+ * When a delivered frame replaces the stored row of its key. A finalized
+ * frame replaces a row that is not, and a frame that is not never replaces a
+ * finalized row; a stored NULL counts as not finalized. Within one tier the
+ * frame from the higher L1 block wins, or with `finalizedWins: "earliest"`
+ * the lower one among finalized frames. Between frames of one tier and one
+ * L1 block the last delivered wins; otherwise the order of delivery or
+ * replay does not change the stored row.
+ */
+const replacesStoredRow = (
+  {
+    isFinalized,
+    l1BlockNumber,
+  }: { isFinalized: PgColumn; l1BlockNumber: PgColumn },
+  finalizedWins: "latest" | "earliest",
+): SQL => {
+  const incomingFinal = sql`${excluded(isFinalized)} IS TRUE`;
+  const storedFinal = sql`${isFinalized} IS TRUE`;
+  const storedLive = sql`${isFinalized} IS NOT TRUE`;
+  const later = sql`${excluded(l1BlockNumber)} >= ${l1BlockNumber}`;
+  if (finalizedWins === "latest") {
+    return sql`(${incomingFinal} AND ${storedLive}) OR ((${incomingFinal}) = (${storedFinal}) AND ${later})`;
+  }
+  const incomingLive = sql`${excluded(isFinalized)} IS NOT TRUE`;
+  const earlier = sql`${excluded(l1BlockNumber)} <= ${l1BlockNumber}`;
+  return sql`(${incomingFinal} AND ${storedLive}) OR (${incomingLive} AND ${storedLive} AND ${later}) OR (${incomingFinal} AND ${storedFinal} AND ${earlier})`;
+};
+
+const frameColumns = (
+  frame: ChicmozL1L2BlockProposed | ChicmozL1L2ProofVerified,
+) => {
+  if (!frame.l1BlockTimestamp) {
+    throw new Error("Missing l1BlockTimestamp");
+  }
+  return {
+    l1ContractAddress: frame.l1ContractAddress,
+    l1BlockNumber: frame.l1BlockNumber,
+    l1BlockHash: frame.l1BlockHash,
+    l1TransactionHash: frame.l1TransactionHash ?? null,
+    l1BlockTimestamp: frame.l1BlockTimestamp,
+    isFinalized: frame.isFinalized,
+  };
+};
 
 export const addL1L2BlockProposed = async (
   proposedData: ChicmozL1L2BlockProposed,
 ): Promise<void> => {
-  if (!proposedData.l1BlockTimestamp) {
-    throw new Error("Missing l1BlockTimestamp");
-  }
-  const l1TransactionHash: string | null =
-    proposedData.l1TransactionHash === undefined ||
-    proposedData.l1TransactionHash === null
-      ? null
-      : String(proposedData.l1TransactionHash);
+  const frame = frameColumns(proposedData);
   await db()
     .insert(l1L2BlockProposedTable)
     .values({
-      ...proposedData,
-      l1BlockTimestamp: proposedData.l1BlockTimestamp,
+      ...frame,
+      l2BlockNumber: proposedData.checkpointNumber,
+      archive: proposedData.archive,
     })
     .onConflictDoUpdate({
       target: [
         l1L2BlockProposedTable.l2BlockNumber,
         l1L2BlockProposedTable.archive,
       ],
-      set: {
-        isFinalized: proposedData.isFinalized,
-        l1BlockNumber: proposedData.l1BlockNumber,
-        l1BlockHash: proposedData.l1BlockHash,
-        l1BlockTimestamp: proposedData.l1BlockTimestamp,
-        l1TransactionHash,
-        l1ContractAddress: proposedData.l1ContractAddress,
-      },
-      setWhere: replaceableBy(
-        proposedData.isFinalized,
-        l1L2BlockProposedTable.isFinalized,
-      ),
+      set: frame,
+      setWhere: replacesStoredRow(l1L2BlockProposedTable, "latest"),
     });
 };
 
+/**
+ * Among finalized frames the earliest is kept: a prover may submit the same
+ * proof again after its epoch closed, and only an end's first accepted
+ * submission can have moved the proven tip.
+ */
 export const addL1L2ProofVerified = async (
   proofVerifiedData: ChicmozL1L2ProofVerified,
 ): Promise<void> => {
-  if (!proofVerifiedData.l1BlockTimestamp) {
-    throw new Error("Missing l1BlockTimestamp");
-  }
-  const l1TransactionHash: string | null =
-    proofVerifiedData.l1TransactionHash === undefined ||
-    proofVerifiedData.l1TransactionHash === null
-      ? null
-      : String(proofVerifiedData.l1TransactionHash);
-  // TODO: db-transaction
+  const frame = frameColumns(proofVerifiedData);
   await db()
     .insert(l1L2ProofVerifiedTable)
     .values({
-      ...proofVerifiedData,
-      l1BlockTimestamp: proofVerifiedData.l1BlockTimestamp,
+      ...frame,
+      l2BlockNumber: proofVerifiedData.checkpointNumber,
+      proverId: proofVerifiedData.proverId,
     })
     .onConflictDoUpdate({
       target: [
         l1L2ProofVerifiedTable.l2BlockNumber,
         l1L2ProofVerifiedTable.proverId,
       ],
-      set: {
-        isFinalized: proofVerifiedData.isFinalized,
-        l1BlockNumber: proofVerifiedData.l1BlockNumber,
-        l1BlockHash: proofVerifiedData.l1BlockHash,
-        l1BlockTimestamp: proofVerifiedData.l1BlockTimestamp,
-        l1TransactionHash,
-        l1ContractAddress: proofVerifiedData.l1ContractAddress,
-      },
-      setWhere: replaceableBy(
-        proofVerifiedData.isFinalized,
-        l1L2ProofVerifiedTable.isFinalized,
-      ),
+      set: frame,
+      setWhere: replacesStoredRow(l1L2ProofVerifiedTable, "earliest"),
     });
 };

@@ -9,6 +9,7 @@ import { subscribeHandlers } from "./events/received/index.js";
 import { logger } from "./logger.js";
 import { bumpChainRevision } from "./svcs/cache/chain-revision.js";
 import { removeMinedDroppedTxs } from "./svcs/database/controllers/dropped-tx/remove.js";
+import { fillCheckpointsAtStartUp } from "./svcs/database/controllers/l2-checkpoint/place.js";
 import { updateContractInstanceAztecScanNotes } from "./svcs/database/controllers/l2/aztec-scan-notes.js";
 import { initializeRollupVersionCache } from "./svcs/database/controllers/l2/chain-info/rollup-version-cache.js";
 import { deleteAllTxs } from "./svcs/database/controllers/l2Tx/delete-all-txs.js";
@@ -40,6 +41,8 @@ ORIGIN: ${notes.origin}`);
       });
     }
   }
+  // In archive mode too, which consumes nothing that would place them later.
+  await fillCheckpointsAtStartUp();
   // In archive mode too: a crash between a block's commit and its bump left
   // that bump undone, and the writes above change cached reads as well.
   await bumpChainRevision();

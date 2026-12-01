@@ -2,6 +2,7 @@ import {
   BlockNumber,
   CheckpointNumber,
   IndexWithinCheckpoint,
+  SlotNumber,
 } from "@aztec-labs/foundation/branded-types";
 import { Fr } from "@aztec-labs/foundation/curves/bn254";
 import { EthAddress } from "@aztec-labs/foundation/eth-address";
@@ -84,7 +85,9 @@ const baseBlock = (effect: Effect): L2Block => {
  * `version` replaces the recorded rollup version. Each block gets an archive
  * of its own, unless `archive` names one; `parent` makes the block's last
  * archive the parent's archive, the link a chain's consecutive blocks have.
- * `effect` names the recorded effect the txs clone.
+ * `effect` names the recorded effect the txs clone. `slotNumber`,
+ * `checkpointNumber` and `indexWithinCheckpoint` replace the recorded base
+ * block's.
  */
 export const buildBlock = async (
   height: bigint,
@@ -94,11 +97,17 @@ export const buildBlock = async (
     parent,
     archive: sharedArchive,
     effect: cloned = "plain",
+    slotNumber,
+    checkpointNumber,
+    indexWithinCheckpoint,
   }: {
     version?: number;
     parent?: Pick<BuiltBlock, "archive">;
     archive?: AppendOnlyTreeSnapshot;
     effect?: Effect;
+    slotNumber?: number;
+    checkpointNumber?: number;
+    indexWithinCheckpoint?: number;
   } = {},
 ): Promise<BuiltBlock> => {
   const base = baseBlock(cloned);
@@ -111,6 +120,7 @@ export const buildBlock = async (
     blockNumber: BlockNumber(Number(height)),
     coinbase: EthAddress.random(),
     ...(version === undefined ? {} : { version: new Fr(version) }),
+    ...(slotNumber === undefined ? {} : { slotNumber: SlotNumber(slotNumber) }),
   });
   const archive =
     sharedArchive ??
@@ -125,8 +135,12 @@ export const buildBlock = async (
     new Body(
       txHashes.map((h) => TxEffect.from({ ...effect, txHash: TxHash.fromString(h) })),
     ),
-    base.checkpointNumber,
-    base.indexWithinCheckpoint,
+    checkpointNumber === undefined
+      ? base.checkpointNumber
+      : CheckpointNumber(checkpointNumber),
+    indexWithinCheckpoint === undefined
+      ? base.indexWithinCheckpoint
+      : IndexWithinCheckpoint(indexWithinCheckpoint),
   );
   const hex = Buffer.from(block.toBuffer() as Uint8Array).toString("hex");
   const decoded = L2Block.fromBuffer(Buffer.from(hex, "hex"));
@@ -139,6 +153,18 @@ export const buildBlock = async (
   };
   if (built.height !== height || built.txHashes.join() !== txHashes.join()) {
     throw new Error(`built block does not round-trip: height ${built.height}, txs ${built.txHashes.join()}`);
+  }
+  const placement = [
+    decoded.slot,
+    decoded.checkpointNumber,
+    decoded.indexWithinCheckpoint,
+  ];
+  if (
+    [slotNumber, checkpointNumber, indexWithinCheckpoint].some(
+      (wanted, i) => wanted !== undefined && wanted !== placement[i],
+    )
+  ) {
+    throw new Error(`built block does not round-trip: slot, checkpoint and index ${placement.join()}`);
   }
   return built;
 };

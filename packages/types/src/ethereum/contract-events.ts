@@ -4,7 +4,7 @@ import { ethAddressSchema } from "../general.js";
 
 export const chicmozL1L2BlockProposedSchema = z.object({
   l1ContractAddress: ethAddressSchema,
-  l2BlockNumber: z.coerce.bigint(),
+  checkpointNumber: z.coerce.bigint().nonnegative(),
   l1BlockNumber: z.coerce.bigint(),
   l1BlockTimestamp: frTimestampSchema.optional().nullable(),
   l1BlockHash: z.string().startsWith("0x"),
@@ -19,7 +19,8 @@ export type ChicmozL1L2BlockProposed = z.infer<
 
 export const chicmozL1L2ProofVerifiedSchema = z.object({
   l1ContractAddress: ethAddressSchema,
-  l2BlockNumber: z.coerce.bigint(),
+  /** The proof's last checkpoint. */
+  checkpointNumber: z.coerce.bigint().nonnegative(),
   l1BlockNumber: z.coerce.bigint(),
   l1BlockTimestamp: frTimestampSchema.optional().nullable(),
   l1BlockHash: z.string().startsWith("0x"),
@@ -30,6 +31,47 @@ export const chicmozL1L2ProofVerifiedSchema = z.object({
 
 export type ChicmozL1L2ProofVerified = z.infer<
   typeof chicmozL1L2ProofVerifiedSchema
+>;
+
+// Producers built before the rename send the checkpoint number as
+// `l2BlockNumber`. A bad legacy value is dropped, never thrown: a parse error
+// restarts the consumer on the same message.
+const legacyL2BlockNumber = {
+  l2BlockNumber: z.coerce.bigint().optional().catch(undefined),
+};
+
+const legacyCheckpointNumber = (input: unknown): unknown => {
+  if (typeof input !== "object" || input === null) {
+    return input;
+  }
+  const { checkpointNumber, l2BlockNumber } = input as Record<string, unknown>;
+  return checkpointNumber === undefined || checkpointNumber === null
+    ? { ...input, checkpointNumber: l2BlockNumber }
+    : input;
+};
+
+/**
+ * A proposal as the L1 topic carries it: `checkpointNumber`, or the legacy
+ * `l2BlockNumber` when that is absent. With both, `checkpointNumber` wins and
+ * `l2BlockNumber` is kept so the consumer can log a disagreement.
+ */
+export const chicmozL1L2BlockProposedMessageSchema = z.preprocess(
+  legacyCheckpointNumber,
+  chicmozL1L2BlockProposedSchema.extend(legacyL2BlockNumber),
+);
+
+export type ChicmozL1L2BlockProposedMessage = z.infer<
+  typeof chicmozL1L2BlockProposedMessageSchema
+>;
+
+/** A proof as the L1 topic carries it; the keys as in the proposal message. */
+export const chicmozL1L2ProofVerifiedMessageSchema = z.preprocess(
+  legacyCheckpointNumber,
+  chicmozL1L2ProofVerifiedSchema.extend(legacyL2BlockNumber),
+);
+
+export type ChicmozL1L2ProofVerifiedMessage = z.infer<
+  typeof chicmozL1L2ProofVerifiedMessageSchema
 >;
 
 export const chicmozL1GenericContractEventSchema = z.object({

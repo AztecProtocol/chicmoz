@@ -34,6 +34,9 @@ vi.mock("../../src/utils/protocol-contracts.js", () => ({
 vi.mock("../../src/svcs/database/controllers/l2/aztec-scan-notes.js", () => ({
   updateContractInstanceAztecScanNotes: vi.fn(),
 }));
+vi.mock("../../src/svcs/database/controllers/l2-checkpoint/place.js", () => ({
+  fillCheckpointsAtStartUp: steps.step("fill"),
+}));
 vi.mock("../../src/svcs/cache/chain-revision.js", () => ({
   bumpChainRevision: steps.step("bump"),
 }));
@@ -54,10 +57,11 @@ vi.mock(
 
 describe("explorer-api start-up", () => {
   // A crash between a block's commit and its bump leaves cached chain reads
-  // from before that commit; the sweep's deletions change them too.
-  it("bumps the chain revision after the dropped-tx sweep, before it consumes", async () => {
+  // from before that commit; the sweep's deletions and the fill's labels
+  // change them too.
+  it("bumps the chain revision after the dropped-tx sweep and the checkpoint fill, before it consumes", async () => {
     await start();
 
-    expect(steps.order).toEqual(["sweep", "bump", "subscribe"]);
+    expect(steps.order).toEqual(["sweep", "fill", "bump", "subscribe"]);
   });
 });

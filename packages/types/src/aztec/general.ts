@@ -33,6 +33,13 @@ export const chicmozChainInfoSchema = z.object({
   stakingAssetDecimals: z.number().int().nonnegative().optional(),
   feeJuiceSymbol: z.string().optional(),
   feeJuiceDecimals: z.number().int().nonnegative().optional(),
+  /** Slots per epoch of the rollup at `l1ContractAddresses.rollupAddress`. */
+  epochDuration: z
+    .number()
+    .int()
+    .positive()
+    .max(2 ** 31 - 1)
+    .optional(),
   createdAt: z.coerce.date().optional(),
   latestUpdateAt: z.coerce.date().optional(),
 });
