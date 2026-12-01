@@ -21,6 +21,7 @@ const {
   AddressEtherscanLink,
   DashtecAddressLink,
   EtherscanResourceLink,
+  ExternalAnchor,
   ProposalAddressLink,
   TokenEtherscanLink,
   TxEtherscanLink,
@@ -62,6 +63,31 @@ describe("external links", () => {
 
     expect(html).toContain('target="_blank"');
     expect(html).not.toContain(ICON);
+  });
+
+  it.each([
+    "javascript:void(0)",
+    "data:text/html,x",
+    "/blocks/1",
+    "example.com",
+  ])("take only absolute http(s) addresses: %j is plain text", (href) => {
+    expect(
+      renderToStaticMarkup(
+        <ExternalAnchor href={href} className="c">
+          text
+        </ExternalAnchor>,
+      ),
+    ).toBe('<span class="c">text</span>');
+  });
+
+  it("take an absolute http(s) address as a link", () => {
+    expect(
+      renderToStaticMarkup(
+        <ExternalAnchor href="http://example.com/a?b=1">text</ExternalAnchor>,
+      ),
+    ).toMatch(
+      /^<a href="http:\/\/example.com\/a\?b=1" target="_blank" rel="noopener noreferrer">text<svg/,
+    );
   });
 
   it("carry no icon when they stay on the site", () => {
