@@ -2,19 +2,18 @@ import { type ChicmozChainInfo, type UiBlockTable } from "@chicmoz-pkg/types";
 import { Link } from "@tanstack/react-router";
 import { type FC } from "react";
 import { Countdown } from "~/components/common";
+import { useFirstSeenAt } from "~/hooks/use-first-seen-at";
 import { blockStatusToDisplay } from "~/lib/block-status";
 import { ageStr, fmtNum, truncateHashString } from "~/lib/utils";
-import {
-  BLOCK_TIME_TARGET_SECONDS,
-  DEPLOYMENT_STATUS,
-} from "~/service/constants";
+import { DEPLOYMENT_STATUS } from "~/service/constants";
 
 // An archived rollup has a final block, not a live tip.
 const isArchived = DEPLOYMENT_STATUS === "archived";
 
 interface Props {
   chainInfo: ChicmozChainInfo | undefined;
-  averageBlockTime: number | string | undefined;
+  /** Seconds per block the next-block countdown runs. */
+  blockSeconds: number;
   finalizedBlock: UiBlockTable | undefined;
   latestBlock: UiBlockTable | undefined;
   provenBlock: UiBlockTable | undefined;
@@ -35,12 +34,16 @@ export const HeroTip: FC<Props> = ({
   latestBlock,
   provenBlock,
   chainInfo,
-  averageBlockTime,
+  blockSeconds,
 }) => {
+  const firstSeenAt = useFirstSeenAt(latestBlock?.blockHash);
+  // A block is built in the slot before the one its checkpoint targets and
+  // carries that slot's start, so it is seen up to a slot and an L1 slot
+  // before its timestamp: its age runs from whichever came first.
   const latestTs =
     latestBlock?.timestamp !== undefined
-      ? Number(latestBlock.timestamp)
-      : Date.now();
+      ? Math.min(Number(latestBlock.timestamp), firstSeenAt)
+      : firstSeenAt;
   const latestHeight = latestBlock?.height
     ? Number(latestBlock.height)
     : undefined;
@@ -53,10 +56,6 @@ export const HeroTip: FC<Props> = ({
   const provenHead = [provenBlock, finalizedBlock]
     .filter((block): block is UiBlockTable => block !== undefined)
     .sort((a, b) => Number(b.height) - Number(a.height))[0];
-
-  const avgSec = averageBlockTime
-    ? Math.max(1, Math.round(Number(averageBlockTime) / 1000))
-    : BLOCK_TIME_TARGET_SECONDS;
 
   return (
     <div className="tip">
@@ -149,7 +148,7 @@ export const HeroTip: FC<Props> = ({
         {isArchived ? (
           <div className="kicker">No new blocks · archived rollup</div>
         ) : (
-          <Countdown avgSec={avgSec} latestBlockTs={latestTs} />
+          <Countdown avgSec={blockSeconds} latestBlockTs={latestTs} />
         )}
       </div>
     </div>
