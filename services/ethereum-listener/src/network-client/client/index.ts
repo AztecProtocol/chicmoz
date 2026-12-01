@@ -126,9 +126,20 @@ const logBlockTimestampSchema = z.object({
   blockTimestamp: hexQuantitySchema.refine(isPlausibleBlockSeconds),
 });
 
-const blockByHashSchema = z.object({ timestamp: hexQuantitySchema }).nullable();
-
 const secondsToMs = (seconds: number) => seconds * 1_000;
+
+// The largest time a Date can hold.
+const MAX_DATE_MS = 8_640_000_000_000_000;
+
+// Any representable date, however far from the clock: a local chain may have
+// moved its time.
+const isRepresentableBlockSeconds = (seconds: number) =>
+  Number.isSafeInteger(secondsToMs(seconds)) &&
+  secondsToMs(seconds) <= MAX_DATE_MS;
+
+const blockByHashSchema = z
+  .object({ timestamp: hexQuantitySchema.refine(isRepresentableBlockSeconds) })
+  .nullable();
 
 // The statuses viem's own retry retries.
 const RETRIED_HTTP_STATUSES = new Set([403, 408, 413, 429, 500, 502, 503, 504]);

@@ -14,44 +14,85 @@ const isPlainObject = (value: object) => {
 };
 
 /**
- * Redacts the L1 endpoint in place from every string of `value` and of what it
- * holds, through errors, arrays and plain objects: an error's message and
- * stack, viem's shortMessage, details, metaMessages and url, every cause, and
- * the node's own answer. Classes and all other fields are kept.
+ * `value` with the L1 endpoint redacted from its strings. An error is redacted
+ * in place and returned. A plain object or array, which may belong to the
+ * caller (a request's params), is left as it is and replaced by a redacted
+ * copy when any string in it changes. Anything else is returned as it is.
+ * `done` maps each object already visited to what replaces it.
  */
-const redactInPlace = (value: unknown, seen: WeakSet<object>) => {
-  if (typeof value !== "object" || value === null || seen.has(value)) {
-    return;
+const redacted = (value: unknown, done: WeakMap<object, unknown>): unknown => {
+  if (typeof value === "string") {
+    return redactText(value);
   }
-  seen.add(value);
-  if (
-    !(value instanceof Error || Array.isArray(value) || isPlainObject(value))
-  ) {
-    return;
+  if (typeof value !== "object" || value === null) {
+    return value;
   }
-  const fields = value as Record<string, unknown>;
-  for (const key of Object.getOwnPropertyNames(value)) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    // An error's stack is an accessor pair; other accessors are left alone.
-    const assignable =
+  if (done.has(value)) {
+    return done.get(value);
+  }
+  done.set(value, value);
+  if (value instanceof Error) {
+    redactErrorInPlace(value, done);
+    return value;
+  }
+  if (!(Array.isArray(value) || isPlainObject(value))) {
+    return value;
+  }
+  // Accessors are copied as they are, never called.
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  let changed = false;
+  for (const descriptor of Object.values(descriptors)) {
+    if ("value" in descriptor) {
+      const field: unknown = descriptor.value;
+      const replacement = redacted(field, done);
+      if (replacement !== field) {
+        descriptor.value = replacement;
+        changed = true;
+      }
+    }
+  }
+  if (!changed) {
+    return value;
+  }
+  const copy: unknown = Array.isArray(value)
+    ? Object.defineProperties([], descriptors)
+    : Object.create(Object.getPrototypeOf(value) as object | null, descriptors);
+  done.set(value, copy);
+  return copy;
+};
+
+/**
+ * Redacts an error's own fields in place: its message, viem's shortMessage,
+ * details, url and metaMessages (dropping the URL line), its cause, and any
+ * other writable data field; of its accessors only the stack is read and set.
+ */
+const redactErrorInPlace = (error: Error, done: WeakMap<object, unknown>) => {
+  const fields = error as unknown as Record<string, unknown>;
+  for (const key of Object.getOwnPropertyNames(error)) {
+    const descriptor = Object.getOwnPropertyDescriptor(error, key);
+    const isWritableData =
       descriptor !== undefined &&
-      (descriptor.writable === true ||
-        (descriptor.get !== undefined && descriptor.set !== undefined));
-    if (!assignable) {
+      "value" in descriptor &&
+      descriptor.writable === true;
+    const isStackAccessor =
+      key === "stack" &&
+      descriptor?.get !== undefined &&
+      descriptor.set !== undefined;
+    if (!isWritableData && !isStackAccessor) {
       continue;
     }
     const field = fields[key];
-    if (typeof field === "string") {
-      fields[key] = redactText(field);
-    } else if (key === "metaMessages" && Array.isArray(field)) {
-      fields[key] = (field as unknown[])
-        .filter(
-          (line) =>
-            !(typeof line === "string" && line.startsWith(URL_LINE_PREFIX)),
-        )
-        .map((line) => (typeof line === "string" ? redactText(line) : line));
-    } else {
-      redactInPlace(field, seen);
+    const replacement = redacted(
+      key === "metaMessages" && Array.isArray(field)
+        ? (field as unknown[]).filter(
+            (line) =>
+              !(typeof line === "string" && line.startsWith(URL_LINE_PREFIX)),
+          )
+        : field,
+      done,
+    );
+    if (replacement !== field) {
+      fields[key] = replacement;
     }
   }
 };
@@ -68,8 +109,7 @@ export const withRedactedErrors =
     // The result passes through untouched, whatever the method's type.
     const request = ((args, options) =>
       built.request(args, options).catch((error: unknown) => {
-        redactInPlace(error, new WeakSet());
-        throw error;
+        throw redacted(error, new WeakMap());
       })) as typeof built.request;
     return { ...built, request };
   };

@@ -11,7 +11,15 @@ import {
   InvalidInputRpcError,
   RpcRequestError,
 } from "viem";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { WebSocketServer } from "ws";
 import { describeError } from "../src/utils/describe-error.js";
 
@@ -73,17 +81,21 @@ const PATH = `${MARKER}-path/v1`;
 
 /**
  * JSON-RPC over HTTP and WebSocket on one port that refuses every request
- * with a message echoing its host and the key, without a scheme.
+ * with a message echoing its host and the key, without a scheme; over HTTP,
+ * eth_getBlockByHash is refused with status 404.
  */
 const startNode = async () => {
   let host = "";
   const reply = (raw: string) => {
-    const { id } = JSON.parse(raw) as { id: number };
-    return JSON.stringify({
-      jsonrpc: "2.0",
-      id,
-      error: { code: -32000, message: `refused at ${host} for key ${KEY}` },
-    });
+    const { id, method } = JSON.parse(raw) as { id: number; method: string };
+    return {
+      status: method === "eth_getBlockByHash" ? 404 : 200,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32000, message: `refused at ${host} for key ${KEY}` },
+      }),
+    };
   };
   const readBody = async (req: IncomingMessage) => {
     const chunks: Buffer[] = [];
@@ -94,13 +106,15 @@ const startNode = async () => {
   };
   const server = createServer((req, res) => {
     void readBody(req).then((raw) => {
+      const { status, body } = reply(raw);
+      res.statusCode = status;
       res.setHeader("content-type", "application/json");
-      res.end(reply(raw));
+      res.end(body);
     });
   });
   const wss = new WebSocketServer({ server });
   wss.on("connection", (socket) => {
-    socket.on("message", (data) => socket.send(reply(String(data))));
+    socket.on("message", (data) => socket.send(reply(String(data)).body));
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -118,6 +132,7 @@ const startNode = async () => {
 };
 
 let node: Awaited<ReturnType<typeof startNode>>;
+let client: typeof import("../src/network-client/client/index.js");
 let network: typeof import("../src/network-client/index.js");
 let received: typeof import("../src/events/received/index.js");
 
@@ -129,8 +144,13 @@ beforeAll(async () => {
     `ws://${MARKER}-user:${MARKER}-pass@${node.host}/${PATH}?key=${KEY}`,
   );
   // Imported after the stubs: the environment is read at import.
+  client = await import("../src/network-client/client/index.js");
   network = await import("../src/network-client/index.js");
   received = await import("../src/events/received/index.js");
+  client.initClient();
+});
+afterEach(() => {
+  seam.lines.splice(0);
 });
 afterAll(async () => {
   await node.close();
@@ -175,6 +195,20 @@ describe("L1 endpoint in errors", () => {
 
     expect(error).toBeInstanceOf(ContractFunctionExecutionError);
     expectNoEndpoint(error);
+  });
+
+  // Catches redaction that rewrites the request its caller still holds.
+  it("a failed request leaves the params its caller passed unchanged", async () => {
+    const params = [KEY, false];
+
+    const error: unknown = await client
+      .getPublicHttpClient()
+      .request({ method: "eth_getBlockByHash", params } as never)
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(HttpRequestError);
+    expectNoEndpoint(error);
+    expect(params).toEqual([KEY, false]);
   });
 
   // Catches a log line that drops why a request failed.

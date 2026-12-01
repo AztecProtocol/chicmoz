@@ -387,6 +387,23 @@ describe("L1 event block timestamp", () => {
     },
   );
 
+  // Catches a block time no Date can hold, cached and handed on as a number
+  // the event's validation later refuses.
+  it("a block read whose timestamp is past any representable date rejects and is not cached", async () => {
+    const n = freshBlock();
+    const { hash } = block(n);
+    node.scripts.set(hash, () => ({
+      body: { result: { hash, timestamp: "0xffffffffffff" } },
+    }));
+    const read = () =>
+      client.getBlockTimestamp({ blockHash: hash, blockNumber: n });
+
+    await expect(read()).rejects.toThrow();
+    await expect(read()).rejects.toThrow();
+
+    expect(blockReads()).toHaveLength(2);
+  });
+
   // Catches a failed read that deletes the entry which replaced it after an eviction.
   it("a failed read does not evict the entry that replaced it", async () => {
     const [evicted, other, newer] = [
