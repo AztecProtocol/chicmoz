@@ -156,6 +156,28 @@ describe("BlockDetailPage", () => {
       note: false,
     });
   });
+
+  it("nests no link inside a tx row: the fee's unit is plain text there", async () => {
+    // Only a network with an L1 explorer makes the unit a link elsewhere.
+    vi.resetModules();
+    vi.stubEnv("VITE_L2_NETWORK_ID", "TESTNET");
+    onTestFinished(() => {
+      vi.stubEnv("VITE_L2_NETWORK_ID", "SANDBOX");
+      shown.chainInfo = undefined;
+    });
+    const { BlockDetailPage: OnSepolia } = await import("./index");
+    shown.chainInfo = {
+      l1ContractAddresses: { feeJuiceAddress: `0x${"fe".repeat(20)}` },
+    };
+    shown.block = blockWith({ body: { txEffects: [{ txHash: TX_A }] } });
+    shown.heightRead = [];
+    const html = renderToStaticMarkup(<OnSepolia />);
+
+    expect(html).toContain("https://sepolia.etherscan.io/token/");
+    expect(
+      html.match(/<a href="\/tx-effects\/[^"]+">(.*?)<\/a>/)?.[1],
+    ).not.toMatch(/<a /);
+  });
 });
 
 const PROPOSAL_TX = `0x${"a5".repeat(32)}`;

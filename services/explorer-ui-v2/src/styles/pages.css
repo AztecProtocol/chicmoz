@@ -517,8 +517,25 @@
   text-decoration: none;
   align-items: center;
 }
-.trow:hover {
+/* Only a row that opens a page reacts to the pointer and shows focus. */
+a.trow:hover,
+.trow[role="link"]:hover {
   background: var(--bg-2);
+}
+.trow[role="link"] {
+  cursor: pointer;
+}
+a.trow .h,
+.trow[role="link"] .h {
+  color: var(--purple-soft);
+}
+a.trow:focus-visible,
+.trow[role="link"]:focus-visible,
+a.row:focus-visible,
+.row[role="link"]:focus-visible,
+a.block-tx-row:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: -2px;
 }
 .trow.new {
   animation: rowflash 1.4s ease-out 1;
