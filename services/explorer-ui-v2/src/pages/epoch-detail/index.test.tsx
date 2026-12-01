@@ -199,8 +199,22 @@ describe("EpochDetailPage", () => {
   it.each([
     ["loading", undefined, { isLoading: true }, "loading epoch…"],
     ["failed", undefined, { isError: true }, "load epoch · retry"],
-    ["unknown", null, {}, "epoch not found"],
+    [
+      "without a stored checkpoint",
+      null,
+      {},
+      "no checkpoint of this epoch is stored",
+    ],
   ] as const)("shows an epoch %s as such", (_state, data, query, message) => {
     expect(render(data, query).text).toContain(message);
+  });
+
+  it("says so in place of the checkpoint rows when the epoch lists none", () => {
+    const { text } = render({ ...epoch, checkpoints: [] });
+
+    expect(text).toContain(
+      "Checkpoints 0 no checkpoint of this epoch is stored",
+    );
+    expect(text).not.toContain("Blocks Count Slot");
   });
 });

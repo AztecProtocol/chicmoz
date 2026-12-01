@@ -26,6 +26,8 @@ const Time: FC<{ timestamp: number }> = ({ timestamp }) => (
   </>
 );
 
+const NO_CHECKPOINT = "no checkpoint of this epoch is stored";
+
 export const EpochDetailPage: FC = () => {
   const { epochNumber = "" } = useParams({ strict: false });
   const {
@@ -62,12 +64,15 @@ export const EpochDetailPage: FC = () => {
       />
     );
   }
+  // The API answers 404 for an epoch whose slots hold no stored checkpoint.
   if (!epoch) {
     return (
       <DetailEmptyState
         active="epochs"
         crumbs={stubCrumbs}
-        message="epoch not found"
+        message={
+          isEpochNumberString(epochNumber) ? NO_CHECKPOINT : "epoch not found"
+        }
       />
     );
   }
@@ -209,8 +214,14 @@ export const EpochDetailPage: FC = () => {
             Checkpoints<span className="c">{epoch.checkpoints.length}</span>
           </h3>
         </div>
-        <CheckpointSummaryHead ofOneEpoch />
-        <CheckpointSummaryRows checkpoints={epoch.checkpoints} ofOneEpoch />
+        {epoch.checkpoints.length > 0 ? (
+          <>
+            <CheckpointSummaryHead ofOneEpoch />
+            <CheckpointSummaryRows checkpoints={epoch.checkpoints} ofOneEpoch />
+          </>
+        ) : (
+          <div className="empty-state">{NO_CHECKPOINT}</div>
+        )}
       </div>
     </Shell>
   );

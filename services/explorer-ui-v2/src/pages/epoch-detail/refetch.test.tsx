@@ -101,6 +101,6 @@ describe("EpochDetailPage", () => {
     client.defaults.adapter = answer(404, "not found");
     await queryClient.refetchQueries({ queryKey });
 
-    expect(render()).toContain("epoch not found");
+    expect(render()).toContain("no checkpoint of this epoch is stored");
   });
 });
