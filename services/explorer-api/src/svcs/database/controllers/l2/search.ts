@@ -24,7 +24,7 @@ import {
 import { l1L2ValidatorTable } from "../../schema/l1/l2-validator.js";
 import { checkpointRollupVersion } from "../l2-checkpoint/get.js";
 import { INT8_MAX } from "../l2-checkpoint/matched-block.js";
-import { hasLabelledBlock } from "../l2-epoch/get.js";
+import { hasEpoch } from "../l2-epoch/get.js";
 import { getCurrentRollupVersionNumber } from "./chain-info/rollup-version-cache.js";
 
 const NO_RESULTS: ChicmozSearchResults["results"] = {
@@ -118,11 +118,12 @@ const matchCheckpoint = async (
   return res.length > 0 ? [{ checkpointNumber }] : [];
 };
 
+/** The number, while its epoch page is found. */
 const matchEpoch = async (
   epochNumber: bigint,
 ): Promise<ChicmozSearchResults["results"]["epochs"]> =>
   Number.isSafeInteger(Number(epochNumber)) &&
-  (await hasLabelledBlock(epochNumber))
+  (await hasEpoch(epochNumber))
     ? [{ epochNumber: Number(epochNumber) }]
     : [];
 

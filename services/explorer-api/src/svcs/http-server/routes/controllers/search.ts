@@ -15,7 +15,7 @@ export const openapi_L2_SEARCH: OpenAPIObject["paths"] = {
       summary:
         "Search for blocks by hash, height, or slot; checkpoints and epochs by number; txEffects; contract classes; contract instances; and validators on Aztec",
       description:
-        "A decimal `q` is matched at once as a block height, a slot, a checkpoint number and an epoch number, each listed in its own array; any other `q` as a hash or an address. A checkpoint is listed while its page is found; an epoch while a canonical block in its slots carries a checkpoint number, the epoch list's test.",
+        "A decimal `q` is matched at once as a block height and a slot, both listed in `blocks`, and as a checkpoint number and an epoch number, listed in `checkpoints` and `epochs`; any other `q` as a hash or an address. A checkpoint or an epoch is listed while its own route finds it.",
       parameters: [
         {
           name: "q",

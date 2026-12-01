@@ -150,20 +150,17 @@ export type EpochRead = {
 };
 
 /**
- * Each epoch of `epochNumbers` that holds a checkpoint, in their order: its
- * checkpoints, those whose head lies in its slots (the epoch their own
- * responses give), and the finalized proofs credited to them. Call with
- * `epochNumber * epochDuration` within int8 for each.
+ * The heads of each epoch's checkpoints by epoch of `epochNumbers`, lowest
+ * number first: those whose head lies in its slots (the epoch their own
+ * responses give), at most 32. Call with `epochNumber * epochDuration`
+ * within int8 for each.
  */
-export const readEpochs = async (
+const readEpochHeads = async (
   dbTx: DbReader,
   version: number,
   epochDuration: number,
   epochNumbers: readonly bigint[],
-): Promise<EpochRead[]> => {
-  if (epochNumbers.length === 0) {
-    return [];
-  }
+): Promise<Map<bigint, CheckpointHead[]>> => {
   const duration = BigInt(epochDuration);
   const heads = await readCheckpointHeads(
     dbTx,
@@ -187,6 +184,29 @@ export const readEpochs = async (
       ofEpoch.push(head);
     }
   }
+  return headsOf;
+};
+
+/**
+ * Each epoch of `epochNumbers` that holds a checkpoint, in their order: its
+ * checkpoints (see readEpochHeads) and the finalized proofs credited to
+ * them. Call with `epochNumber * epochDuration` within int8 for each.
+ */
+export const readEpochs = async (
+  dbTx: DbReader,
+  version: number,
+  epochDuration: number,
+  epochNumbers: readonly bigint[],
+): Promise<EpochRead[]> => {
+  if (epochNumbers.length === 0) {
+    return [];
+  }
+  const headsOf = await readEpochHeads(
+    dbTx,
+    version,
+    epochDuration,
+    epochNumbers,
+  );
   const epochs = [...headsOf].filter(([, ofEpoch]) => ofEpoch.length > 0);
   const members = await readCheckpointMembers(
     dbTx,
@@ -310,15 +330,10 @@ export const startEpochRead = async (
 };
 
 /**
- * Whether a canonical block of the current rollup version in the epoch's
- * slots carries a checkpoint number, the test by which the epoch list finds
- * an epoch; one walk of the epoch's slots. False while the rollup's epoch
- * length is not stored. getEpoch can still find no checkpoint in such an
- * epoch while its blocks carry only numbers headed in other epochs.
+ * Whether getEpoch finds the epoch: a checkpoint of the current rollup
+ * version is headed in its slots. Reads the heads only, in one snapshot.
  */
-export const hasLabelledBlock = async (
-  epochNumber: bigint,
-): Promise<boolean> => {
+export const hasEpoch = async (epochNumber: bigint): Promise<boolean> => {
   const version = await checkpointRollupVersion();
   if (version === null) {
     return false;
@@ -329,15 +344,10 @@ export const hasLabelledBlock = async (
     if (!frame || epochNumber * BigInt(frame.epochDuration) > INT8_MAX) {
       return false;
     }
-    const first = epochNumber * BigInt(frame.epochDuration);
-    const { rows } = await dbTx.execute(sql`
-      SELECT 1 FROM ${globalVariables} gv
-      ${labelledCanonical(version)}
-      WHERE gv.version = ${version} AND gv.slot_number >= ${first}::bigint
-        AND gv.slot_number <= ${lastSlotOf(epochNumber, frame.epochDuration)}::bigint
-      LIMIT 1
-    `);
-    return rows.length > 0;
+    const headsOf = await readEpochHeads(dbTx, version, frame.epochDuration, [
+      epochNumber,
+    ]);
+    return (headsOf.get(epochNumber)?.length ?? 0) > 0;
   }, READ_ONLY_SNAPSHOT);
 };
 
