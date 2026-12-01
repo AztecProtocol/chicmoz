@@ -11,10 +11,6 @@ import {
 } from "~/lib/search-results";
 import { fmtNum } from "~/lib/utils";
 
-type SearchRouteSearch = {
-  q?: unknown;
-};
-
 type SearchResultSectionProps = {
   title: string;
   count: number;
@@ -135,8 +131,8 @@ const NumberResults: FC<{
 );
 
 export const SearchResultsPage: FC = () => {
-  const { q }: SearchRouteSearch = useRouteSearch({ strict: false });
-  const query = typeof q === "string" ? q.trim() : q ? String(q).trim() : "";
+  const { q }: { q?: string } = useRouteSearch({ strict: false });
+  const query = q?.trim() ?? "";
   const { data, isLoading, isError } = useSearch(query, query.length > 0);
   const singleDestination = data
     ? getSingleSearchDestination(data.results)

@@ -2,10 +2,13 @@ import { RouterProvider, createRouter } from "@tanstack/react-router";
 import { type FC } from "react";
 import { useWebSocketConnection } from "~/hooks";
 import { routeTree } from "../routeTree.gen";
+import { parseSearch, stringifySearch } from "./router-search";
 
 const router = createRouter({
   routeTree,
   defaultPendingComponent: () => null,
+  parseSearch,
+  stringifySearch,
 });
 
 declare module "@tanstack/react-router" {
