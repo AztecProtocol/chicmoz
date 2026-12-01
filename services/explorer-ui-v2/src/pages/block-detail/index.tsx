@@ -318,7 +318,7 @@ export const BlockDetailPage: FC = () => {
               {toIsoUtc(ts)} <span className="mute">· {ageStr(ts)}</span>
             </DetailField>
             <DetailField label="Status" width="wide">
-              <span style={{ color: "var(--green)" }}>{status}</span>
+              <StatusPill status={status} />
             </DetailField>
             <DetailField label="Slot" width="wide">
               {fmtNum(block.header.globalVariables.slotNumber)}

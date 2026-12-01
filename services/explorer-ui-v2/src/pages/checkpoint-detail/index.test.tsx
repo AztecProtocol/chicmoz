@@ -120,6 +120,9 @@ const render = (
   return {
     text: html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
     links: [...html.matchAll(/href="([^"]+)"/g)].map(([, href]) => href),
+    statusChip: html.includes(
+      `<span class="k">Status</span><span class="v"><span class="status-pill ${checkpoint?.status}">`,
+    ),
   };
 };
 
@@ -127,9 +130,10 @@ const PROPOSAL = "Proposal tx 0xa5a5a5a5a5a5…a5a5a5a5a5a5 ";
 
 describe("CheckpointDetailPage", () => {
   it("shows a checkpoint on L1 with its blocks, its finalized proposal and each proof", () => {
-    const { text, links } = render(onL1);
+    const { text, links, statusChip } = render(onL1);
 
     expect(text).toContain("Epoch 1,058");
+    expect(statusChip).toBe(true);
     expect(text).toContain("Blocks #46,972 – #46,977 · 6 blocks");
     // The status chip says finalized, so no finality row repeats it.
     expect(text).toContain(`${PROPOSAL}L1 block #12,169,706 L1 block hash`);

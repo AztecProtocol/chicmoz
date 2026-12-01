@@ -203,7 +203,7 @@ export const CheckpointDetailPage: FC = () => {
               )}
             </DetailField>
             <DetailField label="Status" width="wide">
-              {status}
+              <StatusPill status={status} />
             </DetailField>
             <DetailField label="Blocks" width="wide">
               <Link

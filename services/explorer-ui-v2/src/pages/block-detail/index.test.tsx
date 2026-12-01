@@ -234,6 +234,7 @@ const renderCheckpointRows = (
     proofTx: row("Proof tx"),
     l1Block: row("L1 block"),
     rollupVersion: row("Rollup version"),
+    status: row("Status"),
     anchorTitle: html.includes("<h3>Ethereum anchor<"),
   };
 };
@@ -247,6 +248,8 @@ describe("BlockDetailPage checkpoint row", () => {
         '<a href="/checkpoints/33600">Checkpoint #33,600 · block 2 of 6</a>',
       // Finalized on Ethereum goes without saying.
       proposalTx: "<span>0xa5a5a5a5a5a5…a5a5a5a5a5a5</span>",
+      status:
+        '<span class="status-pill finalized"><span class="s-dot"></span>finalized</span>',
     });
   });
 

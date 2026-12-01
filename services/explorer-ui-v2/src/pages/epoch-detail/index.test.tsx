@@ -125,6 +125,9 @@ const render = (
   return {
     text: html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
     links: [...html.matchAll(/href="([^"]+)"/g)].map(([, href]) => href),
+    statusChip: html.includes(
+      `<span class="k">Status</span><span class="v"><span class="status-pill ${shownEpoch?.status}">`,
+    ),
   };
 };
 
@@ -133,11 +136,12 @@ const epochLinks = (links: string[]) =>
 
 describe("EpochDetailPage", () => {
   it("shows an epoch with its slots, its checkpoints and blocks, each finalized proof and the previous epoch", () => {
-    const { text, links } = render(epoch);
+    const { text, links, statusChip } = render(epoch);
 
     expect(text).toContain(
       "Slots 33,856 – 33,887 · 32 slots · in progress Status finalized",
     );
+    expect(statusChip).toBe(true);
     expect(text).toContain(
       "Checkpoints #33,600 – #33,601 · 2 checkpoints Blocks #46,972 – #46,979 · 8 blocks Transactions 7",
     );

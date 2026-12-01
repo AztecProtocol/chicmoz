@@ -142,7 +142,7 @@ export const EpochDetailPage: FC = () => {
             </span>
           </DetailField>
           <DetailField label="Status" width="wide">
-            {status}
+            <StatusPill status={status} />
           </DetailField>
           <DetailField label="Checkpoints" width="wide">
             <Link
