@@ -15,6 +15,7 @@ import { type Address } from "viem";
 import { getBlockTimestamp, getPublicHttpClient } from "../../client/index.js";
 import { emit } from "../../../events/index.js";
 import { logger } from "../../../logger.js";
+import { describeError, summarizeError } from "../../../utils/describe-error.js";
 import { asyncForEach } from "./index.js";
 
 const payloadUriAbi = [
@@ -112,7 +113,7 @@ const readSnapshotTotalPower = async (
     });
   } catch (error) {
     logger.info(
-      `Could not read governance totalPowerAt(${pendingThroughSeconds}) for ${governanceAddress}: ${formatError(error)}`,
+      `Could not read governance totalPowerAt(${pendingThroughSeconds}) for ${governanceAddress}: ${summarizeError(error)}`,
     );
     return null;
   }
@@ -188,7 +189,7 @@ const readGovernanceConfiguration = async (
       functionName: "getConfiguration",
     });
     logger.warn(
-      `Fetched governance configuration for ${governanceAddress} at latest block after block ${blockNumber} read failed: ${formatError(atBlockError)}`,
+      `Fetched governance configuration for ${governanceAddress} at latest block after block ${blockNumber} read failed: ${summarizeError(atBlockError)}`,
     );
     return configuration;
   }
@@ -218,7 +219,7 @@ const requireProposalId = (proposalId: bigint | undefined, eventName: string) =>
 };
 
 const onError = (name: string) => (e: Error) => {
-  logger.error(`${name}: ${e.stack}`);
+  logger.error(`${name}: ${describeError(e)}`);
 };
 
 type OnLogsCallbackWrapperArgs = {
@@ -250,7 +251,7 @@ const resolveOriginalPayload = async (proposalAddress: Address) => {
       : originalPayload;
   } catch (error) {
     logger.info(
-      `Could not resolve original payload for ${proposalAddress}: ${formatError(error)}`,
+      `Could not resolve original payload for ${proposalAddress}: ${summarizeError(error)}`,
     );
     return null;
   }
@@ -266,7 +267,7 @@ export const resolvePayloadUri = async (
     try {
       const uri = await readPayloadUri(proposalAddress);
       logger.info(
-        `Fetched URI for payload ${proposalAddress} at latest block after block ${blockNumber} read failed: ${formatError(atBlockError)}`,
+        `Fetched URI for payload ${proposalAddress} at latest block after block ${blockNumber} read failed: ${summarizeError(atBlockError)}`,
       );
       return uri;
     } catch (latestError) {
@@ -282,19 +283,12 @@ export const resolvePayloadUri = async (
         return uri;
       } catch (originalPayloadError) {
         logger.warn(
-          `Failed to fetch URI for payload ${proposalAddress} at block ${blockNumber}, latest block, and original payload fallback. blockError=${formatError(atBlockError)} latestError=${formatError(latestError)} originalPayloadError=${formatError(originalPayloadError)}`,
+          `Failed to fetch URI for payload ${proposalAddress} at block ${blockNumber}, latest block, and original payload fallback. blockError=${summarizeError(atBlockError)} latestError=${summarizeError(latestError)} originalPayloadError=${summarizeError(originalPayloadError)}`,
         );
         return null;
       }
     }
   }
-};
-
-const formatError = (error: unknown) => {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
 };
 
 // ── Governance (formal proposal) callbacks ──────────────────────────────────

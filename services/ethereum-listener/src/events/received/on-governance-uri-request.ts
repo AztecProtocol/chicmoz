@@ -17,6 +17,7 @@ import {
 } from "../../environment.js";
 import { logger } from "../../logger.js";
 import { resolvePayloadUri } from "../../network-client/contracts/callbacks/governance.js";
+import { summarizeError } from "../../utils/describe-error.js";
 import { emit } from "../index.js";
 
 const inFlightRequests = new Set<string>();
@@ -27,13 +28,6 @@ const requestLimiter = new Bottleneck({
   highWater: L1_GOVERNANCE_URI_REQUEST_QUEUE_HIGH_WATER,
   strategy: Bottleneck.strategy.LEAK,
 });
-
-const formatError = (error: unknown) => {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
-};
 
 const getGovernanceUriRequestDedupKey = (
   event: L1GovernanceUriRequestEvent,
@@ -107,7 +101,7 @@ const processGovernanceUriRequest = async (
         proposalAddress: proposal.proposalAddress,
         uri: null,
         resolvedAt: Date.now(),
-        error: formatError(error),
+        error: summarizeError(error),
       });
     }
   }

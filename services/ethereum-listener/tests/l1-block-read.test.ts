@@ -171,7 +171,11 @@ const proposalAt = (n: bigint, checkpointNumber: bigint) => ({
   args: { ...recorded.log.args, checkpointNumber },
 });
 
+// In the path and query of the client's URL; no log line may repeat it.
+const URL_MARKER = "url-marker-5c1e";
+
 let node: Awaited<ReturnType<typeof startNode>>;
+let rpcUrl: string;
 let client: typeof import("../src/network-client/client/index.js");
 let callbacks: typeof import("../src/network-client/contracts/callbacks/index.js");
 let cache: typeof import("../src/network-client/client/cached-block-timestamps.js");
@@ -179,7 +183,8 @@ let contracts: typeof import("../src/network-client/contracts/utils.js");
 
 beforeAll(async () => {
   node = await startNode();
-  vi.stubEnv("ETHEREUM_HTTP_RPC_URL", `http://127.0.0.1:${node.port}/rpc`);
+  rpcUrl = `http://127.0.0.1:${node.port}/${URL_MARKER}?key=${URL_MARKER}`;
+  vi.stubEnv("ETHEREUM_HTTP_RPC_URL", rpcUrl);
   // Imported after the stub: the environment is read at import.
   client = await import("../src/network-client/client/index.js");
   callbacks = await import(
@@ -285,11 +290,19 @@ describe("L1 event block timestamp", () => {
     },
   );
 
-  // Catches a retry that swallows the failure or never gives up.
-  it("a live log whose block is never found reaches the watcher's onError after 4 reads", async () => {
+  // Catches a retry that swallows the failure or never gives up, and a log
+  // line that repeats the client's URL, from viem's message or the node's.
+  it("a live log whose block is never found reaches the watcher's onError after 4 reads, logged without the URL", async () => {
     const n = freshBlock();
     const { hash } = block(n);
-    node.scripts.set(hash, () => MISSING["error -32000"](hash));
+    node.scripts.set(hash, () => ({
+      body: {
+        error: {
+          code: -32000,
+          message: `block not found with hash ${hash} (served at ${rpcUrl})`,
+        },
+      },
+    }));
     const { onLogs, onError } = callbacks.l2ProofVerifiedEventCallbacks(live);
 
     await onLogs([
@@ -302,10 +315,14 @@ describe("L1 event block timestamp", () => {
       numOfAttempts: 4,
       startingDelay: 1_000,
     });
+    const lines = [...seam.warnings, ...seam.errors];
     expect(seam.warnings).toHaveLength(3);
-    expect(seam.errors).toEqual([
-      expect.stringContaining(`block not found with hash ${hash}`),
-    ]);
+    expect(seam.errors).toHaveLength(1);
+    for (const line of lines) {
+      expect(line).not.toContain(URL_MARKER);
+      expect(line).toContain(`block not found with hash ${hash}`);
+      expect(line).toContain(`eth_getBlockByHash(${hash}, false)`);
+    }
   });
 
   // Catches viem's retry stacked under the wrapper's, and a retry of an answer

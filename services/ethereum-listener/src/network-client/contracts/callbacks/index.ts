@@ -3,6 +3,7 @@ import { type Log } from "viem";
 import { GENERIC_EVENT_DEDUP_MAX_ENTRIES } from "../../../environment.js";
 import { emit } from "../../../events/index.js";
 import { logger } from "../../../logger.js";
+import { describeError } from "../../../utils/describe-error.js";
 import { getBlockTimestamp } from "../../client/index.js";
 
 export * from "./rollup.js";
@@ -101,5 +102,5 @@ export const genericOnError = ({
   name: string;
   eventName: string;
 }) => {
-  logger.error(`🍔🥓 ${name}.${eventName}: ${e.stack}`);
+  logger.error(`🍔🥓 ${name}.${eventName}: ${describeError(e)}`);
 };

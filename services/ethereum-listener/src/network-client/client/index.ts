@@ -26,8 +26,11 @@ import {
   L2_NETWORK_ID,
 } from "../../environment.js";
 import { logger } from "../../logger.js";
+import { summarizeError } from "../../utils/describe-error.js";
+import { setRedactedEndpoints } from "../../utils/redact-url.js";
 import { getL1Contracts } from "../contracts/index.js";
 import { getCachedBlockTimestamp } from "./cached-block-timestamps.js";
+import { withRedactedErrors } from "./redacting-transport.js";
 import { createWebSocketClient } from "./web-socket-client.js";
 export { startContractWatchers as watchContractsEvents } from "../contracts/index.js";
 
@@ -52,6 +55,11 @@ export const getPublicHttpClient = () => {
 export const getPublicHttpBackupClient = () => publicHttpBackupClient;
 
 export const initClient = () => {
+  setRedactedEndpoints([
+    ETHEREUM_HTTP_RPC_URL,
+    ETHEREUM_WS_RPC_URL,
+    ETHEREUM_ALCHEMY_HTTP_URL,
+  ]);
   let chainConf;
   switch (getL1NetworkId(L2_NETWORK_ID)) {
     case "ETH_MAINNET":
@@ -76,11 +84,14 @@ export const initClient = () => {
     chain,
     url: ETHEREUM_WS_RPC_URL,
   }).client;
-  publicHttpClient = createPublicClient({ chain, transport: http() });
+  publicHttpClient = createPublicClient({
+    chain,
+    transport: withRedactedErrors(http()),
+  });
   if (ETHEREUM_ALCHEMY_HTTP_URL) {
     publicHttpBackupClient = createPublicClient({
       chain,
-      transport: http(ETHEREUM_ALCHEMY_HTTP_URL),
+      transport: withRedactedErrors(http(ETHEREUM_ALCHEMY_HTTP_URL)),
     });
   }
 };
@@ -159,12 +170,6 @@ const LOGGED_BLOCK_READ_ATTEMPTS = 4;
 const LOGGED_BLOCK_FIRST_RETRY_DELAY_MS = 1_000;
 const LOGGED_BLOCK_READ_BUDGET_MS = 20_000;
 
-// The request URL and body stay out of the line: viem's message carries both.
-const reasonOf = (error: unknown) =>
-  error instanceof BaseError
-    ? [error.shortMessage, error.details].filter(Boolean).join(" ")
-    : String(error);
-
 const readBlockSecondsOnce = async (blockHash: Hash) => {
   const block = blockByHashSchema.parse(
     await getPublicHttpClient().request(
@@ -198,7 +203,7 @@ const readLoggedBlockSeconds = (
         return false;
       }
       logger.warn(
-        `L1 block ${blockNumber} ${blockHash} read ${attempt} of ${LOGGED_BLOCK_READ_ATTEMPTS} failed, retrying: ${reasonOf(error)}`,
+        `L1 block ${blockNumber} ${blockHash} read ${attempt} of ${LOGGED_BLOCK_READ_ATTEMPTS} failed, retrying: ${summarizeError(error)}`,
       );
       return true;
     },
