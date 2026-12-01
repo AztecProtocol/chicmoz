@@ -8,7 +8,6 @@ interface EtherscanResourceLinkProps {
   address?: string;
   resource: EtherscanResource;
   className?: string;
-  showExternalLinkIcon?: boolean;
   title?: string;
 }
 
@@ -17,7 +16,6 @@ export const EtherscanResourceLink: FC<EtherscanResourceLinkProps> = ({
   address,
   resource,
   className,
-  showExternalLinkIcon = false,
   title,
 }) => {
   if (!address) {
@@ -29,7 +27,6 @@ export const EtherscanResourceLink: FC<EtherscanResourceLinkProps> = ({
       content={content}
       endpoint={`/${resource}/${address}`}
       className={className}
-      showExternalLinkIcon={showExternalLinkIcon}
       title={title ?? `View ${resource} on Etherscan`}
     />
   );
@@ -41,25 +38,28 @@ interface TokenEtherscanLinkProps {
   className?: string;
 }
 
+/** A token symbol after an amount: a unit suffix, so it carries no external-link icon. */
 export const TokenEtherscanLink: FC<TokenEtherscanLinkProps> = ({
   symbol,
   address,
   className,
-}) => (
-  <EtherscanResourceLink
-    content={symbol}
-    address={address}
-    resource="token"
-    className={className}
-    title="View token on Etherscan"
-  />
-);
+}) =>
+  address ? (
+    <EtherscanAddressLink
+      content={symbol}
+      endpoint={`/token/${address}`}
+      className={className}
+      showExternalLinkIcon={false}
+      title="View token on Etherscan"
+    />
+  ) : (
+    <span className={className}>{symbol}</span>
+  );
 
 interface AddressEtherscanLinkProps {
   address?: string;
   content?: string;
   className?: string;
-  showExternalLinkIcon?: boolean;
   title?: string;
 }
 
@@ -67,7 +67,6 @@ export const AddressEtherscanLink: FC<AddressEtherscanLinkProps> = ({
   address,
   content,
   className,
-  showExternalLinkIcon,
   title,
 }) => (
   <EtherscanResourceLink
@@ -75,7 +74,6 @@ export const AddressEtherscanLink: FC<AddressEtherscanLinkProps> = ({
     address={address}
     resource="address"
     className={className}
-    showExternalLinkIcon={showExternalLinkIcon}
     title={title ?? "View address on Etherscan"}
   />
 );
@@ -84,7 +82,6 @@ interface TxEtherscanLinkProps {
   txHash?: string;
   content?: string;
   className?: string;
-  showExternalLinkIcon?: boolean;
   title?: string;
   eventLog?: boolean;
 }
@@ -93,7 +90,6 @@ export const TxEtherscanLink: FC<TxEtherscanLinkProps> = ({
   txHash,
   content,
   className,
-  showExternalLinkIcon,
   title,
   eventLog = false,
 }) => {
@@ -106,7 +102,6 @@ export const TxEtherscanLink: FC<TxEtherscanLinkProps> = ({
       content={content ?? txHash}
       endpoint={`/tx/${txHash}${eventLog ? "#eventlog" : ""}`}
       className={className}
-      showExternalLinkIcon={showExternalLinkIcon}
       title={title ?? "View transaction on Etherscan"}
     />
   );

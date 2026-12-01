@@ -1115,6 +1115,18 @@
 .etherscan-link svg {
   flex-shrink: 0;
 }
+/* The icon ExternalAnchor appends; flex links space it with their gap. */
+a svg.ext {
+  display: inline-block;
+  flex-shrink: 0;
+  margin-left: 3px;
+  vertical-align: -1px;
+}
+.etherscan-link svg.ext,
+.eco-link svg.ext,
+.dd-link svg.ext {
+  margin-left: 0;
+}
 
 /* ===== skeleton shimmer ===== */
 @keyframes shimmer {

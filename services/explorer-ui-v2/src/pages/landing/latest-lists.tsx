@@ -97,7 +97,7 @@ export const LatestLists: FC<Props> = ({
           Latest blocks<span className="count">· last {blocks.length}</span>
         </h3>
         <Link to="/blocks" className="view-all">
-          all blocks ↗
+          all blocks
         </Link>
       </div>
       <div className="row-head block-cols">
@@ -150,7 +150,7 @@ export const LatestLists: FC<Props> = ({
           Latest tx-effects<span className="count">· last {txs.length}</span>
         </h3>
         <Link to="/tx-effects" className="view-all">
-          all txs ↗
+          all txs
         </Link>
       </div>
       <div className="row-head tx-cols">

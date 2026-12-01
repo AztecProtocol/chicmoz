@@ -1,4 +1,5 @@
 import { type FC } from "react";
+import { ExternalAnchor } from "~/components/common";
 import { StaticPage } from "./static-page";
 
 export const AboutUsPage: FC = () => (
@@ -17,13 +18,9 @@ export const AboutUsPage: FC = () => (
       The explorer was created by its original builders as a public good and
       is now operated by the Aztec Foundation. The source code remains open
       and contributions are welcome on{" "}
-      <a
-        href="https://github.com/AztecProtocol/chicmoz"
-        target="_blank"
-        rel="noreferrer"
-      >
+      <ExternalAnchor href="https://github.com/AztecProtocol/chicmoz">
         GitHub
-      </a>
+      </ExternalAnchor>
       .
     </p>
   </StaticPage>

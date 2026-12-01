@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { searchL2Api } from "~/api";
+import { ExternalAnchor } from "~/components/common/external-anchor";
 import { useChainHealth } from "~/hooks/use-chain-health";
 import {
   type ResponsiveBreakpoint,
@@ -346,18 +347,15 @@ export const TopBar: FC<Props> = ({ active = "home" }) => {
               <div className="dd-section" key={section.group}>
                 {section.items.map((item) =>
                   item.external ? (
-                    <a
+                    <ExternalAnchor
                       key={item.key}
                       href={item.to}
-                      target="_blank"
-                      rel="noreferrer"
                       role="menuitem"
                       className="dd-link external"
                       onClick={() => setMenuOpen(false)}
                     >
                       {item.label}
-                      <span className="ext">↗</span>
-                    </a>
+                    </ExternalAnchor>
                   ) : (
                     <Link
                       key={item.key}

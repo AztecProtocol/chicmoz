@@ -4,6 +4,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import { type FC, useMemo } from "react";
 import { type ChicmozL2ContractInstanceWithAztecScanNotes } from "~/api";
+import { ExternalAnchor } from "~/components/common";
 import { ConsoleHead, Shell } from "~/components/layout";
 import {
   useContractInstancesWithAztecScanNotes,
@@ -60,33 +61,24 @@ export const EcosystemPage: FC = () => {
           and PRs are very welcome.
         </p>
         <div className="eco-links">
-          <a
-            className="eco-link"
-            href="https://bridge.human.tech/"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Bridge via Human Tech <span className="ext">↗</span>
-          </a>
-          <a
+          <ExternalAnchor className="eco-link" href="https://bridge.human.tech/">
+            Bridge via Human Tech
+          </ExternalAnchor>
+          <ExternalAnchor
             className="eco-link"
             href="https://bridge.ravenhouse.xyz/"
-            target="_blank"
-            rel="noreferrer"
           >
-            Bridge via Raven House <span className="ext">↗</span>
-          </a>
-          <a
+            Bridge via Raven House
+          </ExternalAnchor>
+          <ExternalAnchor
             className="eco-link"
             href="https://aztec.network/projects"
-            target="_blank"
-            rel="noreferrer"
           >
-            Aztec Ecosystem Projects <span className="ext">↗</span>
-          </a>
-          <a className="eco-link" href={SDK_URL} target="_blank" rel="noreferrer">
-            Aztec-Scan SDK <span className="ext">↗</span>
-          </a>
+            Aztec Ecosystem Projects
+          </ExternalAnchor>
+          <ExternalAnchor className="eco-link" href={SDK_URL}>
+            Aztec-Scan SDK
+          </ExternalAnchor>
         </div>
 
         <details className="commission-drop" open={shouldOpenMetadataDocs}>
@@ -112,9 +104,9 @@ export const EcosystemPage: FC = () => {
               Aztec Scan Notes are a way to add metadata to contracts on the
               Aztec network. They are manually added by the AztecScan team. If
               you want to have your contract added here,{" "}
-              <a href={PROJECT_PR_URL} target="_blank" rel="noreferrer">
+              <ExternalAnchor href={PROJECT_PR_URL}>
                 please create a PR to this file
-              </a>
+              </ExternalAnchor>
               .{" "}
               AztecScanNotes are curated discoverability metadata; they do not
               imply artifact, source, or deployment verification.
@@ -127,9 +119,7 @@ export const EcosystemPage: FC = () => {
               Aztec Scan checks that the compiled artifact bytecode matches the
               registered on-chain contract class, then stores the artifact and
               contract name for display in the explorer. Please refer to{" "}
-              <a href={SDK_URL} target="_blank" rel="noreferrer">
-                our SDK
-              </a>{" "}
+              <ExternalAnchor href={SDK_URL}>our SDK</ExternalAnchor>{" "}
               for more information. This is separate from source-code and
               deployment verification.
             </p>
@@ -292,15 +282,13 @@ export const EcosystemPage: FC = () => {
                 </div>
               </div>
               {c.sourceCodeUrl && (
-                <a
+                <ExternalAnchor
                   className="src-link"
                   href={c.sourceCodeUrl}
-                  target="_blank"
-                  rel="noreferrer"
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <span>source ↗</span>
-                </a>
+                  <span>source</span>
+                </ExternalAnchor>
               )}
               <div className="foot">
                 <span className="tag-chip tag-chip-ok">verified</span>
@@ -318,9 +306,7 @@ export const EcosystemPage: FC = () => {
 
       <div className="eco-pr-cta">
         want your contract listed here?{" "}
-        <a href={PROJECT_PR_URL} target="_blank" rel="noreferrer">
-          open a PR on GitHub ↗
-        </a>
+        <ExternalAnchor href={PROJECT_PR_URL}>open a PR on GitHub</ExternalAnchor>
       </div>
     </Shell>
   );

@@ -6,6 +6,7 @@ export * from "./dashtec-address-link";
 export * from "./detail-empty-state";
 export * from "./detail-field";
 export * from "./etherscan-address-link";
+export * from "./external-anchor";
 export * from "./fee-payment-method-badge";
 export * from "./hash-cell";
 export * from "./pagination";

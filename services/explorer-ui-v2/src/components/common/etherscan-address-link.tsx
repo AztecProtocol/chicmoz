@@ -1,7 +1,7 @@
 import { getL1NetworkId } from "@chicmoz-pkg/types";
-import { ExternalLink } from "lucide-react";
 import { type FC } from "react";
 import { L2_NETWORK_ID } from "~/service/constants";
+import { ExternalAnchor } from "./external-anchor";
 
 interface Props {
   content: string;
@@ -26,28 +26,21 @@ export const EtherscanAddressLink: FC<Props> = ({
   content,
   endpoint,
   className,
-  showExternalLinkIcon = true,
+  showExternalLinkIcon,
   title = "View on Etherscan",
 }) => {
-  const cls = `etherscan-link${className ? ` ${className}` : ""}`;
-
   if (!ETHERSCAN_URL) {
     return <span className={className}>{content}</span>;
   }
 
   return (
-    <a
+    <ExternalAnchor
       href={`${ETHERSCAN_URL}${endpoint}`}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={cls}
+      className={`etherscan-link${className ? ` ${className}` : ""}`}
       title={title}
-      aria-label={title}
+      icon={showExternalLinkIcon}
     >
-      <span className="inline-flex items-center gap-0.5 whitespace-nowrap">
-        {content}
-        {showExternalLinkIcon ? <ExternalLink size={12} aria-hidden /> : null}
-      </span>
-    </a>
+      {content}
+    </ExternalAnchor>
   );
 };

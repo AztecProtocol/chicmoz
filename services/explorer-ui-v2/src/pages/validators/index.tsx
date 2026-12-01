@@ -38,7 +38,8 @@ const PAGE_SIZE = 20;
 
 export const ValidatorsPage: FC = () => {
   const navigate = useNavigate();
-  const { data: validators, isPending: validatorsLoading } = useL1L2Validators();
+  const { data: validators, isPending: validatorsLoading } =
+    useL1L2Validators();
   const { data: totals } = useValidatorTotals();
   const { data: chainInfo } = useChainInfo();
   const stakingAssetDecimals = chainInfo?.stakingAssetDecimals ?? 18;
@@ -323,10 +324,7 @@ export const ValidatorsPage: FC = () => {
                   onClick={(e) => e.stopPropagation()}
                   onKeyDown={(e) => e.stopPropagation()}
                 >
-                  <AddressEtherscanLink
-                    address={v.attester}
-                    showExternalLinkIcon={false}
-                  />
+                  <AddressEtherscanLink address={v.attester} />
                 </span>
                 <span className="stakebar">
                   <span className="bar">
