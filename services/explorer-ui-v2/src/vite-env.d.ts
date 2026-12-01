@@ -8,6 +8,7 @@ interface ImportMetaEnv {
   readonly VITE_CHICMOZ_ALL_UI_URLS?: string;
   readonly VITE_NETWORK_VERSION?: string;
   readonly VITE_VERSION_STRING?: string;
+  readonly VITE_CHICMOZ_V5_RETIRED_NOTICE?: string;
   readonly VITE_LOCAL_GREEN_FAVICON?: string;
 }
 

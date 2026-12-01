@@ -145,6 +145,10 @@ const startNode = async (chain: Chain, port = 0) => {
           },
         };
       }
+      case "eth_getBlockByHash":
+        return {
+          result: { hash: first, timestamp: toHex(1_700_000_000n) },
+        };
       case "eth_call": {
         const result =
           chain.calls?.[(first as { to: string }).to.toLowerCase()];

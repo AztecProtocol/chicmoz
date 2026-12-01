@@ -5,3 +5,110 @@ export const redactUrlForLogs = (value: string | undefined): string => {
 
   return "configured (redacted)";
 };
+
+// A scheme and everything after it up to a space or quote, so the path, query
+// and any credentials go with the host. file: URLs are the modules of stack
+// frames.
+const URL_PATTERN =
+  /(?<![a-z\d+.-])(?!file:)[a-z][a-z\d+.-]*:\/\/[^\s"'`<>]+/gi;
+
+// An IPv4 address, or a bracketed IPv6 one, with a port.
+const ADDRESS_WITH_PORT_PATTERN =
+  /(?:\b(?:\d{1,3}\.){3}\d{1,3}|\[[\da-f.]*:[\da-f:.]*\]):\d{1,5}\b/gi;
+
+// Shorter parts ("v1", "rpc", "mainnet", "ethereum") are words any error text
+// may hold; 9 still covers "localhost" and "127.0.0.1".
+const MIN_ENDPOINT_PART_LENGTH = 9;
+
+const decoded = (part: string) => {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+};
+
+type EndpointParts = { host: string[]; secret: string[] };
+
+/**
+ * The parts of `url`: its host with and without the port, and each hostname
+ * label (an IPv6 hostname without brackets); and, raw and decoded, its
+ * userinfo, path segments, query values and fragment.
+ */
+const endpointPartsOf = (url: string): EndpointParts => {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return { host: [], secret: [url] };
+  }
+  const hostname = parsed.hostname.replace(/^\[(.*)\]$/, "$1");
+  return {
+    host: [parsed.host, hostname, ...hostname.split(".")],
+    secret: [
+      parsed.username,
+      parsed.password,
+      ...parsed.pathname.split("/"),
+      ...parsed.search
+        .slice(1)
+        .split("&")
+        .map((pair) => pair.slice(pair.indexOf("=") + 1)),
+      parsed.hash.slice(1),
+    ].flatMap((part) => [part, decoded(part)]),
+  };
+};
+
+const escapeRegExp = (text: string) =>
+  text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Any of `parts` as a whole token: with no letter or digit beside it. */
+const wholeTokenPattern = (parts: string[], flags: string) => {
+  // Longest first, so a host with its port goes before the host alone.
+  const long = [
+    ...new Set(parts.filter((part) => part.length >= MIN_ENDPOINT_PART_LENGTH)),
+  ].sort((a, b) => b.length - a.length);
+  return long.length === 0
+    ? undefined
+    : new RegExp(
+        `(?<![A-Za-z\\d])(?:${long.map(escapeRegExp).join("|")})(?![A-Za-z\\d])`,
+        flags,
+      );
+};
+
+let endpointPatterns: RegExp[] = [];
+
+/**
+ * Makes `redactEndpoints` replace the parts of these endpoints from now on.
+ * Neither they nor the patterns built from them may be logged.
+ */
+export const setRedactedEndpoints = (urls: (string | undefined)[]) => {
+  const parts = urls
+    .filter((url): url is string => Boolean(url))
+    .map(endpointPartsOf);
+  endpointPatterns = [
+    // Hostnames are case-insensitive; keys and paths are not.
+    wholeTokenPattern(
+      parts.flatMap(({ host }) => host),
+      "gi",
+    ),
+    wholeTokenPattern(
+      parts.flatMap(({ secret }) => secret),
+      "g",
+    ),
+  ].filter((pattern): pattern is RegExp => pattern !== undefined);
+};
+
+/**
+ * `text` with every URL replaced by `<url>`, and by `<redacted>` every IP
+ * address with a port and every whole-token part of an endpoint given to
+ * `setRedactedEndpoints` (host, hostname label, userinfo, path segment, query
+ * value) of at least 9 characters, so a node that echoes its host or a key
+ * without the scheme is covered too.
+ */
+export const redactEndpoints = (text: string): string =>
+  endpointPatterns
+    .reduce(
+      (redacted, pattern) => redacted.replace(pattern, "<redacted>"),
+      text.replace(URL_PATTERN, "<url>"),
+    )
+    .replace(ADDRESS_WITH_PORT_PATTERN, "<redacted>");

@@ -160,5 +160,9 @@ export const VERSION_STRING =
     ? import.meta.env.VITE_VERSION_STRING.trim()
     : null;
 
+/** Whether this build shows the "Alpha V5 no longer supported" notice. */
+export const V5_RETIRED_NOTICE =
+  import.meta.env.VITE_CHICMOZ_V5_RETIRED_NOTICE === "true";
+
 /** Block cadence the health page shows (seconds). */
 export const BLOCK_TIME_TARGET_SECONDS = 36;

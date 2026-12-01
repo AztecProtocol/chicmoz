@@ -94,11 +94,7 @@ export const startContractWatchers = async (): Promise<UnwatchCallback> => {
 export const getFinalizedContractEvents = async () => {
   const contracts = await getL1Contracts();
   const latestHeight = await getLatestFinalizedHeight();
-  return getAllContractsEvents({
-    contracts,
-    latestHeight,
-    toBlock: "finalized",
-  });
+  return getAllContractsEvents({ contracts, latestHeight });
 };
 
 export const getAttestersView = async () => {
