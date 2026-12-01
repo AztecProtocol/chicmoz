@@ -6,6 +6,15 @@ import {
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+// What reading checkpoint 1 answers.
+const api = vi.hoisted(() => ({
+  getCheckpoint: (): Promise<unknown> => new Promise(() => undefined),
+}));
+vi.mock("~/api", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  CheckpointAPI: { getCheckpoint: () => api.getCheckpoint() },
+}));
+
 // The API modules read these from the env at import.
 vi.stubEnv("VITE_L2_NETWORK_ID", "SANDBOX");
 vi.stubEnv("VITE_API_URL", "https://api.test");
@@ -16,27 +25,36 @@ const { handleWebSocketMessage } = await import(
   "~/hooks/websocket/message-callbacks"
 );
 
-/** The hook's value, and the query it reads, once checkpoint 1 is `answer` (unset: not answered). */
-const firstEpochWith = (...answer: [] | [unknown]) => {
-  const queryClient = new QueryClient();
+/** One page's reading of the hook: `read` renders it and returns its value. */
+const firstEpochReader = () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   let epoch: bigint | undefined;
   const Probe = () => {
     epoch = useFirstCheckpointEpoch();
     return null;
   };
-  const render = () =>
+  const read = () => {
     renderToStaticMarkup(
       <QueryClientProvider client={queryClient}>
         <Probe />
       </QueryClientProvider>,
     );
-  render();
+    return epoch;
+  };
+  read();
   const [query] = queryClient.getQueryCache().getAll();
+  return { read, query, queryClient };
+};
+
+/** The hook's value, and the query it reads, once checkpoint 1 is `answer` (unset: not answered). */
+const firstEpochWith = (...answer: [] | [unknown]) => {
+  const { read, query, queryClient } = firstEpochReader();
   if (answer.length > 0) {
     queryClient.setQueryData(query.queryKey, answer[0]);
-    render();
   }
-  return { epoch, query, queryClient };
+  return { epoch: read(), query, queryClient };
 };
 
 /** Whether the hook reads checkpoint 1 again after `query`'s last answer. */
@@ -62,6 +80,17 @@ describe("useFirstCheckpointEpoch", () => {
     ["found", [{ epoch: 7 }], 7n],
   ] as const)("is %s → %s", (_, answer, expected) => {
     expect(firstEpochWith(...answer).epoch).toBe(expected);
+  });
+
+  it("stays at 0 after a failed read while the next read is under way", async () => {
+    const { read, query } = firstEpochReader();
+    api.getCheckpoint = () => Promise.reject(new Error("unavailable"));
+    await query.fetch().catch(() => undefined);
+    api.getCheckpoint = () => new Promise(() => undefined);
+    void query.fetch();
+
+    // A query with no data is pending again, its error cleared, while it reads.
+    expect([query.state.status, read()]).toEqual(["pending", 0n]);
   });
 
   it("reads checkpoint 1 again until a stored proposal of it fixes its epoch", () => {
