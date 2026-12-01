@@ -9,6 +9,7 @@ export * from "./etherscan-address-link";
 export * from "./fee-payment-method-badge";
 export * from "./hash-cell";
 export * from "./pagination";
+export * from "./proofs-table";
 export * from "./proposal-address-link";
 export * from "./skeleton";
 export * from "./status-pill";

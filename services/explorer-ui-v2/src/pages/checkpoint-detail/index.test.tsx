@@ -142,15 +142,19 @@ describe("CheckpointDetailPage", () => {
       ...onL1.blocks.map(({ height }) => `/blocks/${height}`),
     ]);
     expect(links).toContain("/checkpoints/33608");
+    expect(links.filter((href) => href.startsWith("/epochs/"))).toEqual([
+      "/epochs/1058",
+    ]);
     expect(text).not.toContain("not on L1 yet");
     expect(text).not.toContain("Other proposals with this number");
   });
 
   it("shows a checkpoint not on L1 yet as a normal state, with no epoch and no proof", () => {
-    const { text } = render(notOnL1);
+    const { text, links } = render(notOnL1);
 
     expect(text).toContain("Settlement L1 proposal not on L1 yet");
     expect(text).toContain("Epoch not known yet");
+    expect(links.some((href) => href.startsWith("/epochs/"))).toBe(false);
     expect(text).toContain("Blocks #46,972 – #46,972 · 1 block ");
     expect(text).toContain("Proofs finalized on Ethereum not proven yet");
     expect(text).not.toContain("couldn't load");

@@ -28,6 +28,7 @@ const ValidatorsIndexLazyImport = createFileRoute('/validators/')()
 const TxEffectsIndexLazyImport = createFileRoute('/tx-effects/')()
 const HealthIndexLazyImport = createFileRoute('/health/')()
 const GovernanceIndexLazyImport = createFileRoute('/governance/')()
+const EpochsIndexLazyImport = createFileRoute('/epochs/')()
 const ContractsIndexLazyImport = createFileRoute('/contracts/')()
 const CheckpointsIndexLazyImport = createFileRoute('/checkpoints/')()
 const BlocksIndexLazyImport = createFileRoute('/blocks/')()
@@ -37,6 +38,7 @@ const ValidatorsAttesterAddressLazyImport = createFileRoute(
 const TxEffectsHashLazyImport = createFileRoute('/tx-effects/$hash')()
 const L1ContractEventsLazyImport = createFileRoute('/l1/contract-events')()
 const HealthAztecscanLazyImport = createFileRoute('/health/aztecscan')()
+const EpochsEpochNumberLazyImport = createFileRoute('/epochs/$epochNumber')()
 const CheckpointsCheckpointNumberLazyImport = createFileRoute(
   '/checkpoints/$checkpointNumber',
 )()
@@ -131,6 +133,11 @@ const GovernanceIndexLazyRoute = GovernanceIndexLazyImport.update({
   import('./routes/governance/index.lazy').then((d) => d.Route),
 )
 
+const EpochsIndexLazyRoute = EpochsIndexLazyImport.update({
+  path: '/epochs/',
+  getParentRoute: () => rootRoute,
+} as any).lazy(() => import('./routes/epochs/index.lazy').then((d) => d.Route))
+
 const ContractsIndexLazyRoute = ContractsIndexLazyImport.update({
   path: '/contracts/',
   getParentRoute: () => rootRoute,
@@ -177,6 +184,13 @@ const HealthAztecscanLazyRoute = HealthAztecscanLazyImport.update({
   getParentRoute: () => rootRoute,
 } as any).lazy(() =>
   import('./routes/health/aztecscan.lazy').then((d) => d.Route),
+)
+
+const EpochsEpochNumberLazyRoute = EpochsEpochNumberLazyImport.update({
+  path: '/epochs/$epochNumber',
+  getParentRoute: () => rootRoute,
+} as any).lazy(() =>
+  import('./routes/epochs/$epochNumber.lazy').then((d) => d.Route),
 )
 
 const CheckpointsCheckpointNumberLazyRoute =
@@ -327,6 +341,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CheckpointsCheckpointNumberLazyImport
       parentRoute: typeof rootRoute
     }
+    '/epochs/$epochNumber': {
+      id: '/epochs/$epochNumber'
+      path: '/epochs/$epochNumber'
+      fullPath: '/epochs/$epochNumber'
+      preLoaderRoute: typeof EpochsEpochNumberLazyImport
+      parentRoute: typeof rootRoute
+    }
     '/health/aztecscan': {
       id: '/health/aztecscan'
       path: '/health/aztecscan'
@@ -374,6 +395,13 @@ declare module '@tanstack/react-router' {
       path: '/contracts'
       fullPath: '/contracts'
       preLoaderRoute: typeof ContractsIndexLazyImport
+      parentRoute: typeof rootRoute
+    }
+    '/epochs/': {
+      id: '/epochs/'
+      path: '/epochs'
+      fullPath: '/epochs'
+      preLoaderRoute: typeof EpochsIndexLazyImport
       parentRoute: typeof rootRoute
     }
     '/governance/': {
@@ -456,6 +484,7 @@ export const routeTree = rootRoute.addChildren({
   AddressAddressLazyRoute,
   BlocksBlockNumberLazyRoute,
   CheckpointsCheckpointNumberLazyRoute,
+  EpochsEpochNumberLazyRoute,
   HealthAztecscanLazyRoute,
   L1ContractEventsLazyRoute,
   TxEffectsHashLazyRoute,
@@ -463,6 +492,7 @@ export const routeTree = rootRoute.addChildren({
   BlocksIndexLazyRoute,
   CheckpointsIndexLazyRoute,
   ContractsIndexLazyRoute,
+  EpochsIndexLazyRoute,
   GovernanceIndexLazyRoute,
   HealthIndexLazyRoute,
   TxEffectsIndexLazyRoute,
@@ -495,6 +525,7 @@ export const routeTree = rootRoute.addChildren({
         "/address/$address",
         "/blocks/$blockNumber",
         "/checkpoints/$checkpointNumber",
+        "/epochs/$epochNumber",
         "/health/aztecscan",
         "/l1/contract-events",
         "/tx-effects/$hash",
@@ -502,6 +533,7 @@ export const routeTree = rootRoute.addChildren({
         "/blocks/",
         "/checkpoints/",
         "/contracts/",
+        "/epochs/",
         "/governance/",
         "/health/",
         "/tx-effects/",
@@ -545,6 +577,9 @@ export const routeTree = rootRoute.addChildren({
     "/checkpoints/$checkpointNumber": {
       "filePath": "checkpoints/$checkpointNumber.lazy.tsx"
     },
+    "/epochs/$epochNumber": {
+      "filePath": "epochs/$epochNumber.lazy.tsx"
+    },
     "/health/aztecscan": {
       "filePath": "health/aztecscan.lazy.tsx"
     },
@@ -565,6 +600,9 @@ export const routeTree = rootRoute.addChildren({
     },
     "/contracts/": {
       "filePath": "contracts/index.lazy.tsx"
+    },
+    "/epochs/": {
+      "filePath": "epochs/index.lazy.tsx"
     },
     "/governance/": {
       "filePath": "governance/index.lazy.tsx"

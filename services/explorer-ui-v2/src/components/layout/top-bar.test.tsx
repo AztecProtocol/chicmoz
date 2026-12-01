@@ -51,4 +51,12 @@ describe("TopBar", () => {
     );
     expect(html).not.toMatch(/class="topnav">[^]*Checkpoints[^]*<\/nav>/);
   });
+
+  it("lists Epochs right after Checkpoints under More and marks it on an epoch page", () => {
+    const html = renderToStaticMarkup(<TopBar active="epochs" />);
+
+    expect(html).toContain(
+      '<a href="/checkpoints" class="dd-link" role="menuitem">Checkpoints</a><a href="/epochs" class="dd-link active" role="menuitem">Epochs</a>',
+    );
+  });
 });

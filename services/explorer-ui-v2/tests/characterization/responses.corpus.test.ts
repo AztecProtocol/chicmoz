@@ -117,6 +117,39 @@ const CHECKPOINT_33600_SUMMARY = {
   },
 };
 
+// Testnet epoch 1058 of 32 slots, with recorded checkpoint 33600 as its only
+// stored checkpoint.
+const EPOCH_1058_SUMMARY = {
+  epochNumber: 1058,
+  epochDuration: 32,
+  firstSlot: 33856,
+  lastSlot: 33887,
+  ended: true,
+  status: "finalized",
+  firstCheckpoint: "33600",
+  lastCheckpoint: "33600",
+  checkpointCount: 1,
+  firstBlock: "46972",
+  lastBlock: "46977",
+  blockCount: 6,
+  txCount: 6,
+  firstBlockTimestamp: 1795107396000,
+  lastBlockTimestamp: 1795107396000,
+  proofs: [
+    {
+      proverId: "0xa09d54bcfb72099c286c5fbbc044a5d1873e99b2",
+      lastCheckpointNumber: "33608",
+      l1BlockNumber: "12169799",
+      l1BlockHash:
+        "0x59aa79c8708f7a9b4774ec9ea9baf282402c61d804dabeb6bc6652cc76d812f1",
+      l1BlockTimestamp: 1795108524000,
+      l1TransactionHash:
+        "0x87a37f458fa5d6da03be66ec51600ef0bf0918f9e3bee0cc06fd2d5b7737e2e8",
+      isFinalized: true,
+    },
+  ],
+};
+
 // No recording has these bodies; each is a stored row as explorer-api
 // serializes it (bigint as a decimal string, timestamps in ms).
 const CONSTRUCTED: [string, Case & { path: string; body: unknown }][] = [
@@ -275,6 +308,24 @@ const CONSTRUCTED: [string, Case & { path: string; body: unknown }][] = [
       path: "/l2/checkpoints?from=33600&limit=20",
       call: () => api.CheckpointAPI.getCheckpoints(33600n, 20),
       body: [CHECKPOINT_33600_SUMMARY],
+    },
+  ],
+  [
+    "epoch",
+    {
+      uiModule: "epoch",
+      path: "/l2/epochs/1058",
+      call: (at) => api.EpochAPI.getEpoch(lastSegment(at)),
+      body: { ...EPOCH_1058_SUMMARY, checkpoints: [CHECKPOINT_33600_SUMMARY] },
+    },
+  ],
+  [
+    "epochs",
+    {
+      uiModule: "epoch",
+      path: "/l2/epochs?from=1058&limit=10",
+      call: () => api.EpochAPI.getEpochs(1058n, 10),
+      body: [EPOCH_1058_SUMMARY],
     },
   ],
 ];

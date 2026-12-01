@@ -2,6 +2,7 @@ import {
   CHECKPOINT_BLOCKS_MAX,
   CHECKPOINT_OTHER_PROPOSALS_MAX,
   CHECKPOINT_PROOFS_MAX,
+  EPOCH_CHECKPOINTS_MAX,
   chicmozChainInfoSchema,
   chicmozContractInstanceBalanceSchema,
   chicmozFeeRecipientSchema,
@@ -17,6 +18,8 @@ import {
   chicmozL2CheckpointSummarySchema,
   chicmozL2ContractClassRegisteredEventSchema,
   chicmozL2ContractInstanceDeployedEventSchema,
+  chicmozL2EpochSchema,
+  chicmozL2EpochSummarySchema,
   chicmozL2ContractInstanceDeployerMetadataSchema,
   chicmozL2ContractInstanceVerifiedDeploymentArgumentsSchema,
   chicmozL2PendingTxSchema,
@@ -147,6 +150,14 @@ const cleanedCheckpointSummarySchema = chicmozL2CheckpointSummarySchema.extend({
     summaryShape.proposedOnL1,
   ),
 });
+const cleanedCheckpointProofSchema = chicmozL2CheckpointProofSchema.extend({
+  lastCheckpointNumber: decimalString(
+    chicmozL2CheckpointProofSchema.shape.lastCheckpointNumber,
+  ),
+  l1BlockNumber: decimalString(
+    chicmozL2CheckpointProofSchema.shape.l1BlockNumber,
+  ),
+});
 const cleanedCheckpointSchema = cleanedCheckpointSummarySchema.extend({
   blocks: describedAs(
     z
@@ -159,18 +170,7 @@ const cleanedCheckpointSchema = cleanedCheckpointSummarySchema.extend({
     detailShape.blocks,
   ),
   proofs: describedAs(
-    z
-      .array(
-        chicmozL2CheckpointProofSchema.extend({
-          lastCheckpointNumber: decimalString(
-            chicmozL2CheckpointProofSchema.shape.lastCheckpointNumber,
-          ),
-          l1BlockNumber: decimalString(
-            chicmozL2CheckpointProofSchema.shape.l1BlockNumber,
-          ),
-        }),
-      )
-      .max(CHECKPOINT_PROOFS_MAX),
+    z.array(cleanedCheckpointProofSchema).max(CHECKPOINT_PROOFS_MAX),
     detailShape.proofs,
   ),
   otherProposals: describedAs(
@@ -193,6 +193,29 @@ export const checkpointResponse = getResponse(
 export const checkpointSummaryResponseArray = getResponse(
   z.array(cleanedCheckpointSummarySchema),
   "checkpointSummaryArray",
+);
+
+const { shape: epochShape } = chicmozL2EpochSchema;
+const cleanedEpochSummarySchema = chicmozL2EpochSummarySchema.extend({
+  firstCheckpoint: decimalString(epochShape.firstCheckpoint),
+  lastCheckpoint: decimalString(epochShape.lastCheckpoint),
+  firstBlock: decimalString(epochShape.firstBlock),
+  lastBlock: decimalString(epochShape.lastBlock),
+  proofs: describedAs(
+    z.array(cleanedCheckpointProofSchema).max(CHECKPOINT_PROOFS_MAX),
+    epochShape.proofs,
+  ),
+});
+const cleanedEpochSchema = cleanedEpochSummarySchema.extend({
+  checkpoints: describedAs(
+    z.array(cleanedCheckpointSummarySchema).max(EPOCH_CHECKPOINTS_MAX),
+    epochShape.checkpoints,
+  ),
+});
+export const epochResponse = getResponse(cleanedEpochSchema, "epoch");
+export const epochSummaryResponseArray = getResponse(
+  z.array(cleanedEpochSummarySchema),
+  "epochSummaryArray",
 );
 
 // The feeRecipientResponseArray already has the correct fix

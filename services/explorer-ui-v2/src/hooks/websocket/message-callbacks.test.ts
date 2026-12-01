@@ -11,12 +11,14 @@ const { queryKeyGenerator } = await import("~/hooks/api");
 
 describe("handleWebSocketMessage", () => {
   it.each([{ block: {} }, { l2Tips: {} }])(
-    "marks the checkpoint detail and list stale on %j",
+    "marks the checkpoint and epoch details and lists stale on %j",
     async (frame) => {
       const queryClient = new QueryClient();
       const keys = [
         queryKeyGenerator.checkpoint("33600"),
         queryKeyGenerator.checkpoints("33600", 21),
+        queryKeyGenerator.epoch("1058"),
+        queryKeyGenerator.epochs("1058", 11),
       ];
       for (const key of keys) {
         queryClient.setQueryData(key, null);
@@ -24,7 +26,7 @@ describe("handleWebSocketMessage", () => {
       await handleWebSocketMessage(queryClient, JSON.stringify(frame));
       expect(
         keys.map((key) => queryClient.getQueryState(key)?.isInvalidated),
-      ).toEqual([true, true]);
+      ).toEqual([true, true, true, true]);
     },
   );
 });
