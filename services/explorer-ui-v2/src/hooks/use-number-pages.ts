@@ -34,10 +34,12 @@ export const useNumberPages = <T>({
   const head = useList(undefined, size);
   const newest = head.data?.[0];
   const headTop = newest === undefined ? undefined : numberOf(newest);
-  // The pin follows the page shown, not the one asked for: a list that
-  // shrinks back to its first page drops it there.
+  // Settled on each answer of the head: the pin belongs to the page shown,
+  // not the one asked for, and never lies above the newest row.
   const view =
-    headTop === undefined ? stored : settleView(stored, headTop, bottom, size);
+    head.data === undefined
+      ? stored
+      : settleView(stored, headTop, bottom, size);
   if (view !== stored) {
     setView(view);
   }

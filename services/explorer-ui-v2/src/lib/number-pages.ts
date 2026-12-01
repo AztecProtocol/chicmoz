@@ -43,20 +43,23 @@ export const turnPage = (
   next === 0 ? { page: 0 } : { page: next, top: view.top ?? headTop };
 
 /**
- * The view the list shows: the page clamped to the pages counted from its
- * pin, and no pin on the first page, which follows the newest row. Returns
- * `view` itself when it already is that.
+ * The view the list shows once its newest row is known (`headTop`, undefined
+ * for an empty list): the page clamped to the pages counted from its pin,
+ * and no pin on the first page, which follows the newest row. A pin never
+ * lies above the newest row: rows removed above it move it down, so no page
+ * counts numbers the list no longer holds, and an empty list has only its
+ * first page. Returns `view` itself when it already is that.
  */
 export const settleView = (
   view: PageView,
-  headTop: bigint,
+  headTop: bigint | undefined,
   bottom: bigint,
   size: number,
 ): PageView => {
-  if (view.page === 0) {
-    return view.top === undefined ? view : { page: 0 };
+  if (view.page === 0 || headTop === undefined) {
+    return view.page === 0 && view.top === undefined ? view : { page: 0 };
   }
-  const top = view.top ?? headTop;
+  const top = view.top === undefined || view.top > headTop ? headTop : view.top;
   const page = Math.min(view.page, pageCount(top, bottom, size) - 1);
   if (page === 0) {
     return { page: 0 };
