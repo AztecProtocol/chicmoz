@@ -5,6 +5,7 @@ import {
   pageCount,
   pageNumbers,
   pageSlots,
+  settleView,
   turnPage,
 } from "~/lib/number-pages";
 
@@ -29,15 +30,21 @@ export const useNumberPages = <T>({
   bottom,
   numberOf,
 }: Options<T>) => {
-  const [view, setView] = useState<PageView>({ page: 0 });
+  const [stored, setView] = useState<PageView>({ page: 0 });
   const head = useList(undefined, size);
   const newest = head.data?.[0];
   const headTop = newest === undefined ? undefined : numberOf(newest);
-  const top = view.page === 0 ? headTop : (view.top ?? headTop);
+  // The pin follows the page shown, not the one asked for: a list that
+  // shrinks back to its first page drops it there.
+  const view =
+    headTop === undefined ? stored : settleView(stored, headTop, bottom, size);
+  if (view !== stored) {
+    setView(view);
+  }
+  const top = view.page === 0 ? headTop : view.top;
   const totalPages =
     top === undefined ? undefined : pageCount(top, bottom, size);
-  const page =
-    totalPages === undefined ? 0 : Math.min(view.page, totalPages - 1);
+  const page = totalPages === undefined ? 0 : view.page;
   const numbers =
     top === undefined ? undefined : pageNumbers(top, bottom, size, page);
   // Page 0 is the head request itself.
@@ -45,7 +52,8 @@ export const useNumberPages = <T>({
   return {
     page,
     totalPages,
-    setPage: (next: number) => setView(turnPage(view, next, headTop)),
+    setPage: (next: number) =>
+      setView((current) => turnPage(current, next, headTop)),
     slots:
       numbers && list.data
         ? pageSlots(numbers, list.data, numberOf)

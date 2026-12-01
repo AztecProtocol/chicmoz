@@ -42,6 +42,28 @@ export const turnPage = (
 ): PageView =>
   next === 0 ? { page: 0 } : { page: next, top: view.top ?? headTop };
 
+/**
+ * The view the list shows: the page clamped to the pages counted from its
+ * pin, and no pin on the first page, which follows the newest row. Returns
+ * `view` itself when it already is that.
+ */
+export const settleView = (
+  view: PageView,
+  headTop: bigint,
+  bottom: bigint,
+  size: number,
+): PageView => {
+  if (view.page === 0) {
+    return view.top === undefined ? view : { page: 0 };
+  }
+  const top = view.top ?? headTop;
+  const page = Math.min(view.page, pageCount(top, bottom, size) - 1);
+  if (page === 0) {
+    return { page: 0 };
+  }
+  return page === view.page && top === view.top ? view : { page, top };
+};
+
 /** Each number of `page`, highest first, with the row of that number or undefined. */
 export const pageSlots = <T>(
   { high, low }: NumberPage,

@@ -32,14 +32,14 @@ const useList = (from: bigint | undefined, limit: number) => {
   return { data, isPending: false, isError: false } as UseQueryResult<Row[]>;
 };
 
-const renderWith = (head: bigint) => {
+const renderWith = (head: bigint, bottom = 0n) => {
   newest = head;
   let pages: Pages | undefined;
   const List = () => {
     pages = useNumberPages({
       useList,
       size: 10,
-      bottom: 0n,
+      bottom,
       numberOf: (row: Row) => row.number,
     });
     return null;
@@ -65,5 +65,13 @@ describe("useNumberPages", () => {
 
     expect(pages.page).toBe(1);
     expect(numbersOf(pages)).toEqual(down(17n, 10));
+  });
+
+  it("follows the newest row again when a rising bottom leaves only the first page", () => {
+    renderWith(19n).setPage(1);
+    const pages = renderWith(20n, 15n);
+
+    expect([pages.page, pages.totalPages]).toEqual([0, 1]);
+    expect(numbersOf(pages)).toEqual(down(20n, 6));
   });
 });
