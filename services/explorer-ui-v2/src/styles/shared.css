@@ -201,6 +201,91 @@
   color: #8a6400;
 }
 
+/* The notice that Alpha V5 is no longer supported, under the topbar. */
+.retired-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid rgba(113, 94, 194, 0.5);
+  border-radius: var(--radius);
+  background: var(--bg-1);
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.retired-notice-tag {
+  flex: none;
+  margin-top: 2px;
+  padding: 2px 8px;
+  border: 1px solid rgba(113, 94, 194, 0.5);
+  border-radius: 999px;
+  font: 10px var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--purple-soft);
+}
+.light .retired-notice-tag {
+  color: var(--purple);
+}
+.retired-notice-text {
+  flex: 1;
+  min-width: 0;
+}
+.retired-notice-text strong {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--ink-1);
+  font-size: 14px;
+  font-weight: 500;
+}
+.retired-notice-text p {
+  margin: 0;
+}
+.retired-notice-dismiss {
+  flex: none;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: transparent;
+  font: 10px var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+.retired-notice-dismiss:hover {
+  color: var(--purple-soft);
+  border-color: var(--purple);
+  background: var(--bg-2);
+}
+.light .retired-notice-dismiss:hover {
+  color: var(--purple);
+}
+/* An outline, not a shadow: forced-colors mode drops shadows and recolours borders. */
+.retired-notice-dismiss:focus-visible {
+  outline: 2px solid var(--purple-soft);
+  outline-offset: 2px;
+}
+.light .retired-notice-dismiss:focus-visible {
+  outline-color: var(--purple);
+}
+/* The topbar wraps at this width too. */
+@media (max-width: 720px) {
+  .retired-notice {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .retired-notice-text {
+    flex-basis: 100%;
+  }
+}
+
 .search {
   flex: 1;
   max-width: 560px;

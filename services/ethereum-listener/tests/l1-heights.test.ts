@@ -1,5 +1,5 @@
 import { loadFixture } from "@chicmoz/test-harness";
-import { getAddress } from "viem";
+import { getAddress, pad, toHex } from "viem";
 import {
   afterAll,
   beforeAll,
@@ -29,6 +29,7 @@ const seam = vi.hoisted(() => {
   vi.stubEnv("L2_NETWORK_ID", "TESTNET");
   vi.stubEnv("KAFKA_NAMESPACE", undefined);
   return {
+    /** The block the node answering a log read resolves `finalized` to. */
     tip: 0n,
     /** Logs on L1, keyed `<contract address>.<event name>`. */
     chain: new Map<string, Log[]>(),
@@ -41,7 +42,7 @@ const seam = vi.hoisted(() => {
     /** L1 block number of every event the bus accepted. */
     published: [] as bigint[],
     failPublish: new Set<bigint>(),
-    /** Blocks whose getBlock rejects. */
+    /** Blocks whose read rejects. */
     failRead: new Set<bigint>(),
     rows: new Map<string, unknown>(),
   };
@@ -51,10 +52,13 @@ const seam = vi.hoisted(() => {
 vi.mock("viem", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   createPublicClient: () => ({
-    getBlock: ({ blockNumber }: { blockNumber: bigint }) =>
-      seam.failRead.has(blockNumber)
+    // eth_getBlockByHash; a log's block hash is its block number (logsAt).
+    request: ({ params: [blockHash] }: { params: [string] }) =>
+      seam.failRead.has(BigInt(blockHash))
         ? Promise.reject(new Error("L1 read failed"))
-        : Promise.resolve({ timestamp: 1_700_000_000n + blockNumber * 12n }),
+        : Promise.resolve({
+            timestamp: `0x${(1_700_000_000n + BigInt(blockHash) * 12n).toString(16)}`,
+          }),
     readContract: ({ functionName }: { functionName: string }) =>
       functionName in seam.contractReads
         ? Promise.resolve(seam.contractReads[functionName])
@@ -259,6 +263,7 @@ const logsAt = (f: Family, heights: bigint[]) =>
   heights.map((blockNumber) => ({
     ...f.template,
     blockNumber,
+    blockHash: pad(toHex(blockNumber), { size: 32 }),
     logIndex: nextLogIndex++,
   }));
 const stream = (f: Family) => `${contracts[f.contract].address}.${f.eventName}`;
@@ -280,8 +285,7 @@ const readsOf = (f: Family) =>
   seam.reads
     .filter((read) => read.stream === stream(f))
     .map(({ fromBlock, toBlock }) => ({ fromBlock, toBlock }));
-const poll = () =>
-  getAllContractsEvents({ contracts, latestHeight: TIP, toBlock: "finalized" });
+const poll = () => getAllContractsEvents({ contracts, latestHeight: TIP });
 const watchedFrom = (f: Family) => seam.watches.get(stream(f))?.fromBlock;
 
 beforeAll(async () => {
@@ -325,8 +329,29 @@ describe("finalized poller heights", () => {
       expect(stored(f).latestFinalizedHeight).toBe(TIP);
       expect(readsOf(f)).toEqual([
         { fromBlock: H0 + 1n, toBlock: CHUNK_END },
-        { fromBlock: CHUNK_END + 1n, toBlock: "finalized" },
+        { fromBlock: CHUNK_END + 1n, toBlock: TIP },
       ]);
+    },
+  );
+
+  // Catches a range asked up to the finalized tag: behind an endpoint that
+  // balances requests over several nodes, the node answering the log read can
+  // resolve it below the finalized block the poll read first and stores.
+  it.each([ROLLUP, GOVERNANCE, GENERIC])(
+    "$family: a log past the finalized block of the node answering the log read is still delivered",
+    async (f) => {
+      seam.rows.set(heightKey(f), {
+        latestPendingHeight: CHUNK_END,
+        latestFinalizedHeight: CHUNK_END,
+      });
+      const lagging = TIP - 32n;
+      seam.tip = lagging;
+      seam.chain.set(stream(f), logsAt(f, [lagging + 1n]));
+      await poll();
+      seam.tip = TIP;
+      await poll();
+      expect(seam.published).toEqual([lagging + 1n]);
+      expect(stored(f).latestFinalizedHeight).toBe(TIP);
     },
   );
 

@@ -6,7 +6,7 @@ import {
 import { AZTEC_RPC_URLS } from "../../../environment.js";
 import { onL2RpcNodeError } from "../../../events/emitted/index.js";
 import { logger } from "../../../logger.js";
-import { redactError } from "./redact-urls.js";
+import { redactError, redactUrls } from "./redact-urls.js";
 
 export interface RpcNode {
   name: string;
@@ -187,6 +187,19 @@ export const checkValidatorStats = async () => {
   logger.warn("No nodes in the pool were able to provide validator stats.");
 };
 
+// A cause can be a node's own JSON-RPC error, remote text of any size that no
+// redaction saw, so it is bounded before the URL pattern runs on it.
+const CAUSE_READ_LIMIT = 8_000;
+const CAUSE_LOG_LIMIT = 2_000;
+
+const loggedCause = (cause: unknown) => {
+  const text = String(JSON.stringify(cause));
+  const redacted = redactUrls(text.slice(0, CAUSE_READ_LIMIT));
+  return text.length > CAUSE_READ_LIMIT || redacted.length > CAUSE_LOG_LIMIT
+    ? `${redacted.slice(0, CAUSE_LOG_LIMIT)}…[cut]`
+    : redacted;
+};
+
 export const setNodeOffline = <K extends keyof AztecNode>(
   node: RpcNode,
   fnName: K,
@@ -201,7 +214,7 @@ export const setNodeOffline = <K extends keyof AztecNode>(
   }
   logger.warn(
     `⚠️ ⚠️ ⚠️  Node ${node.name} failed to call ${fnName} with args: ${JSON.stringify(args)}. ${
-      (e as Error).cause ? `Cause: ${JSON.stringify((e as Error).cause)}` : ""
+      (e as Error).cause ? `Cause: ${loggedCause((e as Error).cause)}` : ""
     } ${
       nodeAlreadyOffline
         ? "is already marked as offline."

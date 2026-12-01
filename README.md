@@ -387,12 +387,13 @@ The architecture follows an event-driven pattern:
 
 ### explorer-ui-v2 Configuration
 
-| Environment Variable | Description                     | Default Value |
-| -------------------- | ------------------------------- | ------------- |
-| `VITE_API_URL`       | URL of the explorer-api service | `/api`        |
-| `VITE_WS_URL`        | URL of the WebSocket service    | `/ws`         |
-| `VITE_NETWORK_NAME`  | Human-readable network name     | `Sandbox`     |
-| `VITE_L2_NETWORK_ID` | Identifier for the L2 network   | Required      |
+| Environment Variable             | Description                              | Default Value |
+| -------------------------------- | ---------------------------------------- | ------------- |
+| `VITE_API_URL`                   | URL of the explorer-api service          | `/api`        |
+| `VITE_WS_URL`                    | URL of the WebSocket service             | `/ws`         |
+| `VITE_NETWORK_NAME`              | Human-readable network name              | `Sandbox`     |
+| `VITE_L2_NETWORK_ID`             | Identifier for the L2 network            | Required      |
+| `VITE_CHICMOZ_V5_RETIRED_NOTICE` | Exactly `true` shows the Alpha V5 notice | Unset         |
 
 ## Common Development Workflows
 
