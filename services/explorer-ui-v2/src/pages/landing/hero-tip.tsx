@@ -1,9 +1,10 @@
 import { type ChicmozChainInfo, type UiBlockTable } from "@chicmoz-pkg/types";
 import { Link } from "@tanstack/react-router";
 import { type FC } from "react";
-import { Countdown } from "~/components/common";
+import { BlockClock } from "~/components/common";
 import { useFirstSeenAt } from "~/hooks/use-first-seen-at";
 import { blockStatusToDisplay } from "~/lib/block-status";
+import { type BlockRhythm } from "~/lib/block-time";
 import { ageStr, fmtNum, truncateHashString } from "~/lib/utils";
 import { DEPLOYMENT_STATUS } from "~/service/constants";
 
@@ -12,10 +13,14 @@ const isArchived = DEPLOYMENT_STATUS === "archived";
 
 interface Props {
   chainInfo: ChicmozChainInfo | undefined;
-  /** Seconds per block the next-block countdown runs. */
-  blockSeconds: number;
+  /** The chain's recent rhythm, from the latest canonical blocks. */
+  rhythm: BlockRhythm | undefined;
+  /** When the latest-blocks list last answered (ms), 0 before it has. */
+  observedAt: number;
   finalizedBlock: UiBlockTable | undefined;
   latestBlock: UiBlockTable | undefined;
+  /** The latest-blocks list's hashes: a tip that list held before is not new. */
+  listedHashes: readonly string[];
   provenBlock: UiBlockTable | undefined;
 }
 
@@ -32,18 +37,20 @@ const STATUS_LABEL: Record<string, string> = {
 export const HeroTip: FC<Props> = ({
   finalizedBlock,
   latestBlock,
+  listedHashes,
   provenBlock,
   chainInfo,
-  blockSeconds,
+  rhythm,
+  observedAt,
 }) => {
-  const firstSeenAt = useFirstSeenAt(latestBlock?.blockHash);
+  const seen = useFirstSeenAt(latestBlock?.blockHash, listedHashes);
   // A block is built in the slot before the one its checkpoint targets and
   // carries that slot's start, so it is seen up to a slot and an L1 slot
   // before its timestamp: its age runs from whichever came first.
   const latestTs =
     latestBlock?.timestamp !== undefined
-      ? Math.min(Number(latestBlock.timestamp), firstSeenAt)
-      : firstSeenAt;
+      ? Math.min(Number(latestBlock.timestamp), seen.at)
+      : seen.at;
   const latestHeight = latestBlock?.height
     ? Number(latestBlock.height)
     : undefined;
@@ -148,7 +155,13 @@ export const HeroTip: FC<Props> = ({
         {isArchived ? (
           <div className="kicker">No new blocks · archived rollup</div>
         ) : (
-          <Countdown avgSec={blockSeconds} latestBlockTs={latestTs} />
+          <BlockClock
+            since={seen.since}
+            seenAt={seen.at}
+            arrived={seen.arrived}
+            observedAt={observedAt}
+            rhythm={rhythm}
+          />
         )}
       </div>
     </div>

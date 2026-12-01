@@ -20,7 +20,7 @@ export const useLatestBlock = (): UseQueryResult<
   return useQuery<ChicmozL2BlockLight, Error>({
     queryKey: queryKeyGenerator.latestBlock,
     queryFn: BlockAPI.getLatestBlock,
-    // Tip drives the live countdown, so we poll a bit more often; the WS
+    // The tip moves every few seconds, so it polls more often; the WS
     // listener will usually invalidate the cache before the interval fires.
     refetchInterval: LIVE_REFETCH_INTERVAL,
   });
@@ -51,6 +51,8 @@ export const useLatestTableBlocks = (): UseQueryResult<
     queryKey: queryKeyGenerator.latestTableBlocks,
     queryFn: () => BlockAPI.getLatestTableBlocks(),
     refetchInterval: REFETCH_INTERVAL,
+    // A hidden tab stops polling; the latest-block clock catches up on return.
+    refetchOnWindowFocus: true,
   });
 };
 

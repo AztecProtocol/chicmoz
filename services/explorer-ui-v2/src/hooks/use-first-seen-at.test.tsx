@@ -21,25 +21,55 @@ vi.mock("react", async (importOriginal) => ({
 
 const { useFirstSeenAt } = await import("./use-first-seen-at");
 
-const Seen = ({ hash }: { hash: string }) => <>{useFirstSeenAt(hash)}</>;
+// The latest list, newest first: its head is the tip.
+const Seen = ({ listed }: { listed: string[] }) => {
+  const { at, arrived } = useFirstSeenAt(listed[0], listed);
+  return <>{`${at}${arrived ? " arrived" : ""}`}</>;
+};
 
 vi.useFakeTimers();
 afterAll(() => {
   vi.useRealTimers();
 });
 
-const renderAt = (now: number, hash: string) => {
-  vi.setSystemTime(now);
-  return renderToStaticMarkup(<Seen hash={hash} />);
+/** What a newly mounted hook gives for each list in turn, one second apart. */
+const seenFor = (...lists: string[][]) => {
+  kept.set = false;
+  return lists.map((listed, i) => {
+    vi.setSystemTime((i + 1) * 1_000);
+    return renderToStaticMarkup(<Seen listed={listed} />);
+  });
 };
 
 describe("useFirstSeenAt", () => {
-  it("keeps the time a hash was first rendered while it stays, and takes a new time for a new hash", () => {
+  it("keeps the time a hash was first rendered while it stays, and takes a new time for a new hash, which arrived", () => {
+    expect(
+      seenFor(["0xaa"], ["0xaa"], ["0xbb", "0xaa"], ["0xbb", "0xaa"]),
+    ).toEqual(["1000", "1000", "3000 arrived", "3000 arrived"]);
+  });
+
+  it("keeps the time when the tip moves back to a block an earlier list held, or comes back after a list without one", () => {
     expect([
-      renderAt(1_000, "0xaa"),
-      renderAt(6_000, "0xaa"),
-      renderAt(9_000, "0xbb"),
-      renderAt(14_000, "0xbb"),
-    ]).toEqual(["1000", "1000", "9000", "9000"]);
+      seenFor(
+        ["0x101", "0x100", "0x99"],
+        ["0x100", "0x99", "0x98"],
+        ["0x101", "0x100", "0x99"],
+      ),
+      seenFor(["0xaa"], [], ["0xaa"]),
+    ]).toEqual([
+      ["1000", "1000", "1000"],
+      ["1000", "1000", "1000"],
+    ]);
+  });
+
+  it("does not call the first hash after none an arrival", () => {
+    expect(seenFor([], ["0xaa"])).toEqual(["1000", "2000"]);
+  });
+
+  it("takes a new time for a new hash at a height already listed", () => {
+    // 0x101b replaces 0x101a at the same height after a prune.
+    expect(
+      seenFor(["0x100"], ["0x101a", "0x100"], ["0x101b", "0x100"]),
+    ).toEqual(["1000", "2000 arrived", "3000 arrived"]);
   });
 });

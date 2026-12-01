@@ -160,5 +160,5 @@ export const VERSION_STRING =
     ? import.meta.env.VITE_VERSION_STRING.trim()
     : null;
 
-/** Target block cadence for the countdown (seconds). */
+/** Block cadence the health page shows (seconds). */
 export const BLOCK_TIME_TARGET_SECONDS = 36;

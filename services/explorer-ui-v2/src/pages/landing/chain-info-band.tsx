@@ -7,6 +7,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import { type FC, type ReactNode } from "react";
 import { CopyableAddress } from "~/components/common";
+import { secondsText } from "~/lib/block-time";
 import { ageStr, fmtNum, truncateHashString } from "~/lib/utils";
 
 interface Props {
@@ -14,8 +15,8 @@ interface Props {
   pendingTxs: ChicmozL2PendingTx[] | undefined;
   reorgs: ChicmozReorg[] | undefined;
   chainErrors: ChicmozL2RpcNodeError[] | undefined;
-  /** Seconds per block the next-block countdown runs. */
-  blockSeconds: number;
+  /** Mean milliseconds per block over the latest canonical blocks. */
+  avgBlockMs: number | undefined;
   droppedTxs24h: string | undefined;
 }
 
@@ -63,7 +64,7 @@ export const ChainInfoBand: FC<Props> = ({
   pendingTxs,
   reorgs,
   chainErrors,
-  blockSeconds,
+  avgBlockMs,
   droppedTxs24h,
 }) => {
   const events = buildChainEvents(reorgs, chainErrors);
@@ -131,8 +132,12 @@ export const ChainInfoBand: FC<Props> = ({
               </span>
             </div>
             <div className="kv">
-              <span className="k">Target cadence</span>
-              <span className="v">{blockSeconds}s / block</span>
+              <span className="k">Avg block time</span>
+              <span className="v">
+                {avgBlockMs !== undefined
+                  ? `${secondsText(avgBlockMs)}s · recent blocks`
+                  : "—"}
+              </span>
             </div>
           </div>
         </div>

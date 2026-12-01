@@ -1,8 +1,31 @@
 import { type UiBlockTable } from "@chicmoz-pkg/types";
 import { type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { type BlockRhythm } from "~/lib/block-time";
 
+// One mounted HeroTip: each useState call, in render order, keeps its value
+// across renders as React keeps a mounted component's.
+const kept = vi.hoisted(() => ({ slots: [] as unknown[], next: 0 }));
+vi.mock("react", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useState: (initial: unknown) => {
+    const slot = kept.next++;
+    if (!(slot in kept.slots)) {
+      kept.slots[slot] = typeof initial === "function" ? initial() : initial;
+    }
+    return [
+      kept.slots[slot],
+      (next: unknown) => {
+        kept.slots[slot] =
+          typeof next === "function" ? next(kept.slots[slot]) : next;
+      },
+    ];
+  },
+}));
+vi.mock("~/hooks/use-reactive-time", () => ({
+  useReactiveTime: () => Date.now(),
+}));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => children,
 }));
@@ -13,70 +36,159 @@ vi.stubEnv("VITE_API_URL", "https://api.test");
 vi.stubEnv("VITE_API_KEY", "dev-api-key");
 
 const { HeroTip } = await import("./hero-tip");
-const { blockTimeSeconds } = await import("~/lib/block-time");
 
 const NOW = 1_795_107_335_000;
 vi.useFakeTimers({ now: NOW });
 afterAll(() => {
   vi.useRealTimers();
 });
+beforeEach(() => {
+  kept.slots = [];
+});
 
-const block = (height: number, timestamp: number): UiBlockTable => ({
+const RHYTHM: BlockRhythm = { slotMs: 72_000, blocksPerSlot: 3, exact: false };
+
+// A block carries the start of a slot it is seen before.
+const block = (height: number): UiBlockTable => ({
   blockHash: `0x${height.toString(16).padStart(64, "0")}`,
   height: BigInt(height),
   checkpointNumber: null,
-  timestamp,
+  timestamp: NOW + 60_000,
   txEffectsLength: 0,
   nativeStatus: "proposed",
   orphan: false,
 });
 
-/** The countdown's seconds and its target, as shown. */
-const countdown = (latest: UiBlockTable) => {
-  const text = renderToStaticMarkup(
-    <HeroTip
-      chainInfo={undefined}
-      blockSeconds={39}
-      finalizedBlock={undefined}
-      latestBlock={latest}
-      provenBlock={undefined}
-    />,
-  ).replace(/<[^>]+>/g, " ");
+/**
+ * The latest-block clock as rendered at `at`, with `latest` the latest block
+ * and `answers` the list's latest answer times, each rendered in turn (by
+ * default, a poll ago and now); `rhythm` null: not known.
+ */
+const clockAt = (
+  at: number,
+  latest: UiBlockTable,
+  rhythm: BlockRhythm | null = RHYTHM,
+  answers: readonly number[] = [at - 10_000, at],
+) => {
+  vi.setSystemTime(at);
+  let html = "";
+  for (const observedAt of answers) {
+    kept.next = 0;
+    html = renderToStaticMarkup(
+      <HeroTip
+        chainInfo={undefined}
+        rhythm={rhythm ?? undefined}
+        observedAt={observedAt}
+        finalizedBlock={undefined}
+        latestBlock={latest}
+        listedHashes={[latest.blockHash]}
+        provenBlock={undefined}
+      />,
+    );
+  }
+  const clock = html.slice(html.indexOf('class="block-clock"'));
+  const textOf = (className: string) =>
+    clock.match(new RegExp(`class="${className}[^"]*"[^>]*>([^<]*)`))?.[1];
   return {
-    seconds: text.match(/([\d.]+) s /)?.[1],
-    target: text.match(/target (\d+)s/)?.[1],
-    overdue: text.includes("overdue"),
+    label: textOf("kicker clock-label"),
+    count: textOf("clock-num"),
+    fresh: clock.includes('class="clock-num fresh"'),
+    state: clock.match(/class="clock-state ?([^"]*)"[^>]*>([^<]*)/)?.slice(1),
+    bar: clock.match(/style="width:([^"]*)"/)?.[1],
+    rhythm: textOf("clock-rhythm"),
   };
 };
 
-// A block is built in the slot before the one its checkpoint targets and
-// carries that slot's start as its timestamp, so it is seen before it.
-describe("HeroTip's next-block countdown", () => {
-  it("counts down from the target when the newest block's timestamp is still ahead", () => {
-    expect(countdown(block(12, NOW + 61_000))).toEqual({
-      seconds: "39.0",
-      target: "39",
-      overdue: false,
-    });
+describe("HeroTip's latest-block clock", () => {
+  it("reads longer than usual from one and a half slots and no new block seen from three, its bar held full past one slot", () => {
+    clockAt(NOW, block(12));
+    const seen = NOW + 1_000;
+    const { label, rhythm } = clockAt(seen, block(13));
+    const at = (ms: number) => {
+      const { state, bar } = clockAt(seen + ms, block(13));
+      return [...(state ?? []), bar];
+    };
+
+    expect([label, rhythm]).toEqual([
+      "Since last block",
+      "about 3 blocks per 72 s slot",
+    ]);
+    // 83 s: a slot and a poll, a gap the chain shows in normal cycles.
+    expect([
+      at(36_000),
+      at(83_000),
+      at(107_999),
+      at(108_000),
+      at(215_999),
+      at(216_000),
+    ]).toEqual([
+      ["", "", "50%"],
+      ["", "", "100%"],
+      ["", "", "100%"],
+      ["quiet", "longer than usual", "100%"],
+      ["quiet", "longer than usual", "100%"],
+      ["stalled", "no new block seen", "100%"],
+    ]);
   });
 
-  it("counts from the block's timestamp once it has passed, so a stalled chain shows overdue", () => {
-    expect(countdown(block(12, NOW - 50_000))).toEqual({
-      seconds: "11.0",
-      target: "39",
-      overdue: true,
-    });
+  it("waits for the next block on the block the page loaded with, showing no state until three slots pass", () => {
+    const at = (ms: number) => {
+      const { label, state } = clockAt(NOW + ms, block(12));
+      return [label, ...(state ?? [])];
+    };
+
+    expect([at(0), at(150_000), at(216_000)]).toEqual([
+      ["Waiting for the next block", "", ""],
+      ["Waiting for the next block", "", ""],
+      ["Waiting for the next block", "stalled", "no new block seen"],
+    ]);
   });
-});
 
-describe("blockTimeSeconds", () => {
-  it("is the mean time per block of the recent blocks, whose checkpoints share a timestamp, else the all-time mean", () => {
-    const slot = 72_000;
-    const recent = Array.from({ length: 18 }, (_, i) =>
-      block(18 - i, NOW - Math.floor(i / 6) * slot),
-    );
+  it("shows no state past three slots after four minutes without an answer, nor on the first answer after, and warns on the second", () => {
+    clockAt(NOW, block(12));
+    const seen = NOW + 1_000;
+    clockAt(seen, block(13));
+    // The first answer after the gap may be to a request sent before it.
+    const woke = seen + 240_000;
 
-    expect(blockTimeSeconds(recent, "39000")).toBe(12);
-    expect(blockTimeSeconds(recent.slice(0, 6), "39000")).toBe(39);
+    expect([
+      clockAt(woke, block(13), RHYTHM, [seen]).state,
+      clockAt(woke, block(13), RHYTHM, [woke]).state,
+      clockAt(woke + 10_000, block(13), RHYTHM, [woke + 10_000]).state,
+    ]).toEqual([
+      ["", ""],
+      ["", ""],
+      ["stalled", "no new block seen"],
+    ]);
+  });
+
+  it("warns with the latest answer 22 s old and 22 s after the one before it, not 22.001 s", () => {
+    clockAt(NOW, block(12));
+    const seen = NOW + 1_000;
+    clockAt(seen, block(13));
+    const at = seen + 300_000;
+    const stateAt = (ms: number, answers: readonly number[]) =>
+      clockAt(at + ms, block(13), RHYTHM, answers).state?.[0];
+
+    expect([
+      stateAt(0, [at - 32_000, at - 22_000]),
+      stateAt(1, [at - 22_000]),
+      stateAt(100_000, [at + 78_000, at + 100_000]),
+      stateAt(200_000, [at + 177_999, at + 200_000]),
+    ]).toEqual(["stalled", "", "stalled", ""]);
+  });
+
+  it("counts without a slot bar, a state or a rhythm line while the rhythm is unknown", () => {
+    clockAt(NOW, block(12), null);
+    clockAt(NOW + 1_000, block(13), null);
+
+    expect(clockAt(NOW + 600_000, block(13), null)).toEqual({
+      label: "Since last block",
+      count: "9:59",
+      fresh: true,
+      state: ["", ""],
+      bar: undefined,
+      rhythm: undefined,
+    });
   });
 });

@@ -134,14 +134,18 @@
   color: var(--red);
 }
 
-/* next-block countdown */
-.countdown-row {
+/* latest-block clock */
+/* Room for the state label on its own line, so the bar below never moves
+ * when the label appears or wraps under a wider count. */
+.clock-count {
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
   align-items: baseline;
-  margin-bottom: 2px;
+  column-gap: 10px;
+  row-gap: 4px;
+  min-height: 62px;
 }
-.countdown-num {
+.clock-num {
   font-family: var(--sans);
   font-weight: 400;
   font-size: 44px;
@@ -150,25 +154,52 @@
   color: var(--ink-1);
   font-variant-numeric: tabular-nums;
 }
-.countdown-num .unit {
+.clock-num .unit {
   color: var(--ink-3);
   font-size: 20px;
   margin-left: 4px;
   font-weight: 400;
 }
-.countdown-state {
+/* A new latest block restarts the count: the number lights up, then settles. */
+.clock-num.fresh {
+  animation: clockreset 1.2s ease-out 1;
+}
+@keyframes clockreset {
+  0% {
+    color: var(--purple-soft);
+    text-shadow: 0 0 18px var(--purple-glow);
+  }
+  100% {
+    color: var(--ink-1);
+    text-shadow: none;
+  }
+}
+.clock-state {
   font-family: var(--mono);
   font-size: 10px;
+  line-height: 14px;
   color: var(--ink-3);
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  margin-left: 10px;
 }
-.countdown-state.soon {
-  color: var(--green);
+.clock-state.quiet {
+  color: #c99800;
 }
-.countdown-state.overdue {
+.light .clock-state.quiet {
+  color: #8b6a00;
+}
+.clock-state.stalled {
   color: var(--red);
+}
+.light .clock-state.stalled {
+  color: #c0321f;
+}
+.clock-rhythm {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--ink-2);
+  letter-spacing: 0.06em;
+  margin-top: 10px;
 }
 .progress {
   position: relative;
@@ -197,6 +228,30 @@
   width: 2px;
   background: var(--purple-soft);
   box-shadow: 0 0 8px var(--purple-soft);
+}
+.progress-fill.quiet {
+  background: #c99800;
+  box-shadow: 0 0 10px rgba(201, 152, 0, 0.3);
+}
+.progress-fill.quiet::after {
+  background: #e3b61e;
+  box-shadow: none;
+}
+.progress-fill.stalled {
+  background: linear-gradient(90deg, var(--red), #ffb1a7);
+  box-shadow: 0 0 10px rgba(255, 119, 100, 0.3);
+}
+.progress-fill.stalled::after {
+  background: #ffb1a7;
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .clock-num.fresh {
+    animation: none;
+  }
+  .progress-fill {
+    transition: none;
+  }
 }
 .progress-ticks {
   display: flex;
