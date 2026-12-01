@@ -29,6 +29,7 @@ const TxEffectsIndexLazyImport = createFileRoute('/tx-effects/')()
 const HealthIndexLazyImport = createFileRoute('/health/')()
 const GovernanceIndexLazyImport = createFileRoute('/governance/')()
 const ContractsIndexLazyImport = createFileRoute('/contracts/')()
+const CheckpointsIndexLazyImport = createFileRoute('/checkpoints/')()
 const BlocksIndexLazyImport = createFileRoute('/blocks/')()
 const ValidatorsAttesterAddressLazyImport = createFileRoute(
   '/validators/$attesterAddress',
@@ -36,6 +37,9 @@ const ValidatorsAttesterAddressLazyImport = createFileRoute(
 const TxEffectsHashLazyImport = createFileRoute('/tx-effects/$hash')()
 const L1ContractEventsLazyImport = createFileRoute('/l1/contract-events')()
 const HealthAztecscanLazyImport = createFileRoute('/health/aztecscan')()
+const CheckpointsCheckpointNumberLazyImport = createFileRoute(
+  '/checkpoints/$checkpointNumber',
+)()
 const BlocksBlockNumberLazyImport = createFileRoute('/blocks/$blockNumber')()
 const AddressAddressLazyImport = createFileRoute('/address/$address')()
 const L1AddressAddressLazyImport = createFileRoute('/l1/address/$address')()
@@ -134,6 +138,13 @@ const ContractsIndexLazyRoute = ContractsIndexLazyImport.update({
   import('./routes/contracts/index.lazy').then((d) => d.Route),
 )
 
+const CheckpointsIndexLazyRoute = CheckpointsIndexLazyImport.update({
+  path: '/checkpoints/',
+  getParentRoute: () => rootRoute,
+} as any).lazy(() =>
+  import('./routes/checkpoints/index.lazy').then((d) => d.Route),
+)
+
 const BlocksIndexLazyRoute = BlocksIndexLazyImport.update({
   path: '/blocks/',
   getParentRoute: () => rootRoute,
@@ -167,6 +178,14 @@ const HealthAztecscanLazyRoute = HealthAztecscanLazyImport.update({
 } as any).lazy(() =>
   import('./routes/health/aztecscan.lazy').then((d) => d.Route),
 )
+
+const CheckpointsCheckpointNumberLazyRoute =
+  CheckpointsCheckpointNumberLazyImport.update({
+    path: '/checkpoints/$checkpointNumber',
+    getParentRoute: () => rootRoute,
+  } as any).lazy(() =>
+    import('./routes/checkpoints/$checkpointNumber.lazy').then((d) => d.Route),
+  )
 
 const BlocksBlockNumberLazyRoute = BlocksBlockNumberLazyImport.update({
   path: '/blocks/$blockNumber',
@@ -301,6 +320,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BlocksBlockNumberLazyImport
       parentRoute: typeof rootRoute
     }
+    '/checkpoints/$checkpointNumber': {
+      id: '/checkpoints/$checkpointNumber'
+      path: '/checkpoints/$checkpointNumber'
+      fullPath: '/checkpoints/$checkpointNumber'
+      preLoaderRoute: typeof CheckpointsCheckpointNumberLazyImport
+      parentRoute: typeof rootRoute
+    }
     '/health/aztecscan': {
       id: '/health/aztecscan'
       path: '/health/aztecscan'
@@ -334,6 +360,13 @@ declare module '@tanstack/react-router' {
       path: '/blocks'
       fullPath: '/blocks'
       preLoaderRoute: typeof BlocksIndexLazyImport
+      parentRoute: typeof rootRoute
+    }
+    '/checkpoints/': {
+      id: '/checkpoints/'
+      path: '/checkpoints'
+      fullPath: '/checkpoints'
+      preLoaderRoute: typeof CheckpointsIndexLazyImport
       parentRoute: typeof rootRoute
     }
     '/contracts/': {
@@ -422,11 +455,13 @@ export const routeTree = rootRoute.addChildren({
   TermsAndConditionsLazyRoute,
   AddressAddressLazyRoute,
   BlocksBlockNumberLazyRoute,
+  CheckpointsCheckpointNumberLazyRoute,
   HealthAztecscanLazyRoute,
   L1ContractEventsLazyRoute,
   TxEffectsHashLazyRoute,
   ValidatorsAttesterAddressLazyRoute,
   BlocksIndexLazyRoute,
+  CheckpointsIndexLazyRoute,
   ContractsIndexLazyRoute,
   GovernanceIndexLazyRoute,
   HealthIndexLazyRoute,
@@ -459,11 +494,13 @@ export const routeTree = rootRoute.addChildren({
         "/terms-and-conditions",
         "/address/$address",
         "/blocks/$blockNumber",
+        "/checkpoints/$checkpointNumber",
         "/health/aztecscan",
         "/l1/contract-events",
         "/tx-effects/$hash",
         "/validators/$attesterAddress",
         "/blocks/",
+        "/checkpoints/",
         "/contracts/",
         "/governance/",
         "/health/",
@@ -505,6 +542,9 @@ export const routeTree = rootRoute.addChildren({
     "/blocks/$blockNumber": {
       "filePath": "blocks/$blockNumber.lazy.tsx"
     },
+    "/checkpoints/$checkpointNumber": {
+      "filePath": "checkpoints/$checkpointNumber.lazy.tsx"
+    },
     "/health/aztecscan": {
       "filePath": "health/aztecscan.lazy.tsx"
     },
@@ -519,6 +559,9 @@ export const routeTree = rootRoute.addChildren({
     },
     "/blocks/": {
       "filePath": "blocks/index.lazy.tsx"
+    },
+    "/checkpoints/": {
+      "filePath": "checkpoints/index.lazy.tsx"
     },
     "/contracts/": {
       "filePath": "contracts/index.lazy.tsx"

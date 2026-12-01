@@ -9,6 +9,7 @@ import {
   contractStandardSchema,
   ethAddressSchema,
   hexStringSchema,
+  isCheckpointNumberString,
   proposalStateSchema,
   uiBlockStatusFilterSchema,
 } from "@chicmoz-pkg/types";
@@ -26,6 +27,7 @@ export const version = "version";
 export const functionSelector = "functionSelector";
 export const artifactHash = "artifactHash";
 export const jobId = "jobId";
+export const checkpointNumber = "checkpointNumber";
 
 export const paths = {
   latestHeight: "/l2/latest-height",
@@ -36,6 +38,9 @@ export const paths = {
   orphanedBlocks: "/l2/blocks/orphaned",
   orphanedBlocksLimited: "/l2/blocks/orphans",
   reorgs: "/l2/reorgs",
+
+  checkpoints: "/l2/checkpoints",
+  checkpoint: `/l2/checkpoints/:${checkpointNumber}`,
 
   txEffects: "/l2/tx-effects",
   txEffectsByBlockHeight: `/l2/blocks/:${blockHeight}/tx-effects`,
@@ -140,6 +145,32 @@ export const getBlocksSchema = z.object({
   query: z.object({
     from: chicmozL2BlockSchema.shape.height.optional(),
     to: chicmozL2BlockSchema.shape.height.optional(),
+  }),
+});
+
+const checkpointNumberSchema = z
+  .string()
+  .refine(isCheckpointNumberString, {
+    message:
+      "Must be a decimal number of at most 19 digits, at most 9223372036854775807",
+  })
+  .transform((value) => BigInt(value));
+
+export const getCheckpointSchema = z.object({
+  params: z.object({
+    [checkpointNumber]: checkpointNumberSchema,
+  }),
+});
+
+export const getCheckpointsSchema = z.object({
+  query: z.object({
+    from: checkpointNumberSchema.optional(),
+    limit: z
+      .string()
+      .regex(/^[0-9]{1,2}$/)
+      .transform(Number)
+      .pipe(z.number().int().min(1).max(50))
+      .default(20),
   }),
 });
 

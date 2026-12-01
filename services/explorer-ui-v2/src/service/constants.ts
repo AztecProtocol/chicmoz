@@ -15,6 +15,9 @@ export const aztecExplorer = {
   getL2OrphanedBlocks: "/l2/blocks/orphaned",
   getL2OrphanedBlocksLimited: "/l2/blocks/orphans",
   getL2Reorgs: "/l2/reorgs",
+  getL2Checkpoints: "/l2/checkpoints",
+  getL2Checkpoint: (checkpointNumber: string) =>
+    `/l2/checkpoints/${checkpointNumber}`,
   getL2TxEffects: "/l2/tx-effects",
   getL2TxEffectByHash: (hash: string) => `/l2/tx-effects/${hash}`,
   getL2TxEffectsByHeight: (height: bigint) => `/l2/blocks/${height}/tx-effects`,

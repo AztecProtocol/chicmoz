@@ -93,6 +93,29 @@ const PENDING_TX_HASH =
   "0x12bac4f40aa7b6d3b7f9a960ec18d12646d9e0ff390352033e2f69b80b47b38a";
 const DEPOSIT_RECIPIENT =
   "0x2cbf857a43f5e01983c3ec6da10e7e3c4cd215fca8e43a45e11c8f7fb49b51d5";
+// Recorded testnet checkpoint 33600: blocks 46972 to 46977 of slot 33877,
+// its CheckpointProposed log, and the L2ProofVerified log that ends at 33608.
+const CHECKPOINT_33600_SUMMARY = {
+  checkpointNumber: "33600",
+  slot: 33877,
+  epoch: 1058,
+  status: "finalized",
+  firstBlock: "46972",
+  lastBlock: "46977",
+  blockCount: 6,
+  archiveRoot:
+    "0x0b1c5bf2ffa43817b11727b5604637684de653b422dd402ced4c41890c25dff3",
+  proposedOnL1: {
+    l1BlockNumber: "12169706",
+    l1BlockHash:
+      "0xed30ba5df691ef19134e947ff3873f86d9770acfd0378e3c111aaae137f95343",
+    l1BlockTimestamp: 1795107396000,
+    l1TransactionHash:
+      "0xa5cb3dd8f8b8beddf2e631051ed64498469d8cb30882e9336ef2b77136e05f83",
+    l1ContractAddress: "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+    isFinalized: true,
+  },
+};
 
 // No recording has these bodies; each is a stored row as explorer-api
 // serializes it (bigint as a decimal string, timestamps in ms).
@@ -180,6 +203,78 @@ const CONSTRUCTED: [string, Case & { path: string; body: unknown }][] = [
           index: "3487",
         },
       ],
+    },
+  ],
+  [
+    "checkpoint",
+    {
+      uiModule: "checkpoint",
+      path: "/l2/checkpoints/33600",
+      call: (at) => api.CheckpointAPI.getCheckpoint(lastSegment(at)),
+      body: {
+        ...CHECKPOINT_33600_SUMMARY,
+        blocks: [
+          [
+            "46972",
+            "0x00d9de82fee4db069935e4b9645178ba7f98332e7a8d023306bf5fb5c99ea19e",
+            0,
+          ],
+          [
+            "46973",
+            "0x264d86490d6c41ab4cdc4a2c87ab85053d73fbcaa85afa64941e4d3957a26edf",
+            1,
+          ],
+          [
+            "46974",
+            "0x22ff60a4cef9715ca7d5ff023cab72d30c327e03f4d673f786d4484f917e9d0c",
+            1,
+          ],
+          [
+            "46975",
+            "0x053a197356b007b92d4147ac025d94462f282ca4a5053eacbb5005d78c0556cf",
+            2,
+          ],
+          [
+            "46976",
+            "0x085e5c11d89dc515312bc5d00474f85d3f59fe7b5089d127c73af9bbea05d6b0",
+            1,
+          ],
+          [
+            "46977",
+            "0x28a1bf7ba718d6c767a1af9c5dd0ba37b6a3f391ce0bde15eb2c998aafdf2a7c",
+            1,
+          ],
+        ].map(([height, hash, txCount], indexWithinCheckpoint) => ({
+          height,
+          hash,
+          indexWithinCheckpoint,
+          txCount,
+          timestamp: 1795107396000,
+        })),
+        proofs: [
+          {
+            proverId: "0xa09d54bcfb72099c286c5fbbc044a5d1873e99b2",
+            lastCheckpointNumber: "33608",
+            l1BlockNumber: "12169799",
+            l1BlockHash:
+              "0x59aa79c8708f7a9b4774ec9ea9baf282402c61d804dabeb6bc6652cc76d812f1",
+            l1BlockTimestamp: 1795108524000,
+            l1TransactionHash:
+              "0x87a37f458fa5d6da03be66ec51600ef0bf0918f9e3bee0cc06fd2d5b7737e2e8",
+            isFinalized: true,
+          },
+        ],
+        otherProposals: [],
+      },
+    },
+  ],
+  [
+    "checkpoints",
+    {
+      uiModule: "checkpoint",
+      path: "/l2/checkpoints?from=33600&limit=20",
+      call: () => api.CheckpointAPI.getCheckpoints(33600n, 20),
+      body: [CHECKPOINT_33600_SUMMARY],
     },
   ],
 ];

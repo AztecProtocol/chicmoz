@@ -365,15 +365,16 @@ The architecture follows an event-driven pattern:
 
 ### explorer-api Configuration
 
-| Environment Variable | Description                            | Default Value |
-| -------------------- | -------------------------------------- | ------------- |
-| `PORT`               | Port to run the HTTP server on         | `8000`        |
-| `CORS_ORIGIN`        | CORS allowed origins                   | `*`           |
-| `API_VERSION`        | API version for endpoints              | `v1`          |
-| `L2_NETWORK_ID`      | Identifier for the L2 network          | Required      |
-| `API_KEYS`           | Comma-separated list of valid API keys | `dev-api-key` |
-| `THROTTLE_LIMIT`     | Rate limit for API calls               | `100`         |
-| `THROTTLE_TTL`       | Rate limit time window in seconds      | `60`          |
+| Environment Variable                   | Description                                                                                        | Default Value |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------- |
+| `PORT`                                 | Port to run the HTTP server on                                                                     | `8000`        |
+| `CORS_ORIGIN`                          | CORS allowed origins                                                                               | `*`           |
+| `API_VERSION`                          | API version for endpoints                                                                          | `v1`          |
+| `L2_NETWORK_ID`                        | Identifier for the L2 network                                                                      | Required      |
+| `API_KEYS`                             | Comma-separated list of valid API keys                                                             | `dev-api-key` |
+| `THROTTLE_LIMIT`                       | Rate limit for API calls                                                                           | `100`         |
+| `THROTTLE_TTL`                         | Rate limit time window in seconds                                                                  | `60`          |
+| `CHECKPOINT_FILL_STATEMENT_TIMEOUT_MS` | Statement timeout in milliseconds of the start-up checkpoint fill, which runs under the chain lock | `60000`       |
 
 ### websocket-event-publisher Configuration
 
@@ -583,6 +584,79 @@ Get the latest Aztec-native L2 tips observed by `aztec-listener` and stored by `
   "staleAfterMs": 60000,
   "degraded": false,
   "source": { "rpcNodeName": "aztec-rpc-1" }
+}
+```
+
+### Checkpoints
+
+#### `GET /api/v1/{apiKey}/l2/checkpoints`
+
+Get a page of checkpoints of the current rollup version, highest number first.
+
+**Query Parameters**:
+
+- `from`: Highest checkpoint number to return, inclusive (default: the newest; at most 9223372036854775807)
+- `limit`: Items per page (default: 20, 1 to 50)
+
+**Response**:
+
+```json
+[
+  {
+    "checkpointNumber": "33600",
+    "slot": 33877,
+    "epoch": 1058,
+    "status": "finalized",
+    "firstBlock": "46972",
+    "lastBlock": "46977",
+    "blockCount": 6,
+    "archiveRoot": "0x...",
+    "proposedOnL1": {
+      "l1BlockNumber": "12169706",
+      "l1BlockHash": "0x...",
+      "l1BlockTimestamp": 1795107396000,
+      "l1TransactionHash": "0x...",
+      "l1ContractAddress": "0x...",
+      "isFinalized": true
+    }
+  }
+]
+```
+
+#### `GET /api/v1/{apiKey}/l2/checkpoints/{checkpointNumber}`
+
+Get a checkpoint by number: a list entry's fields, plus its blocks, the finalized proofs that cover it and the other proposals of its number. 404 when no stored canonical block of the current rollup version carries the number.
+
+**Path Parameters**:
+
+- `checkpointNumber`: Checkpoint number (at most 9223372036854775807)
+
+**Response** (list entry fields omitted, one of its six blocks shown):
+
+```json
+{
+  "checkpointNumber": "33600",
+  "blocks": [
+    {
+      "height": "46972",
+      "hash": "0x...",
+      "indexWithinCheckpoint": 0,
+      "txCount": 0,
+      "timestamp": 1795107396000
+    }
+  ],
+  "proofs": [
+    {
+      "proverId": "0x...",
+      "lastCheckpointNumber": "33608",
+      "l1BlockNumber": "12169799",
+      "l1BlockHash": "0x...",
+      "l1BlockTimestamp": 1795108524000,
+      "l1TransactionHash": "0x...",
+      "isFinalized": true
+    }
+  ],
+  "otherProposals": []
 }
 ```
 

@@ -3,14 +3,17 @@ import { join } from "node:path";
 import { BlockNumber } from "@aztec-labs/aztec.js/fields";
 import { createAztecNodeClient } from "@aztec-labs/aztec.js/node";
 import {
+  type ChicmozL2CheckpointSummary,
   chicmozL2BlockLightSchema,
+  chicmozL2CheckpointSchema,
+  chicmozL2CheckpointSummarySchema,
   chicmozL2TipsHealthSchema,
   chicmozL2TxEffectDeluxeSchema,
 } from "@chicmoz-pkg/types";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { readEndpoints } from "./endpoints.js";
-import { expectedBlocks } from "./oracle.js";
+import { type Expected, expectedBlocks } from "./oracle.js";
 import { type SentTx, sendTx } from "./send-tx.js";
 import { type WsClient, connectWs } from "./ws-client.js";
 
@@ -39,6 +42,7 @@ const HANDLER_FAILURE = /Provided callback for topic (\S+) failed/;
 describe("explorer pipeline on a local Aztec network", () => {
   let ws: WsClient;
   let sent: SentTx;
+  let expected: Expected[];
 
   beforeAll(async () => {
     ws = await connectWs(endpoints.wsUrl);
@@ -98,11 +102,7 @@ describe("explorer pipeline on a local Aztec network", () => {
   });
 
   it("serves every block up to the transaction's with the node's hash, checkpoint placement and L1 proposal", async () => {
-    const expected = await expectedBlocks(
-      node,
-      endpoints.anvilUrl,
-      sent.blockNumber,
-    );
+    expected = await expectedBlocks(node, endpoints.anvilUrl, sent.blockNumber);
     const missing = expected.filter((e) => e.proposal === undefined);
     expect(
       missing.map((e) => e.height),
@@ -148,6 +148,70 @@ describe("explorer pipeline on a local Aztec network", () => {
         expect(mismatches).toEqual([]);
       },
       { timeout: 120_000, interval: 3_000 },
+    );
+  });
+
+  it("serves the transaction's checkpoint with the node's blocks and its L1 proposal, alone and in its list page", async () => {
+    const own = expected.find((e) => e.height === sent.blockNumber);
+    if (!own) {
+      throw new Error(`the oracle has no block ${sent.blockNumber}`);
+    }
+    const { checkpointNumber } = own;
+    const members = expected.filter(
+      (e) => e.checkpointNumber === checkpointNumber,
+    );
+    // The proposal carries the archive root of the checkpoint's last block.
+    const last = members[members.length - 1];
+    const { proposal } = last;
+    if (!proposal) {
+      throw new Error(`the oracle has no proposal for block ${last.height}`);
+    }
+    const want = {
+      checkpointNumber: BigInt(checkpointNumber),
+      firstBlock: BigInt(members[0].height),
+      lastBlock: BigInt(last.height),
+      blockCount: members.length,
+      archiveRoot: last.archive,
+      l1BlockNumber: proposal.l1BlockNumber,
+      l1TransactionHash: proposal.l1TransactionHash.toLowerCase(),
+    };
+    const placement = (c: ChicmozL2CheckpointSummary) => ({
+      checkpointNumber: c.checkpointNumber,
+      firstBlock: c.firstBlock,
+      lastBlock: c.lastBlock,
+      blockCount: c.blockCount,
+      archiveRoot: c.archiveRoot?.toLowerCase(),
+      l1BlockNumber: c.proposedOnL1?.l1BlockNumber,
+      l1TransactionHash: c.proposedOnL1?.l1TransactionHash?.toLowerCase(),
+    });
+    await vi.waitFor(
+      async () => {
+        const detail = chicmozL2CheckpointSchema.parse(
+          await get(`/l2/checkpoints/${checkpointNumber}`),
+        );
+        expect(placement(detail), "detail").toEqual(want);
+        expect(
+          detail.blocks.map((b) => ({
+            height: Number(b.height),
+            hash: b.hash.toLowerCase(),
+            indexWithinCheckpoint: b.indexWithinCheckpoint,
+          })),
+          "detail blocks",
+        ).toEqual(
+          members.map((e) => ({
+            height: e.height,
+            hash: e.hash,
+            indexWithinCheckpoint: e.indexWithinCheckpoint,
+          })),
+        );
+        const page = z
+          .array(chicmozL2CheckpointSummarySchema)
+          .parse(await get(`/l2/checkpoints?from=${checkpointNumber}`));
+        expect(page.map(placement)[0], "first row of its list page").toEqual(
+          want,
+        );
+      },
+      { timeout: 60_000, interval: 2_000 },
     );
   });
 

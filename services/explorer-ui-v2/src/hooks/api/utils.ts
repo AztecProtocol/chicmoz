@@ -38,6 +38,12 @@ export const queryKeyGenerator = {
   blocksByNativeStatus: ["blocks", "by-native-status"],
   orphanedBlocks: ["blocks", "orphaned"],
   reorgs: ["reorgs"],
+  checkpoint: (checkpointNumber: string) => ["checkpoint", checkpointNumber],
+  checkpoints: (from: string | undefined, limit: number) => [
+    "checkpoints",
+    from,
+    limit,
+  ],
   l2TipsHealth: ["l2TipsHealth"],
 
   latestTxEffects: ["latestTxEffects"],

@@ -192,6 +192,7 @@ export const BlocksPage: FC = () => {
             Height{sortArrow("height")}
           </div>
           <div>Hash</div>
+          <div className="right">Checkpoint</div>
           <div
             className="sortable right"
             onClick={() => toggleSort("txEffectsLength")}
@@ -223,6 +224,12 @@ export const BlocksPage: FC = () => {
                   {fmtNum(Number(b.height))}
                 </span>
                 <HashCell value={b.blockHash} />
+                <span className="num">
+                  {b.checkpointNumber === null ||
+                  b.checkpointNumber === undefined
+                    ? "—"
+                    : b.checkpointNumber.toString()}
+                </span>
                 <span className="num">{b.txEffectsLength}</span>
                 <span className="status-cell">
                   <StatusPill status={status} />
@@ -239,8 +246,8 @@ export const BlocksPage: FC = () => {
           {blocksLoading && (
             <SkeletonRows
               count={PAGE_SIZE}
-              columns="100px minmax(0,1fr) 40px 112px minmax(0,80px) 80px"
-              cells={6}
+              columns="100px minmax(0,1fr) 90px 40px 112px minmax(0,80px) 80px"
+              cells={7}
             />
           )}
           {!blocksLoading && blocksError && !blocks && (
