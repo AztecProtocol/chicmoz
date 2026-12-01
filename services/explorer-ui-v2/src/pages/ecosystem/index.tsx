@@ -260,14 +260,9 @@ export const EcosystemPage: FC = () => {
           const name =
             c.artifactContractName ?? c.standardContractType ?? "Class";
           return (
-            <Link
+            <div
               key={`${c.contractClassId}-${c.version}`}
               className="eco-card verified"
-              to="/contracts/classes/$id/versions/$version"
-              params={{
-                id: c.contractClassId,
-                version: String(c.version),
-              }}
             >
               <div className="head">
                 <div>
@@ -276,17 +271,22 @@ export const EcosystemPage: FC = () => {
                   </div>
                   <div className="name">
                     <span className="check">✓</span>
-                    {name}
+                    <Link
+                      className="card-link"
+                      to="/contracts/classes/$id/versions/$version"
+                      params={{
+                        id: c.contractClassId,
+                        version: String(c.version),
+                      }}
+                    >
+                      {name}
+                    </Link>
                     <span className="ver">v{c.version}</span>
                   </div>
                 </div>
               </div>
               {c.sourceCodeUrl && (
-                <ExternalAnchor
-                  className="src-link"
-                  href={c.sourceCodeUrl}
-                  onClick={(e) => e.stopPropagation()}
-                >
+                <ExternalAnchor className="src-link" href={c.sourceCodeUrl}>
                   <span>source</span>
                 </ExternalAnchor>
               )}
@@ -294,7 +294,7 @@ export const EcosystemPage: FC = () => {
                 <span className="tag-chip tag-chip-ok">verified</span>
                 <span className="tag-chip">class</span>
               </div>
-            </Link>
+            </div>
           );
         })}
         {verifiedClasses.length === 0 && (

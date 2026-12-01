@@ -340,11 +340,8 @@ export const ValidatorsPage: FC = () => {
                   </span>
                   <span className="v">
                     {formatStake(v.stake, stakingAssetDecimals, 1)}
-                    <TokenEtherscanLink
-                      symbol={stakingAssetSymbol}
-                      address={stakingAssetAddress}
-                      className="u"
-                    />
+                    {/* The row is a link, so its unit is plain text. */}
+                    <span className="u">{stakingAssetSymbol}</span>
                   </span>
                 </span>
                 <span className="status-cell">

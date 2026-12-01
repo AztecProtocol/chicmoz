@@ -2203,7 +2203,23 @@ a.block-tx-row:focus-visible {
   letter-spacing: 0.06em;
   margin-left: auto;
 }
+/* A verified card opens through its name, whose link covers the card, so
+   the source link sits above it instead of inside it. */
+.eco-card .card-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.eco-card .card-link:focus-visible {
+  outline: none;
+}
+.eco-card:has(.card-link:focus-visible) {
+  outline: 2px solid var(--purple);
+  outline-offset: 2px;
+}
 .eco-card.verified .src-link {
+  position: relative;
+  z-index: 1;
   font-family: var(--mono);
   font-size: 11px;
   color: var(--ink-2);
