@@ -42,7 +42,7 @@ const EpochRow: FC<{ epoch: ChicmozL2EpochSummary }> = ({ epoch }) => (
 
 export const EpochsPage: FC = () => {
   // No epoch lies below the first checkpoint's.
-  const firstEpoch = useFirstCheckpointEpoch();
+  const bottom = useFirstCheckpointEpoch();
   const {
     page,
     totalPages,
@@ -56,7 +56,7 @@ export const EpochsPage: FC = () => {
   } = useNumberPages({
     useList: useEpochs,
     size: PAGE_SIZE,
-    bottom: BigInt(firstEpoch ?? 0),
+    bottom,
     numberOf: epochNumberOf,
   });
 

@@ -1,0 +1,44 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+
+// The API modules read these from the env at import.
+vi.stubEnv("VITE_L2_NETWORK_ID", "SANDBOX");
+vi.stubEnv("VITE_API_URL", "https://api.test");
+vi.stubEnv("VITE_API_KEY", "dev-api-key");
+
+const { useFirstCheckpointEpoch } = await import("./checkpoint");
+
+/** The hook's value, and the query it reads, once checkpoint 1 is `answer` (unset: not answered). */
+const firstEpochWith = (...answer: [] | [unknown]) => {
+  const queryClient = new QueryClient();
+  let epoch: bigint | undefined;
+  const Probe = () => {
+    epoch = useFirstCheckpointEpoch();
+    return null;
+  };
+  const render = () =>
+    renderToStaticMarkup(
+      <QueryClientProvider client={queryClient}>
+        <Probe />
+      </QueryClientProvider>,
+    );
+  render();
+  const [query] = queryClient.getQueryCache().getAll();
+  if (answer.length > 0) {
+    queryClient.setQueryData(query.queryKey, answer[0]);
+    render();
+  }
+  return { epoch, query, queryClient };
+};
+
+describe("useFirstCheckpointEpoch", () => {
+  it.each([
+    ["not answered", [], undefined],
+    ["not found", [null], 0n],
+    ["found with no epoch yet", [{ epoch: null }], 0n],
+    ["found", [{ epoch: 7 }], 7n],
+  ] as const)("is %s → %s", (_, answer, expected) => {
+    expect(firstEpochWith(...answer).epoch).toBe(expected);
+  });
+});

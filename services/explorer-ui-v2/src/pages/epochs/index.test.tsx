@@ -8,7 +8,7 @@ const shown = vi.hoisted(() => ({
   lists: {} as Record<string, Record<string, unknown>>,
   requests: [] as string[],
   view: { page: 0 } as { page: number; top?: bigint },
-  firstEpoch: undefined as number | undefined,
+  firstEpoch: undefined as bigint | undefined,
 }));
 
 // The page a reader is on is the list's only state.
@@ -105,20 +105,22 @@ const answered = (data: unknown) => ({
   isError: false,
 });
 
+// `firstEpoch` null: the first checkpoint's epoch is not known yet.
 const render = (
   lists: Record<string, Record<string, unknown>>,
   view: { page: number; top?: bigint } = { page: 0 },
-  firstEpoch: number | undefined = 0,
+  firstEpoch: bigint | null = 0n,
 ) => {
   shown.lists = lists;
   shown.view = view;
   shown.requests = [];
-  shown.firstEpoch = firstEpoch;
+  shown.firstEpoch = firstEpoch ?? undefined;
   const html = renderToStaticMarkup(<EpochsPage />);
   return {
     numbers: [...html.matchAll(/href="\/epochs\/(\d+)"/g)].map(([, number]) =>
       Number(number),
     ),
+    placeholders: html.match(/skeleton-row/g)?.length ?? 0,
     text: html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
     requests: [...new Set(shown.requests)],
   };
@@ -129,7 +131,7 @@ describe("EpochsPage", () => {
     const page = render(
       { newest: answered(rows(...down(27, 10))) },
       { page: 0 },
-      3,
+      3n,
     );
 
     expect(page.text).toContain("page 1 of 3");
@@ -144,7 +146,7 @@ describe("EpochsPage", () => {
         "7": answered(rows(...down(7, 5))),
       },
       { page: 2, top: 27n },
-      3,
+      3n,
     );
 
     expect(page.requests).toEqual(["newest/10", "7/10"]);
@@ -158,7 +160,7 @@ describe("EpochsPage", () => {
         "7": answered(rows(...down(7, 5))),
       },
       { page: 2, top: 27n },
-      3,
+      3n,
     );
 
     expect(page.text).toContain("page 3 of 3");
@@ -170,12 +172,23 @@ describe("EpochsPage", () => {
     const page = render(
       { newest: answered(rows(2, 1, 0)) },
       { page: 3, top: 2n },
-      5,
+      5n,
     );
 
     expect(page.text).toContain("Epochs · page 1 ");
     expect(page.requests).toEqual(["newest/10"]);
     expect(page.numbers).toEqual([2, 1, 0]);
+  });
+
+  it("shows placeholder rows and no page count until the first checkpoint's epoch is known", () => {
+    const page = render(
+      { newest: answered(rows(...down(19, 10))) },
+      { page: 0 },
+      null,
+    );
+
+    expect([page.numbers, page.placeholders]).toEqual([[], 10]);
+    expect(page.text).not.toContain(" of ");
   });
 
   it("keeps an epoch with no stored checkpoint in its place, as a row that links nowhere", () => {

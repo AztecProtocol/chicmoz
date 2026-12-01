@@ -21,11 +21,12 @@ export const useGetCheckpoint = (
 };
 
 /**
- * The epoch of checkpoint 1, the lowest epoch a list holds. It never changes
- * once known, so it is read until then and not again.
+ * The lowest epoch the epochs list holds: checkpoint 1's; 0 while there is no
+ * checkpoint 1, its epoch is not known yet, or it cannot be read; undefined
+ * until its first request settles. It is read until its epoch is known.
  */
-export const useFirstCheckpointEpoch = (): number | undefined => {
-  const { data } = useQuery<ChicmozL2Checkpoint | null, Error>({
+export const useFirstCheckpointEpoch = (): bigint | undefined => {
+  const { data, isError } = useQuery<ChicmozL2Checkpoint | null, Error>({
     queryKey: queryKeyGenerator.checkpoint("1"),
     queryFn: () => CheckpointAPI.getCheckpoint("1"),
     staleTime: Infinity,
@@ -34,7 +35,10 @@ export const useFirstCheckpointEpoch = (): number | undefined => {
         ? false
         : SLOW_REFETCH_INTERVAL,
   });
-  return data?.epoch ?? undefined;
+  if (data === undefined) {
+    return isError ? 0n : undefined;
+  }
+  return BigInt(data?.epoch ?? 0);
 };
 
 export const useCheckpoints = (
