@@ -21,13 +21,17 @@ import { z } from "zod";
 import { foundry, mainnet, sepolia } from "viem/chains";
 import {
   ETHEREUM_ALCHEMY_HTTP_URL,
+  ETHEREUM_HTTP_RPC_HEADERS,
   ETHEREUM_HTTP_RPC_URL,
   ETHEREUM_WS_RPC_URL,
   L2_NETWORK_ID,
 } from "../../environment.js";
 import { logger } from "../../logger.js";
 import { summarizeError } from "../../utils/describe-error.js";
-import { setRedactedEndpoints } from "../../utils/redact-url.js";
+import {
+  setRedactedEndpoints,
+  setRedactedSecrets,
+} from "../../utils/redact-url.js";
 import { getL1Contracts } from "../contracts/index.js";
 import { getCachedBlockTimestamp } from "./cached-block-timestamps.js";
 import { withRedactedErrors } from "./redacting-transport.js";
@@ -60,6 +64,15 @@ export const initClient = () => {
     ETHEREUM_WS_RPC_URL,
     ETHEREUM_ALCHEMY_HTTP_URL,
   ]);
+  setRedactedSecrets(Object.values(ETHEREUM_HTTP_RPC_HEADERS ?? {}));
+  if (
+    ETHEREUM_HTTP_RPC_HEADERS &&
+    !ETHEREUM_HTTP_RPC_URL.toLowerCase().startsWith("https://")
+  ) {
+    logger.warn(
+      "ETHEREUM_HTTP_RPC_HEADERS are sent unencrypted: ETHEREUM_HTTP_RPC_URL is not an https URL",
+    );
+  }
   let chainConf;
   switch (getL1NetworkId(L2_NETWORK_ID)) {
     case "ETH_MAINNET":
@@ -86,7 +99,15 @@ export const initClient = () => {
   }).client;
   publicHttpClient = createPublicClient({
     chain,
-    transport: withRedactedErrors(http()),
+    transport: withRedactedErrors(
+      http(undefined, {
+        // A followed redirect would carry the headers to the origin it names.
+        fetchOptions: ETHEREUM_HTTP_RPC_HEADERS && {
+          headers: ETHEREUM_HTTP_RPC_HEADERS,
+          redirect: "error",
+        },
+      }),
+    ),
   });
   if (ETHEREUM_ALCHEMY_HTTP_URL) {
     publicHttpBackupClient = createPublicClient({

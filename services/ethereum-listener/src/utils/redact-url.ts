@@ -16,9 +16,9 @@ const URL_PATTERN =
 const ADDRESS_WITH_PORT_PATTERN =
   /(?:\b(?:\d{1,3}\.){3}\d{1,3}|\[[\da-f.]*:[\da-f:.]*\]):\d{1,5}\b/gi;
 
-// Shorter parts ("v1", "rpc", "mainnet", "ethereum") are words any error text
-// may hold; 9 still covers "localhost" and "127.0.0.1".
-const MIN_ENDPOINT_PART_LENGTH = 9;
+// Shorter parts ("v1", "rpc", "mainnet", "ethereum", "Bearer") are words any
+// error text may hold; 9 still covers "localhost" and "127.0.0.1".
+const MIN_PART_LENGTH = 9;
 
 const decoded = (part: string) => {
   try {
@@ -61,21 +61,30 @@ const endpointPartsOf = (url: string): EndpointParts => {
 const escapeRegExp = (text: string) =>
   text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Any of `parts` as a whole token: with no letter or digit beside it. */
-const wholeTokenPattern = (parts: string[], flags: string) => {
-  // Longest first, so a host with its port goes before the host alone.
-  const long = [
-    ...new Set(parts.filter((part) => part.length >= MIN_ENDPOINT_PART_LENGTH)),
-  ].sort((a, b) => b.length - a.length);
-  return long.length === 0
+/** Any of `parts`, longest first, so a longer form goes before one it contains. */
+const anyOf = (parts: string[], flags: string) => {
+  const unique = [...new Set(parts)]
+    .filter((part) => part !== "")
+    .sort((a, b) => b.length - a.length);
+  return unique.length === 0
     ? undefined
-    : new RegExp(
-        `(?<![A-Za-z\\d])(?:${long.map(escapeRegExp).join("|")})(?![A-Za-z\\d])`,
-        flags,
-      );
+    : new RegExp(unique.map(escapeRegExp).join("|"), flags);
 };
 
+/** Any of `parts` as a whole token: with no letter or digit beside it. */
+const wholeTokenPattern = (parts: string[], flags: string) => {
+  const long = parts.filter((part) => part.length >= MIN_PART_LENGTH);
+  const any = anyOf(long, flags);
+  return any === undefined
+    ? undefined
+    : new RegExp(`(?<![A-Za-z\\d])(?:${any.source})(?![A-Za-z\\d])`, flags);
+};
+
+const isPattern = (pattern: RegExp | undefined): pattern is RegExp =>
+  pattern !== undefined;
+
 let endpointPatterns: RegExp[] = [];
+let secretPatterns: RegExp[] = [];
 
 /**
  * Makes `redactEndpoints` replace the parts of these endpoints from now on.
@@ -95,18 +104,41 @@ export const setRedactedEndpoints = (urls: (string | undefined)[]) => {
       parts.flatMap(({ secret }) => secret),
       "g",
     ),
-  ].filter((pattern): pattern is RegExp => pattern !== undefined);
+  ].filter(isPattern);
+};
+
+/**
+ * Makes `redactEndpoints` replace these values from now on, anywhere in a
+ * text and whatever their length: each whole, JSON-escaped and URL-encoded,
+ * and each of its whitespace-separated parts of at least 9 characters. Neither
+ * they nor the pattern built from them may be logged.
+ */
+export const setRedactedSecrets = (values: string[]) => {
+  secretPatterns = [
+    anyOf(
+      values.flatMap((value) => [
+        value,
+        JSON.stringify(value).slice(1, -1),
+        encodeURIComponent(value),
+        // A form body or query string, where a space is a plus.
+        new URLSearchParams([["", value]]).toString().slice(1),
+        ...value.split(/\s+/).filter((part) => part.length >= MIN_PART_LENGTH),
+      ]),
+      "g",
+    ),
+  ].filter(isPattern);
 };
 
 /**
  * `text` with every URL replaced by `<url>`, and by `<redacted>` every IP
- * address with a port and every whole-token part of an endpoint given to
+ * address with a port, every value given to `setRedactedSecrets` in any of its
+ * forms, and every whole-token part of an endpoint given to
  * `setRedactedEndpoints` (host, hostname label, userinfo, path segment, query
  * value) of at least 9 characters, so a node that echoes its host or a key
  * without the scheme is covered too.
  */
 export const redactEndpoints = (text: string): string =>
-  endpointPatterns
+  [...secretPatterns, ...endpointPatterns]
     .reduce(
       (redacted, pattern) => redacted.replace(pattern, "<redacted>"),
       text.replace(URL_PATTERN, "<url>"),

@@ -2,6 +2,7 @@ import { MicroserviceBaseSvc } from "@chicmoz-pkg/microservice-base";
 import { getL1NetworkId } from "@chicmoz-pkg/types";
 import {
   ETHEREUM_ALCHEMY_HTTP_URL,
+  ETHEREUM_HTTP_RPC_HEADERS,
   ETHEREUM_HTTP_RPC_URL,
   ETHEREUM_WS_RPC_URL,
   L2_NETWORK_ID,
@@ -21,6 +22,7 @@ export const ethereumNetworkClientService: MicroserviceBaseSvc = {
   getConfigStr: () =>
     `Ethereum Network Client
 ETHEREUM_HTTP_RPC_URL:      ${redactUrlForLogs(ETHEREUM_HTTP_RPC_URL)}
+ETHEREUM_HTTP_RPC_HEADERS:  ${ETHEREUM_HTTP_RPC_HEADERS ? "configured (redacted)" : "not configured"}
 ETHEREUM_WS_RPC_URL:        ${redactUrlForLogs(ETHEREUM_WS_RPC_URL)}
 ETHEREUM_ALCHEMY_HTTP_URL:  ${redactUrlForLogs(ETHEREUM_ALCHEMY_HTTP_URL)}
 L1_ID:                      ${getL1NetworkId(L2_NETWORK_ID)}`,
