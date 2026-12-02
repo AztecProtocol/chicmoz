@@ -2149,8 +2149,9 @@ a.block-tx-row:focus-visible {
     padding: 8px 4px;
     gap: 12px;
   }
+  /* TopBar puts the search last here (SEARCH_ROW_QUERY), so the row it takes
+   * is the last one, drawn and focused. */
   .search {
-    order: 10;
     flex-basis: 100%;
     max-width: none;
   }

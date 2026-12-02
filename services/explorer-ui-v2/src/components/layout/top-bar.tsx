@@ -2,8 +2,10 @@ import { Link } from "@tanstack/react-router";
 import { useTheme } from "next-themes";
 import {
   type FC,
+  type FocusEvent,
   type FormEvent,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -122,6 +124,8 @@ const BREAKPOINTS: ResponsiveBreakpoint[] = [
   { maxWidth: 1179, visible: 4 },
 ];
 
+/** The stylesheet's query under which the bar wraps and the search takes a row of its own below. */
+const SEARCH_ROW_QUERY = "(max-width: 720px)";
 /** The stylesheet's query under which the chain pill is hidden. */
 const PILL_HIDDEN_QUERY = "(max-width: 900px)";
 
@@ -188,6 +192,9 @@ export const TopBar: FC<Props> = ({ active }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+  const searchOnOwnRow = useMediaQuery(SEARCH_ROW_QUERY);
   const pillHidden = useMediaQuery(PILL_HIDDEN_QUERY);
   const { label: statusLabel, dotClass, reason: statusReason } = useChainHealth();
   const { theme, setTheme } = useTheme();
@@ -224,8 +231,12 @@ export const TopBar: FC<Props> = ({ active }) => {
       }
     };
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setMenuOpen(false);
+      if (e.key !== "Escape") {
+        return;
+      }
+      setMenuOpen(false);
+      if (menuRef.current?.contains(document.activeElement)) {
+        moreButtonRef.current?.focus();
       }
     };
     document.addEventListener("mousedown", handleDocClick);
@@ -296,6 +307,32 @@ export const TopBar: FC<Props> = ({ active }) => {
 
   const currentTheme = theme ?? "system";
 
+  // Keyboard focus leaving the open menu closes it; a click elsewhere is handled above.
+  const onMenuBlur = (e: FocusEvent<HTMLDivElement>) => {
+    if (
+      e.relatedTarget instanceof Node &&
+      !e.currentTarget.contains(e.relatedTarget)
+    ) {
+      setMenuOpen(false);
+    }
+  };
+
+  // On its own row the search is drawn last, so it comes last for focus too.
+  const search = (
+    <form className="search" onSubmit={onSubmit}>
+      <span className="prompt">{"›"}</span>
+      <input
+        ref={searchInputRef}
+        placeholder="search number, hash or address…"
+        aria-label="Search by number, hash or address"
+        spellCheck={false}
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      <span className="hint">/</span>
+    </form>
+  );
+
   return (
     <div className="topbar">
       <Link to="/" className="brand" aria-label="Aztec-Scan home">
@@ -326,18 +363,7 @@ export const TopBar: FC<Props> = ({ active }) => {
         <span>{statusLabel}</span>
       </Link>
 
-      <form className="search" onSubmit={onSubmit}>
-        <span className="prompt">{"›"}</span>
-        <input
-          ref={searchInputRef}
-          placeholder="search number, hash or address…"
-          aria-label="Search by number, hash or address"
-          spellCheck={false}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <span className="hint">/</span>
-      </form>
+      {!searchOnOwnRow && search}
 
       {primaryVisible.length > 0 && (
         <nav className="topnav">
@@ -353,15 +379,16 @@ export const TopBar: FC<Props> = ({ active }) => {
         </nav>
       )}
 
-      <div className="more-menu" ref={menuRef}>
+      <div className="more-menu" ref={menuRef} onBlur={onMenuBlur}>
         <button
+          ref={moreButtonRef}
           type="button"
           className={`more-btn${moreActive ? " active" : ""}${
             menuOpen ? " on" : ""
           }`}
           aria-label="More navigation"
-          aria-haspopup="menu"
           aria-expanded={menuOpen}
+          aria-controls={menuOpen ? menuId : undefined}
           onClick={() => setMenuOpen((v) => !v)}
         >
           <span className="burger">
@@ -371,42 +398,39 @@ export const TopBar: FC<Props> = ({ active }) => {
           </span>
         </button>
         {menuOpen && (
-          <div className="more-dropdown" role="menu">
+          <div className="more-dropdown" id={menuId}>
             {dropdownGroups.map((section) => (
-              <div className="dd-section" key={section.group}>
-                {section.items.map((item) =>
-                  item.external ? (
-                    <ExternalAnchor
-                      key={item.key}
-                      href={item.to}
-                      role="menuitem"
-                      className="dd-link external"
-                      onClick={() => setMenuOpen(false)}
-                    >
-                      {item.label}
-                    </ExternalAnchor>
-                  ) : (
-                    <Link
-                      key={item.key}
-                      to={item.to}
-                      role="menuitem"
-                      className={`dd-link${
-                        active === item.key ? " active" : ""
-                      }`}
-                      onClick={() => setMenuOpen(false)}
-                    >
-                      {item.label}
-                    </Link>
-                  ),
-                )}
-              </div>
+              <ul className="dd-section" key={section.group}>
+                {section.items.map((item) => (
+                  <li key={item.key}>
+                    {item.external ? (
+                      <ExternalAnchor
+                        href={item.to}
+                        className="dd-link external"
+                        onClick={() => setMenuOpen(false)}
+                      >
+                        {item.label}
+                      </ExternalAnchor>
+                    ) : (
+                      <Link
+                        to={item.to}
+                        className={`dd-link${
+                          active === item.key ? " active" : ""
+                        }`}
+                        onClick={() => setMenuOpen(false)}
+                      >
+                        {item.label}
+                      </Link>
+                    )}
+                  </li>
+                ))}
+              </ul>
             ))}
 
-            <div className="dd-section">
+            <div className="dd-section" role="group" aria-label="Theme">
               <button
                 type="button"
-                role="menuitemradio"
-                aria-checked={currentTheme === "light"}
+                aria-pressed={currentTheme === "light"}
                 className={`dd-theme-btn${
                   currentTheme === "light" ? " active" : ""
                 }`}
@@ -417,8 +441,7 @@ export const TopBar: FC<Props> = ({ active }) => {
               </button>
               <button
                 type="button"
-                role="menuitemradio"
-                aria-checked={currentTheme === "dark"}
+                aria-pressed={currentTheme === "dark"}
                 className={`dd-theme-btn${
                   currentTheme === "dark" ? " active" : ""
                 }`}
@@ -429,8 +452,7 @@ export const TopBar: FC<Props> = ({ active }) => {
               </button>
               <button
                 type="button"
-                role="menuitemradio"
-                aria-checked={currentTheme === "system"}
+                aria-pressed={currentTheme === "system"}
                 className={`dd-theme-btn${
                   currentTheme === "system" ? " active" : ""
                 }`}
@@ -443,6 +465,8 @@ export const TopBar: FC<Props> = ({ active }) => {
           </div>
         )}
       </div>
+
+      {searchOnOwnRow && search}
     </div>
   );
 };

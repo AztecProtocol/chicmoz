@@ -95,6 +95,8 @@ describe("TopBar", () => {
       "/fee-recipients",
     ]);
     expect(html).toContain('class="more-btn on"');
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).not.toMatch(/role="menu|aria-haspopup/);
   });
 
   it("folds links from the right into the top of the menu, which then marks the page's section", () => {
@@ -122,5 +124,12 @@ describe("TopBar", () => {
     viewport.narrow = false;
     expect(menuLinksOf(narrow)).toContain("/health *");
     expect(narrow).toContain('class="more-btn active on"');
+    // Drawn on a row of its own below, so it follows the menu for focus too.
+    expect(narrow.indexOf('class="search"')).toBeGreaterThan(
+      narrow.indexOf('class="more-menu"'),
+    );
+    expect(wide.indexOf('class="search"')).toBeLessThan(
+      wide.indexOf('class="more-menu"'),
+    );
   });
 });
