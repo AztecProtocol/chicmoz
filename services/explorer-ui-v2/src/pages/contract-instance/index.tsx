@@ -33,11 +33,7 @@ import {
   getFeeJuiceSymbol,
   truncateHashString,
 } from "~/lib/utils";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "~/components/ui/tooltip";
+import { balanceChangeOverDay, describeBalanceChange } from "./balance-change";
 
 type Tab = "balance" | "history" | "calls" | "l2l1" | "deposits";
 
@@ -74,10 +70,6 @@ export const ContractInstancePage: FC = () => {
   const feeJuiceDecimals = chainInfo?.feeJuiceDecimals ?? 18;
   const feeJuiceSymbol = getFeeJuiceSymbol(chainInfo?.feeJuiceSymbol);
   const feeJuiceAddress = chainInfo?.l1ContractAddresses?.feeJuiceAddress;
-  const balanceValue =
-    balance?.balance == null
-      ? null
-      : formatFees(balance.balance, feeJuiceDecimals);
 
   // Build pure balance-snapshot timeline (newest-first).
   const timeline = useMemo((): TimelineEntry[] => {
@@ -149,11 +141,11 @@ export const ContractInstancePage: FC = () => {
       )
     : 0;
 
-  const latest = history?.[history.length - 1];
-  const prev24 = history?.[Math.max(0, history.length - 25)];
-  const delta = latest && prev24 ? latest.balance - prev24.balance : 0n;
-  const deltaAbs = delta < 0n ? -delta : delta;
-  const deltaValue = formatFees(deltaAbs, feeJuiceDecimals);
+  const balanceChange = history
+    ? balanceChangeOverDay(history, Date.now())
+    : undefined;
+  const balanceChangeText =
+    balanceChange && describeBalanceChange(balanceChange, feeJuiceDecimals);
 
   return (
     <Shell active="contracts">
@@ -201,43 +193,18 @@ export const ContractInstancePage: FC = () => {
           {fpcRelationships && fpcRelationships.sponsoredAddresses.length > 0 && (
             <span className="tag-chip tag-chip-fpc">FPC</span>
           )}
-          <span className="meta-line">
-            class{" "}
-            <Link
-              to="/contracts/classes/$id/versions/$version"
-              params={{
-                id: instance.contractClassId,
-                version: String(instance.version),
-              }}
-            >
-              {truncateHashString(instance.contractClassId, 8, 6)}
-            </Link>{" "}
-            v{instance.version}
-          </span>
-          <span className="meta-line">
-            fee balance {balanceValue ?? (
-              <Tooltip>
-                <TooltipTrigger>
-                  <span style={{ color: "var(--ink-3)", cursor: "help" }}>?</span>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>This address does not hold any Fee Juice. Fees may be paid by a Fee Paying Contract (FPC).</p>
-                </TooltipContent>
-              </Tooltip>
-            )}
+        </div>
+        {balance && (
+          <div className="meta-line balance-line">
+            fee balance {formatFees(balance.balance, feeJuiceDecimals)}
             <TokenEtherscanLink
               symbol={feeJuiceSymbol}
               address={feeJuiceAddress}
               className="u"
-            />{" "}
-            ·{" "}
-            {delta === 0n
-              ? "no change · 24h"
-              : delta > 0n
-                ? `▲ ${deltaValue} · 24h`
-                : `▼ ${deltaValue} · 24h`}
-          </span>
-        </div>
+            />
+            {balanceChangeText && <> · {balanceChangeText}</>}
+          </div>
+        )}
       </div>
 
       {instance.aztecScanNotes && (
@@ -425,31 +392,30 @@ export const ContractInstancePage: FC = () => {
         </div>
         {tab === "balance" && (
           <div className="balance-block">
-            <div className="balance-big">
-              {balanceValue ?? (
-                <Tooltip>
-                  <TooltipTrigger>
-                    <span style={{ color: "var(--ink-3)", cursor: "help" }}>?</span>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>This address does not hold any Fee Juice. Fees may be paid by a Fee Paying Contract (FPC).</p>
-                  </TooltipContent>
-                </Tooltip>
-              )}
-              <TokenEtherscanLink
-                symbol={feeJuiceSymbol}
-                address={feeJuiceAddress}
-                className="u"
-              />
-            </div>
-            <div className="balance-sub">
-              {delta === 0n
-                ? "no change · 24h"
-                : delta > 0n
-                  ? `+${deltaValue} · 24h`
-                  : `-${deltaValue} · 24h`}{" "}
-              · {history?.length ?? 0} snapshots
-            </div>
+            {balance === null && (
+              <div className="balance-sub">
+                No fee juice balance is recorded for this address. One is
+                recorded when the address pays a transaction fee or makes a
+                public call, once that block is proven.
+              </div>
+            )}
+            {balance === undefined && <div className="balance-big">—</div>}
+            {balance && (
+              <>
+                <div className="balance-big">
+                  {formatFees(balance.balance, feeJuiceDecimals)}
+                  <TokenEtherscanLink
+                    symbol={feeJuiceSymbol}
+                    address={feeJuiceAddress}
+                    className="u"
+                  />
+                </div>
+                <div className="balance-sub">
+                  {balanceChangeText && `${balanceChangeText} · `}
+                  {history?.length ?? 0} snapshots
+                </div>
+              </>
+            )}
             {history && history.length > 1 && maxBal > 0 && (
               <>
                 <div className="spark">

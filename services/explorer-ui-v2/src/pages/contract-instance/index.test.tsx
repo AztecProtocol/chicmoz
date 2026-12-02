@@ -1,9 +1,13 @@
 import { type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const ADDRESS = `0x${"ef".repeat(32)}`;
-const found = vi.hoisted(() => ({ instance: undefined as unknown }));
+const found = vi.hoisted(() => ({
+  instance: undefined as unknown,
+  balance: undefined as unknown,
+  history: undefined as unknown,
+}));
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => children,
@@ -12,11 +16,6 @@ vi.mock("@tanstack/react-router", () => ({
 vi.mock("~/components/layout", () => ({
   Shell: ({ children }: { children: ReactNode }) => children,
   ConsoleHead: () => null,
-}));
-vi.mock("~/components/ui/tooltip", () => ({
-  Tooltip: ({ children }: { children: ReactNode }) => children,
-  TooltipContent: () => null,
-  TooltipTrigger: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("~/hooks/api", () => {
   const none = () => ({ data: undefined });
@@ -29,8 +28,8 @@ vi.mock("~/hooks/api", () => {
       isFetching: false,
       refetch: () => Promise.resolve(),
     }),
-    useContractInstanceBalance: none,
-    useContractInstanceBalanceHistory: none,
+    useContractInstanceBalance: () => ({ data: found.balance }),
+    useContractInstanceBalanceHistory: () => ({ data: found.history }),
     useContractInstanceFpcRelationships: none,
     useContractInstanceFpcTransactions: none,
     useChainInfo: none,
@@ -65,7 +64,58 @@ const statusOf = (isOrphaned: boolean) => {
   )?.[1];
 };
 
+const NOW = Date.UTC(2026, 11, 2, 12);
+const HOUR = 3_600_000;
+const AZTEC = 10n ** 18n;
+const snapshot = (hoursAgo: number, aztec: bigint) => ({
+  contractAddress: ADDRESS,
+  balance: aztec * AZTEC,
+  timestamp: NOW - hoursAgo * HOUR,
+});
+
+/** What the header says after the fee balance's amount and unit. */
+const balanceChangeOf = (history: ReturnType<typeof snapshot>[]) => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  found.instance = {
+    address: ADDRESS,
+    blockHash: `0x${"ab".repeat(32)}`,
+    contractClassId: `0x${"12".repeat(32)}`,
+    version: 1,
+    isOrphaned: false,
+  };
+  found.history = history;
+  found.balance = history[history.length - 1];
+  const text = renderToStaticMarkup(<ContractInstancePage />).replace(
+    /<[^>]+>/g,
+    "",
+  );
+  return /fee balance [^·]*· (.*?· (?:24h|since [^·]*? ago))/.exec(text)?.[1];
+};
+
+afterEach(() => {
+  vi.useRealTimers();
+  found.balance = undefined;
+  found.history = undefined;
+});
+
 describe("ContractInstancePage", () => {
+  it("measures the fee balance change over the last 24 hours of time, not over a count of snapshots", () => {
+    // A day ago the balance was 100; thirty snapshots in the last hour took it to 41.
+    const busyDay = [
+      snapshot(30, 100n),
+      ...Array.from({ length: 30 }, (_, i) =>
+        snapshot((30 - i) / 31, BigInt(70 - i)),
+      ),
+    ];
+    // The snapshots start an hour and a half ago: the change runs from the first.
+    const youngHistory = [snapshot(1.5, 10n), snapshot(1, 15n)];
+
+    expect([balanceChangeOf(busyDay), balanceChangeOf(youngHistory)]).toEqual([
+      "▼ 59.00 · 24h",
+      "▲ 5.000 · since 1h 30m ago",
+    ]);
+  });
+
   it("shows whether the instance's deployment is orphaned, as the instance lists do", () => {
     expect([statusOf(true), statusOf(false)]).toEqual(["orphaned", "active"]);
   });

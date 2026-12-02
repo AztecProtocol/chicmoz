@@ -836,6 +836,10 @@ a.block-tx-row:focus-visible {
   color: var(--purple);
   text-decoration: none;
 }
+/* Below the chips, so a long chip row never runs into it. */
+.detail-header .balance-line {
+  margin-top: 10px;
+}
 
 .nav-pair {
   display: flex;
