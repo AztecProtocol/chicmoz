@@ -2006,7 +2006,7 @@ a.block-tx-row:focus-visible {
     overflow: visible;
     text-overflow: unset;
   }
-  /* Search: shorten placeholder so it doesn't visually bleed */
+  /* Fits more of the long placeholder before its ellipsis. */
   .search input::placeholder {
     font-size: 10px;
   }

@@ -302,7 +302,9 @@
   color: var(--ink-1);
   font-family: var(--mono);
   font-size: 12px;
-  padding: 9px 12px 9px 34px;
+  /* The right padding keeps text clear of the absolutely placed `.hint`. */
+  padding: 9px 40px 9px 34px;
+  text-overflow: ellipsis;
   border-radius: 6px;
   outline: none;
 }
