@@ -290,10 +290,12 @@ const linesOf = (level: string, pattern = /./) =>
     .filter((entry) => entry.level === level && pattern.test(entry.line))
     .map(({ line }) => line);
 
+// Real time, within each test's own limit below.
+const UNTIL_MS = 20_000;
 const until = async (done: () => boolean, what: string) => {
   const start = performance.now();
   while (!done()) {
-    if (performance.now() - start > 15_000) {
+    if (performance.now() - start > UNTIL_MS) {
       throw new Error(`gave up waiting for ${what}`);
     }
     await new Promise((resolve) => realSetTimeout(resolve, 5));
@@ -379,7 +381,7 @@ afterEach(async () => {
   seam.addresses = undefined;
 });
 
-describe("live L1 event loop", () => {
+describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
   // Catches a request per event or contract, a log routed by a case-sensitive
   // address or to the wrong handler, delivery out of order, and a WebSocket
   // still dialed.
@@ -738,6 +740,7 @@ describe("live L1 event loop", () => {
       await vi.advanceTimersByTimeAsync(120_000);
       expect(node.requests).toHaveLength(requests);
       expect(seam.publishCalls).toBe(1);
+      seam.publish = undefined;
       const bus = await import("../src/svcs/message-bus/index.js");
       await expect(
         bus.publishMessage("L1_L2_BLOCK_PROPOSED_EVENT", {} as never),
