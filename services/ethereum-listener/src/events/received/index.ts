@@ -87,36 +87,10 @@ const getTokenMetadata = async ({
   }
 };
 
-// Its own failure is logged and leaves the epoch duration out, so the token
-// metadata is still sent.
-const getEpochDuration = async (
-  rollupAddress: string,
-): Promise<number | undefined> => {
-  if (!isAddress(rollupAddress)) {
-    logger.warn(
-      `Skipping the epoch duration read due to invalid rollup address: ${rollupAddress}`,
-    );
-    return undefined;
-  }
-  try {
-    return Number(
-      await getPublicHttpClient().readContract({
-        address: rollupAddress,
-        abi: RollupAbi,
-        functionName: "getEpochDuration",
-      }),
-    );
-  } catch (error) {
-    logger.error(
-      `Failed to read the epoch duration of rollup ${rollupAddress}: ${describeError(error)}`,
-    );
-    return undefined;
-  }
-};
-
-// The slot timing's bounds are those of the chain info fields, checked on the
-// contract's uint256 before it becomes a number.
-const SLOT_TIMING_READS = {
+// The bounds are those of the chain info fields, checked on the contract's
+// uint256 before it becomes a number.
+const ROLLUP_READS = {
+  getEpochDuration: { name: "epoch duration", min: 1n, max: 2n ** 31n - 1n },
   getSlotDuration: { name: "slot duration", min: 1n, max: 2n ** 31n - 1n },
   getGenesisTime: {
     name: "genesis time",
@@ -125,12 +99,16 @@ const SLOT_TIMING_READS = {
   },
 } as const;
 
-/** Like getEpochDuration, and a value out of its bounds is also left out. */
-const getSlotTimingValue = async (
+/**
+ * One of the rollup's constants. A failed read, or a value out of its bounds,
+ * is logged and leaves only that value out, so the token metadata is still
+ * sent.
+ */
+const getRollupValue = async (
   rollupAddress: string,
-  functionName: keyof typeof SLOT_TIMING_READS,
+  functionName: keyof typeof ROLLUP_READS,
 ): Promise<number | undefined> => {
-  const { name, min, max } = SLOT_TIMING_READS[functionName];
+  const { name, min, max } = ROLLUP_READS[functionName];
   if (!isAddress(rollupAddress)) {
     logger.warn(
       `Skipping the ${name} read due to invalid rollup address: ${rollupAddress}`,
@@ -179,9 +157,9 @@ const publishChainInfoTokenMetadata = async (
       address: feeJuiceAddress,
       tokenName: "fee juice",
     }),
-    getEpochDuration(rollupAddress),
-    getSlotTimingValue(rollupAddress, "getSlotDuration"),
-    getSlotTimingValue(rollupAddress, "getGenesisTime"),
+    getRollupValue(rollupAddress, "getEpochDuration"),
+    getRollupValue(rollupAddress, "getSlotDuration"),
+    getRollupValue(rollupAddress, "getGenesisTime"),
   ]);
 
   await emit.stakingAssetInfo({

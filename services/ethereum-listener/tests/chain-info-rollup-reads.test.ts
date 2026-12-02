@@ -83,7 +83,11 @@ const ROLLUP_READS = {
   getGenesisTime: ["genesisTime", 1_795_000_000n, "genesis time"],
 } as const;
 type RollupRead = keyof typeof ROLLUP_READS;
-const SENT = { epochDuration: 32, slotDuration: 72, genesisTime: 1_795_000_000 };
+const SENT = {
+  epochDuration: 32,
+  slotDuration: 72,
+  genesisTime: 1_795_000_000,
+};
 
 describe("the rollup's epoch duration and slot timing on the token metadata message", () => {
   beforeEach(() => {
@@ -128,6 +132,8 @@ describe("the rollup's epoch duration and slot timing on the token metadata mess
   );
 
   it.each([
+    ["getEpochDuration", 0n],
+    ["getEpochDuration", 2n ** 31n],
     ["getSlotDuration", 0n],
     ["getSlotDuration", 2n ** 31n],
     ["getGenesisTime", 2n ** 53n],
@@ -138,7 +144,11 @@ describe("the rollup's epoch duration and slot timing on the token metadata mess
       seam.reads.set(functionName, () => Promise.resolve(value));
       const chainInfo = await publishedChainInfo();
       expect(chainInfo[field]).toBeUndefined();
-      expect(chainInfo).toMatchObject({ epochDuration: 32 });
+      expect(chainInfo).toMatchObject(
+        Object.fromEntries(
+          Object.entries(SENT).filter(([key]) => key !== field),
+        ),
+      );
     },
   );
 });
