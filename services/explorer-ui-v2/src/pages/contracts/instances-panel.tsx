@@ -116,6 +116,7 @@ export const InstancesPanel: FC<Props> = ({
           page={page}
           totalPages={totalPages}
           onPageChange={onPageChange}
+          label="Contract instance pages"
         />
       </div>
     </div>

@@ -386,6 +386,7 @@ export const AddressDetailsPage: FC = () => {
                   page={page}
                   totalPages={totalPages}
                   onPageChange={setPage}
+                  label="Fee juice pages"
                 />
               </>
             ) : (

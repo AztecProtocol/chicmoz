@@ -125,6 +125,7 @@ export const ClassesPanel: FC<Props> = ({
           page={page}
           totalPages={totalPages}
           onPageChange={onPageChange}
+          label="Contract class pages"
         />
       </div>
     </div>
