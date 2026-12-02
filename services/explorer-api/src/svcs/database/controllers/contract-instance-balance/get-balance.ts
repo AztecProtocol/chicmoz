@@ -1,5 +1,6 @@
 import { getDb as db } from "@chicmoz-pkg/postgres-helper";
 import {
+  CONTRACT_INSTANCE_BALANCE_HISTORY_LIMIT,
   ChicmozContractInstanceBalance,
   chicmozContractInstanceBalanceSchema,
   HexString,
@@ -73,8 +74,6 @@ export const getCotractInstacesWithBalance = async (): Promise<
   return result.map((row) => chicmozContractInstanceBalanceSchema.parse(row));
 };
 
-const BALANCE_HISTORY_LIMIT = 1000;
-
 /** The newest snapshots, up to the limit, oldest first. */
 export const getContractInstanceBalanceHistory = async (
   contractAddress: HexString,
@@ -89,7 +88,7 @@ export const getContractInstanceBalanceHistory = async (
       ),
     )
     .orderBy(desc(contractInstanceBalance.timestamp))
-    .limit(BALANCE_HISTORY_LIMIT);
+    .limit(CONTRACT_INSTANCE_BALANCE_HISTORY_LIMIT);
 
   return result.reverse().map((row) =>
     chicmozContractInstanceBalanceSchema.parse({
