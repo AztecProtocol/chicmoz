@@ -1546,6 +1546,12 @@ a.block-tx-row:focus-visible {
 .hist-sponsored .age {
   white-space: nowrap;
 }
+/* A long amount breaks inside its track instead of running into the next. */
+.hist-snapshots .num,
+.hist-sponsored .num {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 720px) {
   /* Three columns: snapshots keep block, balance and change, sponsored fees
      keep block, fee and tx. The other cells move to labelled lines below. */
