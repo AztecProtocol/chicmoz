@@ -354,14 +354,15 @@ The architecture follows an event-driven pattern:
 
 ### ethereum-listener Configuration
 
-| Environment Variable        | Description                                 | Default Value                     |
-| --------------------------- | ------------------------------------------- | --------------------------------- |
-| `ETHEREUM_HTTP_RPC_URL`     | HTTP URL of the Ethereum node               | `http://anvil-ethereum-node:8545` |
-| `ETHEREUM_HTTP_RPC_HEADERS` | Optional headers for the HTTP URL (below)   | Not set                           |
-| `BLOCK_POLL_INTERVAL_MS`    | Polling interval for blocks in milliseconds | `500`                             |
-| `LISTEN_FOR_BLOCKS`         | Whether to listen for blocks                | `true`                            |
-| `LISTENER_DISABLED`         | Disable the listener entirely               | `false`                           |
-| `L2_NETWORK_ID`             | Identifier for the L2 network               | Required                          |
+| Environment Variable        | Description                                                                                 | Default Value                     |
+| --------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------- |
+| `ETHEREUM_HTTP_RPC_URL`     | HTTP URL of the Ethereum node                                                               | `http://anvil-ethereum-node:8545` |
+| `ETHEREUM_HTTP_RPC_HEADERS` | Optional headers for the HTTP URL (below)                                                   | Not set                           |
+| `L1_LIVE_POLL_INTERVAL_MS`  | Pause between live L1 polls once caught up, in milliseconds: an integer from 1000 to 600000 | `12000`                           |
+| `BLOCK_POLL_INTERVAL_MS`    | Not used by the listener                                                                    | `5000`                            |
+| `LISTEN_FOR_BLOCKS`         | Not used by the listener                                                                    | `false`                           |
+| `LISTENER_DISABLED`         | Not used by the listener                                                                    | `false`                           |
+| `L2_NETWORK_ID`             | Identifier for the L2 network                                                               | Required                          |
 
 `ETHEREUM_HTTP_RPC_HEADERS` maps up to 8 header names to values, for example
 `{"x-api-key":"<key>"}`; `{}` is the same as not setting it. Names must be
