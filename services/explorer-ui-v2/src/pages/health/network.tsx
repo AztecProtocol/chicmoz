@@ -457,32 +457,30 @@ export const NetworkHealthPage: FC = () => {
         </div>
       </div>
 
-      <div className="split">
-        <div className="panel">
-          <div className="panel-head">
-            <h3>
-              Chain errors
-            </h3>
-          </div>
-          <div className="events-list">
-            {(chainErrors ?? []).slice(0, 10).map((e, i) => (
-              <div key={i} className="event">
-                <span className="type err">err</span>
-                <span className="body">
-                  <span style={{ color: "var(--ink-3)" }}>
-                    [{e.rpcNodeName ?? "rpc"}]
-                  </span>{" "}
-                  {e.name}
-                  <br />
-                  <span className="mute">{e.message}</span>
-                </span>
-                <span className="age">{ageStr(e.lastSeenAt.getTime())}</span>
-              </div>
-            ))}
-            {(!chainErrors || chainErrors.length === 0) && (
-              <div className="empty-state">no chain errors tracked</div>
-            )}
-          </div>
+      <div className="panel">
+        <div className="panel-head">
+          <h3>
+            Chain errors
+          </h3>
+        </div>
+        <div className="events-list">
+          {(chainErrors ?? []).slice(0, 10).map((e, i) => (
+            <div key={i} className="event">
+              <span className="type err">err</span>
+              <span className="body">
+                <span style={{ color: "var(--ink-3)" }}>
+                  [{e.rpcNodeName ?? "rpc"}]
+                </span>{" "}
+                {e.name}
+                <br />
+                <span className="mute">{e.message}</span>
+              </span>
+              <span className="age">{ageStr(e.lastSeenAt.getTime())}</span>
+            </div>
+          ))}
+          {(!chainErrors || chainErrors.length === 0) && (
+            <div className="empty-state">no chain errors tracked</div>
+          )}
         </div>
       </div>
     </Shell>
