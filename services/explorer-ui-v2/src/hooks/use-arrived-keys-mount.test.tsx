@@ -123,7 +123,7 @@ describe("useArrivedKeys, mounted", () => {
     const disabled = mount();
     disabled.answer(["c", "b", "a"]);
     const off = disabled.answer(["c", "b", "a"], false);
-    // Counted before time moves, so a leaked timer cannot fire first.
+    // Counted before time moves, so a timer left pending cannot fire first.
     const timersOff = vi.getTimerCount();
     const rendersOff = renders;
     const afterOff = disabled.tick(5000);
