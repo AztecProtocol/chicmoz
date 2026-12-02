@@ -14,6 +14,13 @@ export const LONG_STALE_TIME = 60_000;
 
 export const statsKey = "stats";
 
+/** The start of the key of every page of one address's public calls. */
+const publicCallRequestsOf = (by: string, address: string) => [
+  "publicCallRequests",
+  by,
+  address,
+];
+
 export const queryKeyGenerator = {
   latestBlock: ["latestBlock"],
   latestBlocks: ["latestBlocks"],
@@ -66,14 +73,17 @@ export const queryKeyGenerator = {
     "tx",
     hash,
   ],
-  publicCallRequestsByContract: (address: string) => [
-    "publicCallRequests",
-    "contract",
-    address,
-  ],
-  publicCallRequestsBySender: (address: string) => [
-    "publicCallRequests",
-    "sender",
+  publicCallRequestsOf,
+  publicCallRequests: (
+    by: string,
+    address: string,
+    limit: number,
+    offset: number,
+  ) => [...publicCallRequestsOf(by, address), limit, offset],
+  publicCallRequestsSummary: (by: string, address: string) => [
+    statsKey,
+    "publicCallRequestsSummary",
+    by,
     address,
   ],
 

@@ -3517,6 +3517,11 @@ a.block-tx-row:focus-visible {
 .pcr-cols-narrow {
   grid-template-columns: 1fr 140px 180px 110px 60px 110px;
 }
+/* The previous page's rows, kept on screen while the page asked for loads. */
+.rows-previous {
+  opacity: 0.45;
+  transition: opacity 0.15s;
+}
 
 /* Hide the ? in column headers until hover */
 .header-tip-q {

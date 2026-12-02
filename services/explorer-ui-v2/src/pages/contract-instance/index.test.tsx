@@ -55,7 +55,8 @@ vi.mock("~/hooks/api", () => {
     useContractInstanceFpcTransactions: none,
     useChainInfo: none,
     useL2ToL1MsgsByContract: none,
-    usePublicCallRequestsByContract: none,
+    usePublicCallRequests: none,
+    usePublicCallRequestsSummary: none,
     useL1FeeJuicePortalDepositsByAddress: none,
   };
 });

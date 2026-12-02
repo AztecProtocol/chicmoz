@@ -58,9 +58,19 @@ const cases: Array<[string, SafeParser, unknown]> = [
     { params: { blockHeight: "5", txEffectIndex: "0" } },
   ],
   [
-    "public call requests keep one absent address absent",
+    "public call requests keep one absent address absent and default the page",
     routes.getPublicCallRequestsSchema,
-    { query: { contractAddress: "0x01" } },
+    { query: { contractAddress: HASH } },
+  ],
+  [
+    "public call requests coerce limit and offset",
+    routes.getPublicCallRequestsSchema,
+    { query: { senderAddress: HASH, limit: "100", offset: "40" } },
+  ],
+  [
+    "public call requests summary lowercases its address",
+    routes.getPublicCallRequestsSummarySchema,
+    { query: { senderAddress: `0x${"AB".repeat(32)}` } },
   ],
   [
     "contract instance reads includeArtifactJson=false as true",

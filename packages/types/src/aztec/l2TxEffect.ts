@@ -45,6 +45,21 @@ export const publicCallRequestSchema = z.object({
     .optional(),
 });
 
+/** The pages GET /l2/public-call-requests serves: `limit` up to `maxLimit`, `offset` up to `maxOffset`. */
+export const PUBLIC_CALL_REQUESTS_PAGING = {
+  defaultLimit: 20,
+  maxLimit: 100,
+  maxOffset: 10_000_000,
+} as const;
+
+/** Figures over every public call of one contract or one sender, not over one page of them. */
+export const publicCallRequestsSummarySchema = z.object({
+  total: z.number().int().nonnegative(),
+  staticCalls: z.number().int().nonnegative(),
+  distinctContracts: z.number().int().nonnegative(),
+  distinctSenders: z.number().int().nonnegative(),
+});
+
 // L2-to-L1 message emitted by a pending transaction (plaintext, available pre-execution).
 // Note: public logs are NOT available on pending txs (execution hasn't happened yet).
 // Private log payloads are encrypted and not stored — only their count is tracked.
@@ -172,6 +187,9 @@ export const chicmozL2TxEffectSchema = z.object({
 
 export type CallType = z.infer<typeof callTypeSchema>;
 export type PublicCallRequest = z.infer<typeof publicCallRequestSchema>;
+export type PublicCallRequestsSummary = z.infer<
+  typeof publicCallRequestsSummarySchema
+>;
 export type ChicmozL2PendingTx = z.infer<typeof chicmozL2PendingTxSchema>;
 export type ChicmozL2PendingL2ToL1Msg =
   ChicmozL2PendingTx["l2ToL1Msgs"] extends (infer T)[] | undefined ? T : never;

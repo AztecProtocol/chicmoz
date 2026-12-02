@@ -269,10 +269,30 @@ exports[`request schemas > private function coerces the selector 1`] = `
 }
 `;
 
-exports[`request schemas > public call requests keep one absent address absent 1`] = `
+exports[`request schemas > public call requests coerce limit and offset 1`] = `
 {
   "query": {
-    "contractAddress": "0x01",
+    "limit": 100,
+    "offset": 40,
+    "senderAddress": "0xabababababababababababababababababababababababababababababababab",
+  },
+}
+`;
+
+exports[`request schemas > public call requests keep one absent address absent and default the page 1`] = `
+{
+  "query": {
+    "contractAddress": "0xabababababababababababababababababababababababababababababababab",
+    "limit": 20,
+    "offset": 0,
+  },
+}
+`;
+
+exports[`request schemas > public call requests summary lowercases its address 1`] = `
+{
+  "query": {
+    "senderAddress": "0xabababababababababababababababababababababababababababababababab",
   },
 }
 `;

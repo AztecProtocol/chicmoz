@@ -2,9 +2,10 @@ import {
   type ChicmozL2PendingL2ToL1Msg,
   type ChicmozL2PendingTx,
   type PublicCallRequest,
+  type PublicCallRequestsSummary,
 } from "@chicmoz-pkg/types";
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
-import { TxAPI } from "~/api";
+import { type PublicCallFilter, TxAPI } from "~/api";
 import {
   LIVE_REFETCH_INTERVAL,
   LONG_STALE_TIME,
@@ -42,22 +43,33 @@ export const usePublicCallRequestsByTxHash = (
     staleTime: LONG_STALE_TIME,
   });
 
-export const usePublicCallRequestsByContract = (
-  address: string,
-): UseQueryResult<PublicCallRequest[], Error> =>
-  useQuery<PublicCallRequest[], Error>({
-    queryKey: queryKeyGenerator.publicCallRequestsByContract(address),
-    queryFn: () => TxAPI.getPublicCallRequestsByContract(address),
-    enabled: !!address,
+/** One page of calls; the previous page of the same address stays shown while the next loads. */
+export const usePublicCallRequests = (
+  { by, address }: PublicCallFilter,
+  { limit, offset }: { limit: number; offset: number },
+  enabled = true,
+): UseQueryResult<PublicCallRequest[], Error> => {
+  const ofAddress = queryKeyGenerator.publicCallRequestsOf(by, address);
+  return useQuery<PublicCallRequest[], Error>({
+    queryKey: queryKeyGenerator.publicCallRequests(by, address, limit, offset),
+    queryFn: () =>
+      TxAPI.getPublicCallRequests({ by, address }, { limit, offset }),
+    enabled: enabled && !!address,
     staleTime: LONG_STALE_TIME,
+    placeholderData: (previous, previousQuery) =>
+      ofAddress.every((part, i) => previousQuery?.queryKey[i] === part)
+        ? previous
+        : undefined,
   });
+};
 
-export const usePublicCallRequestsBySender = (
-  address: string,
-): UseQueryResult<PublicCallRequest[], Error> =>
-  useQuery<PublicCallRequest[], Error>({
-    queryKey: queryKeyGenerator.publicCallRequestsBySender(address),
-    queryFn: () => TxAPI.getPublicCallRequestsBySender(address),
+export const usePublicCallRequestsSummary = ({
+  by,
+  address,
+}: PublicCallFilter): UseQueryResult<PublicCallRequestsSummary, Error> =>
+  useQuery<PublicCallRequestsSummary, Error>({
+    queryKey: queryKeyGenerator.publicCallRequestsSummary(by, address),
+    queryFn: () => TxAPI.getPublicCallRequestsSummary({ by, address }),
     enabled: !!address,
     staleTime: LONG_STALE_TIME,
   });

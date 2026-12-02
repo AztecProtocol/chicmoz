@@ -1,8 +1,11 @@
+import { PUBLIC_CALL_REQUESTS_PAGING } from "@chicmoz-pkg/types";
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
+import { type PublicCallRequestsFilter } from "../../../database/controllers/l2Public-call/index.js";
 import { controllers as db } from "../../../database/index.js";
 import {
   getPublicCallRequestsSchema,
+  getPublicCallRequestsSummarySchema,
   getTxEffectsByTxHashSchema,
 } from "../paths_and_validation.js";
 import { dbWrapper } from "./utils/index.js";
@@ -71,35 +74,53 @@ export const GET_PUBLIC_CALL_REQUESTS_BY_TX_HASH = asyncHandler(
   },
 );
 
+const addressParameter = (name: string) => ({
+  name,
+  in: "query" as const,
+  required: false,
+  schema: {
+    type: "string" as const,
+    pattern: "^0x[a-fA-F0-9]{64}$",
+  },
+});
+
 export const openapi_GET_PUBLIC_CALL_REQUESTS: OpenAPIObject["paths"] = {
   "/l2/public-call-requests": {
     get: {
       tags: ["L2", "public-call-requests"],
       summary:
-        "Get public call requests filtered by contractAddress or senderAddress query param",
+        "Get one page of the public call requests to a contract (contractAddress) or from a sender (senderAddress)",
+      description: `Calls of pending txs come first, then the newest tx first; tx hash and calldata hash break ties, so the order is total. Each page is computed and cached on its own, so a page can be a cached answer up to ${dbWrapper.LATEST_ANSWER_TTL_SECONDS} seconds old. Consecutive pages neither repeat nor skip a call only while the matching calls and their order stay the same between the moments the two pages were computed, which need not be when they were requested. A call added or removed between those moments shifts the later page by one place, and so does a pending tx's call whose tx is mined in between, since it moves from the top to its tx's place. Without limit and offset this returns the first 20 calls, not all of them. The hex digits of the address match in any letter case; the prefix is a lowercase 0x.`,
       parameters: [
+        addressParameter("contractAddress"),
+        addressParameter("senderAddress"),
         {
-          name: "contractAddress",
+          name: "limit",
           in: "query",
           required: false,
           schema: {
-            type: "string",
-            pattern: "^0x[a-fA-F0-9]+$",
+            type: "integer",
+            minimum: 1,
+            maximum: PUBLIC_CALL_REQUESTS_PAGING.maxLimit,
+            default: PUBLIC_CALL_REQUESTS_PAGING.defaultLimit,
           },
         },
         {
-          name: "senderAddress",
+          name: "offset",
           in: "query",
           required: false,
           schema: {
-            type: "string",
-            pattern: "^0x[a-fA-F0-9]+$",
+            type: "integer",
+            minimum: 0,
+            maximum: PUBLIC_CALL_REQUESTS_PAGING.maxOffset,
+            default: 0,
           },
         },
       ],
       responses: {
         200: {
-          description: "Public call requests matching the given filter",
+          description:
+            "One page of the public call requests matching the filter",
           content: {
             "application/json": {
               schema: {
@@ -111,46 +132,61 @@ export const openapi_GET_PUBLIC_CALL_REQUESTS: OpenAPIObject["paths"] = {
         },
         400: {
           description:
-            "Bad request — provide exactly one of contractAddress or senderAddress (not both, not neither)",
+            "Bad request: exactly one of contractAddress or senderAddress, each a 32-byte hex address, and limit and offset as decimal integers within their bounds",
         },
       },
     },
   },
 };
 
-export const GET_PUBLIC_CALL_REQUESTS = asyncHandler(async (req, res) => {
-  const { contractAddress, senderAddress } =
-    getPublicCallRequestsSchema.parse(req).query;
+type AddressQuery = { contractAddress?: string; senderAddress?: string };
 
+const filterOf = ({
+  contractAddress,
+  senderAddress,
+}: AddressQuery): PublicCallRequestsFilter | { error: string } => {
   if (contractAddress && senderAddress) {
-    res
-      .status(400)
-      .json({ error: "Provide either contractAddress or senderAddress, not both" });
-    return;
+    return {
+      error: "Provide either contractAddress or senderAddress, not both",
+    };
   }
-
   if (contractAddress) {
-    const publicCallRequests = await dbWrapper.getLatest(
-      ["l2", "public-call-requests", "contract", contractAddress],
-      () =>
-        db.l2PublicCall.getPublicCallRequestsByContractAddress(contractAddress),
-    );
-    res.status(200).json(JSON.parse(publicCallRequests));
-    return;
+    return { by: "contract", address: contractAddress };
   }
-
   if (senderAddress) {
-    const publicCallRequests = await dbWrapper.getLatest(
-      ["l2", "public-call-requests", "sender", senderAddress],
-      () =>
-        db.l2PublicCall.getPublicCallRequestsBySenderAddress(senderAddress),
-    );
-    res.status(200).json(JSON.parse(publicCallRequests));
+    return { by: "sender", address: senderAddress };
+  }
+  return { error: "Provide either contractAddress or senderAddress" };
+};
+
+export const GET_PUBLIC_CALL_REQUESTS = asyncHandler(async (req, res) => {
+  const { limit, offset, ...addresses } =
+    getPublicCallRequestsSchema.parse(req).query;
+  const filter = filterOf(addresses);
+  if ("error" in filter) {
+    res.status(400).json({ error: filter.error });
     return;
   }
-
-  res
-    .status(400)
-    .json({ error: "Provide either contractAddress or senderAddress" });
+  const page = await dbWrapper.getLatest(
+    ["l2", "public-call-requests", filter.by, filter.address, limit, offset],
+    () => db.l2PublicCall.getPublicCallRequestsPage(filter, { limit, offset }),
+  );
+  res.status(200).json(JSON.parse(page));
 });
 
+export const GET_STATS_PUBLIC_CALL_REQUESTS_SUMMARY = asyncHandler(
+  async (req, res) => {
+    const filter = filterOf(
+      getPublicCallRequestsSummarySchema.parse(req).query,
+    );
+    if ("error" in filter) {
+      res.status(400).json({ error: filter.error });
+      return;
+    }
+    const summary = await dbWrapper.getLatest(
+      ["stats", "publicCallRequestsSummary", filter.by, filter.address],
+      () => db.l2PublicCall.getPublicCallRequestsSummary(filter),
+    );
+    res.status(200).json(JSON.parse(summary));
+  },
+);

@@ -316,6 +316,13 @@
       "when": 1779960000023,
       "tag": "0044_l2_rpc_node_shared_url",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1779960000024,
+      "tag": "0045_public_call_request_address_idx",
+      "breakpoints": true
     }
   ]
 }

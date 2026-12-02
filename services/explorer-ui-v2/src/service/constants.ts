@@ -31,10 +31,8 @@ export const aztecExplorer = {
 
   getL2PublicCallRequestsByTxHash: (txHash: string) =>
     `/l2/public-call-requests/${txHash}`,
-  getL2PublicCallRequestsByContract: (address: string) =>
-    `/l2/public-call-requests?contractAddress=${address}`,
-  getL2PublicCallRequestsBySender: (address: string) =>
-    `/l2/public-call-requests?senderAddress=${address}`,
+  getL2PublicCallRequests: "/l2/public-call-requests",
+  getL2PublicCallRequestsSummary: "/l2/stats/public-call-requests-summary",
 
   getL2ToL1MsgsByContract: (address: string) =>
     `/l2/l2-to-l1-msgs/contract/${address}`,

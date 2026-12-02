@@ -2,6 +2,7 @@ import { verifyInstanceDeploymentPayloadSchema } from "@chicmoz-pkg/contract-ver
 import {
   NODE_ENV,
   NodeEnv,
+  PUBLIC_CALL_REQUESTS_PAGING,
   chicmozL2BlockSchema,
   chicmozL2ContractInstanceDeployerMetadataSchema,
   chicmozL2RpcNodeSchema,
@@ -103,6 +104,7 @@ export const paths = {
   statsTotalContractInstancesByContractClassId: `/l2/stats/total-contract-instances/:${contractClassId}`,
   statsTotalContractsLast24h: "/l2/stats/total-contracts-last-24h",
   statsContractClassesSummary: "/l2/stats/contract-classes-summary",
+  statsPublicCallRequestsSummary: "/l2/stats/public-call-requests-summary",
   statsAverageFees: "/l2/stats/average-fees",
   statsAverageBlockTime: "/l2/stats/average-block-time",
   statsAverageTxsPerBlock: "/l2/stats/average-txs-per-block",
@@ -220,11 +222,43 @@ export const getTxEffectsByTxHashSchema = z.object({
   }),
 });
 
+/** A query integer in plain decimal digits: no sign, fraction, exponent or "Infinity". */
+const queryIntegerSchema = (min: number, max: number) =>
+  z
+    .string()
+    .regex(/^[0-9]{1,16}$/)
+    .transform(Number)
+    .pipe(z.number().int().min(min).max(max));
+
+/**
+ * One 32-byte address after a lowercase "0x", as hexStringSchema takes it, its
+ * digits in any letter case and then lowercased: addresses are stored
+ * lowercase, and the lookup and the cache key must both see that one form.
+ */
+const queryAztecAddressSchema = z
+  .string()
+  .regex(/^0x[0-9a-fA-F]{64}$/)
+  .transform((address) => address.toLowerCase());
+
+const publicCallRequestsFilterSchema = z.object({
+  contractAddress: queryAztecAddressSchema.optional(),
+  senderAddress: queryAztecAddressSchema.optional(),
+});
+
 export const getPublicCallRequestsSchema = z.object({
-  query: z.object({
-    contractAddress: hexStringSchema.optional(),
-    senderAddress: hexStringSchema.optional(),
+  query: publicCallRequestsFilterSchema.extend({
+    limit: queryIntegerSchema(1, PUBLIC_CALL_REQUESTS_PAGING.maxLimit).default(
+      PUBLIC_CALL_REQUESTS_PAGING.defaultLimit,
+    ),
+    offset: queryIntegerSchema(
+      0,
+      PUBLIC_CALL_REQUESTS_PAGING.maxOffset,
+    ).default(0),
   }),
+});
+
+export const getPublicCallRequestsSummarySchema = z.object({
+  query: publicCallRequestsFilterSchema,
 });
 
 export const getL2ToL1MsgsByAddressSchema = z.object({

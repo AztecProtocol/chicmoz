@@ -2,6 +2,7 @@ import { generateAztecAddressColumn } from "@chicmoz-pkg/backend-utils";
 import { HexString } from "@chicmoz-pkg/types";
 import {
   boolean,
+  index,
   pgEnum,
   pgTable,
   primaryKey,
@@ -32,5 +33,11 @@ export const l2TxPublicCallRequest = pgTable(
   },
   (table) => ({
     pk: primaryKey({ columns: [table.txHash, table.calldataHash] }),
+    contractAddressIdx: index("tx_public_call_request_contract_address_idx").on(
+      table.contractAddress,
+    ),
+    msgSenderIdx: index("tx_public_call_request_msg_sender_idx").on(
+      table.msgSender,
+    ),
   }),
 );
