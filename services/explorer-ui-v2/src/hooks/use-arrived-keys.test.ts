@@ -71,6 +71,24 @@ describe("takeView", () => {
     ).toEqual([[], [], [], ["100b", "99b"]]);
   });
 
+  it("marks nothing when the rows share none with those seen, but marks rows that come into an empty list", () => {
+    expect(
+      arrivals(
+        { keys: heights(100, 98), answeredAt: 1 },
+        { keys: heights(100, 98), answeredAt: 2 },
+        { keys: heights(97, 95), answeredAt: 3 },
+        { keys: ["98b", ...heights(97, 96)], answeredAt: 4 },
+      ),
+    ).toEqual([[], [], [], ["98b"]]);
+    expect(
+      arrivals(
+        { keys: [], answeredAt: 1 },
+        { keys: [], answeredAt: 2 },
+        { keys: ["a"], answeredAt: 3 },
+      ),
+    ).toEqual([[], [], ["a"]]);
+  });
+
   it("is silent while the tab is hidden and for the first answer after it shows, even one that changes nothing", () => {
     expect(
       arrivals(

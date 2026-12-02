@@ -57,7 +57,8 @@ const remember = (
  * above every row already seen, in a visible tab, after the list's first
  * answer since it was shown and after the first answer since the tab was
  * last hidden; both of those catch up silently. A row that enters below a
- * seen row fills the window (a rollback, or a lower block indexed late).
+ * seen row fills the window (a rollback, or a lower block indexed late), and
+ * a window that shares no row with those seen marks nothing.
  */
 export const takeView = (arrivals: Arrivals, view: ArrivalView): Arrivals => {
   if (!view.enabled) {
@@ -83,7 +84,14 @@ export const takeView = (arrivals: Arrivals, view: ArrivalView): Arrivals => {
     !tracker.answered || view.hidden || view.hides !== tracker.hides;
   const known = new Set(tracker.seen);
   const firstKnown = view.keys.findIndex((key) => known.has(key));
-  const above = firstKnown === -1 ? view.keys : view.keys.slice(0, firstKnown);
+  // With no row in common, keys cannot tell a burst from a rollback, so only
+  // rows coming into a list that never had any count as arrived.
+  const above =
+    firstKnown !== -1
+      ? view.keys.slice(0, firstKnown)
+      : known.size === 0
+        ? view.keys
+        : [];
   return {
     tracker: {
       seen,
