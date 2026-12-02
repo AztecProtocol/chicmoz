@@ -631,9 +631,10 @@ describe("the epoch routes", () => {
       detail: undefined,
       list: undefined,
     });
+    // The next checkpoint, in the next epoch: 4850001 was this epoch's last.
     await checkpoint({
       height: 87020n,
-      checkpointNumber: 4850100,
+      checkpointNumber: 4850002,
       slotNumber: first(48501),
     });
     expect(await fullProofOf()).toEqual({
@@ -642,6 +643,43 @@ describe("the epoch routes", () => {
       lastListedEnd: "4850000",
       detail: 9_300_000,
       list: 9_300_000,
+    });
+  });
+
+  it("an ended epoch gives no full proof's time while the checkpoint after its last listed one is not stored in a later epoch", async () => {
+    await checkpoint({
+      height: 87100n,
+      checkpointNumber: 4860000,
+      slotNumber: first(48600) + 1,
+      l1Block: 4860,
+    });
+    await checkpoint({
+      height: 87110n,
+      checkpointNumber: 4860001,
+      slotNumber: first(48600) + 2,
+      l1Block: 4861,
+    });
+    // Checkpoint 4860002, the epoch's last, is not stored; the next epoch's
+    // first is. So the proof below may end short of the epoch.
+    await checkpoint({
+      height: 87130n,
+      checkpointNumber: 4860003,
+      slotNumber: first(48601),
+    });
+    await prove(4860001, prover(0xb1), 4900);
+
+    const epoch = await detail(48600);
+    const [summary] = await page("from=48600&limit=1");
+    expect({
+      ended: epoch.ended,
+      proofs: proofsOf(epoch),
+      detail: epoch.fullProofTimestamp,
+      list: summary?.fullProofTimestamp,
+    }).toEqual({
+      ended: true,
+      proofs: [[prover(0xb1), "4860001"]],
+      detail: undefined,
+      list: undefined,
     });
   });
 

@@ -43,7 +43,10 @@ type Row =
 const LAST_END_OFFSET = MAX_CHECKPOINTS_PER_EPOCH - 1;
 
 export type ProofsAnchor = CheckpointAnchor & {
-  /** The end whose earliest credited proof's L1 block time is also read. */
+  /**
+   * The last checkpoint of the anchor's epoch as far as is stored; the
+   * earliest L1 block time of the proofs credited through it is also read.
+   */
   fullEnd?: bigint;
 };
 
@@ -52,8 +55,10 @@ export type CreditedProofs = {
   proofs: ChicmozL1L2ProofVerified[];
   /**
    * The earliest L1 block time, in Unix ms, of the proofs credited to the
-   * anchor whose end is its `fullEnd`, also those past the limit; null when
-   * there is none or no `fullEnd`.
+   * anchor whose end is its `fullEnd`, also those past the limit. Null when
+   * there is none, no `fullEnd`, or nothing shows `fullEnd` is the epoch's
+   * last: that takes canonical blocks of the version labelled `fullEnd + 1`,
+   * at most 72, all in later epochs than the anchor's.
    */
   fullProofTimestamp: number | null;
 };
@@ -99,10 +104,29 @@ export const readCreditedProofs = async (
   const fullProofs = asksFullProof
     ? sql`,
     full_proofs AS MATERIALIZED (
-      SELECT reach.i, min(reach.l1_block_timestamp) AS ts
-      ${creditedReach}
-        AND reach.l2_block_number = reach.full_end
-      GROUP BY reach.i
+      SELECT f.i, f.ts FROM (
+        SELECT reach.i, reach.version, reach.full_end, reach.slot, reach.d,
+          min(reach.l1_block_timestamp) AS ts
+        ${creditedReach}
+          AND reach.l2_block_number = reach.full_end
+        GROUP BY reach.i, reach.version, reach.full_end, reach.slot, reach.d
+      ) f
+      -- NULL, so no row, when no such block is stored or more than 72 are.
+      WHERE (
+        SELECT CASE WHEN count(*) <= ${MAX_BLOCKS_PER_CHECKPOINT} THEN min(gv.slot_number) END
+        FROM (
+          SELECT l.hash FROM ${l2Block} l
+          WHERE l.version = f.version
+            AND l.checkpoint_number = (CASE WHEN f.full_end < ${INT8_MAX}::bigint THEN f.full_end + 1 END)
+            AND l.orphan_timestamp IS NULL
+          ORDER BY l.index_within_checkpoint
+          LIMIT ${MAX_BLOCKS_PER_CHECKPOINT + 1}
+        ) c
+        CROSS JOIN LATERAL (SELECT h.id FROM ${header} h WHERE h.block_hash = c.hash LIMIT 1) h
+        CROSS JOIN LATERAL (
+          SELECT gv.slot_number FROM ${globalVariables} gv WHERE gv.header_id = h.id LIMIT 1
+        ) gv
+      ) / f.d > f.slot / f.d
     )`
     : sql``;
   const fullProofJoin = asksFullProof

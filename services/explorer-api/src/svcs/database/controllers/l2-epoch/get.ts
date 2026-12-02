@@ -190,7 +190,7 @@ export type EpochRead = {
   /** Lowest number first. */
   checkpoints: { head: CheckpointHead; blocks: ChicmozL2CheckpointBlock[] }[];
   proofs: ChicmozL1L2ProofVerified[];
-  /** See CreditedProofs; its end is the epoch's last checkpoint. */
+  /** See CreditedProofs; its end is the epoch's last listed checkpoint. */
   fullProofTimestamp: number | null;
 };
 
