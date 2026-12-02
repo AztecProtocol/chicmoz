@@ -7,19 +7,26 @@ export interface ResponsiveBreakpoint {
   visible: number;
 }
 
+export interface FoldableItem {
+  /** When the item leaves the bar as it narrows: 1 leaves first. */
+  foldOrder: number;
+}
+
 const subscribeToResize = (cb: () => void): (() => void) => {
   window.addEventListener("resize", cb);
   return () => window.removeEventListener("resize", cb);
 };
 
-const getVisibleCount = (
+/** How many items the breakpoints leave visible at `width`. */
+export const visibleCountAt = (
+  width: number,
   total: number,
   breakpoints: ResponsiveBreakpoint[],
 ): number => {
-  if (typeof window === "undefined") {return total;}
-  const w = window.innerWidth;
   for (const bp of breakpoints) {
-    if (w <= bp.maxWidth) {return bp.visible;}
+    if (width <= bp.maxWidth) {
+      return bp.visible;
+    }
   }
   return total;
 };
@@ -29,26 +36,38 @@ interface UseResponsiveNavItems<T> {
   primaryOverflow: T[];
 }
 
+/** Keeps the `count` items that fold last; both parts stay in list order. */
+export const splitByFoldOrder = <T extends FoldableItem>(
+  items: T[],
+  count: number,
+): UseResponsiveNavItems<T> => {
+  const kept = new Set(
+    [...items].sort((a, b) => b.foldOrder - a.foldOrder).slice(0, count),
+  );
+  return {
+    primaryVisible: items.filter((item) => kept.has(item)),
+    primaryOverflow: items.filter((item) => !kept.has(item)),
+  };
+};
+
 /**
  * Splits a list of items into visible/overflow segments based on viewport
- * width. Use for nav strips that collapse right-to-left into a More menu as
- * the viewport shrinks. Sampled via `useSyncExternalStore` on `resize`.
+ * width. Use for nav strips that collapse into a More menu as the viewport
+ * shrinks, each item leaving at its `foldOrder`. Sampled via
+ * `useSyncExternalStore` on `resize`.
  */
-export const useResponsiveNavItems = <T>(
+export const useResponsiveNavItems = <T extends FoldableItem>(
   items: T[],
   breakpoints: ResponsiveBreakpoint[],
 ): UseResponsiveNavItems<T> => {
   const visibleCount = useSyncExternalStore(
     subscribeToResize,
-    () => getVisibleCount(items.length, breakpoints),
+    () => visibleCountAt(window.innerWidth, items.length, breakpoints),
     () => items.length,
   );
 
   return useMemo(
-    () => ({
-      primaryVisible: items.slice(0, visibleCount),
-      primaryOverflow: items.slice(visibleCount),
-    }),
+    () => splitByFoldOrder(items, visibleCount),
     [items, visibleCount],
   );
 };

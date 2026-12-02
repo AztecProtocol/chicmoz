@@ -1,6 +1,7 @@
 import type * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import type * as NavItems from "~/hooks/use-responsive-nav-items";
 
 // A static render cannot click the More button, so the menu starts open.
 vi.mock("react", async (importOriginal) => {
@@ -46,19 +47,27 @@ vi.mock("~/api", () => ({ searchL2Api: {} }));
 vi.mock("./network-selector", () => ({ NetworkSelector: () => null }));
 vi.mock("./version-selector", () => ({ VersionSelector: () => null }));
 
-// How many primary links the viewport leaves visible, and its width, which
-// answers each of the stylesheet's max-width queries on its own.
-const viewport = vi.hoisted(() => ({ visible: Infinity, width: 1280 }));
+// The viewport's width, which answers each of the stylesheet's max-width
+// queries on its own and picks the links shown through the bar's breakpoints.
+const viewport = vi.hoisted(() => ({ width: 1280 }));
 vi.mock("~/hooks/use-media-query", () => ({
   useMediaQuery: (query: string) =>
     viewport.width <= Number(/max-width: (\d+)px/.exec(query)?.[1]),
 }));
-vi.mock("~/hooks/use-responsive-nav-items", () => ({
-  useResponsiveNavItems: <T,>(items: T[]) => ({
-    primaryVisible: items.slice(0, viewport.visible),
-    primaryOverflow: items.slice(viewport.visible),
-  }),
-}));
+vi.mock("~/hooks/use-responsive-nav-items", async (importOriginal) => {
+  const actual = await importOriginal<typeof NavItems>();
+  return {
+    ...actual,
+    useResponsiveNavItems: <T extends NavItems.FoldableItem>(
+      items: T[],
+      breakpoints: NavItems.ResponsiveBreakpoint[],
+    ) =>
+      actual.splitByFoldOrder(
+        items,
+        actual.visibleCountAt(viewport.width, items.length, breakpoints),
+      ),
+  };
+});
 
 const { TopBar } = await import("./top-bar");
 
@@ -75,7 +84,6 @@ const menuLinksOf = (html: string) =>
 
 describe("TopBar", () => {
   it("lists the chain in order, links home from the logo, and marks a detail page's section", () => {
-    viewport.visible = Infinity;
     const html = renderToStaticMarkup(<TopBar active="checkpoints" />);
 
     expect(html).toContain(
@@ -100,21 +108,55 @@ describe("TopBar", () => {
     expect(html).not.toMatch(/role="menu|aria-haspopup/);
   });
 
-  it("folds links from the right into the top of the menu, which then marks the page's section", () => {
-    viewport.visible = 2;
-    const html = renderToStaticMarkup(<TopBar active="epochs" />);
+  it("folds the least used links first, keeps list order in the bar and the menu, and marks the menu for a page whose link folded", () => {
+    const at = (width: number) => {
+      viewport.width = width;
+      const html = renderToStaticMarkup(<TopBar active="epochs" />);
+      const nav = navOf(html);
+      return {
+        nav,
+        folded: menuLinksOf(html).slice(0, 5 - nav.length),
+        moreMarked: html.includes('class="more-btn active on"'),
+      };
+    };
+    const seen = [1280, 1100, 1024, 768, 455, 414].map(at);
+    viewport.width = 1280;
 
-    expect(navOf(html)).toEqual(["/blocks", "/checkpoints"]);
-    expect(menuLinksOf(html).slice(0, 3)).toEqual([
-      "/epochs *",
-      "/tx-effects",
-      "/contracts",
+    expect(seen).toEqual([
+      {
+        nav: ["/blocks", "/checkpoints", "/epochs *", "/tx-effects", "/contracts"],
+        folded: [],
+        moreMarked: false,
+      },
+      {
+        nav: ["/blocks", "/checkpoints", "/tx-effects", "/contracts"],
+        folded: ["/epochs *"],
+        moreMarked: true,
+      },
+      {
+        nav: ["/blocks", "/tx-effects", "/contracts"],
+        folded: ["/checkpoints", "/epochs *"],
+        moreMarked: true,
+      },
+      {
+        nav: ["/blocks", "/tx-effects"],
+        folded: ["/checkpoints", "/epochs *", "/contracts"],
+        moreMarked: true,
+      },
+      {
+        nav: ["/blocks"],
+        folded: ["/checkpoints", "/epochs *", "/tx-effects", "/contracts"],
+        moreMarked: true,
+      },
+      {
+        nav: [],
+        folded: ["/blocks", "/checkpoints", "/epochs *", "/tx-effects", "/contracts"],
+        moreMarked: true,
+      },
     ]);
-    expect(html).toContain('class="more-btn active on"');
   });
 
   it("on a health page marks the chain pill, adds a marked Health entry to the menu from 900 px down, and puts the search after the menu from 720 px down", () => {
-    viewport.visible = Infinity;
     const at = (width: number) => {
       viewport.width = width;
       const html = renderToStaticMarkup(<TopBar active="health" />);
