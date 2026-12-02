@@ -492,20 +492,20 @@ const DetailRow: FC<{ label: string; value: ReactNode }> = ({ label, value }) =>
 const PROPOSALS_SEARCHED = 100;
 
 const EmptyProposalState: FC<{
-  isLoading: boolean;
   isError: boolean;
-  searchedAll: boolean;
+  /** How many proposals the list returned; undefined until a list came back. */
+  listed: number | undefined;
   payloadAddress: string;
-}> = ({ isLoading, isError, searchedAll, payloadAddress }) => (
+}> = ({ isError, listed, payloadAddress }) => (
   <div className="panel">
     <div className="panel-head"><h3>Governance proposal concept</h3></div>
     <div className="empty-state" style={{ padding: "2rem", textAlign: "center" }}>
-      {isLoading
-        ? "loading governance proposals…"
-        : isError
-          ? "couldn't load governance proposals"
+      {isError
+        ? "couldn't load governance proposals"
+        : listed === undefined
+          ? "loading governance proposals…"
           : `no governance proposal with payload ${truncateHashString(payloadAddress, 8, 6)}${
-              searchedAll ? "" : ` among the latest ${PROPOSALS_SEARCHED}`
+              listed < PROPOSALS_SEARCHED ? "" : ` among the latest ${PROPOSALS_SEARCHED}`
             }`}
     </div>
   </div>
@@ -513,11 +513,9 @@ const EmptyProposalState: FC<{
 
 export const GovernanceProposalDetailPage: FC = () => {
   const { payloadAddress = "" } = useParams({ strict: false });
-  const {
-    data: proposals,
-    isLoading: proposalsLoading,
-    isError: proposalsFailed,
-  } = useGovernanceProposals({ limit: PROPOSALS_SEARCHED });
+  const { data: proposals, isError: proposalsFailed } = useGovernanceProposals({
+    limit: PROPOSALS_SEARCHED,
+  });
   const selectedProposal = useMemo(() => {
     if (!proposals || proposals.length === 0) {
       return undefined;
@@ -560,9 +558,8 @@ export const GovernanceProposalDetailPage: FC = () => {
 
       {!proposal ? (
         <EmptyProposalState
-          isLoading={proposalsLoading}
           isError={proposalsFailed}
-          searchedAll={(proposals?.length ?? 0) < PROPOSALS_SEARCHED}
+          listed={proposals?.length}
           payloadAddress={payloadAddress}
         />
       ) : (

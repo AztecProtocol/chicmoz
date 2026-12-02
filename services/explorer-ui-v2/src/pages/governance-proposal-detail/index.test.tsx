@@ -70,4 +70,18 @@ describe("GovernanceProposalDetailPage", () => {
     expect(html).toContain("couldn&#x27;t load governance proposals");
     expect(html).not.toContain("no governance proposal");
   });
+
+  it("waits, rather than naming an absence, while no list has come back and none is being fetched", () => {
+    // A query paused offline with nothing cached.
+    const html = renderWith({
+      data: undefined,
+      isPending: true,
+      isLoading: false,
+      isFetching: false,
+      fetchStatus: "paused",
+      isError: false,
+    });
+    expect(html).toContain("loading governance proposals…");
+    expect(html).not.toContain("no governance proposal");
+  });
 });
