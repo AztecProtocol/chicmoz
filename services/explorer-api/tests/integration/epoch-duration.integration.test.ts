@@ -40,7 +40,12 @@ describe("the rollup's epoch duration in the chain info", () => {
   let truncate: () => Promise<void>;
   let reset: () => Promise<void>;
 
-  let stored: () => Promise<number | undefined>;
+  let storedInfo: () => Promise<{
+    epochDuration?: number;
+    slotDuration?: number;
+    genesisTime?: number;
+  } | null>;
+  const stored = async () => (await storedInfo())?.epochDuration;
 
   const send = (handler: EventHandler, message: unknown) =>
     deliver(handler, message as ChicmozMessageBusPayload);
@@ -69,7 +74,7 @@ describe("the rollup's epoch duration in the chain info", () => {
       "../../src/svcs/database/controllers/l2/chain-info/get.js"
     );
     // Not through /l2/info: its cache expires by time, not by revision.
-    stored = async () => (await getL2ChainInfo("SANDBOX"))?.epochDuration;
+    storedInfo = () => getL2ChainInfo("SANDBOX");
     const { getDb } = await import("@chicmoz-pkg/postgres-helper");
     const { l2ChainInfoTable } = await import(
       "../../src/svcs/database/schema/l2/chain-info.js"
@@ -154,4 +159,76 @@ describe("the rollup's epoch duration in the chain info", () => {
       ).toEqual({ epochDuration: 32, bumped: false });
     },
   );
+
+  describe("and its slot timing, under the same rule", () => {
+    const TIMING = { slotDuration: 36, genesisTime: 1_700_000_000 };
+    const withTiming = (timing: Record<string, unknown>) => ({
+      chainInfo: { ...chainInfo, epochDuration: 32, ...timing },
+    });
+    /** The slot timing `act` leaves stored, and whether it bumped the revision. */
+    const timingAfter = async (act: () => Promise<void>) => {
+      const before = await getChainRevision();
+      await act();
+      const info = await storedInfo();
+      return {
+        slotDuration: info?.slotDuration,
+        genesisTime: info?.genesisTime,
+        bumped: (await getChainRevision()) !== before,
+      };
+    };
+
+    it("is stored; its first arrival and a change of either value bump the chain revision once; a message without it keeps it", async () => {
+      expect(
+        await timingAfter(() =>
+          send(fromEthereumListener, withTiming(TIMING)),
+        ),
+      ).toEqual({ ...TIMING, bumped: true });
+      expect(
+        await timingAfter(() =>
+          send(fromEthereumListener, withTiming(TIMING)),
+        ),
+      ).toEqual({ ...TIMING, bumped: false });
+      expect(
+        await timingAfter(() => send(fromAztecListener, chainInfoEvent)),
+      ).toEqual({ ...TIMING, bumped: false });
+      expect(
+        await timingAfter(() =>
+          send(fromEthereumListener, withTiming({ genesisTime: 1_700_000_001 })),
+        ),
+      ).toEqual({ ...TIMING, genesisTime: 1_700_000_001, bumped: true });
+    });
+
+    it.each(ROLLUP_CHANGES)(
+      "is cleared when %s changes and the message carries none",
+      async (_what, changed) => {
+        await send(fromEthereumListener, withTiming(TIMING));
+        expect(
+          await timingAfter(() => send(fromAztecListener, { chainInfo: changed })),
+        ).toEqual({
+          slotDuration: undefined,
+          genesisTime: undefined,
+          bumped: true,
+        });
+      },
+    );
+
+    it.each([
+      ["slotDuration", 0],
+      ["slotDuration", 2 ** 31],
+      ["slotDuration", "36"],
+      ["genesisTime", -1],
+      ["genesisTime", 1.5],
+      ["genesisTime", 2 ** 53],
+    ])(
+      "is kept when the message carries a %s of %j, which its column or field cannot hold",
+      async (field, invalid) => {
+        await send(fromEthereumListener, withTiming(TIMING));
+        expect(
+          await timingAfter(() =>
+            send(fromEthereumListener, withTiming({ [field]: invalid })),
+          ),
+        ).toEqual({ ...TIMING, bumped: false });
+      },
+    );
+  });
 });

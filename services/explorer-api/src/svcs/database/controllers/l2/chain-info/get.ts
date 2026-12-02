@@ -34,10 +34,13 @@ export async function getL2ChainInfo(
       feeJuiceDecimals?: number | null;
     };
 
+    const rollupVersion = currentRollupVersion ?? chainInfo.rollupVersion;
+    // The slot timing is served only with the version it was stored for.
+    const ofVersion = rollupVersion === chainInfo.rollupVersion;
     return chicmozChainInfoSchema.parse({
       l2NetworkId: chainInfo.l2NetworkId,
       l1ChainId: chainInfo.l1ChainId,
-      rollupVersion: currentRollupVersion ?? chainInfo.rollupVersion,
+      rollupVersion,
       l1ContractAddresses: chainInfo.l1ContractAddresses,
       protocolContractAddresses: chainInfo.protocolContractAddresses,
       stakingAssetSymbol: chainInfo.stakingAssetSymbol ?? undefined,
@@ -45,6 +48,8 @@ export async function getL2ChainInfo(
       feeJuiceSymbol: chainInfo.feeJuiceSymbol ?? undefined,
       feeJuiceDecimals: chainInfo.feeJuiceDecimals ?? undefined,
       epochDuration: chainInfo.epochDuration ?? undefined,
+      slotDuration: ofVersion ? (chainInfo.slotDuration ?? undefined) : undefined,
+      genesisTime: ofVersion ? (chainInfo.genesisTime ?? undefined) : undefined,
     }) as ChicmozChainInfoWithTokenMetadata;
   }
 

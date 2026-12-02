@@ -8477,7 +8477,7 @@
     },
     "/l2/epochs": {
       "get": {
-        "description": "An epoch is `epochDuration` consecutive slots of the current rollup; epoch e starts at slot e × `epochDuration`. It is listed while a stored canonical block of the current rollup version in its slots carries a checkpoint number. Its checkpoints, at most 32, are those whose own response gives it as `epoch`; its block and transaction counts and its first and last block cover their blocks as the checkpoint responses list them. `proofs` are those its lowest checkpoint with an L1 proposal lists: a proof covers its epoch from the first checkpoint up to its end. `status` is the native status of its last block, from the current L2 tips. No epoch is listed while the rollup's epoch length is not stored.",
+        "description": "An epoch is `epochDuration` consecutive slots of the current rollup; epoch e starts at slot e × `epochDuration`. It is listed while a stored canonical block of the current rollup version in its slots carries a checkpoint number. Its checkpoints, at most 32, are those whose own response gives it as `epoch`; its block and transaction counts and its first and last block cover their blocks as the checkpoint responses list them. `proofs` are those its lowest checkpoint with an L1 proposal lists: a proof covers its epoch from the first checkpoint up to its end. `status` is the native status of its last block, from the current L2 tips. A proof landed `l1BlockTimestamp` − `endTimestamp` ms after the epoch closed, negative when before; `fullProofTimestamp` − `endTimestamp` is that of the first proof to reach its last checkpoint. No epoch is listed while the rollup's epoch length is not stored.",
         "parameters": [
           {
             "in": "query",
@@ -8517,6 +8517,12 @@
                         "maximum": 32,
                         "type": "integer"
                       },
+                      "endTimestamp": {
+                        "description": "When the epoch's last slot ends, in Unix ms, whether or not that slot has a block: 1000 × (genesisTime + (epochNumber + 1) × epochDuration × slotDuration), with the rollup's genesis time and slot duration in seconds. Absent while either is unknown for this rollup version, or when the result is past what a date holds.",
+                        "maximum": 8640000000000000,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
                       "ended": {
                         "description": "Whether the highest canonical block of this rollup version, by height, has a slot after `lastSlot`.",
                         "type": "boolean"
@@ -8546,6 +8552,12 @@
                         "type": "string"
                       },
                       "firstSlot": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "fullProofTimestamp": {
+                        "description": "L1 block time, in Unix ms, of the earliest finalized proof whose last checkpoint is `lastCheckpoint`, also when `proofs` is cut before it. Only once the epoch has ended.",
                         "maximum": 9007199254740991,
                         "minimum": 0,
                         "type": "integer"
@@ -8630,6 +8642,12 @@
                         "maxItems": 256,
                         "type": "array"
                       },
+                      "slotDuration": {
+                        "description": "Seconds per slot of the current rollup. Present exactly when `endTimestamp` is.",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "type": "integer"
+                      },
                       "status": {
                         "description": "Native status of the epoch's last block.",
                         "enum": [
@@ -8686,7 +8704,7 @@
     },
     "/l2/epochs/{epochNumber}": {
       "get": {
-        "description": "An epoch is `epochDuration` consecutive slots of the current rollup; epoch e starts at slot e × `epochDuration`. It is listed while a stored canonical block of the current rollup version in its slots carries a checkpoint number. Its checkpoints, at most 32, are those whose own response gives it as `epoch`; its block and transaction counts and its first and last block cover their blocks as the checkpoint responses list them. `proofs` are those its lowest checkpoint with an L1 proposal lists: a proof covers its epoch from the first checkpoint up to its end. `status` is the native status of its last block, from the current L2 tips. No epoch is listed while the rollup's epoch length is not stored.",
+        "description": "An epoch is `epochDuration` consecutive slots of the current rollup; epoch e starts at slot e × `epochDuration`. It is listed while a stored canonical block of the current rollup version in its slots carries a checkpoint number. Its checkpoints, at most 32, are those whose own response gives it as `epoch`; its block and transaction counts and its first and last block cover their blocks as the checkpoint responses list them. `proofs` are those its lowest checkpoint with an L1 proposal lists: a proof covers its epoch from the first checkpoint up to its end. `status` is the native status of its last block, from the current L2 tips. A proof landed `l1BlockTimestamp` − `endTimestamp` ms after the epoch closed, negative when before; `fullProofTimestamp` − `endTimestamp` is that of the first proof to reach its last checkpoint. No epoch is listed while the rollup's epoch length is not stored.",
         "parameters": [
           {
             "in": "path",
@@ -8856,6 +8874,12 @@
                       "maxItems": 32,
                       "type": "array"
                     },
+                    "endTimestamp": {
+                      "description": "When the epoch's last slot ends, in Unix ms, whether or not that slot has a block: 1000 × (genesisTime + (epochNumber + 1) × epochDuration × slotDuration), with the rollup's genesis time and slot duration in seconds. Absent while either is unknown for this rollup version, or when the result is past what a date holds.",
+                      "maximum": 8640000000000000,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
                     "ended": {
                       "description": "Whether the highest canonical block of this rollup version, by height, has a slot after `lastSlot`.",
                       "type": "boolean"
@@ -8885,6 +8909,12 @@
                       "type": "string"
                     },
                     "firstSlot": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "fullProofTimestamp": {
+                      "description": "L1 block time, in Unix ms, of the earliest finalized proof whose last checkpoint is `lastCheckpoint`, also when `proofs` is cut before it. Only once the epoch has ended.",
                       "maximum": 9007199254740991,
                       "minimum": 0,
                       "type": "integer"
@@ -8968,6 +8998,12 @@
                       },
                       "maxItems": 256,
                       "type": "array"
+                    },
+                    "slotDuration": {
+                      "description": "Seconds per slot of the current rollup. Present exactly when `endTimestamp` is.",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991,
+                      "type": "integer"
                     },
                     "status": {
                       "description": "Native status of the epoch's last block.",
@@ -9169,6 +9205,11 @@
                     "feeJuiceSymbol": {
                       "type": "string"
                     },
+                    "genesisTime": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
                     "l1ChainId": {
                       "type": "number"
                     },
@@ -9276,6 +9317,11 @@
                     },
                     "rollupVersion": {
                       "type": "string"
+                    },
+                    "slotDuration": {
+                      "exclusiveMinimum": 0,
+                      "maximum": 2147483647,
+                      "type": "integer"
                     },
                     "stakingAssetDecimals": {
                       "maximum": 9007199254740991,

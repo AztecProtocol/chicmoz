@@ -34,12 +34,29 @@ type Row =
       l1_block_timestamp: string;
       is_finalized: boolean;
       prover_id: string;
+      full_proof_timestamp: string | null;
     }
   | { untrusted: true; end_number: string };
 
 // `E <= least(N, MAX - 31) + 31` is `E - N < 32` without an int8 overflow
 // for any N, and keeps both bounds on the key's index.
 const LAST_END_OFFSET = MAX_CHECKPOINTS_PER_EPOCH - 1;
+
+export type ProofsAnchor = CheckpointAnchor & {
+  /** The end whose earliest credited proof's L1 block time is also read. */
+  fullEnd?: bigint;
+};
+
+export type CreditedProofs = {
+  /** At most the limit, earliest L1 block first. */
+  proofs: ChicmozL1L2ProofVerified[];
+  /**
+   * The earliest L1 block time, in Unix ms, of the proofs credited to the
+   * anchor whose end is its `fullEnd`, also those past the limit; null when
+   * there is none or no `fullEnd`.
+   */
+  fullProofTimestamp: number | null;
+};
 
 /**
  * The finalized proofs that cover each checkpoint, earliest L1 block first,
@@ -50,21 +67,23 @@ const LAST_END_OFFSET = MAX_CHECKPOINTS_PER_EPOCH - 1;
  * the duration is unknown, for an end without a matched block, or through an
  * end that more than 72 canonical blocks carry: its labels cannot be trusted.
  *
- * @returns one list per anchor, in the anchors' order.
+ * @returns one entry per anchor, in the anchors' order.
  */
-export const getCheckpointProofs = async (
+export const readCreditedProofs = async (
   dbTx: DbReader,
-  anchors: readonly CheckpointAnchor[],
+  anchors: readonly ProofsAnchor[],
   limit: number,
-): Promise<ChicmozL1L2ProofVerified[][]> => {
-  const credited = anchors.map((): ChicmozL1L2ProofVerified[] => []);
+): Promise<CreditedProofs[]> => {
+  const credited = anchors.map(
+    (): CreditedProofs => ({ proofs: [], fullProofTimestamp: null }),
+  );
   if (anchors.length === 0) {
     return credited;
   }
   const values = sql.join(
     anchors.map(
       (a, i) =>
-        sql`(${i}::int, ${a.version}::bigint, ${a.checkpointNumber}::bigint, ${a.slot}::bigint, lower(${a.l1ContractAddress}::text))`,
+        sql`(${i}::int, ${a.version}::bigint, ${a.checkpointNumber}::bigint, ${a.slot}::bigint, lower(${a.l1ContractAddress}::text), ${a.fullEnd ?? null}::bigint)`,
     ),
     sql`, `,
   );
@@ -73,9 +92,9 @@ export const getCheckpointProofs = async (
   // the end rather than flattened into a join.
   const { rows } = await dbTx.execute<Row>(sql`
     WITH reach AS (
-      SELECT a.i, a.version, a.slot, chain.address AS rollup,
+      SELECT a.i, a.version, a.slot, a.full_end, chain.address AS rollup,
         chain.epoch_duration AS d, pr.*
-      FROM (VALUES ${values}) AS a(i, version, n, slot, address)
+      FROM (VALUES ${values}) AS a(i, version, n, slot, address, full_end)
       JOIN ${currentRollup} chain ON chain.address = a.address AND chain.epoch_duration IS NOT NULL
       JOIN ${l1L2ProofVerifiedTable} pr
         ON pr.l2_block_number >= a.n
@@ -127,7 +146,10 @@ export const getCheckpointProofs = async (
         reach.l1_contract_address, reach.l2_block_number::text AS end_number,
         reach.l1_block_number::text AS l1_block_number, reach.l1_block_hash,
         reach.l1_transaction_hash, reach.l1_block_timestamp::text AS l1_block_timestamp,
-        reach.is_finalized, reach.prover_id
+        reach.is_finalized, reach.prover_id,
+        -- Over every credited row of the anchor, before the cut below.
+        (min(reach.l1_block_timestamp) FILTER (WHERE reach.l2_block_number = reach.full_end)
+          OVER (PARTITION BY reach.i))::text AS full_proof_timestamp
       FROM reach
       JOIN ends ON ends.version = reach.version AND ends.end_number = reach.l2_block_number
       WHERE ends.labelled <= ${MAX_BLOCKS_PER_CHECKPOINT}
@@ -135,7 +157,7 @@ export const getCheckpointProofs = async (
     ) credited
     WHERE rn <= ${limit}
     UNION ALL
-    SELECT true, NULL, NULL, NULL, end_number::text, NULL, NULL, NULL, NULL, NULL, NULL
+    SELECT true, NULL, NULL, NULL, end_number::text, NULL, NULL, NULL, NULL, NULL, NULL, NULL
     FROM ends WHERE labelled > ${MAX_BLOCKS_PER_CHECKPOINT}
     ORDER BY anchor, rn
   `);
@@ -145,7 +167,12 @@ export const getCheckpointProofs = async (
       untrusted.add(row.end_number);
       continue;
     }
-    credited[row.anchor].push(
+    const ofAnchor = credited[row.anchor];
+    ofAnchor.fullProofTimestamp =
+      row.full_proof_timestamp === null
+        ? null
+        : Number(row.full_proof_timestamp);
+    ofAnchor.proofs.push(
       chicmozL1L2ProofVerifiedSchema.parse({
         l1ContractAddress: row.l1_contract_address,
         checkpointNumber: row.end_number,
@@ -165,3 +192,11 @@ export const getCheckpointProofs = async (
   }
   return credited;
 };
+
+/** readCreditedProofs' lists alone. */
+export const getCheckpointProofs = async (
+  dbTx: DbReader,
+  anchors: readonly CheckpointAnchor[],
+  limit: number,
+): Promise<ChicmozL1L2ProofVerified[][]> =>
+  (await readCreditedProofs(dbTx, anchors, limit)).map(({ proofs }) => proofs);

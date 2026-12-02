@@ -19,6 +19,8 @@ export const l2ChainInfoTable = pgTable("l2_chain_info", {
   feeJuiceSymbol: varchar("fee_juice_symbol"),
   feeJuiceDecimals: integer("fee_juice_decimals"),
   epochDuration: integer("epoch_duration"),
+  slotDuration: integer("slot_duration"),
+  genesisTime: bigint("genesis_time", { mode: "number" }),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
   l1ContractAddresses: jsonb("l1_contract_addresses").notNull(),

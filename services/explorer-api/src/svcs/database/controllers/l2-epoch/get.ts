@@ -2,6 +2,7 @@ import { getDb as db } from "@chicmoz-pkg/postgres-helper";
 import {
   CHECKPOINT_PROOFS_MAX,
   EPOCH_CHECKPOINTS_MAX,
+  MAX_DATE_MS,
   type ChicmozL1L2ProofVerified,
   type ChicmozL2CheckpointBlock,
   type ChicmozL2Epoch,
@@ -24,17 +25,30 @@ import {
   toCheckpointProof,
 } from "../l2-checkpoint/get.js";
 import {
-  type CheckpointAnchor,
   type DbReader,
   INT8_MAX,
   MAX_BLOCKS_PER_CHECKPOINT,
   MAX_CHECKPOINTS_PER_EPOCH,
   currentRollup,
 } from "../l2-checkpoint/matched-block.js";
-import { getCheckpointProofs } from "../l2-checkpoint/proofs.js";
+import {
+  type ProofsAnchor,
+  readCreditedProofs,
+} from "../l2-checkpoint/proofs.js";
 
-/** The current rollup's epoch length, and the slot of the highest canonical block of the version. */
-export type EpochFrame = { epochDuration: number; topSlot: bigint | null };
+/** The rollup's slot length in seconds and the Unix second its slot 0 starts. */
+export type SlotTiming = { slotDuration: number; genesisTime: bigint };
+
+/**
+ * The current rollup's epoch length, its slot timing (null unless both
+ * values are stored for the version read), and the slot of the highest
+ * canonical block of the version.
+ */
+export type EpochFrame = {
+  epochDuration: number;
+  slotTiming: SlotTiming | null;
+  topSlot: bigint | null;
+};
 
 /** Null while the rollup's epoch length is not stored. */
 export const readEpochFrame = async (
@@ -45,9 +59,15 @@ export const readEpochFrame = async (
     rows: [row],
   } = await dbTx.execute<{
     epoch_duration: number;
+    slot_duration: number | null;
+    genesis_time: string | null;
     top_slot: string | null;
   }>(sql`
-    SELECT r.epoch_duration, (
+    SELECT r.epoch_duration,
+      -- A new version's blocks can arrive before its chain info.
+      CASE WHEN r.rollup_version = ${version} THEN r.slot_duration END AS slot_duration,
+      (CASE WHEN r.rollup_version = ${version} THEN r.genesis_time END)::text AS genesis_time,
+      (
       SELECT tg.slot_number FROM ${l2Block} t
       CROSS JOIN LATERAL (SELECT h.id FROM ${header} h WHERE h.block_hash = t.hash LIMIT 1) th
       CROSS JOIN LATERAL (
@@ -65,6 +85,13 @@ export const readEpochFrame = async (
   }
   return {
     epochDuration: row.epoch_duration,
+    slotTiming:
+      row.slot_duration === null || row.genesis_time === null
+        ? null
+        : {
+            slotDuration: row.slot_duration,
+            genesisTime: BigInt(row.genesis_time),
+          },
     topSlot: row.top_slot === null ? null : BigInt(row.top_slot),
   };
 };
@@ -75,6 +102,22 @@ const minBigint = (a: bigint, b: bigint) => (a < b ? a : b);
 export const lastSlotOf = (epochNumber: bigint, epochDuration: number) => {
   const duration = BigInt(epochDuration);
   return minBigint(epochNumber * duration + duration - 1n, INT8_MAX);
+};
+
+/**
+ * When the epoch's last slot ends, in Unix ms, whether or not it has a
+ * block; null outside what a Date holds.
+ */
+export const endTimestampOf = (
+  epochNumber: bigint,
+  epochDuration: number,
+  { slotDuration, genesisTime }: SlotTiming,
+): number | null => {
+  const ms =
+    (genesisTime +
+      (epochNumber + 1n) * BigInt(epochDuration) * BigInt(slotDuration)) *
+    1000n;
+  return ms >= 0n && ms <= BigInt(MAX_DATE_MS) ? Number(ms) : null;
 };
 
 /** `first + duration - 1` for an SQL bigint `first`, without an int8 overflow. */
@@ -147,6 +190,8 @@ export type EpochRead = {
   /** Lowest number first. */
   checkpoints: { head: CheckpointHead; blocks: ChicmozL2CheckpointBlock[] }[];
   proofs: ChicmozL1L2ProofVerified[];
+  /** See CreditedProofs; its end is the epoch's last checkpoint. */
+  fullProofTimestamp: number | null;
 };
 
 /**
@@ -221,17 +266,18 @@ export const readEpochs = async (
   // checkpoint.
   const anchored = epochs.flatMap(([, ofEpoch], i) => {
     const head = ofEpoch.find((h) => h.proposal !== null);
-    const anchor: CheckpointAnchor | null = head?.proposal
+    const anchor: ProofsAnchor | null = head?.proposal
       ? {
           version,
           checkpointNumber: head.checkpointNumber,
           slot: head.slot,
           l1ContractAddress: head.proposal.l1ContractAddress,
+          fullEnd: ofEpoch[ofEpoch.length - 1].checkpointNumber,
         }
       : null;
     return anchor ? [{ i, anchor }] : [];
   });
-  const credited = await getCheckpointProofs(
+  const credited = await readCreditedProofs(
     dbTx,
     anchored.map(({ anchor }) => anchor),
     CHECKPOINT_PROOFS_MAX,
@@ -243,7 +289,8 @@ export const readEpochs = async (
       head,
       blocks: members.get(head.checkpointNumber) ?? [],
     })),
-    proofs: proofsOf.get(i) ?? [],
+    proofs: proofsOf.get(i)?.proofs ?? [],
+    fullProofTimestamp: proofsOf.get(i)?.fullProofTimestamp ?? null,
   }));
 };
 
@@ -269,12 +316,22 @@ export const epochOf = (
     last = block.height > last.height ? block : last;
   }
   const lastSlot = lastSlotOf(read.epochNumber, frame.epochDuration);
+  const ended = frame.topSlot !== null && frame.topSlot > lastSlot;
+  const endTimestamp = frame.slotTiming
+    ? endTimestampOf(read.epochNumber, frame.epochDuration, frame.slotTiming)
+    : null;
   return {
     epochNumber: Number(read.epochNumber),
     epochDuration: frame.epochDuration,
     firstSlot: Number(read.epochNumber * BigInt(frame.epochDuration)),
     lastSlot: Number(lastSlot),
-    ended: frame.topSlot !== null && frame.topSlot > lastSlot,
+    ended,
+    ...(frame.slotTiming && endTimestamp !== null
+      ? { slotDuration: frame.slotTiming.slotDuration, endTimestamp }
+      : {}),
+    ...(ended && read.fullProofTimestamp !== null
+      ? { fullProofTimestamp: read.fullProofTimestamp }
+      : {}),
     status: canonicalNativeStatus(last.height, tips),
     firstCheckpoint: firstCheckpoint.checkpointNumber,
     lastCheckpoint: lastCheckpoint.checkpointNumber,
