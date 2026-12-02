@@ -9,7 +9,15 @@ import { describe, expect, it, vi } from "vitest";
 const ADDRESS = `0x${"ef".repeat(32)}`;
 const shown = vi.hoisted(() => ({
   rows: [] as unknown[],
-  summary: {} as { data?: unknown; isError?: boolean },
+  // The fields of the summary query's result the page reads, as TanStack Query sets them.
+  summary: {} as {
+    data?: unknown;
+    isSuccess?: boolean;
+    isPending?: boolean;
+    isFetching?: boolean;
+    isFetched?: boolean;
+    isError?: boolean;
+  },
   requests: [] as string[],
 }));
 
@@ -37,7 +45,7 @@ vi.mock("~/hooks/api", () => {
       if (enabled) {
         shown.requests.push(`${by}/${address}/${limit}/${offset}`);
       }
-      return { data: shown.rows, isLoading: false, error: null };
+      return { data: shown.rows, isSuccess: true, isError: false };
     },
     usePublicCallRequestsSummary: () => shown.summary,
     useContractInstanceBalance: none,
@@ -77,6 +85,8 @@ describe("AddressDetailsPage", () => {
   it("shows the summary's figures over every call, not the first page's, and pages the calls", () => {
     shown.rows = firstPage;
     shown.summary = {
+      isSuccess: true,
+      isFetched: true,
       data: {
         total: 21,
         staticCalls: 1,
@@ -99,9 +109,9 @@ describe("AddressDetailsPage", () => {
   it("shows no figure as 0 while the summary loads or after it failed, and still pages a full first page", () => {
     shown.rows = firstPage;
 
-    shown.summary = {};
+    shown.summary = { isPending: true, isFetching: true };
     const loading = pageText();
-    shown.summary = { isError: true };
+    shown.summary = { isError: true, isFetched: true };
     const failed = pageText();
 
     expect(loading).toContain("Total calls … as msg sender");
