@@ -2,8 +2,10 @@ import { Link } from "@tanstack/react-router";
 import { useTheme } from "next-themes";
 import {
   type FC,
+  type FocusEvent,
   type FormEvent,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -11,6 +13,7 @@ import {
 import { searchL2Api } from "~/api";
 import { ExternalAnchor } from "~/components/common/external-anchor";
 import { useChainHealth } from "~/hooks/use-chain-health";
+import { useMediaQuery } from "~/hooks/use-media-query";
 import {
   type ResponsiveBreakpoint,
   useResponsiveNavItems,
@@ -20,8 +23,8 @@ import { BrandLogo } from "./brand-logo";
 import { NetworkSelector } from "./network-selector";
 import { VersionSelector } from "./version-selector";
 
+/** The nav link a page belongs to, highlighted wherever the link is shown. */
 export type TopBarActive =
-  | "home"
   | "blocks"
   | "checkpoints"
   | "epochs"
@@ -31,6 +34,7 @@ export type TopBarActive =
   | "ecosystem"
   | "l1events"
   | "governance"
+  | "fee-recipients"
   | "health";
 
 interface Props {
@@ -40,32 +44,34 @@ interface Props {
 type NavGroup = "main" | "aztec" | "dev";
 
 interface NavItem {
-  key: string;
+  key: TopBarActive | "docs";
   label: string;
   to: string;
   /** Group the item belongs to in the More-menu dropdown. */
   group: NavGroup;
   /** Opens in a new tab with href instead of router `Link`. */
   external?: boolean;
+  /** Listed only while the chain pill, which links to the same page, is hidden. */
+  pillTwin?: boolean;
 }
 
 const DOCS_URL = "https://docs.aztecscan.xyz/";
 
+/** The chain from block to contract; the logo links home. */
 const PRIMARY_NAV_ITEMS: NavItem[] = [
-  { key: "home", label: "Home", to: "/", group: "main" },
   { key: "blocks", label: "Blocks", to: "/blocks", group: "main" },
+  {
+    key: "checkpoints",
+    label: "Checkpoints",
+    to: "/checkpoints",
+    group: "main",
+  },
+  { key: "epochs", label: "Epochs", to: "/epochs", group: "main" },
   { key: "txs", label: "Txs", to: "/tx-effects", group: "main" },
   { key: "contracts", label: "Contracts", to: "/contracts", group: "main" },
 ];
 
 const MORE_NAV_ITEMS: NavItem[] = [
-  {
-    key: "checkpoints",
-    label: "Checkpoints",
-    to: "/checkpoints",
-    group: "aztec",
-  },
-  { key: "epochs", label: "Epochs", to: "/epochs", group: "aztec" },
   { key: "ecosystem", label: "Ecosystem", to: "/ecosystem", group: "aztec" },
   { key: "validators", label: "Validators", to: "/validators", group: "aztec" },
   {
@@ -79,6 +85,13 @@ const MORE_NAV_ITEMS: NavItem[] = [
     label: "Governance",
     to: "/governance",
     group: "aztec",
+  },
+  {
+    key: "health",
+    label: "Health",
+    to: "/health",
+    group: "dev",
+    pillTwin: true,
   },
   {
     key: "fee-recipients",
@@ -95,13 +108,26 @@ const MORE_NAV_ITEMS: NavItem[] = [
   },
 ];
 
-/** Primary nav collapses right-to-left into the More menu as the viewport shrinks. */
+/**
+ * Primary nav collapses right-to-left into the More menu as the viewport
+ * shrinks. Measured with both pickers as menus and the longest chain label,
+ * plus about 10 px of slack: a one-row bar keeps the search at least 220 px
+ * wide, and no link comes back as the viewport narrows. Above 720 px the
+ * search joins the row and above 900 px the chain pill shows; each takes the
+ * room a second link had, so one link holds from 415 to 943 px.
+ */
 const BREAKPOINTS: ResponsiveBreakpoint[] = [
-  { maxWidth: 560, visible: 0 },
-  { maxWidth: 720, visible: 1 },
-  { maxWidth: 900, visible: 2 },
-  { maxWidth: 1100, visible: 3 },
+  { maxWidth: 414, visible: 0 },
+  { maxWidth: 943, visible: 1 },
+  { maxWidth: 1015, visible: 2 },
+  { maxWidth: 1061, visible: 3 },
+  { maxWidth: 1179, visible: 4 },
 ];
+
+/** The stylesheet's query under which the bar wraps and the search takes a row of its own below. */
+const SEARCH_ROW_QUERY = "(max-width: 720px)";
+/** The stylesheet's query under which the chain pill is hidden. */
+const PILL_HIDDEN_QUERY = "(max-width: 900px)";
 
 const SunIcon: FC = () => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden>
@@ -161,11 +187,19 @@ const MoonIcon: FC = () => (
   </svg>
 );
 
-export const TopBar: FC<Props> = ({ active = "home" }) => {
+export const TopBar: FC<Props> = ({ active }) => {
   const [query, setQuery] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+  const searchOnOwnRow = useMediaQuery(SEARCH_ROW_QUERY);
+  // Moving the input blurs it for a moment, which ends an input method's
+  // composition, so the search stays where a composition found it.
+  const [heldSearchLast, setHeldSearchLast] = useState<boolean>();
+  const searchLast = heldSearchLast ?? searchOnOwnRow;
+  const pillHidden = useMediaQuery(PILL_HIDDEN_QUERY);
   const { label: statusLabel, dotClass, reason: statusReason } = useChainHealth();
   const { theme, setTheme } = useTheme();
 
@@ -177,12 +211,15 @@ export const TopBar: FC<Props> = ({ active = "home" }) => {
   /** Dropdown items grouped in source order by `group`. */
   const dropdownGroups: { group: NavGroup; items: NavItem[] }[] =
     useMemo(() => {
-      const all = [...primaryOverflow, ...MORE_NAV_ITEMS];
+      const all = [
+        ...primaryOverflow,
+        ...MORE_NAV_ITEMS.filter((i) => pillHidden || !i.pillTwin),
+      ];
       const order: NavGroup[] = ["main", "aztec", "dev"];
       return order
         .map((g) => ({ group: g, items: all.filter((i) => i.group === g) }))
         .filter((entry) => entry.items.length > 0);
-    }, [primaryOverflow]);
+    }, [primaryOverflow, pillHidden]);
 
   useEffect(() => {
     if (!menuOpen) {
@@ -198,8 +235,12 @@ export const TopBar: FC<Props> = ({ active = "home" }) => {
       }
     };
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setMenuOpen(false);
+      if (e.key !== "Escape") {
+        return;
+      }
+      setMenuOpen(false);
+      if (menuRef.current?.contains(document.activeElement)) {
+        moreButtonRef.current?.focus();
       }
     };
     document.addEventListener("mousedown", handleDocClick);
@@ -240,6 +281,8 @@ export const TopBar: FC<Props> = ({ active = "home" }) => {
   const handleSearch = async () => {
     const q = query.trim();
     if (!q) {
+      // The search page says what can be searched.
+      window.location.assign("/search");
       return;
     }
 
@@ -268,9 +311,39 @@ export const TopBar: FC<Props> = ({ active = "home" }) => {
 
   const currentTheme = theme ?? "system";
 
+  // Keyboard focus leaving the open menu closes it; a click elsewhere is handled above.
+  const onMenuBlur = (e: FocusEvent<HTMLDivElement>) => {
+    if (
+      e.relatedTarget instanceof Node &&
+      !e.currentTarget.contains(e.relatedTarget)
+    ) {
+      setMenuOpen(false);
+    }
+  };
+
+  // On its own row the search is drawn last, so it comes last for focus too.
+  // One key in both places makes React move the input rather than remount
+  // it, so its focus and caret survive the move.
+  const search = (
+    <form key="search" className="search" onSubmit={onSubmit}>
+      <span className="prompt">{"›"}</span>
+      <input
+        ref={searchInputRef}
+        placeholder="search number, hash or address…"
+        aria-label="Search by number, hash or address"
+        spellCheck={false}
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onCompositionStart={() => setHeldSearchLast(searchLast)}
+        onCompositionEnd={() => setHeldSearchLast(undefined)}
+      />
+      <span className="hint">/</span>
+    </form>
+  );
+
   return (
     <div className="topbar">
-      <Link to="/" className="brand">
+      <Link to="/" className="brand" aria-label="Aztec-Scan home">
         <div className="brand-mark">
           <BrandLogo />
         </div>
@@ -291,46 +364,39 @@ export const TopBar: FC<Props> = ({ active = "home" }) => {
             : dotClass === "dot warn"
               ? "unhealthy"
               : "down"
-        }`}
+        }${active === "health" ? " active" : ""}`}
         title={`Open chain health · ${statusReason}`}
       >
         <span className={`dot pulse`} />
         <span>{statusLabel}</span>
       </Link>
 
-      <form className="search" onSubmit={onSubmit}>
-        <span className="prompt">{"›"}</span>
-        <input
-          ref={searchInputRef}
-          placeholder="search height · slot · checkpoint · epoch · hash · tx · contract · class · address…"
-          spellCheck={false}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <span className="hint">/</span>
-      </form>
+      {!searchLast && search}
 
-      <nav className="topnav">
-        {primaryVisible.map((item) => (
-          <Link
-            key={item.key}
-            to={item.to}
-            className={active === item.key ? "active" : ""}
-          >
-            {item.label}
-          </Link>
-        ))}
-      </nav>
+      {primaryVisible.length > 0 && (
+        <nav className="topnav">
+          {primaryVisible.map((item) => (
+            <Link
+              key={item.key}
+              to={item.to}
+              className={active === item.key ? "active" : ""}
+            >
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+      )}
 
-      <div className="more-menu" ref={menuRef}>
+      <div className="more-menu" ref={menuRef} onBlur={onMenuBlur}>
         <button
+          ref={moreButtonRef}
           type="button"
           className={`more-btn${moreActive ? " active" : ""}${
             menuOpen ? " on" : ""
           }`}
           aria-label="More navigation"
-          aria-haspopup="menu"
           aria-expanded={menuOpen}
+          aria-controls={menuOpen ? menuId : undefined}
           onClick={() => setMenuOpen((v) => !v)}
         >
           <span className="burger">
@@ -340,42 +406,39 @@ export const TopBar: FC<Props> = ({ active = "home" }) => {
           </span>
         </button>
         {menuOpen && (
-          <div className="more-dropdown" role="menu">
+          <div className="more-dropdown" id={menuId}>
             {dropdownGroups.map((section) => (
-              <div className="dd-section" key={section.group}>
-                {section.items.map((item) =>
-                  item.external ? (
-                    <ExternalAnchor
-                      key={item.key}
-                      href={item.to}
-                      role="menuitem"
-                      className="dd-link external"
-                      onClick={() => setMenuOpen(false)}
-                    >
-                      {item.label}
-                    </ExternalAnchor>
-                  ) : (
-                    <Link
-                      key={item.key}
-                      to={item.to}
-                      role="menuitem"
-                      className={`dd-link${
-                        active === item.key ? " active" : ""
-                      }`}
-                      onClick={() => setMenuOpen(false)}
-                    >
-                      {item.label}
-                    </Link>
-                  ),
-                )}
-              </div>
+              <ul className="dd-section" key={section.group}>
+                {section.items.map((item) => (
+                  <li key={item.key}>
+                    {item.external ? (
+                      <ExternalAnchor
+                        href={item.to}
+                        className="dd-link external"
+                        onClick={() => setMenuOpen(false)}
+                      >
+                        {item.label}
+                      </ExternalAnchor>
+                    ) : (
+                      <Link
+                        to={item.to}
+                        className={`dd-link${
+                          active === item.key ? " active" : ""
+                        }`}
+                        onClick={() => setMenuOpen(false)}
+                      >
+                        {item.label}
+                      </Link>
+                    )}
+                  </li>
+                ))}
+              </ul>
             ))}
 
-            <div className="dd-section">
+            <div className="dd-section" role="group" aria-label="Theme">
               <button
                 type="button"
-                role="menuitemradio"
-                aria-checked={currentTheme === "light"}
+                aria-pressed={currentTheme === "light"}
                 className={`dd-theme-btn${
                   currentTheme === "light" ? " active" : ""
                 }`}
@@ -386,8 +449,7 @@ export const TopBar: FC<Props> = ({ active = "home" }) => {
               </button>
               <button
                 type="button"
-                role="menuitemradio"
-                aria-checked={currentTheme === "dark"}
+                aria-pressed={currentTheme === "dark"}
                 className={`dd-theme-btn${
                   currentTheme === "dark" ? " active" : ""
                 }`}
@@ -398,8 +460,7 @@ export const TopBar: FC<Props> = ({ active = "home" }) => {
               </button>
               <button
                 type="button"
-                role="menuitemradio"
-                aria-checked={currentTheme === "system"}
+                aria-pressed={currentTheme === "system"}
                 className={`dd-theme-btn${
                   currentTheme === "system" ? " active" : ""
                 }`}
@@ -412,6 +473,8 @@ export const TopBar: FC<Props> = ({ active = "home" }) => {
           </div>
         )}
       </div>
+
+      {searchLast && search}
     </div>
   );
 };

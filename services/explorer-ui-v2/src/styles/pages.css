@@ -307,8 +307,36 @@
 .row[role="link"] {
   cursor: pointer;
 }
-.row.new {
-  animation: rowflash 1.4s ease-out 1;
+/* A row that just arrived: a rail and a wash on a layer between the row's own
+ * background (so hover still shows) and its content, fading by opacity alone. */
+.row.new,
+.trow.new {
+  position: relative;
+  isolation: isolate;
+}
+.row.new::before,
+.trow.new::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-left: 2px solid var(--purple);
+  background: var(--row-arrival);
+  animation: row-arrival 1.4s ease-out forwards;
+}
+@keyframes row-arrival {
+  to {
+    opacity: 0;
+  }
+}
+/* The rail alone, still, for as long as the row is new. */
+@media (prefers-reduced-motion: reduce) {
+  .row.new::before,
+  .trow.new::before {
+    background: none;
+    animation: none;
+  }
 }
 /* Normalize row height so .row-block (with StatusPill) and .row-tx (without)
  * line up across the two halves of a .split. */
@@ -583,9 +611,6 @@ a.block-tx-row:focus-visible {
   outline: 2px solid var(--purple);
   outline-offset: -2px;
 }
-.trow.new {
-  animation: rowflash 1.4s ease-out 1;
-}
 .trow .h {
   color: var(--ink-1);
 }
@@ -699,6 +724,20 @@ a.block-tx-row:focus-visible {
   justify-content: flex-end;
   min-width: 0;
   white-space: nowrap;
+}
+/* Prose, not hashes: wrap between words. */
+.search-help .kv .v {
+  color: var(--ink-2);
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+.search-help kbd {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--ink-1);
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
 }
 
 /* meta strip (5 cells) */
@@ -2096,6 +2135,7 @@ a.block-tx-row:focus-visible {
   }
 }
 
+/* TopBar lists Health in its menu below this width (PILL_HIDDEN_QUERY). */
 @media (max-width: 900px) {
   .topbar .chainpill {
     display: none;
@@ -2109,8 +2149,9 @@ a.block-tx-row:focus-visible {
     padding: 8px 4px;
     gap: 12px;
   }
+  /* TopBar puts the search last here (SEARCH_ROW_QUERY), so the row it takes
+   * is the last one, drawn and focused. */
   .search {
-    order: 10;
     flex-basis: 100%;
     max-width: none;
   }
@@ -2120,6 +2161,11 @@ a.block-tx-row:focus-visible {
   }
   .topbar .more-menu {
     margin-left: auto;
+  }
+  /* Their -12 px pull would close this narrower gap; keep the one-row bar's 8 px. */
+  .topbar .network-selector,
+  .topbar .version-selector {
+    margin-left: -4px;
   }
   .console-head {
     font-size: 10px;
@@ -2132,6 +2178,13 @@ a.block-tx-row:focus-visible {
   .stats-strip.inner {
     grid-template-columns: repeat(2, 1fr);
     grid-auto-flow: row;
+  }
+}
+
+/* Both pickers as menus leave no room for the wordmark; the logo keeps the link's name. */
+@media (max-width: 359px) {
+  .topbar .brand-wm {
+    display: none;
   }
 }
 

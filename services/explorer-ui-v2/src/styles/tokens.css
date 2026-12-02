@@ -5,6 +5,8 @@
   --purple: #715ec2;
   --purple-soft: #9d8fe1;
   --purple-glow: rgba(113, 94, 194, 0.35);
+  /* A row that just arrived, washed over the row's surface or hover. */
+  --row-arrival: rgba(113, 94, 194, 0.2);
   --green: #31a67b;
   --yellow: #ffe471;
   --red: #ff7764;
@@ -37,4 +39,5 @@
   --ink-3: #8a83a8;
   --ink-4: #c2bcd8;
   --purple-glow: rgba(113, 94, 194, 0.18);
+  --row-arrival: rgba(113, 94, 194, 0.14);
 }

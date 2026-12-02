@@ -67,7 +67,7 @@ export const FeeRecipientsPage: FC = () => {
   }, [feeRecipients, query, sortKey, sortDir]);
 
   return (
-    <Shell active="health">
+    <Shell active="fee-recipients">
       <ConsoleHead
         crumbs={[
           { label: "aztec-scan", to: "/" },

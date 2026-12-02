@@ -304,7 +304,7 @@
 
 .search {
   flex: 1;
-  max-width: 560px;
+  max-width: 360px;
   margin: 0 auto;
   position: relative;
 }
@@ -523,6 +523,11 @@
   border-color: var(--purple);
   background: var(--bg-2);
 }
+/* On a health page, like a nav link's underline. */
+.chainpill.active {
+  color: var(--purple);
+  border-color: var(--purple);
+}
 .chainpill.down .dot {
   background: var(--red);
   box-shadow: 0 0 0 3px rgba(255, 119, 100, 0.18);
@@ -588,15 +593,6 @@
 .badge.orphaned {
   color: var(--red);
   border-color: rgba(255, 119, 100, 0.4);
-}
-
-@keyframes rowflash {
-  0% {
-    background: rgba(113, 94, 194, 0.22);
-  }
-  100% {
-    background: transparent;
-  }
 }
 
 /* ===== console head (breadcrumb) ===== */

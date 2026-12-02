@@ -68,6 +68,16 @@ const NONE: ChicmozSearchResults["results"] = {
 const hash = (byte: string) => `0x${byte.repeat(32)}` as const;
 
 describe("SearchResultsPage", () => {
+  it("shows what can be searched, and no result count, for an empty query", () => {
+    shown.q = "";
+    shown.results = NONE;
+    const html = renderToStaticMarkup(<SearchResultsPage />);
+
+    expect(html).toContain("What you can search");
+    expect(html).toContain("block height · slot · checkpoint · epoch");
+    expect(html).not.toContain("0 results");
+  });
+
   it("groups a number's matches as a block height, a slot, a checkpoint and an epoch, each linking to its page", () => {
     shown.q = "1100";
     shown.results = {

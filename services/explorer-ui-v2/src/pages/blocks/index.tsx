@@ -19,6 +19,7 @@ import {
   useL2TipsHealth,
   usePaginatedTableBlocks,
 } from "~/hooks/api";
+import { useArrivedKeys } from "~/hooks/use-arrived-keys";
 import { useSortableTable } from "~/hooks/use-sortable-table";
 import { blockStatusToDisplay } from "~/lib/block-status";
 import { ageStr, fmtNum, formatFees, getFeeJuiceSymbol } from "~/lib/utils";
@@ -53,6 +54,8 @@ export const BlocksPage: FC = () => {
     isPending: blocksLoading,
     isError: blocksError,
     isFetching: blocksFetching,
+    isPlaceholderData: blocksPlaceholder,
+    dataUpdatedAt: blocksAnsweredAt,
     refetch: refetchBlocks,
   } = usePaginatedTableBlocks(
     page,
@@ -75,6 +78,20 @@ export const BlocksPage: FC = () => {
       return sortDir === "asc" ? d : -d;
     });
   }, [blocks, sortKey, sortDir]);
+  // Only the newest page in its default order shows blocks as they come.
+  // A placeholder is the page the table is leaving: until this page answers,
+  // it has no rows of its own, as on a first load.
+  const newBlocks = useArrivedKeys(
+    blocksPlaceholder ? [] : sortedBlocks.map((b) => b.blockHash),
+    {
+      enabled:
+        page === 0 &&
+        backendStatusFilter === undefined &&
+        sortKey === "height" &&
+        sortDir === "desc",
+      answeredAt: blocksAnsweredAt,
+    },
+  );
 
   const latestHeight = latestBlock ? Number(latestBlock.height) : 0;
   const proposedTipHeight = tipsHealth?.tips.proposed.number ?? latestHeight;
@@ -214,7 +231,11 @@ export const BlocksPage: FC = () => {
             return (
               <Link
                 key={b.blockHash}
-                className="trow blocks-cols"
+                className={
+                  newBlocks.has(b.blockHash)
+                    ? "trow blocks-cols new"
+                    : "trow blocks-cols"
+                }
                 to="/blocks/$blockNumber"
                 // An orphan's height opens the block now on the chain there.
                 params={{
