@@ -9,6 +9,7 @@ vi.stubGlobal("window", { event: undefined, HTMLIFrameElement: class {} });
 vi.stubGlobal("document", doc);
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 
+const { flushSync } = await import("react-dom");
 const { createRoot } = await import("react-dom/client");
 const { useArrivedKeys } = await import("./use-arrived-keys");
 
@@ -17,6 +18,11 @@ afterAll(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+
+const setHidden = (hidden: boolean) => {
+  doc.hidden = hidden;
+  doc.notify({ type: "visibilitychange" }, false);
+};
 
 let renders = 0;
 const List = ({
@@ -50,6 +56,14 @@ const mount = ({ strict = false } = {}) => {
     marked,
     answer: (keys: string[], enabled = true) => {
       act(() => draw(keys, enabled));
+      return marked();
+    },
+    /** The tab flips, and an answer renders before React has taken the flip, as a query update can. */
+    flipThenAnswer: (hidden: boolean, keys: string[]) => {
+      act(() => {
+        setHidden(hidden);
+        flushSync(() => draw(keys));
+      });
       return marked();
     },
     tick: (ms: number) => {
@@ -125,5 +139,18 @@ describe("useArrivedKeys, mounted", () => {
       quietGone: true,
       timers: 0,
     });
+  });
+
+  it("is silent for an answer taken just after the tab hides and for the catch-up just after it shows, then marks the next", () => {
+    const { answer, flipThenAnswer, tick, unmount } = mount();
+    const seen = [
+      answer(["c", "b", "a"]),
+      tick(1500),
+      flipThenAnswer(true, ["d", "c", "b", "a"]),
+      flipThenAnswer(false, ["e", "d", "c", "b", "a"]),
+      answer(["f", "e", "d", "c", "b", "a"]),
+    ];
+    unmount();
+    expect(seen).toEqual(["c", "", "", "", "f"]);
   });
 });

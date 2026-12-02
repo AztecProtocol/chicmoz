@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 /** How long a row stays new once drawn: its 1.4 s wash, or its static rail under reduced motion. */
 export const ARRIVAL_MS = 1500;
@@ -142,26 +142,35 @@ export const arrivedKeys = (
   batches: readonly ArrivalBatch[],
 ): ReadonlySet<string> => new Set(batches.flatMap((batch) => batch.keys));
 
-const useTabHides = (): { hidden: boolean; hides: number } => {
-  const [tab, setTab] = useState(() => ({
-    hidden: typeof document !== "undefined" && document.hidden,
-    hides: 0,
-  }));
-  useEffect(() => {
-    const onChange = () =>
-      setTab((prev) =>
-        document.hidden === prev.hidden
-          ? prev
-          : {
-              hidden: document.hidden,
-              hides: document.hidden ? prev.hides + 1 : prev.hides,
-            },
-      );
-    onChange();
-    document.addEventListener("visibilitychange", onChange);
-    return () => document.removeEventListener("visibilitychange", onChange);
-  }, []);
+type Tab = { hidden: boolean; hides: number };
+const VISIBLE: Tab = { hidden: false, hides: 0 };
+let tab = VISIBLE;
+
+/**
+ * The tab as it is now, not as last rendered: a query answer renders ahead
+ * of a state update queued by the visibility event, so it must read the
+ * document itself. A hide counts when first read or heard, whichever is first.
+ */
+const readTab = (): Tab => {
+  if (typeof document === "undefined") {
+    return VISIBLE;
+  }
+  if (document.hidden !== tab.hidden) {
+    tab = {
+      hidden: document.hidden,
+      hides: document.hidden ? tab.hides + 1 : tab.hides,
+    };
+  }
   return tab;
+};
+
+const subscribeTab = (onChange: () => void) => {
+  const onVisibility = () => {
+    readTab();
+    onChange();
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+  return () => document.removeEventListener("visibilitychange", onVisibility);
 };
 
 /**
@@ -175,7 +184,7 @@ export const useArrivedKeys = (
   keys: readonly string[],
   { enabled = true, answeredAt }: { enabled?: boolean; answeredAt: number },
 ): ReadonlySet<string> => {
-  const tab = useTabHides();
+  const tab = useSyncExternalStore(subscribeTab, readTab, () => VISIBLE);
   const [state, setState] = useState({ arrivals: NO_ARRIVALS, input: "" });
 
   let { arrivals } = state;
