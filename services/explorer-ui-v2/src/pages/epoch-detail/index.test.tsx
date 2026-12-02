@@ -198,18 +198,20 @@ describe("EpochDetailPage", () => {
         vi.useFakeTimers({ toFake: ["Date"], now: 1795108599000 });
         const { text } = render({ ...epoch, ...LATER_CLOSE });
 
+        expect(text).toContain("· 32 slots · in progress Status");
         expect(text).toContain(
           "Closes 2026-11-19 17:16:40 UTC First proof to reach the last checkpoint — · 1 listed Proofs",
         );
         expect(text).toContain("#12,169,799 1m 16s before close · 1 slot");
       });
 
-      it("says it closed once its close has passed, though no block of a later slot is stored yet", () => {
+      it("says it ended and closed once its close has passed, though no block of a later slot is stored yet", () => {
         vi.useFakeTimers({ toFake: ["Date"], now: 1795108900000 });
         const { text } = render({ ...epoch, ...LATER_CLOSE });
 
+        expect(text).toContain("· 32 slots · ended Status");
         expect(text).toContain("Closed 2026-11-19 17:16:40 UTC · 5m 0s ago");
-        expect(text).toContain("· in progress");
+        expect(text).not.toContain("in progress");
       });
     });
 

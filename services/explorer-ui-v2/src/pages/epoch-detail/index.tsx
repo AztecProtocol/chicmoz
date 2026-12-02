@@ -59,13 +59,12 @@ const listedNote = (
     : `${count} listed`;
 };
 
-const CloseFields: FC<{ epoch: ChicmozL2Epoch; close: EpochClose }> = ({
-  epoch,
-  close,
-}) => {
+const CloseFields: FC<{
+  epoch: ChicmozL2Epoch;
+  close: EpochClose;
+  closed: boolean;
+}> = ({ epoch, close, closed }) => {
   const note = listedNote(epoch.proofs, close);
-  // By the clock: a block of a later slot can be stored well after the close.
-  const closed = close.endTimestamp <= Date.now();
   return (
     <>
       <DetailField label={closed ? "Closed" : "Closes"} width="wide">
@@ -140,6 +139,9 @@ export const EpochDetailPage: FC = () => {
   const checkpointsLabel = plural(epoch.checkpointCount, "checkpoint");
   const blocksLabel = plural(epoch.blockCount, "block");
   const close = epochCloseOf(epoch);
+  // By the clock once the close is known: a block of a later slot can be
+  // stored well after it. `ended` still decides whether a next epoch exists.
+  const closed = close ? close.endTimestamp <= Date.now() : epoch.ended;
 
   return (
     <Shell active="epochs">
@@ -200,7 +202,7 @@ export const EpochDetailPage: FC = () => {
             <span className="mute">
               {" "}
               · {plural(epoch.epochDuration, "slot")} ·{" "}
-              {epoch.ended ? "ended" : "in progress"}
+              {closed ? "ended" : "in progress"}
             </span>
           </DetailField>
           <DetailField label="Status" width="wide">
@@ -247,7 +249,7 @@ export const EpochDetailPage: FC = () => {
           <DetailField label="Last block" width="wide">
             <Time timestamp={epoch.lastBlockTimestamp} />
           </DetailField>
-          {close && <CloseFields epoch={epoch} close={close} />}
+          {close && <CloseFields epoch={epoch} close={close} closed={closed} />}
         </div>
       </div>
 
