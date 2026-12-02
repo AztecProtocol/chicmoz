@@ -206,6 +206,24 @@ describe("the rollup's epoch duration in the chain info", () => {
       ).toEqual({ ...TIMING, genesisTime: 1_700_000_001, bumped: true });
     });
 
+    it.each([
+      ["omitted", {}],
+      ["invalid", { slotDuration: 0 }],
+    ])(
+      "keeps both values, and the chain revision, when a message changes the genesis time with the slot duration %s",
+      async (_what, slot) => {
+        await send(fromEthereumListener, withTiming(TIMING));
+        expect(
+          await timingAfter(() =>
+            send(
+              fromEthereumListener,
+              withTiming({ ...slot, genesisTime: 1_700_000_002 }),
+            ),
+          ),
+        ).toEqual({ ...TIMING, bumped: false });
+      },
+    );
+
     it.each(ROLLUP_CHANGES)(
       "is cleared, both values, when %s changes and the message carries none",
       async (_what, changed) => {
