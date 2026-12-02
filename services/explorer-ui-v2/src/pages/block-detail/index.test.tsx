@@ -438,11 +438,16 @@ describe("BlockDetailPage checkpoint row", () => {
   );
 });
 
-describe("BlockDetailPage on an orphaned block", () => {
-  // Block 7's parent archive row and its previous/next links.
-  const renderNavigation = (orphan: unknown) => {
+describe("BlockDetailPage parent and neighbour links", () => {
+  // Block 7, of rollup version 1: its parent archive row and its previous/next
+  // links.
+  const renderNavigation = (orphan: unknown, currentRollupVersion = 1n) => {
     shown.block = blockWith({ orphan });
     shown.heightRead = [];
+    shown.chainInfo = { rollupVersion: currentRollupVersion };
+    onTestFinished(() => {
+      shown.chainInfo = undefined;
+    });
     const html = renderToStaticMarkup(<BlockDetailPage />);
     return {
       parent: html.match(
@@ -452,22 +457,31 @@ describe("BlockDetailPage on an orphaned block", () => {
     };
   };
 
-  it("shows the parent archive as text when the parent was orphaned too, since its height opens another block", () => {
-    expect(
-      renderNavigation({ ...ORPHAN, hasOrphanedParent: true }).parent,
-    ).toBe(BLOCK);
-  });
-
-  it("links the parent archive by height when the parent is on the chain", () => {
-    expect(renderNavigation(ORPHAN).parent).toBe(
+  it("links a canonical block's parent archive by height", () => {
+    expect(renderNavigation(undefined).parent).toBe(
       `<a href="/blocks/6">${BLOCK}</a>`,
     );
   });
 
-  it("names previous and next as the blocks on the chain at those heights", () => {
+  it.each([
+    [
+      "an orphan whose parent was orphaned too",
+      { ...ORPHAN, hasOrphanedParent: true },
+      1n,
+    ],
+    ["an orphan whose parent is not known to be off the chain", ORPHAN, 1n],
+    ["a block of an older rollup", undefined, 2n],
+  ])(
+    "shows the parent archive of %s as text, since its height may open another block",
+    (_, orphan, currentRollupVersion) => {
+      expect(renderNavigation(orphan, currentRollupVersion).parent).toBe(BLOCK);
+    },
+  );
+
+  it("names an orphan's previous and next as heights on the chain, not as blocks", () => {
     expect(renderNavigation(ORPHAN).neighbours).toBe(
-      '<a href="/blocks/6" title="block #6 on the chain" aria-label="block #6 on the chain">‹ #6</a>' +
-        '<a href="/blocks/8" title="block #8 on the chain" aria-label="block #8 on the chain">#8 ›</a>',
+      '<a href="/blocks/6" title="height #6 on the chain" aria-label="height #6 on the chain">‹ #6</a>' +
+        '<a href="/blocks/8" title="height #8 on the chain" aria-label="height #8 on the chain">#8 ›</a>',
     );
     expect(renderNavigation(undefined).neighbours).toBe(
       '<a href="/blocks/6">‹ #6</a><a href="/blocks/8">#8 ›</a>',

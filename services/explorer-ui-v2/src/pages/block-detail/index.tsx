@@ -150,14 +150,15 @@ export const BlockDetailPage: FC = () => {
   // mines it again, so an orphaned body keeps only the rest: its positions
   // are not their indexes, and a fee by hash can be the later block's.
   const orphaned = !!block.orphan;
-  // A height opens the block now on the chain at it: the parent, unless the
-  // parent was orphaned too, and never a block of an orphan's own branch.
+  // A height opens whatever the current rollup's chain holds there now: the
+  // parent only of a canonical block of that rollup. An orphan's parent may be
+  // off the chain or never stored, and the page cannot tell which.
   const linkedParentHeight =
-    height !== undefined && height > 0 && !block.orphan?.hasOrphanedParent
+    height !== undefined && height > 0 && !orphaned && !isOldRollup
       ? height - 1
       : undefined;
   const neighbourName = (n: number) =>
-    orphaned ? `block #${fmtNum(n)} on the chain` : undefined;
+    orphaned ? `height #${fmtNum(n)} on the chain` : undefined;
   const feeByTxHash = new Map(txs?.map((t) => [t.txHash, t.transactionFee]));
   const l1Anchor = block.proposedOnL1 ?? block.proofVerifiedOnL1;
   const blockRollupVersion = BigInt(block.header.globalVariables.version);
