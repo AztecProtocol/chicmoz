@@ -45,6 +45,15 @@ export const proofLagText = (
   return `${lag.duration} ${side} close · ${slots}`;
 };
 
+/** "+2m 12s", "−40s" (U+2212); "—" without a time. */
+export const proofLagShort = (
+  timestamp: number | null | undefined,
+  close: EpochClose,
+): string => {
+  const lag = proofLag(timestamp, close);
+  return lag ? `${lag.ms < 0 ? "−" : "+"}${lag.duration}` : "—";
+};
+
 /** The close the API gives with `epoch`, or null while it gives none. */
 export const epochCloseOf = (epoch: {
   endTimestamp?: number;

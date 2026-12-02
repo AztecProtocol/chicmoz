@@ -121,6 +121,7 @@ const render = (
       Number(number),
     ),
     placeholders: html.match(/skeleton-row/g)?.length ?? 0,
+    html,
     text: html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
     requests: [...new Set(shown.requests)],
   };
@@ -218,21 +219,27 @@ describe("EpochsPage", () => {
     expect(page.text).toContain("# 7 28 – 31 1 1 0 proposed 2");
   });
 
-  it("adds a proof lag column, each epoch's first full proof after its close, once the API gives the close", () => {
-    const [inProgress, ended] = rows(8, 7);
+  it("adds a proof lag column, each epoch's first full proof against its close, short, with the full phrase hidden and on hover, once the API gives the close", () => {
+    const [inProgress, after, before] = rows(8, 7, 6);
     const close = { slotDuration: 72, endTimestamp: 1795108392000 };
     const lists = {
       newest: answered([
         { ...inProgress, ...close, endTimestamp: 1795108680000 },
-        { ...ended, ...close, fullProofTimestamp: 1795108524000 },
+        { ...after, ...close, fullProofTimestamp: 1795108524000 },
+        { ...before, ...close, fullProofTimestamp: 1795108352000 },
       ]),
     };
     const page = render(lists);
+    const lagCell = (short: string, full: string) =>
+      `<span class="num" title="${full}"><span aria-hidden="true">${short}</span><span class="sr-only">${full}</span></span>`;
 
     expect(page.text).toContain("Provers Proof lag");
     expect(page.text).toContain("# 8 32 – 35 1 1 0 proposed 0 — # 7");
-    expect(page.text).toContain(
-      "# 7 28 – 31 1 1 0 proposed 0 2m 12s after close · 1 slot",
+    expect(page.html).toContain(
+      lagCell("+2m 12s", "2m 12s after close · 1 slot"),
+    );
+    expect(page.html).toContain(
+      lagCell("−40s", "40s before close · 0 slots"),
     );
     expect(render({ newest: answered(rows(8, 7)) }).text).not.toContain(
       "Proof lag",

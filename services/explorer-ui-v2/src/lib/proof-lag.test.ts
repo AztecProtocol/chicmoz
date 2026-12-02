@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { epochCloseOf, proofLagText } from "./proof-lag";
+import { epochCloseOf, proofLagShort, proofLagText } from "./proof-lag";
 
 const close = { endTimestamp: 1_795_000_000_000, slotDuration: 72 };
 const at = (seconds: number) => close.endTimestamp + seconds * 1000;
@@ -16,6 +16,17 @@ describe("proofLagText", () => {
     [undefined, "—"],
   ])("gives %j as %j", (timestamp, text) => {
     expect(proofLagText(timestamp, close).replace("\u00a0", " ")).toBe(text);
+  });
+});
+
+describe("proofLagShort", () => {
+  it.each([
+    [at(132), "+2m 12s"],
+    [at(0), "+0s"],
+    [at(-40), "−40s"],
+    [null, "—"],
+  ])("gives %j as %j", (timestamp, text) => {
+    expect(proofLagShort(timestamp, close)).toBe(text);
   });
 });
 

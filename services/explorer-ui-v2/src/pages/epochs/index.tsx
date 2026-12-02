@@ -12,12 +12,34 @@ import { ConsoleHead, Shell } from "~/components/layout";
 import { useEpochs, useFirstCheckpointEpoch } from "~/hooks/api";
 import { useNumberPages } from "~/hooks/use-number-pages";
 import { blockStatusToDisplay } from "~/lib/block-status";
-import { epochCloseOf, proofLagText } from "~/lib/proof-lag";
+import {
+  type EpochClose,
+  epochCloseOf,
+  proofLagShort,
+  proofLagText,
+} from "~/lib/proof-lag";
 import { fmtNum } from "~/lib/utils";
 import { PAGE_SIZE, epochNumberOf } from "./paging";
 
 const epochCols = (withLag: boolean) =>
   withLag ? "epochs-cols with-lag" : "epochs-cols";
+
+// Short in the cell; the epoch page's phrase for assistive technology and on hover.
+const LagCell: FC<{
+  timestamp: number | undefined;
+  close: EpochClose | null;
+}> = ({ timestamp, close }) => {
+  const full = close ? proofLagText(timestamp, close) : "—";
+  if (!close || full === "—") {
+    return <span className="num">—</span>;
+  }
+  return (
+    <span className="num" title={full}>
+      <span aria-hidden="true">{proofLagShort(timestamp, close)}</span>
+      <span className="sr-only">{full}</span>
+    </span>
+  );
+};
 
 const EpochRow: FC<{ epoch: ChicmozL2EpochSummary; withLag: boolean }> = ({
   epoch,
@@ -47,11 +69,7 @@ const EpochRow: FC<{ epoch: ChicmozL2EpochSummary; withLag: boolean }> = ({
         <StatusPill status={blockStatusToDisplay(epoch.status)} />
       </span>
       <span className="num">{provers}</span>
-      {withLag && (
-        <span className="num">
-          {close ? proofLagText(epoch.fullProofTimestamp, close) : "—"}
-        </span>
-      )}
+      {withLag && <LagCell timestamp={epoch.fullProofTimestamp} close={close} />}
     </Link>
   );
 };
