@@ -225,14 +225,12 @@ export const queryKeyGenerator = {
     offset?: number;
     limit?: number;
   }) => ["governance", "signals", params],
-  governanceConfigurations: (params?: { offset?: number; limit?: number }) => [
-    "governance",
-    "configurations",
-    params,
-  ],
-  governanceProposerHistory: (params?: { offset?: number; limit?: number }) => [
-    "governance",
-    "proposerHistory",
-    params,
-  ],
+  governanceConfigurations: (params?: {
+    offset?: number;
+    limit?: number;
+  }) => ["governance", "configurations", params],
+  governanceProposerHistory: (params?: {
+    offset?: number;
+    limit?: number;
+  }) => ["governance", "proposerHistory", params],
 };
