@@ -1,5 +1,5 @@
 {
-  "about": "Raw eth_getLogs answers, one per live route, in block then log-index order, for the L1 contracts below. blockTimestamps and transactionSenders answer the block and transaction reads their handlers make.",
+  "about": "Raw eth_getLogs answers in block then log-index order: one log for each of the 21 live routes of the L1 contracts below, and three that must publish nothing (a removed log, a governance event that only the rollup routes by that name, a routed event from an address outside the contracts). blockTimestamps and transactionSenders answer the block and transaction reads their handlers make.",
   "chainId": 11155111,
   "contracts": {
     "rollupAddress": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
@@ -16,7 +16,7 @@
   },
   "logs": [
     {
-      "route": "governance.Proposed",
+      "name": "governance.Proposed",
       "source": "Recorded: eth_getLogs on chain 11155111, block 11969282, log 36, as the test-harness fixture governance-proposed keeps it: without the node's blockTimestamp, so its handler reads the block's",
       "log": {
         "address": "0xcaf7447721447b22cd0076ac7c63877c3afd329f",
@@ -35,7 +35,7 @@
       }
     },
     {
-      "route": "governance.VoteCast",
+      "name": "governance.VoteCast",
       "source": "Recorded: eth_getLogs on chain 11155111, block 11969294, log 442, as the test-harness fixture governance-vote-cast keeps it: without the node's blockTimestamp, so its handler reads the block's",
       "log": {
         "address": "0xcaf7447721447b22cd0076ac7c63877c3afd329f",
@@ -54,7 +54,7 @@
       }
     },
     {
-      "route": "registry.CanonicalRollupUpdated",
+      "name": "registry.CanonicalRollupUpdated",
       "source": "Recorded: eth_getLogs on chain 11155111, block 11969334, log 83",
       "log": {
         "address": "0xa0bfb1b494fb49041e5c6e8c2c1be09cd171c6ba",
@@ -74,7 +74,7 @@
       }
     },
     {
-      "route": "governance.ProposalExecuted",
+      "name": "governance.ProposalExecuted",
       "source": "Recorded: eth_getLogs on chain 11155111, block 11969334, log 84",
       "log": {
         "address": "0xcaf7447721447b22cd0076ac7c63877c3afd329f",
@@ -93,7 +93,7 @@
       }
     },
     {
-      "route": "rollup.PrunedPending",
+      "name": "rollup.PrunedPending",
       "source": "Recorded: eth_getLogs on chain 11155111, block 11992935, log 102",
       "log": {
         "address": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
@@ -111,7 +111,7 @@
       }
     },
     {
-      "route": "rollup.WithdrawInitiated",
+      "name": "rollup.WithdrawInitiated",
       "source": "Recorded: eth_getLogs on chain 11155111, block 12048442, log 130",
       "log": {
         "address": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
@@ -131,7 +131,7 @@
       }
     },
     {
-      "route": "rollup.WithdrawFinalized",
+      "name": "rollup.WithdrawFinalized",
       "source": "Recorded: eth_getLogs on chain 11155111, block 12049326, log 172",
       "log": {
         "address": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
@@ -151,7 +151,7 @@
       }
     },
     {
-      "route": "rollup.ValidatorQueued",
+      "name": "rollup.ValidatorQueued",
       "source": "Recorded: eth_getLogs on chain 11155111, block 12109851, log 307, as the test-harness fixture rollup-validator-queued keeps it: without the node's blockTimestamp, so its handler reads the block's",
       "log": {
         "address": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
@@ -170,7 +170,27 @@
       }
     },
     {
-      "route": "rollup.Deposit",
+      "name": "governance.Deposit",
+      "source": "Recorded: eth_getLogs on chain 11155111, block 12124383, log 14",
+      "log": {
+        "address": "0xcaf7447721447b22cd0076ac7c63877c3afd329f",
+        "topics": [
+          "0x5548c837ab068cf56a2c2479df0882a4922fd203edb7517321831d95078c5f62",
+          "0x000000000000000000000000b6a38a51a6c1de9012f9d8ea9745ef957212eaac",
+          "0x000000000000000000000000b6a38a51a6c1de9012f9d8ea9745ef957212eaac"
+        ],
+        "data": "0x000000000000000000000000000000000000000000002a5a058fc295ed000000",
+        "blockNumber": "0xb900df",
+        "transactionHash": "0x40006ce49d70de8ac3ba843b7e1a905ee7e38165aec37a8f65e22e166aec5387",
+        "transactionIndex": "0x6",
+        "blockHash": "0x841af40e648fefebd61ca70a082ecd75f27fbf53c35a1573d106c8f12eefff1c",
+        "logIndex": "0xe",
+        "blockTimestamp": "0x6af6b7b0",
+        "removed": false
+      }
+    },
+    {
+      "name": "rollup.Deposit",
       "source": "Recorded: eth_getLogs on chain 11155111, block 12124383, log 16",
       "log": {
         "address": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
@@ -190,7 +210,7 @@
       }
     },
     {
-      "route": "rollup.Slashed",
+      "name": "rollup.Slashed",
       "source": "Recorded: eth_getLogs on chain 11155111, block 12130024, log 30",
       "log": {
         "address": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
@@ -209,7 +229,7 @@
       }
     },
     {
-      "route": "feeJuicePortal.DepositToAztecPublic",
+      "name": "feeJuicePortal.DepositToAztecPublic",
       "source": "Recorded: eth_getLogs on chain 11155111, block 12168183, log 174, as the test-harness fixture deposit-to-aztec-public keeps it: without the node's blockTimestamp, so its handler reads the block's",
       "log": {
         "address": "0xe59acba462a0324b1d619a7a1b219419f156f505",
@@ -227,7 +247,27 @@
       }
     },
     {
-      "route": "feeJuicePortal.FeesDistributed",
+      "name": "rollup.CheckpointProposed, removed",
+      "source": "Constructed: recorded on chain 11155111, block 12257504, log 85, with removed set to true",
+      "log": {
+        "address": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+        "topics": [
+          "0x6ff492bf2b4ca1b93a175167d14b3e46085b935cab3f39ca94013000799b93a0",
+          "0x000000000000000000000000000000000000000000000000000000000000bfa3",
+          "0x006c9de5d873a334e58c0b52307826397452c6c8503a686bef88be90f9e4320c"
+        ],
+        "data": "0x0000000000000000000000000000000000000000000000000000000000000060863cb20072028b2d28226471d6fd9a603e99a38a1f1c74ae0350f576bc194b1fb297a79ea75d14d48dc60dfd7a84736b0b1bebb5ad5ca2e989f5d4413d721e70000000000000000000000000000000000000000000000000000000000000000101e6c1277c732ca570e74cdd09820a33f020f5ff99f00849b12b2a9cd450c13d",
+        "blockHash": "0xc7e67f4ccaa19397709f836039747c4e836bdbb178f3605888486f66721de44d",
+        "blockNumber": "0xbb08e0",
+        "blockTimestamp": "0x6b1038ac",
+        "transactionHash": "0xada7954e2aaf2dddd00a8afbe553f58dbdf37c01ae1f6d0b740fb0a09254fda6",
+        "transactionIndex": "0x23",
+        "logIndex": "0x55",
+        "removed": true
+      }
+    },
+    {
+      "name": "feeJuicePortal.FeesDistributed",
       "source": "Recorded: eth_getLogs on chain 11155111, block 12257553, log 32",
       "log": {
         "address": "0xe59acba462a0324b1d619a7a1b219419f156f505",
@@ -246,7 +286,7 @@
       }
     },
     {
-      "route": "rollup.CheckpointProposed",
+      "name": "rollup.CheckpointProposed",
       "source": "Recorded: eth_getLogs on chain 11155111, block 12257723, log 53",
       "log": {
         "address": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
@@ -266,7 +306,7 @@
       }
     },
     {
-      "route": "rollup.L2ProofVerified",
+      "name": "rollup.L2ProofVerified",
       "source": "Recorded: eth_getLogs on chain 11155111, block 12257723, log 207",
       "log": {
         "address": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
@@ -286,7 +326,27 @@
       }
     },
     {
-      "route": "governance.ConfigurationUpdated",
+      "name": "unconfigured.CheckpointProposed",
+      "source": "Recorded: eth_getLogs on chain 11155111, block 12257724, log 110",
+      "log": {
+        "address": "0x5d7a378605766c382d960e6e118b3b7886995adb",
+        "topics": [
+          "0x6ff492bf2b4ca1b93a175167d14b3e46085b935cab3f39ca94013000799b93a0",
+          "0x0000000000000000000000000000000000000000000000000000000000000195",
+          "0x2b505efb912c0a16f78129b6824f53a03c83d998dc7d6f6657daa4ae03c75e75"
+        ],
+        "data": "0x0000000000000000000000000000000000000000000000000000000000000060247e202e2a36dbdeb440875abcc8c2a326090baa14ed48a8ed61b47b33579fbaafb04c48ac387684dcd90203144384cb818bd8b352175883c0ee1c1540844a0f000000000000000000000000000000000000000000000000000000000000000101497950e581e882d23c7511f34723baef34b37d0f36eebff0f3911535c99082",
+        "blockNumber": "0xbb09bc",
+        "transactionHash": "0x1d4ccc0ecb5853abfc80e122a03b452068561231a2677fbaf384163ae2285a60",
+        "transactionIndex": "0x2c",
+        "blockHash": "0x69c4601f8f4a03524dea47314b84c881fa66ae7f5674a4888934c2497798128e",
+        "logIndex": "0x6e",
+        "blockTimestamp": "0x6b104440",
+        "removed": false
+      }
+    },
+    {
+      "name": "governance.ConfigurationUpdated",
       "source": "Constructed: recorded at this address only at block 11898154, before the configured rollup existed; encoded from the service's ABI, in a made-up block",
       "log": {
         "address": "0xcaf7447721447b22cd0076ac7c63877c3afd329f",
@@ -305,7 +365,7 @@
       }
     },
     {
-      "route": "governance.GovernanceProposerUpdated",
+      "name": "governance.GovernanceProposerUpdated",
       "source": "Constructed: never emitted at this address; encoded from the service's ABI, in a made-up block",
       "log": {
         "address": "0xcaf7447721447b22cd0076ac7c63877c3afd329f",
@@ -324,7 +384,7 @@
       }
     },
     {
-      "route": "governance.ProposalDropped",
+      "name": "governance.ProposalDropped",
       "source": "Constructed: never emitted at this address; encoded from the service's ABI, in a made-up block",
       "log": {
         "address": "0xcaf7447721447b22cd0076ac7c63877c3afd329f",
@@ -343,7 +403,7 @@
       }
     },
     {
-      "route": "governanceProposer.SignalCast",
+      "name": "governanceProposer.SignalCast",
       "source": "Constructed: never emitted at this address; encoded from the service's ABI, in a made-up block",
       "log": {
         "address": "0x01c7d4ca153748d2377968fef22894cb162e9480",
@@ -364,7 +424,7 @@
       }
     },
     {
-      "route": "governanceProposer.PayloadSubmittable",
+      "name": "governanceProposer.PayloadSubmittable",
       "source": "Constructed: never emitted at this address; encoded from the service's ABI, in a made-up block",
       "log": {
         "address": "0x01c7d4ca153748d2377968fef22894cb162e9480",
@@ -384,7 +444,7 @@
       }
     },
     {
-      "route": "governanceProposer.PayloadSubmitted",
+      "name": "governanceProposer.PayloadSubmitted",
       "source": "Constructed: never emitted at this address; encoded from the service's ABI, in a made-up block",
       "log": {
         "address": "0x01c7d4ca153748d2377968fef22894cb162e9480",
@@ -404,7 +464,7 @@
       }
     },
     {
-      "route": "rollup.CheckpointInvalidated",
+      "name": "rollup.CheckpointInvalidated",
       "source": "Constructed: never emitted at this address; encoded from the service's ABI, in a made-up block; its address is checksummed, unlike the lowercase one the rollup is configured with",
       "log": {
         "address": "0x1f435a7F2dA358caF887A470FAeEE7d5D5f4eFBA",
