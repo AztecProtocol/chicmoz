@@ -20,15 +20,6 @@
 .tip-cell:last-child {
   border-right: none;
 }
-.tip-cell .rail {
-  position: absolute;
-  left: 0;
-  top: 20px;
-  bottom: 20px;
-  width: 2px;
-  background: var(--purple);
-  border-radius: 2px;
-}
 .tip-cell.accent {
   background: linear-gradient(
     135deg,
