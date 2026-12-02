@@ -137,7 +137,7 @@ Used in `explorer-api` for contract class/instance lookups. These are Aztec-nati
 
 `viem` is pinned to `2.20.0` project-wide. It is used in:
 
-- `services/ethereum-listener`: listening to L1 events via HTTP/WS RPC
+- `services/ethereum-listener`: listening to L1 events via HTTP JSON-RPC
 - `services/event-cannon`: L1 interactions (fee juice, dev coin portals)
 - `@aztec-labs/ethereum`: internally uses viem
 

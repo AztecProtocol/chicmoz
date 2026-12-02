@@ -54,9 +54,4 @@ spec:
                 secretKeyRef:
                   name: global
                   key: MAINNET_AZTEC_L1_HTTP
-            - name: ETHEREUM_WS_RPC_URL
-              valueFrom:
-                secretKeyRef:
-                  name: global
-                  key: MAINNET_AZTEC_L1_WS
 status: {}
