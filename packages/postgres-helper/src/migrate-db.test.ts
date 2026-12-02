@@ -77,6 +77,32 @@ it("never retries an attempt whose migration committed, so TOTAL_DB_RESET runs o
   // Room for one 5 s backoff, so a retry fails the counts above rather than the timeout.
 }, 15_000);
 
+it("waits 5 s before the first lock retry and 10 s before the next", async () => {
+  h.migrate
+    .mockRejectedValueOnce(pgError("55P03"))
+    .mockRejectedValueOnce(pgError("55P03"));
+  const { runMigrations: run } = await import("./migrate-db.js");
+  const attempts = () =>
+    h.queries.filter((q) => q.includes("current_setting")).length;
+  vi.useFakeTimers();
+  try {
+    const done = run();
+    // Each attempt runs within one tick of fake time: attempt 1 fails at 0, attempt 2 at 5 s.
+    await vi.advanceTimersByTimeAsync(4_900);
+    expect(attempts()).toBe(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(attempts()).toBe(2);
+    await vi.advanceTimersByTimeAsync(9_800);
+    expect(attempts()).toBe(2);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(attempts()).toBe(3);
+    await done;
+    expect(exit).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it.each([
   [
     "a failed run whose pool cannot close",
