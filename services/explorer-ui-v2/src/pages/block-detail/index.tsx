@@ -63,6 +63,10 @@ const CheckpointPosition: FC<{
   );
 };
 
+/** The route's block parameter as a crumb: a hash shortened, a height as `#n`. */
+const blockParamLabel = (param: string): string =>
+  param.startsWith("0x") ? truncateHashString(param, 8, 6) : `#${param}`;
+
 export const BlockDetailPage: FC = () => {
   const { blockNumber = "" } = useParams({ strict: false });
   const [tab, setTab] = useState<Tab>("txs");
@@ -100,7 +104,7 @@ export const BlockDetailPage: FC = () => {
   const stubCrumbs = [
     { label: "aztec-scan", to: "/" },
     { label: "blocks", to: "/blocks" },
-    { label: `#${blockNumber}`, active: true },
+    { label: blockParamLabel(blockNumber), active: true },
   ];
   if (isLoading) {
     return (

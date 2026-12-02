@@ -9,6 +9,9 @@ const ONE = (10n ** 18n).toString();
 const TWO = (2n * 10n ** 18n).toString();
 const shown = vi.hoisted(() => ({
   block: undefined as unknown,
+  // Replaces the whole block query, for its loading and error states.
+  blockQuery: undefined as unknown,
+  param: undefined as string | undefined,
   heightRead: undefined as unknown,
   checkpoint: undefined as unknown,
   chainInfo: undefined as unknown,
@@ -37,15 +40,19 @@ vi.mock("@tanstack/react-router", async () => {
         },
         children,
       ),
-    useParams: () => ({ blockNumber: BLOCK }),
+    useParams: () => ({ blockNumber: shown.param ?? BLOCK }),
   };
 });
-vi.mock("~/components/layout", () => ({
-  Shell: ({ children }: { children: ReactNode }) => children,
-  ConsoleHead: () => null,
-}));
+vi.mock("~/components/layout", async () => {
+  const { createElement } = await import("react");
+  return {
+    Shell: ({ children }: { children: ReactNode }) => children,
+    ConsoleHead: ({ crumbs }: { crumbs: { label: string }[] }) =>
+      createElement("nav", null, crumbs.map((c) => c.label).join(" › ")),
+  };
+});
 vi.mock("~/hooks/api", () => ({
-  useGetBlockByIdentifier: () => ({ data: shown.block }),
+  useGetBlockByIdentifier: () => shown.blockQuery ?? { data: shown.block },
   useGetTableTxEffectsByBlockHeight: () => ({ data: shown.heightRead }),
   useChainInfo: () => ({ data: shown.chainInfo }),
   // The page asks for a checkpoint only by number; undefined asks for none.
@@ -422,4 +429,37 @@ describe("BlockDetailPage checkpoint row", () => {
       );
     },
   );
+});
+
+describe("BlockDetailPage breadcrumb before the block loads", () => {
+  it.each([
+    ["loading", { isLoading: true }],
+    ["failed", { isError: true, error: new Error("network") }],
+    ["not found", { data: undefined }],
+  ])(
+    "names a block asked for by hash by its shortened hash, without #, while %s",
+    (_, query) => {
+      shown.blockQuery = query;
+      onTestFinished(() => {
+        shown.blockQuery = undefined;
+      });
+
+      expect(renderToStaticMarkup(<BlockDetailPage />)).toContain(
+        "<nav>aztec-scan › blocks › 0xababab…ababab</nav>",
+      );
+    },
+  );
+
+  it("names a block asked for by height by its height", () => {
+    shown.param = "7";
+    shown.blockQuery = { data: undefined };
+    onTestFinished(() => {
+      shown.param = undefined;
+      shown.blockQuery = undefined;
+    });
+
+    expect(renderToStaticMarkup(<BlockDetailPage />)).toContain(
+      "<nav>aztec-scan › blocks › #7</nav>",
+    );
+  });
 });
