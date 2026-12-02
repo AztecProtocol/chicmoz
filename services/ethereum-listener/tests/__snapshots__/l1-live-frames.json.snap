@@ -36,7 +36,7 @@
           "uri": "https://example.com/payload.md",
           "votesNeeded": "100000000000000000000000000"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_GOVERNANCE_PROPOSED_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_GOVERNANCE_PROPOSED_EVENT"
       }
     ]
   },
@@ -62,7 +62,7 @@
           "voter": "0x3b218d0F26d15B36C715cB06c949210a0d630637",
           "votesNeeded": "100000000000000000000000000"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_GOVERNANCE_VOTE_CAST_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_GOVERNANCE_VOTE_CAST_EVENT"
       }
     ]
   },
@@ -86,7 +86,7 @@
           "l1LogIndex": 83,
           "l1TransactionHash": "0x1623677fb691097c6ae6f99d1de68056753a33a1d148c660a3c459fa7cced381"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_GENERIC_CONTRACT_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_GENERIC_CONTRACT_EVENT"
       }
     ]
   },
@@ -109,7 +109,7 @@
           "summedYea": "2000000000000000000000000",
           "votesNeeded": "100000000000000000000000000"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_GOVERNANCE_PROPOSAL_EXECUTED_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_GOVERNANCE_PROPOSAL_EXECUTED_EVENT"
       }
     ]
   },
@@ -133,7 +133,7 @@
           "l1LogIndex": 102,
           "l1TransactionHash": "0xf752316b70da0f5feda773b589919b08aa1bd809ec2e4152da6aaab35914cdd4"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_GENERIC_CONTRACT_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_GENERIC_CONTRACT_EVENT"
       }
     ]
   },
@@ -158,7 +158,7 @@
           "l1LogIndex": 130,
           "l1TransactionHash": "0x3d774f8fa968293df120dc667eea82253329e844c22bdbbfcbc662e1ff09ce62"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_GENERIC_CONTRACT_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_GENERIC_CONTRACT_EVENT"
       }
     ]
   },
@@ -183,7 +183,7 @@
           "l1LogIndex": 172,
           "l1TransactionHash": "0x077ceffc0b7a517f3158fce478da5b0e24ec770e0c435647d857e5f30ac5b2aa"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_GENERIC_CONTRACT_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_GENERIC_CONTRACT_EVENT"
       }
     ]
   },
@@ -207,7 +207,7 @@
           "l1LogIndex": 307,
           "l1TransactionHash": "0x6e768262410c6c1979d0840d426c8615b6d40f34a0be3338cc88177e0238baca"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_GENERIC_CONTRACT_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_GENERIC_CONTRACT_EVENT"
       }
     ]
   },
@@ -250,7 +250,7 @@
           "l1LogIndex": 16,
           "l1TransactionHash": "0x40006ce49d70de8ac3ba843b7e1a905ee7e38165aec37a8f65e22e166aec5387"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_GENERIC_CONTRACT_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_GENERIC_CONTRACT_EVENT"
       }
     ]
   },
@@ -274,7 +274,7 @@
           "l1LogIndex": 30,
           "l1TransactionHash": "0xace7294ead6106db06d5c09520130ba583bd1a682c3854bf1e3e3d493f77dc23"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_GENERIC_CONTRACT_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_GENERIC_CONTRACT_EVENT"
       }
     ]
   },
@@ -297,7 +297,7 @@
           "secretHash": "0x125d729e69fd88cd8923813073df8317962b1e41ca9f0f158840c7f1d59cd9dd",
           "to": "0x2cbf857a43f5e01983c3ec6da10e7e3c4cd215fca8e43a45e11c8f7fb49b51d5"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_FEE_JUICE_PORTAL_DEPOSIT_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_FEE_JUICE_PORTAL_DEPOSIT_EVENT"
       }
     ]
   },
@@ -325,7 +325,7 @@
           "l1LogIndex": 32,
           "l1TransactionHash": "0x66b51409be49d5a6e50c79c142c51a29e55a7ec4ee188c198c340304c0f05a26"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_GENERIC_CONTRACT_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_GENERIC_CONTRACT_EVENT"
       }
     ]
   },
@@ -344,7 +344,7 @@
           "l1TransactionHash": "0x8ca959977529444dd2ba2182142aebc2367e505c40f54176fc014d9b978a5afb",
           "l2BlockNumber": "49100"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_L2_BLOCK_PROPOSED_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_L2_BLOCK_PROPOSED_EVENT"
       }
     ]
   },
@@ -363,7 +363,7 @@
           "l2BlockNumber": "49096",
           "proverId": "0xA09d54BcFB72099c286c5FBBC044A5d1873e99b2"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_L2_PROOF_VERIFIED_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_L2_PROOF_VERIFIED_EVENT"
       }
     ]
   },
@@ -396,7 +396,7 @@
           "l1LogIndex": 0,
           "l1TransactionHash": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_GOVERNANCE_CONFIG_UPDATED_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_GOVERNANCE_CONFIG_UPDATED_EVENT"
       }
     ]
   },
@@ -413,7 +413,7 @@
           "l1LogIndex": 1,
           "l1TransactionHash": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_GOVERNANCE_PROPOSER_UPDATED_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_GOVERNANCE_PROPOSER_UPDATED_EVENT"
       }
     ]
   },
@@ -436,7 +436,7 @@
           "summedYea": "2000000000000000000000000",
           "votesNeeded": "100000000000000000000000000"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_GOVERNANCE_PROPOSAL_DROPPED_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_GOVERNANCE_PROPOSAL_DROPPED_EVENT"
       }
     ]
   },
@@ -455,7 +455,7 @@
           "round": "12",
           "signaler": "0x5151515151515151515151515151515151515151"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_GOVERNANCE_SIGNAL_CAST_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_GOVERNANCE_SIGNAL_CAST_EVENT"
       }
     ]
   },
@@ -473,7 +473,7 @@
           "payloadAddress": "0x5a5A5a5a5A5a5a5a5a5A5a5A5A5a5a5A5A5A5A5A",
           "round": "12"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_GOVERNANCE_PAYLOAD_SUBMITTABLE_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_GOVERNANCE_PAYLOAD_SUBMITTABLE_EVENT"
       }
     ]
   },
@@ -491,7 +491,7 @@
           "payloadAddress": "0x5a5A5a5a5A5a5a5a5a5A5a5A5A5a5a5A5A5A5A5A",
           "round": "12"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_GOVERNANCE_PAYLOAD_SUBMITTED_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_GOVERNANCE_PAYLOAD_SUBMITTED_EVENT"
       }
     ]
   },
@@ -514,8 +514,12 @@
           "l1LogIndex": 6,
           "l1TransactionHash": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7"
         },
-        "topic": "SANDBOX_ANVIL_LOCAL__L1_GENERIC_CONTRACT_EVENT"
+        "topic": "TESTNET_ETH_SEPOLIA__L1_GENERIC_CONTRACT_EVENT"
       }
     ]
+  },
+  {
+    "at": "12257758:7 rollup.Slashed at the governance address",
+    "frames": []
   }
 ]

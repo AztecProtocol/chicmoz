@@ -1,15 +1,14 @@
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
-import { type IncomingMessage, createServer } from "node:http";
+import { createServer } from "node:http";
 import { type AddressInfo } from "node:net";
-import {
-  GovernanceAbi,
-  RegistryAbi,
-  RollupAbi,
-} from "@aztec-foundation/l1-artifacts";
+import { GovernanceAbi, RegistryAbi } from "@aztec-foundation/l1-artifacts";
 import { canonicalJson } from "@chicmoz/test-harness";
 import {
   type Hex,
+  type PublicClient,
+  type WatchContractEventParameters,
+  concat,
   encodeFunctionResult,
   getAddress,
   pad,
@@ -18,23 +17,89 @@ import {
   toHex,
 } from "viem";
 import { sepolia } from "viem/chains";
-import { socketClientCache } from "viem/utils";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import { z } from "zod";
 
-const seam = vi.hoisted(() => {
-  // Both are read at import and name every topic the snapshot pins.
+const { seam, onTeardown, runTeardown } = await vi.hoisted(async () => {
+  const { getL2NetworkId } = await import("@chicmoz-pkg/types");
+  // Both are read at import and name every topic the snapshot pins; the
+  // network id is the one whose L1 chain the corpus was recorded on.
   vi.stubEnv("KAFKA_NAMESPACE", "");
-  vi.stubEnv("L2_NETWORK_ID", "SANDBOX");
+  vi.stubEnv("L2_NETWORK_ID", getL2NetworkId("ETH_SEPOLIA"));
+  const steps: (() => unknown)[] = [];
+  let begun = false;
   return {
-    contracts: {} as Record<string, string>,
-    published: [] as { topic: string; payload: unknown }[],
-    errors: [] as string[],
-    heightReads: 0,
-    heightWrites: 0,
+    seam: {
+      contracts: {} as Record<string, string>,
+      published: [] as { topic: string; payload: unknown }[],
+      errors: [] as string[],
+      heightReads: 0,
+      heightWrites: 0,
+    },
+    /**
+     * Runs `step` after the test, whether it passed or not. A step added after
+     * teardown began runs at once: a watcher can finish starting after the
+     * start that launched it failed.
+     */
+    onTeardown: (step: () => unknown) => {
+      if (begun) {
+        void step();
+      } else {
+        steps.push(step);
+      }
+    },
+    /** Runs the steps in reverse order and rethrows the first failure. */
+    runTeardown: async () => {
+      begun = true;
+      const failures: unknown[] = [];
+      for (const step of steps.splice(0).reverse()) {
+        try {
+          await step();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length > 0) {
+        throw failures[0];
+      }
+    },
   };
 });
+
+// The client's close and each watcher's unwatch are kept as they are made, so
+// a start that fails partway leaves nothing polling.
+vi.mock(
+  "../src/network-client/client/web-socket-client.js",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../src/network-client/client/web-socket-client.js")
+      >();
+    return {
+      ...actual,
+      createWebSocketClient: (
+        options: Parameters<typeof actual.createWebSocketClient>[0],
+      ) => {
+        const created = actual.createWebSocketClient(options);
+        onTeardown(created.close);
+        const client = {
+          ...created.client,
+          watchContractEvent: (parameters: WatchContractEventParameters) => {
+            // viem's default interval is 4 s.
+            const unwatch = created.client.watchContractEvent({
+              ...parameters,
+              pollingInterval: 20,
+            });
+            onTeardown(unwatch);
+            return unwatch;
+          },
+        } as PublicClient;
+        return { ...created, client };
+      },
+    };
+  },
+);
 
 vi.mock("@chicmoz-pkg/message-bus", () => ({
   publishMessage: (topic: string, payload: unknown) => {
@@ -88,21 +153,7 @@ vi.mock("../src/logger.js", () => ({
   },
 }));
 
-/** Undone in reverse order after the test, whether it passed or not. */
-const teardown: (() => unknown)[] = [];
-afterEach(async () => {
-  const failures: unknown[] = [];
-  for (const step of teardown.splice(0).reverse()) {
-    try {
-      await step();
-    } catch (error) {
-      failures.push(error);
-    }
-  }
-  if (failures.length > 0) {
-    throw failures[0];
-  }
-});
+afterEach(runTeardown);
 afterAll(() => {
   vi.unstubAllEnvs();
 });
@@ -173,11 +224,9 @@ const CLOCK_MS = Number(
     1_000n,
 );
 
-// Constructed: what the registry, the governance contract, a proposal's
-// payload and the rollup answer, the same for every proposal and block,
-// except that the rollup has no code before its recorded first block.
-const { registryAddress, governanceAddress, rollupAddress } = corpus.contracts;
-const ROLLUP_FIRST_BLOCK = 11_969_225n;
+// Constructed: what the registry, the governance contract and a proposal's
+// payload answer to the reads the handlers make, the same for every proposal.
+const { registryAddress, governanceAddress } = corpus.contracts;
 const governance = getAddress(governanceAddress);
 const governanceProposer = getAddress(
   corpus.contracts.governanceProposerAddress,
@@ -186,6 +235,7 @@ const governanceProposer = getAddress(
 const proposalPayload = getAddress(
   "0x5e9d4e98a9258951fcbbe644d6cbf122845f93be",
 );
+const creation = 1_792_668_936n;
 const timing = {
   votingDelay: 60n,
   votingDuration: 3_600n,
@@ -199,17 +249,57 @@ const payloadAbi = parseAbi([
   "function getURI() view returns (string)",
   "function getOriginalPayload() view returns (address)",
 ]);
-const callKey = (address: string, selector: string) =>
-  `${address.toLowerCase()} ${selector}`;
+const blockOf = (name: string) => {
+  const entry = corpus.logs.find((logged) => logged.name === name);
+  if (entry === undefined) {
+    throw new Error(`no corpus log ${name}`);
+  }
+  return BigInt(entry.log.blockNumber);
+};
+const callKey = (address: string, data: string, block: unknown) =>
+  `${address.toLowerCase()} ${data} ${String(block)}`;
 const read = (
   address: string,
+  block: bigint | "latest",
   signature: string,
+  args: bigint[],
   result: Hex,
-): [string, Hex] => [callKey(address, toFunctionSelector(signature)), result];
+): [string, Hex] => [
+  callKey(
+    address,
+    concat([
+      toFunctionSelector(signature),
+      ...args.map((arg) => pad(toHex(arg))),
+    ]),
+    typeof block === "bigint" ? toHex(block) : block,
+  ),
+  result,
+];
+const proposal = encodeFunctionResult({
+  abi: GovernanceAbi,
+  functionName: "getProposal",
+  result: {
+    config: timing,
+    cachedState: 0, // Pending
+    payload: proposalPayload,
+    proposer: governanceProposer,
+    creation,
+    summedBallot: { yea: 2n * 10n ** 24n, nay: 10n ** 23n },
+  },
+});
+const proposalState = encodeFunctionResult({
+  abi: GovernanceAbi,
+  functionName: "getProposalState",
+  result: 1, // Active
+});
+// By address, calldata and block tag: a read with other arguments or at
+// another block is unexpected.
 const CALLS = new Map<string, Hex>([
   read(
     registryAddress,
+    "latest",
     "getGovernance()",
+    [],
     encodeFunctionResult({
       abi: RegistryAbi,
       functionName: "getGovernance",
@@ -218,41 +308,31 @@ const CALLS = new Map<string, Hex>([
   ),
   read(
     governance,
+    "latest",
     "governanceProposer()",
+    [],
     encodeFunctionResult({
       abi: GovernanceAbi,
       functionName: "governanceProposer",
       result: governanceProposer,
     }),
   ),
+  // Proposal 8 is the recorded logs', 9 the constructed ProposalDropped's.
+  ...[8n, 9n].flatMap((id) => [
+    read(governance, "latest", "getProposal(uint256)", [id], proposal),
+    read(
+      governance,
+      "latest",
+      "getProposalState(uint256)",
+      [id],
+      proposalState,
+    ),
+  ]),
   read(
     governance,
-    "getProposal(uint256)",
-    encodeFunctionResult({
-      abi: GovernanceAbi,
-      functionName: "getProposal",
-      result: {
-        config: timing,
-        cachedState: 0, // Pending
-        payload: proposalPayload,
-        proposer: governanceProposer,
-        creation: 1_792_668_936n,
-        summedBallot: { yea: 2n * 10n ** 24n, nay: 10n ** 23n },
-      },
-    }),
-  ),
-  read(
-    governance,
-    "getProposalState(uint256)",
-    encodeFunctionResult({
-      abi: GovernanceAbi,
-      functionName: "getProposalState",
-      result: 1, // Active
-    }),
-  ),
-  read(
-    governance,
+    "latest",
     "totalPowerAt(uint256)",
+    [creation + timing.votingDelay],
     encodeFunctionResult({
       abi: GovernanceAbi,
       functionName: "totalPowerAt",
@@ -261,7 +341,9 @@ const CALLS = new Map<string, Hex>([
   ),
   read(
     governance,
+    blockOf("governance.ConfigurationUpdated"),
     "getConfiguration()",
+    [],
     encodeFunctionResult({
       abi: GovernanceAbi,
       functionName: "getConfiguration",
@@ -273,7 +355,9 @@ const CALLS = new Map<string, Hex>([
   ),
   read(
     proposalPayload,
+    blockOf("governance.Proposed"),
     "getURI()",
+    [],
     encodeFunctionResult({
       abi: payloadAbi,
       functionName: "getURI",
@@ -282,20 +366,13 @@ const CALLS = new Map<string, Hex>([
   ),
   read(
     proposalPayload,
+    "latest",
     "getOriginalPayload()",
+    [],
     encodeFunctionResult({
       abi: payloadAbi,
       functionName: "getOriginalPayload",
       result: getAddress(`0x${"11".repeat(20)}`),
-    }),
-  ),
-  read(
-    rollupAddress,
-    "getTips()",
-    encodeFunctionResult({
-      abi: RollupAbi,
-      functionName: "getTips",
-      result: { pending: 49_100n, proven: 49_096n },
     }),
   ),
 ]);
@@ -329,9 +406,9 @@ const inFilter = (log: RawLog, filter: Filter) =>
 
 /**
  * The corpus chain over JSON-RPC, on HTTP and WebSocket at one port: logs by
- * filter, timestamps and senders by hash, contract reads by address and
- * selector. It keeps no filters, as many public endpoints do. Anything else
- * asked of it is recorded in `unexpected`.
+ * filter, timestamps and senders by hash, contract reads from CALLS. It keeps
+ * no filters, as many public endpoints do. Anything else asked of it is
+ * recorded in `unexpected`.
  */
 const startNode = async ({
   finalized,
@@ -377,18 +454,9 @@ const startNode = async ({
       }
       case "eth_call": {
         const { to, data } = first as { to: Hex; data: Hex };
-        const at = params[1];
-        const key = callKey(to, data.slice(0, 10));
+        const key = callKey(to, data, params[1]);
         const result = CALLS.get(key);
-        if (result === undefined) {
-          return refuse(`${method} ${key}`);
-        }
-        const beforeRollup =
-          to.toLowerCase() === rollupAddress.toLowerCase() &&
-          typeof at === "string" &&
-          at.startsWith("0x") &&
-          BigInt(at) < ROLLUP_FIRST_BLOCK;
-        return { result: beforeRollup ? "0x" : result };
+        return result === undefined ? refuse(`${method} ${key}`) : { result };
       }
       case "eth_newFilter":
         filtersRefused.push(first as Filter);
@@ -414,7 +482,7 @@ const startNode = async ({
     };
     return JSON.stringify({ jsonrpc: "2.0", id, ...answer(method, params) });
   };
-  const readBody = async (req: IncomingMessage) => {
+  const readBody = async (req: AsyncIterable<unknown>) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) {
       chunks.push(chunk as Buffer);
@@ -432,7 +500,7 @@ const startNode = async ({
     socket.on("message", (data) => socket.send(reply(String(data))));
   });
   server.listen(0, "127.0.0.1");
-  teardown.push(async () => {
+  onTeardown(async () => {
     wss.clients.forEach((client) => client.terminate());
     wss.close();
     server.closeAllConnections();
@@ -473,15 +541,7 @@ const runLivePath = async (node: Node) => {
     "../src/network-client/contracts/index.js"
   );
   initClient();
-  // initClient keeps no handle on its WebSocket client; viem's socket cache does.
-  teardown.push(() => {
-    for (const [key, client] of socketClientCache) {
-      if (key.endsWith(webSocketUrl)) {
-        client.close();
-      }
-    }
-  });
-  teardown.push(await startContractWatchers());
+  await startContractWatchers();
   // A watcher reads its height row at start, asks for a filter on its first
   // poll and reads logs on its second; a handler ends a batch with a height write.
   const key = ({ address, topics }: Filter) =>
@@ -547,7 +607,7 @@ it("the live path publishes the committed frames for the corpus logs", async () 
   seam.contracts = corpus.contracts;
   vi.stubEnv("ETHEREUM_HTTP_RPC_URL", `http://127.0.0.1:${node.port}`);
   vi.useFakeTimers({ now: CLOCK_MS, toFake: ["Date"] });
-  teardown.push(() => vi.useRealTimers());
+  onTeardown(() => vi.useRealTimers());
 
   await runLivePath(node);
 
