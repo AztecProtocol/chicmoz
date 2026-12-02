@@ -318,8 +318,10 @@ export const TopBar: FC<Props> = ({ active }) => {
   };
 
   // On its own row the search is drawn last, so it comes last for focus too.
+  // One key in both places makes React move the input rather than remount
+  // it, so its focus and caret survive the move.
   const search = (
-    <form className="search" onSubmit={onSubmit}>
+    <form key="search" className="search" onSubmit={onSubmit}>
       <span className="prompt">{"›"}</span>
       <input
         ref={searchInputRef}

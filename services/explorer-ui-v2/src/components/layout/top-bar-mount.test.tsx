@@ -1,0 +1,185 @@
+import { type ReactNode, act } from "react";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import {
+  FakeDocument,
+  type FakeElement,
+  type FakeNode,
+  click,
+  findAll,
+} from "~/test-support/fake-dom";
+
+// The viewport's width answers both `innerWidth` and the stylesheet's
+// max-width queries; resizing tells every listener of either.
+const viewport = { width: 1280, listeners: new Set<() => void>() };
+const listen = (_type: string, listener: () => void) => {
+  viewport.listeners.add(listener);
+};
+const unlisten = (_type: string, listener: () => void) => {
+  viewport.listeners.delete(listener);
+};
+const assign = vi.fn();
+const doc = new FakeDocument();
+// react-dom reads `window` for the current event and the focused element.
+vi.stubGlobal("window", {
+  event: undefined,
+  HTMLIFrameElement: class {},
+  location: { assign },
+  get innerWidth() {
+    return viewport.width;
+  },
+  addEventListener: listen,
+  removeEventListener: unlisten,
+  matchMedia: (query: string) => ({
+    get matches() {
+      return viewport.width <= Number(/max-width: (\d+)px/.exec(query)?.[1]);
+    },
+    addEventListener: listen,
+    removeEventListener: unlisten,
+  }),
+});
+vi.stubGlobal("document", doc);
+vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+vi.mock("@tanstack/react-router", async () => {
+  const { createElement } = await import("react");
+  return {
+    Link: ({
+      to,
+      className,
+      children,
+    }: {
+      to: string;
+      className?: string;
+      children: ReactNode;
+    }) => createElement("a", { href: to, className }, children),
+  };
+});
+vi.mock("next-themes", () => ({
+  useTheme: () => ({ theme: "system", setTheme: () => undefined }),
+}));
+vi.mock("~/hooks/use-chain-health", () => ({
+  useChainHealth: () => ({ label: "live", dotClass: "dot", reason: "" }),
+}));
+vi.mock("~/api", () => ({ searchL2Api: {} }));
+vi.mock("./network-selector", () => ({ NetworkSelector: () => null }));
+vi.mock("./version-selector", () => ({ VersionSelector: () => null }));
+
+const { createRoot } = await import("react-dom/client");
+const { TopBar } = await import("./top-bar");
+
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
+
+/** Fires a bubbling `submit` at `form`, through the capture and bubble listeners as `click` does. */
+const submit = (form: FakeElement) => {
+  const path: FakeNode[] = [];
+  for (let node: FakeNode | null = form; node; node = node.parentNode) {
+    path.push(node);
+  }
+  const event = {
+    type: "submit",
+    target: form,
+    bubbles: true,
+    cancelable: true,
+    defaultPrevented: false,
+    timeStamp: Date.now(),
+    preventDefault() {
+      event.defaultPrevented = true;
+    },
+    stopPropagation() {
+      return undefined;
+    },
+  };
+  for (const node of [...path].reverse()) {
+    node.notify(event, true);
+  }
+  for (const node of path) {
+    node.notify(event, false);
+  }
+};
+
+const mount = () => {
+  viewport.width = 1280;
+  const container = doc.createElement("div");
+  const root = createRoot(container as unknown as Element);
+  act(() => root.render(<TopBar active="blocks" />));
+  const one = (match: (element: FakeElement) => boolean) =>
+    findAll(container, match)[0] as FakeElement | undefined;
+  const byClass = (name: string) =>
+    one((element) =>
+      (element.getAttribute("class") ?? "").split(" ").includes(name),
+    );
+  return {
+    byClass,
+    the: (name: string) => {
+      const element = byClass(name);
+      if (!element) {
+        throw new Error(`no .${name} in the bar`);
+      }
+      return element;
+    },
+    input: () => one((element) => element.tagName === "INPUT"),
+    /** The bar's own children, by their first class. */
+    order: () =>
+      (container.firstChild?.childNodes ?? []).map(
+        (child) =>
+          (child as FakeElement).getAttribute("class")?.split(" ")[0] ?? "",
+      ),
+    resize: (width: number) =>
+      act(() => {
+        viewport.width = width;
+        for (const listener of [...viewport.listeners]) {
+          listener();
+        }
+      }),
+    unmount: () => act(() => root.unmount()),
+  };
+};
+
+describe("TopBar, mounted", () => {
+  it("opens the More menu as a disclosure, and opens the search page on an empty search", () => {
+    const { byClass, the, unmount } = mount();
+    const closed = {
+      expanded: the("more-btn").getAttribute("aria-expanded"),
+      panel: byClass("more-dropdown"),
+    };
+    act(() => click(the("more-btn")));
+    const panelId = the("more-dropdown").getAttribute("id");
+    const open = {
+      expanded: the("more-btn").getAttribute("aria-expanded"),
+      controlsPanel:
+        panelId !== null &&
+        the("more-btn").getAttribute("aria-controls") === panelId,
+    };
+    act(() => submit(the("search")));
+    unmount();
+
+    expect({ closed, open }).toEqual({
+      closed: { expanded: "false", panel: undefined },
+      open: { expanded: "true", controlsPanel: true },
+    });
+    expect(assign).toHaveBeenCalledWith("/search");
+  });
+
+  it("moves the search's input below the menu at 720 px and back without replacing it", () => {
+    const { input, order, resize, unmount } = mount();
+    const wide = input();
+    const wideOrder = order();
+    resize(390);
+    const narrow = input();
+    const narrowOrder = order();
+    resize(1280);
+    const back = input();
+    unmount();
+
+    expect({
+      wideOrder,
+      narrowOrder,
+      kept: [narrow === wide, back === wide],
+    }).toEqual({
+      wideOrder: ["brand", "chainpill", "search", "topnav", "more-menu"],
+      narrowOrder: ["brand", "chainpill", "more-menu", "search"],
+      kept: [true, true],
+    });
+  });
+});
