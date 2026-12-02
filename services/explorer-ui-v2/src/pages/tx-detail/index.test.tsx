@@ -55,7 +55,7 @@ vi.stubEnv("VITE_API_KEY", "dev-api-key");
 const { TxDetailPage } = await import("./index");
 
 // Each panel by the API path its head names.
-const PANELS = { pending: "/api/l2/txs/", dropped: "/api/l2/dropped-txs/" };
+const PANELS = { pending: "<h3>Pending</h3>", dropped: "<h3>Dropped</h3>" };
 
 // What the lookups hold for the tx: its effect (in a block on the chain, or
 // only in an orphaned one), and whether it has a pending and a dropped row.
