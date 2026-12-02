@@ -16,6 +16,7 @@ import {
   useTotalTxEffects,
   useTotalTxEffectsLast24h,
 } from "~/hooks/api";
+import { useArrivedKeys } from "~/hooks/use-arrived-keys";
 import { usePaginated } from "~/hooks/use-paginated";
 import {
   ageStr,
@@ -40,7 +41,7 @@ export const TxsPage: FC = () => {
   })();
   const [filter, setFilter] = useState<Filter>(initialFilter);
 
-  const { data: mined } = useLatestTableTxEffects();
+  const { data: mined, isFetching: minedFetching } = useLatestTableTxEffects();
   const { data: pending } = usePendingTxs();
   const { data: totalTxEffects } = useTotalTxEffects();
   const { data: txEffects24h } = useTotalTxEffectsLast24h();
@@ -61,6 +62,11 @@ export const TxsPage: FC = () => {
   }, [filter, mined, pending]);
 
   const { page, setPage, paged, totalPages } = usePaginated(rows, PAGE_SIZE);
+  // Only the first page of mined txs shows them as they come.
+  const newTxs = useArrivedKeys(
+    paged.map((t) => t.txHash),
+    { enabled: filter === "mined" && page === 0, fetching: minedFetching },
+  );
 
   const avgFee = averageFees
     ? formatFees(averageFees, feeJuiceDecimals, 5)
@@ -169,7 +175,11 @@ export const TxsPage: FC = () => {
               return (
                 <Link
                   key={row.txHash}
-                  className="trow txs-cols"
+                  className={
+                    newTxs.has(row.txHash)
+                      ? "trow txs-cols new"
+                      : "trow txs-cols"
+                  }
                   to="/tx-effects/$hash"
                   params={{ hash: row.txHash }}
                 >

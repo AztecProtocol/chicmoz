@@ -307,8 +307,36 @@
 .row[role="link"] {
   cursor: pointer;
 }
-.row.new {
-  animation: rowflash 1.4s ease-out 1;
+/* A row that just arrived: a rail and a wash on a layer between the row's own
+ * background (so hover still shows) and its content, fading by opacity alone. */
+.row.new,
+.trow.new {
+  position: relative;
+  isolation: isolate;
+}
+.row.new::before,
+.trow.new::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-left: 2px solid var(--purple);
+  background: var(--row-arrival);
+  animation: row-arrival 1.4s ease-out forwards;
+}
+@keyframes row-arrival {
+  to {
+    opacity: 0;
+  }
+}
+/* The rail alone, still, for as long as the row is new. */
+@media (prefers-reduced-motion: reduce) {
+  .row.new::before,
+  .trow.new::before {
+    background: none;
+    animation: none;
+  }
 }
 /* Normalize row height so .row-block (with StatusPill) and .row-tx (without)
  * line up across the two halves of a .split. */
@@ -582,9 +610,6 @@ a.row:focus-visible,
 a.block-tx-row:focus-visible {
   outline: 2px solid var(--purple);
   outline-offset: -2px;
-}
-.trow.new {
-  animation: rowflash 1.4s ease-out 1;
 }
 .trow .h {
   color: var(--ink-1);

@@ -590,15 +590,6 @@
   border-color: rgba(255, 119, 100, 0.4);
 }
 
-@keyframes rowflash {
-  0% {
-    background: rgba(113, 94, 194, 0.22);
-  }
-  100% {
-    background: transparent;
-  }
-}
-
 /* ===== console head (breadcrumb) ===== */
 .console-head {
   margin: 22px 0 20px;

@@ -13,6 +13,9 @@ import { ageStr, fmtNum, formatFees } from "~/lib/utils";
 interface Props {
   blocks: UiBlockTable[];
   txs: UiTxEffectTable[];
+  /** Block hashes and tx hashes that just arrived. */
+  newBlocks: ReadonlySet<string>;
+  newTxs: ReadonlySet<string>;
   feeJuiceDecimals: number;
   feeJuiceSymbol: string;
   isLoadingBlocks?: boolean;
@@ -23,6 +26,7 @@ interface LatestTxRowProps {
   tx: UiTxEffectTable;
   feeJuiceDecimals: number;
   feeJuiceSymbol: string;
+  isNew: boolean;
 }
 
 const isFromInteractiveElement = (target: EventTarget): boolean =>
@@ -32,6 +36,7 @@ const LatestTxRow: FC<LatestTxRowProps> = ({
   tx,
   feeJuiceDecimals,
   feeJuiceSymbol,
+  isNew,
 }) => {
   const navigate = useNavigate();
   const ts = Number(tx.timestamp);
@@ -62,7 +67,7 @@ const LatestTxRow: FC<LatestTxRowProps> = ({
 
   return (
     <div
-      className="row row-tx"
+      className={isNew ? "row row-tx new" : "row row-tx"}
       role="link"
       tabIndex={0}
       onClick={handleClick}
@@ -82,6 +87,8 @@ const LatestTxRow: FC<LatestTxRowProps> = ({
 export const LatestLists: FC<Props> = ({
   blocks,
   txs,
+  newBlocks,
+  newTxs,
   feeJuiceDecimals,
   feeJuiceSymbol,
   isLoadingBlocks,
@@ -114,7 +121,11 @@ export const LatestLists: FC<Props> = ({
           return (
             <Link
               key={b.blockHash}
-              className="row row-block"
+              className={
+                newBlocks.has(b.blockHash)
+                  ? "row row-block new"
+                  : "row row-block"
+              }
               to="/blocks/$blockNumber"
               params={{ blockNumber: String(b.height) }}
             >
@@ -162,6 +173,7 @@ export const LatestLists: FC<Props> = ({
             tx={t}
             feeJuiceDecimals={feeJuiceDecimals}
             feeJuiceSymbol={feeJuiceSymbol}
+            isNew={newTxs.has(t.txHash)}
           />
         ))}
         {!isLoadingTxs && txs.length === 0 && (

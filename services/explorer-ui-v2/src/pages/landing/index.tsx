@@ -16,6 +16,7 @@ import {
   useTotalTxEffects,
   useTotalTxEffectsLast24h,
 } from "~/hooks/api";
+import { useArrivedKeys } from "~/hooks/use-arrived-keys";
 import { blockRhythm, msPerBlock } from "~/lib/block-time";
 import { fmtNum, formatFees, getFeeJuiceSymbol } from "~/lib/utils";
 import { ChainInfoBand } from "./chain-info-band";
@@ -26,11 +27,16 @@ export const Landing: FC = () => {
   const {
     data: tableBlocks,
     isPending: blocksLoading,
+    isFetching: blocksFetching,
     dataUpdatedAt: blocksObservedAt,
   } = useLatestTableBlocks();
   const { data: provenBlocks } = useLatestTableBlocksByStatus("proven");
   const { data: finalizedBlocks } = useLatestTableBlocksByStatus("finalized");
-  const { data: tableTxs, isPending: txsLoading } = useLatestTableTxEffects();
+  const {
+    data: tableTxs,
+    isPending: txsLoading,
+    isFetching: txsFetching,
+  } = useLatestTableTxEffects();
   const { data: pendingTxs } = usePendingTxs();
   const { data: droppedTxs24h } = useDroppedTxsLast24h();
   const { data: reorgs } = useReorgs();
@@ -45,6 +51,14 @@ export const Landing: FC = () => {
 
   const blockRows = (tableBlocks ?? []).slice(0, 10);
   const txRows = (tableTxs ?? []).slice(0, 10);
+  const newBlocks = useArrivedKeys(
+    blockRows.map((block) => block.blockHash),
+    { fetching: blocksFetching },
+  );
+  const newTxs = useArrivedKeys(
+    txRows.map((tx) => tx.txHash),
+    { fetching: txsFetching },
+  );
   const latestBlock = blockRows.find((block) => !block.orphan);
   const rhythm = blockRhythm(tableBlocks ?? []);
   const avgBlockMs = msPerBlock(tableBlocks ?? []);
@@ -106,6 +120,8 @@ export const Landing: FC = () => {
       <LatestLists
         blocks={blockRows}
         txs={txRows}
+        newBlocks={newBlocks}
+        newTxs={newTxs}
         feeJuiceDecimals={feeJuiceDecimals}
         feeJuiceSymbol={feeJuiceSymbol}
         isLoadingBlocks={blocksLoading}
