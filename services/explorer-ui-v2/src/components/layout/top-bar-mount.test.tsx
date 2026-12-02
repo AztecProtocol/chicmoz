@@ -18,24 +18,29 @@ const unlisten = (_type: string, listener: () => void) => {
   viewport.listeners.delete(listener);
 };
 const assign = vi.fn();
-const doc = Object.assign(new FakeDocument(), {
-  fonts: { addEventListener: () => undefined, removeEventListener: () => undefined },
-});
+// Web fonts that never finish loading.
+const fonts = {
+  addEventListener: () => undefined,
+  removeEventListener: () => undefined,
+  ready: new Promise<never>(() => undefined),
+};
+const doc: FakeDocument & { fonts?: typeof fonts } = Object.assign(
+  new FakeDocument(),
+  { fonts },
+);
 // Whether the search box is wide enough for its full hint, as measured
 // whenever its observers are told the box resized.
 const box = { fitsHint: true, observers: new Set<() => void>() };
-vi.stubGlobal(
-  "ResizeObserver",
-  class {
-    constructor(private readonly onResize: () => void) {}
-    observe() {
-      box.observers.add(this.onResize);
-    }
-    disconnect() {
-      box.observers.delete(this.onResize);
-    }
-  },
-);
+class FakeResizeObserver {
+  constructor(private readonly onResize: () => void) {}
+  observe() {
+    box.observers.add(this.onResize);
+  }
+  disconnect() {
+    box.observers.delete(this.onResize);
+  }
+}
+vi.stubGlobal("ResizeObserver", FakeResizeObserver);
 vi.mock("~/lib/placeholder-fits", () => ({
   placeholderFits: () => box.fitsHint,
 }));
@@ -94,8 +99,10 @@ vi.mock("~/api", () => ({ searchL2Api: {} }));
 vi.mock("./network-selector", () => ({ NetworkSelector: () => null }));
 vi.mock("./version-selector", () => ({ VersionSelector: () => null }));
 
+const { flushSync } = await import("react-dom");
 const { createRoot } = await import("react-dom/client");
 const { TopBar } = await import("./top-bar");
+type Active = Parameters<typeof TopBar>[0]["active"];
 
 afterAll(() => {
   vi.unstubAllGlobals();
@@ -130,18 +137,33 @@ const fire = (target: FakeElement, type: string, data = "") => {
   }
 };
 
-const mount = () => {
-  viewport.width = 1280;
+const mount = ({
+  active = "blocks",
+  width = 1280,
+}: { active?: Active; width?: number } = {}) => {
+  viewport.width = width;
   const container = doc.createElement("div");
   const root = createRoot(container as unknown as Element);
-  act(() => root.render(<TopBar active="blocks" />));
   const one = (match: (element: FakeElement) => boolean) =>
     findAll(container, match)[0] as FakeElement | undefined;
   const byClass = (name: string) =>
     one((element) =>
       (element.getAttribute("class") ?? "").split(" ").includes(name),
     );
+  let firstPaint: string | null = null;
+  act(() => {
+    // A synchronous render returns once its layout effects and the renders
+    // they cause are done, and before an update from a passive effect, which
+    // React may apply after the browser paints.
+    flushSync(() => root.render(<TopBar active={active} />));
+    firstPaint =
+      one((element) => element.tagName === "INPUT")?.getAttribute(
+        "placeholder",
+      ) ?? null;
+  });
   return {
+    /** The search's placeholder as the first paint shows it. */
+    firstPaint,
     byClass,
     the: (name: string) => {
       const element = byClass(name);
@@ -244,7 +266,7 @@ describe("TopBar, mounted", () => {
     const placeholder = (field: FakeElement) => field.getAttribute("placeholder");
     box.fitsHint = false;
     const opensNarrow = mount();
-    const firstPaint = placeholder(opensNarrow.input());
+    const { firstPaint } = opensNarrow;
     opensNarrow.unmount();
 
     box.fitsHint = true;
@@ -269,6 +291,47 @@ describe("TopBar, mounted", () => {
       back: "search number, hash or address…",
       kept: true,
       composingOrder: wideOrder,
+    });
+  });
+
+  it("mounts where the browser has no font API or ResizeObserver", () => {
+    doc.fonts = undefined;
+    vi.stubGlobal("ResizeObserver", undefined);
+    box.fitsHint = false;
+    try {
+      const { firstPaint, unmount } = mount();
+      unmount();
+      expect(firstPaint).toBe("search…");
+    } finally {
+      doc.fonts = fonts;
+      vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+      box.fitsHint = true;
+    }
+  });
+
+  it("at 1100 px folds Epochs first and marks the More button and its entry on the Epochs page", () => {
+    const { byClass, the, unmount } = mount({ active: "epochs", width: 1100 });
+    const hrefs = (root: FakeElement | undefined, match = "") =>
+      root
+        ? findAll(
+            root,
+            (element) =>
+              element.tagName === "A" &&
+              (element.getAttribute("class") ?? "").includes(match),
+          ).map((link) => link.getAttribute("href"))
+        : [];
+    const bar = hrefs(the("topnav"));
+    const moreMarked = (the("more-btn").getAttribute("class") ?? "").includes(
+      "active",
+    );
+    act(() => click(the("more-btn")));
+    const markedEntries = hrefs(byClass("more-dropdown"), "active");
+    unmount();
+
+    expect({ bar, moreMarked, markedEntries }).toEqual({
+      bar: ["/blocks", "/checkpoints", "/tx-effects", "/contracts"],
+      moreMarked: true,
+      markedEntries: ["/epochs"],
     });
   });
 });

@@ -2,9 +2,11 @@ import { type RefObject, useLayoutEffect, useState } from "react";
 import { placeholderFits } from "~/lib/placeholder-fits";
 
 /**
- * Whether `text` fits as the input's placeholder. Measured in a layout
- * effect, so the first paint already shows the right text, then again when
- * the input resizes or web fonts finish loading.
+ * Whether `text` fits as the input's placeholder. Measures the input `ref`
+ * holds at mount: in a layout effect, so the first paint already shows the
+ * right text, then again when the input resizes, when web fonts finish
+ * loading and once they are ready. Where the browser lacks a font API or a
+ * ResizeObserver, those later measurements are skipped.
  */
 export const usePlaceholderFits = (
   ref: RefObject<HTMLInputElement>,
@@ -16,14 +18,26 @@ export const usePlaceholderFits = (
     if (!input) {
       return;
     }
-    const measure = () => setFits(placeholderFits(input, text));
+    let mounted = true;
+    const measure = () => {
+      if (mounted) {
+        setFits(placeholderFits(input, text));
+      }
+    };
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(input);
-    document.fonts.addEventListener("loadingdone", measure);
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(measure);
+    observer?.observe(input);
+    const fonts: FontFaceSet | undefined = document.fonts;
+    fonts?.addEventListener("loadingdone", measure);
+    // Some engines never fire `loadingdone`; `ready` settles either way.
+    fonts?.ready.then(measure, () => undefined);
     return () => {
-      observer.disconnect();
-      document.fonts.removeEventListener("loadingdone", measure);
+      mounted = false;
+      observer?.disconnect();
+      fonts?.removeEventListener("loadingdone", measure);
     };
   }, [ref, text]);
   return fits;
