@@ -29,6 +29,7 @@ import {
 import { logger } from "../../logger.js";
 import { summarizeError } from "../../utils/describe-error.js";
 import {
+  isRedactable,
   setRedactedEndpoints,
   setRedactedSecrets,
 } from "../../utils/redact-url.js";
@@ -64,7 +65,16 @@ export const initClient = () => {
     ETHEREUM_WS_RPC_URL,
     ETHEREUM_ALCHEMY_HTTP_URL,
   ]);
-  setRedactedSecrets(Object.values(ETHEREUM_HTTP_RPC_HEADERS ?? {}));
+  const headers = Object.entries(ETHEREUM_HTTP_RPC_HEADERS ?? {});
+  setRedactedSecrets(headers.map(([, value]) => value));
+  const unredacted = headers
+    .filter(([, value]) => !isRedactable(value))
+    .map(([name]) => name);
+  if (unredacted.length > 0) {
+    logger.warn(
+      `ETHEREUM_HTTP_RPC_HEADERS: a value under 9 characters is too short to be redacted from logs, so these are not: ${unredacted.join(", ")}`,
+    );
+  }
   if (
     ETHEREUM_HTTP_RPC_HEADERS &&
     !ETHEREUM_HTTP_RPC_URL.toLowerCase().startsWith("https://")

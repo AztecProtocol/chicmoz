@@ -47,10 +47,11 @@ vi.mock("../src/logger.js", () => ({
   },
 }));
 
-// The header values: a key, and a short value holding characters that JSON
-// and URLs escape.
+// The header values: a key; a token with a space and characters that JSON and
+// URLs escape; and a value too short to redact, a word error text holds.
 const KEY = "hk-7d41c9e2b8a05f36";
-const SHORT = 'k"y\\ z';
+const TOKEN = 'Bearer 9f3c"2b\\d17e6a';
+const SHORT = "invalid";
 
 type Answer = {
   status: number;
@@ -128,7 +129,7 @@ beforeAll(async () => {
   vi.stubEnv("ETHEREUM_ALCHEMY_HTTP_URL", backup.origin);
   vi.stubEnv(
     "ETHEREUM_HTTP_RPC_HEADERS",
-    JSON.stringify({ "X-Api-Key": KEY, "X-Short": SHORT }),
+    JSON.stringify({ "X-Api-Key": KEY, "X-Token": TOKEN, "X-Short": SHORT }),
   );
   // Imported after the stubs: the environment is read at import.
   client = await import("../src/network-client/client/index.js");
@@ -146,7 +147,11 @@ afterAll(async () => {
 });
 
 const sentHeaders = (server: Server) =>
-  server.requests.map((headers) => [headers["x-api-key"], headers["x-short"]]);
+  server.requests.map((headers) => [
+    headers["x-api-key"],
+    headers["x-token"],
+    headers["x-short"],
+  ]);
 
 describe("ETHEREUM_HTTP_RPC_HEADERS", () => {
   // Catches a client of the endpoint sending no headers, or the backup
@@ -158,10 +163,10 @@ describe("ETHEREUM_HTTP_RPC_HEADERS", () => {
     await client.getPublicHttpBackupClient()?.getBlockNumber({ cacheTime: 0 });
 
     expect(sentHeaders(node)).toEqual([
-      [KEY, SHORT],
-      [KEY, SHORT],
+      [KEY, TOKEN, SHORT],
+      [KEY, TOKEN, SHORT],
     ]);
-    expect(sentHeaders(backup)).toEqual([[undefined, undefined]]);
+    expect(sentHeaders(backup)).toEqual([[undefined, undefined, undefined]]);
   });
 
   // Catches a redirect followed with the headers to wherever it points.
@@ -190,28 +195,46 @@ describe("ETHEREUM_HTTP_RPC_HEADERS", () => {
     expect(inspected).toContain("refused for key <redacted>");
   });
 
-  // Catches a short value, or an escaped or encoded echo of one, left in a log line.
-  it("describeError and summarizeError redact a 6-character value echoed raw, JSON-escaped and URL-encoded", () => {
-    const echoes = [
-      SHORT,
-      JSON.stringify(SHORT).slice(1, -1),
-      encodeURIComponent(SHORT),
-    ];
-    const error = new RpcRequestError({
-      body: { method: "eth_blockNumber" },
-      error: { code: -32000, message: `echoes ${echoes.join(" ; ")}` },
-      url: node.origin,
-    });
+  // Catches a form in which a node may echo the value that is not redacted.
+  it.each([
+    ["whole", TOKEN],
+    ["JSON-escaped", 'Bearer 9f3c\\"2b\\\\d17e6a'],
+    ["URL-encoded", "Bearer%209f3c%222b%5Cd17e6a"],
+    ["form-encoded", "Bearer+9f3c%222b%5Cd17e6a"],
+    ["as its part after the space", '9f3c"2b\\d17e6a'],
+  ])(
+    "describeError and summarizeError redact a header value echoed %s",
+    (_form, echo) => {
+      const error = new RpcRequestError({
+        body: { method: "eth_blockNumber" },
+        error: { code: -32000, message: `echo [${echo}]` },
+        url: node.origin,
+      });
 
-    for (const line of [describeError(error), summarizeError(error)]) {
-      expect(line).toContain("echoes <redacted> ; <redacted> ; <redacted>");
-    }
+      for (const line of [describeError(error), summarizeError(error)]) {
+        expect(line).toContain("echo [<redacted>]");
+      }
+    },
+  );
+
+  // Catches a short value redacted inside error text the service reads (a
+  // pre-deploy read is told apart by "Missing or invalid parameters"), or one
+  // left unredacted without a word.
+  it("a value under 9 characters leaves error text intact, and a start warning names its header but not the value", () => {
+    const text = "Missing or invalid parameters";
+    const warnings = warningsAtStart.filter((line) =>
+      line.includes("too short to be redacted"),
+    );
+
+    expect(describeError(new Error(text))).toContain(text);
+    expect(warnings).toEqual([expect.stringContaining("X-Short")]);
+    expect(warnings[0]).not.toContain(SHORT);
   });
 
   // Catches headers, a key among them, sent in clear text without a word.
   it("headers for an http URL give one warning at start, naming no value", () => {
     const lines = warningsAtStart.filter((line) =>
-      line.includes("ETHEREUM_HTTP_RPC_HEADERS"),
+      line.includes("not an https URL"),
     );
 
     expect(lines).toHaveLength(1);
@@ -219,14 +242,39 @@ describe("ETHEREUM_HTTP_RPC_HEADERS", () => {
     expect(lines[0]).not.toContain(node.origin);
   });
 
-  // Catches a setting that overrides what fetch or the client must set, that
-  // fetch would send other than as given, or a refusal that echoes the value.
+  // Catches a value printed in the configuration the service logs at start.
+  it("the start-up configuration shows the setting as configured, without a value", async () => {
+    const { ethereumNetworkClientService } = await import(
+      "../src/svcs/network-client/index.js"
+    );
+    const config = ethereumNetworkClientService.getConfigStr();
+
+    expect(config).toContain(
+      "ETHEREUM_HTTP_RPC_HEADERS:  configured (redacted)",
+    );
+    for (const value of [KEY, TOKEN, SHORT]) {
+      expect(config).not.toContain(value);
+    }
+  });
+
+  // Catches `{}` turning on the redirect rule and the warnings with no header to send.
+  it("an empty object counts as unset", () => {
+    expect(parseRpcHeaders("{}")).toBeUndefined();
+  });
+
+  // Catches a header that fetch would refuse, replace or drop, one the client
+  // sets, a value fetch would send other than as given, or a refusal that
+  // echoes the value.
   const SECRET = "s3cr3t-v4lue";
   it.each([
     // JSON.parse's own message would quote it.
     ["a bare value, not JSON", SECRET],
     ["a HOST header", JSON.stringify({ HOST: SECRET })],
     ["a Content-Type header", JSON.stringify({ "Content-Type": SECRET })],
+    ["an Expect header", JSON.stringify({ Expect: SECRET })],
+    ["an Upgrade header", JSON.stringify({ Upgrade: SECRET })],
+    ["a Keep-Alive header", JSON.stringify({ "Keep-Alive": SECRET })],
+    ["a Sec-Fetch-Mode header", JSON.stringify({ "Sec-Fetch-Mode": SECRET })],
     [
       "two names that differ only by case",
       JSON.stringify({ "x-api-key": SECRET, "X-Api-Key": SECRET }),

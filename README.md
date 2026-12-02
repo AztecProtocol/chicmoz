@@ -365,16 +365,18 @@ The architecture follows an event-driven pattern:
 | `L2_NETWORK_ID`             | Identifier for the L2 network               | Required                          |
 
 `ETHEREUM_HTTP_RPC_HEADERS` maps up to 8 header names to values, for example
-`{"x-api-key":"<key>"}`. Names must be HTTP tokens, and may not be `Host`,
-`Content-Type`, `Content-Length`, `Connection` or `Transfer-Encoding`, nor
-repeat another name in a different case. Values must be non-empty printable
-ASCII, with no leading or trailing whitespace. The service refuses to start on
-an invalid value, without printing it. The headers go to
-`ETHEREUM_HTTP_RPC_URL` only, never to the backup endpoint
-`ETHEREUM_ALCHEMY_HTTP_URL`; a redirect from that endpoint fails the request
-instead of being followed; with an `http://` URL the service warns at start
-that the headers travel unencrypted. Header values are redacted from log lines
-and errors.
+`{"x-api-key":"<key>"}`; `{}` is the same as not setting it. Names must be
+HTTP tokens, may not be one that Node's fetch or the client controls (`Host`,
+`Content-Type`, `Content-Length`, `Connection`, `Transfer-Encoding`, `Expect`,
+`Upgrade`, `Keep-Alive`, `Sec-Fetch-Mode`, `__proto__`), nor repeat another
+name in a different case. Values must be non-empty printable ASCII, with no
+leading or trailing whitespace. The service refuses to start on an invalid
+value, without printing it. The headers go to `ETHEREUM_HTTP_RPC_URL` only,
+never to the backup endpoint `ETHEREUM_ALCHEMY_HTTP_URL`; a redirect from that
+endpoint fails the request instead of being followed; with an `http://` URL the
+service warns at start that the headers travel unencrypted. Header values are
+redacted from log lines and errors. A value shorter than 9 characters is sent
+but not redacted, and the service names its header in a warning at start.
 
 ### explorer-api Configuration
 

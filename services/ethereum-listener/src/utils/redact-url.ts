@@ -17,8 +17,12 @@ const ADDRESS_WITH_PORT_PATTERN =
   /(?:\b(?:\d{1,3}\.){3}\d{1,3}|\[[\da-f.]*:[\da-f:.]*\]):\d{1,5}\b/gi;
 
 // Shorter parts ("v1", "rpc", "mainnet", "ethereum", "Bearer") are words any
-// error text may hold; 9 still covers "localhost" and "127.0.0.1".
+// error text may hold, and error text is matched on; 9 still covers
+// "localhost" and "127.0.0.1".
 const MIN_PART_LENGTH = 9;
+
+/** Whether `setRedactedSecrets` can register `value`: shorter ones are not. */
+export const isRedactable = (value: string) => value.length >= MIN_PART_LENGTH;
 
 const decoded = (part: string) => {
   try {
@@ -109,20 +113,21 @@ export const setRedactedEndpoints = (urls: (string | undefined)[]) => {
 
 /**
  * Makes `redactEndpoints` replace these values from now on, anywhere in a
- * text and whatever their length: each whole, JSON-escaped and URL-encoded,
- * and each of its whitespace-separated parts of at least 9 characters. Neither
- * they nor the pattern built from them may be logged.
+ * text: each whole, JSON-escaped and URL-encoded, and each of its
+ * whitespace-separated parts of at least 9 characters. A value that is not
+ * `isRedactable` is skipped. Neither they nor the pattern built from them may
+ * be logged.
  */
 export const setRedactedSecrets = (values: string[]) => {
   secretPatterns = [
     anyOf(
-      values.flatMap((value) => [
+      values.filter(isRedactable).flatMap((value) => [
         value,
         JSON.stringify(value).slice(1, -1),
         encodeURIComponent(value),
         // A form body or query string, where a space is a plus.
         new URLSearchParams([["", value]]).toString().slice(1),
-        ...value.split(/\s+/).filter((part) => part.length >= MIN_PART_LENGTH),
+        ...value.split(/\s+/).filter(isRedactable),
       ]),
       "g",
     ),
