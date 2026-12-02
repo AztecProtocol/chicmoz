@@ -7,10 +7,10 @@ export interface ResponsiveBreakpoint {
   visible: number;
 }
 
-export interface FoldableItem {
+export type FoldableItem = {
   /** When the item leaves the bar as it narrows: 1 leaves first. */
   foldOrder: number;
-}
+};
 
 const subscribeToResize = (cb: () => void): (() => void) => {
   window.addEventListener("resize", cb);
@@ -36,13 +36,18 @@ interface UseResponsiveNavItems<T> {
   primaryOverflow: T[];
 }
 
-/** Keeps the `count` items that fold last; both parts stay in list order. */
+/**
+ * Keeps the `count` items that fold last, `count` clamped to the list; both
+ * parts stay in list order.
+ */
 export const splitByFoldOrder = <T extends FoldableItem>(
   items: T[],
   count: number,
 ): UseResponsiveNavItems<T> => {
   const kept = new Set(
-    [...items].sort((a, b) => b.foldOrder - a.foldOrder).slice(0, count),
+    [...items]
+      .sort((a, b) => b.foldOrder - a.foldOrder)
+      .slice(0, Math.min(Math.max(count, 0), items.length)),
   );
   return {
     primaryVisible: items.filter((item) => kept.has(item)),
