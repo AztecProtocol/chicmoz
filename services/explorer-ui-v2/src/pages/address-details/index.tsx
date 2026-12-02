@@ -153,7 +153,6 @@ export const AddressDetailsPage: FC = () => {
           { label: "address", active: true },
           { label: truncateHashString(address, 10, 8), active: true },
         ]}
-        comment="L2 account activity"
       />
 
       <div className="detail-header">

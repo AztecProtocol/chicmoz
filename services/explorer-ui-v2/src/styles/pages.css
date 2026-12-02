@@ -1999,12 +1999,6 @@ a.block-tx-row:focus-visible {
   .console-head {
     font-size: 10px;
   }
-  /* Prevent console-head comment from being clipped on narrow screens */
-  .console-head .comment {
-    white-space: normal;
-    overflow: visible;
-    text-overflow: unset;
-  }
   /* Fits more of the long placeholder before its ellipsis. */
   .search input::placeholder {
     font-size: 10px;

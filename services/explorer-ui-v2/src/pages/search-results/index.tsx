@@ -168,7 +168,6 @@ export const SearchResultsPage: FC = () => {
           { label: "aztec-scan", to: "/" },
           { label: "search", active: true },
         ]}
-        comment={`/api/l2/search?q=${query || "…"}`}
       />
 
       <div className="detail-header">

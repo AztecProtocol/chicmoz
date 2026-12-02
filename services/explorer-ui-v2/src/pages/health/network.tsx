@@ -139,7 +139,6 @@ export const NetworkHealthPage: FC = () => {
           { label: "health", to: "/health" },
           { label: "network", active: true },
         ]}
-        comment="chain-info · rollup versions · reorgs · errors"
       />
 
       <HealthTabs active="network" />

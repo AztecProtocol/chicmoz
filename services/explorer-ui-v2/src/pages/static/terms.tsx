@@ -5,7 +5,6 @@ export const TermsAndConditionsPage: FC = () => (
   <StaticPage
     slug="terms"
     title="Terms and conditions"
-    comment="legal disclaimer"
   >
     <p>
       Chicmoz is an open-source project that aims to provide live network data

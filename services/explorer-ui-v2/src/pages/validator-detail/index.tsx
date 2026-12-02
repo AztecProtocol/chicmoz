@@ -92,7 +92,6 @@ export const ValidatorDetailPage: FC = () => {
             active: true,
           },
         ]}
-        comment={`/api/l1/l2-validators/${truncateHashString(validator.attester, 6, 4)}`}
       />
 
       <div className="detail-header">

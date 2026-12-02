@@ -106,7 +106,6 @@ export const BlocksPage: FC = () => {
           { label: "aztec-scan", to: "/" },
           { label: "blocks", active: true },
         ]}
-        comment="/api/l2/blocks · live tail + range scan"
       />
 
       <div className="meta-strip">

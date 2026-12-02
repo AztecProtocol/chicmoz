@@ -72,7 +72,6 @@ export const TxsPage: FC = () => {
           { label: "aztec-scan", to: "/" },
           { label: "tx-effects", active: true },
         ]}
-        comment="/api/l2/tx-effects + /api/l2/txs"
       />
 
       <div className="stats-strip">

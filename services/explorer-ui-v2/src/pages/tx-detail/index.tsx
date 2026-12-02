@@ -97,7 +97,6 @@ export const TxDetailPage: FC = () => {
           { label: "tx-effects", to: "/tx-effects" },
           { label: truncateHashString(hash, 12, 10), active: true },
         ]}
-        comment={`/api/l2/tx-effects/${truncateHashString(hash, 8, 6)}`}
       />
 
       <div className="detail-header">

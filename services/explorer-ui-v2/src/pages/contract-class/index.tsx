@@ -104,7 +104,6 @@ export const ContractClassPage: FC = () => {
           { label: "classes" },
           { label: name, active: true },
         ]}
-        comment={`/api/l2/contract-classes/${truncateHashString(classId, 6, 4)}/versions/${version}`}
       />
 
       <div className="detail-header">

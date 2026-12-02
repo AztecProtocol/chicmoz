@@ -141,7 +141,6 @@ export const ValidatorsPage: FC = () => {
           { label: "aztec-scan", to: "/" },
           { label: "validators", active: true },
         ]}
-        comment="/api/l1/l2-validators · stake + lifecycle"
       />
 
       <div className="stats-strip">

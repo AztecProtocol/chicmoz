@@ -212,7 +212,6 @@ export const AztecscanHealthPage: FC = () => {
           { label: "health", to: "/health" },
           { label: "aztecscan", active: true },
         ]}
-        comment="api · indexer · websocket · rpc nodes"
       />
 
       <HealthTabs active="aztecscan" />

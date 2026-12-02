@@ -164,7 +164,6 @@ export const ContractInstancePage: FC = () => {
           { label: "instances" },
           { label: truncateHashString(address, 10, 8), active: true },
         ]}
-        comment={`/api/l2/contract-instances/${truncateHashString(address, 6, 4)}`}
       />
 
       <div className="detail-header">

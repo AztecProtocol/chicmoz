@@ -69,7 +69,6 @@ export const FeeRecipientsPage: FC = () => {
           { label: "aztec-scan", to: "/" },
           { label: "fee-recipients", active: true },
         ]}
-        comment="addresses that receive L2 block fees"
       />
 
       <div className="stats-strip">

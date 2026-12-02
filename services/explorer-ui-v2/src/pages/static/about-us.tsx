@@ -6,7 +6,6 @@ export const AboutUsPage: FC = () => (
   <StaticPage
     slug="about-us"
     title="About"
-    comment="what Aztec-Scan is and who runs it"
   >
     <p>
       Aztec-Scan is an open-source block explorer for the Aztec network. It

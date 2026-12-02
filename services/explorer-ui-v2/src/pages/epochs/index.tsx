@@ -67,7 +67,6 @@ export const EpochsPage: FC = () => {
           { label: "aztec-scan", to: "/" },
           { label: "epochs", active: true },
         ]}
-        comment="/api/l2/epochs · newest first"
       />
 
       <div className="panel">

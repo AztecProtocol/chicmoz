@@ -537,7 +537,6 @@ export const GovernanceProposalDetailPage: FC = () => {
           { label: "governance", to: "/governance" },
           { label: "proposal", active: true },
         ]}
-        comment={`exploratory governance proposal detail · ${truncateHashString(payloadAddress, 8, 6)}`}
       />
 
       {!proposal ? (

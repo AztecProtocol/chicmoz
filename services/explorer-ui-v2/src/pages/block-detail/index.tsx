@@ -107,7 +107,6 @@ export const BlockDetailPage: FC = () => {
       <DetailEmptyState
         active="blocks"
         crumbs={stubCrumbs}
-        comment={`/api/l2/blocks/${blockNumber}`}
         message="loading block…"
       />
     );
@@ -184,7 +183,6 @@ export const BlockDetailPage: FC = () => {
           { label: "blocks", to: "/blocks" },
           { label: `#${fmtNum(height)}`, active: true },
         ]}
-        comment={`/api/l2/blocks/${height}`}
       />
 
       <div className="detail-header with-nav">

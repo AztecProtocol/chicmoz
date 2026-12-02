@@ -33,7 +33,6 @@ export const L1AddressDetailsPage: FC = () => {
           { label: "address", active: true },
           { label: truncateHashString(address, 10, 8), active: true },
         ]}
-        comment="L1 recipient · inbound L2 → L1 messages"
       />
 
       <div className="detail-header">

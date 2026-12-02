@@ -48,7 +48,6 @@ export const EpochDetailPage: FC = () => {
       <DetailEmptyState
         active="epochs"
         crumbs={stubCrumbs}
-        comment={`/api/l2/epochs/${epochNumber}`}
         message="loading epoch…"
       />
     );
@@ -91,7 +90,6 @@ export const EpochDetailPage: FC = () => {
           { label: "epochs", to: "/epochs" },
           { label: `#${fmtNum(number)}`, active: true },
         ]}
-        comment={`/api/l2/epochs/${number.toString()}`}
       />
 
       <div className="detail-header with-nav">

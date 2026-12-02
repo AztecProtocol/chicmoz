@@ -98,7 +98,6 @@ export const SubmitStandardContractPage: FC = () => {
           { label: `${truncateHashString(id, 8, 6)} v${version}` },
           { label: "submit-standard", active: true },
         ]}
-        comment="propose a standard-contract match for this class"
       />
 
       <div className="panel submit-panel">
