@@ -10,9 +10,11 @@ import { GovernanceAbi, RegistryAbi } from "@aztec-foundation/l1-artifacts";
 import {
   type Hex,
   HttpRequestError,
+  encodeErrorResult,
   encodeFunctionResult,
   getAddress,
   pad,
+  parseAbi,
   toFunctionSelector,
   toHex,
 } from "viem";
@@ -952,6 +954,60 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
       node.held.shift()?.();
       await stopping;
       expect(loopReads(node)).toEqual(["eth_chainId"]);
+    });
+
+    // Catches a contract read that follows an off-chain lookup, a fetch no
+    // request deadline covers.
+    it("a contract read whose call reverts asking for an off-chain lookup requests nothing but the L1 node, and fails", async () => {
+      const { node } = await load();
+      const payload = getAddress(contracts.governanceProposerAddress);
+      node.script(({ method }) =>
+        method === "eth_call"
+          ? {
+              body: {
+                error: {
+                  code: 3,
+                  message: "execution reverted",
+                  data: encodeErrorResult({
+                    abi: parseAbi([
+                      "error OffchainLookup(address sender, string[] urls, bytes callData, bytes4 callbackFunction, bytes extraData)",
+                    ]),
+                    errorName: "OffchainLookup",
+                    args: [
+                      payload,
+                      ["https://lookup.invalid/{sender}/{data}.json"],
+                      "0x",
+                      "0x12345678",
+                      "0x",
+                    ],
+                  }),
+                },
+              },
+            }
+          : undefined,
+      );
+      const urls: string[] = [];
+      const realFetch = globalThis.fetch;
+      vi.stubGlobal("fetch", (...args: Parameters<typeof fetch>) => {
+        const url = String(args[0]);
+        urls.push(url);
+        return url.startsWith(node.url)
+          ? realFetch(...args)
+          : Promise.reject(new Error("not the L1 node"));
+      });
+      const { getPublicHttpClient } = await import(
+        "../src/network-client/client/index.js"
+      );
+
+      await expect(
+        getPublicHttpClient().readContract({
+          address: payload,
+          abi: parseAbi(["function getURI() view returns (string)"]),
+          functionName: "getURI",
+        }),
+      ).rejects.toThrow();
+      expect(urls.filter((url) => !url.startsWith(node.url))).toEqual([]);
+      expect(node.requests.map(({ method }) => method)).toEqual(["eth_call"]);
     });
 
     // Catches a node's Retry-After stretching viem's pauses between retries,

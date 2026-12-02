@@ -94,8 +94,8 @@ export const initClient = () => {
   });
   publicHttpClient = createPublicClient({
     chain,
-    // No off-chain lookups: this service resolves no names, and viem makes
-    // such a fetch outside the transport's timeout.
+    // No off-chain lookups: this service resolves no names, and such a fetch
+    // would sit outside the request deadline.
     ccipRead: false,
     transport: withRedactedErrors(
       httpWithDeadline(
