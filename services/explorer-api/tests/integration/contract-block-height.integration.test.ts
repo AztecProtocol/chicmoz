@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+  getAllProtocolContractInstances,
+  initializeProtocolContracts,
+} from "../../src/utils/protocol-contracts.js";
+import {
   blockHeightOf,
   classPath,
   instancePath,
@@ -59,6 +63,18 @@ describe("contract block heights", () => {
       200,
       String(await blockHeightOf(instanceBody.blockHash)),
     ]);
+  });
+
+  it("answers a protocol contract instance's height as a string, as its schema says", async () => {
+    await initializeProtocolContracts();
+    const [protocol] = getAllProtocolContractInstances();
+
+    const res = await api.request.get(instancePath(protocol.address));
+
+    expect([
+      res.status,
+      (res.body as { blockHeight?: unknown }).blockHeight,
+    ]).toEqual([200, "0"]);
   });
 
   it("answers a standard artifact submission, and its repeat, with the class and its height", async () => {

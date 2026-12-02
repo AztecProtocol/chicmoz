@@ -18,7 +18,7 @@ const UNKNOWN_FR_POINT =
   "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
 
 const CONTRACT_INSTANCE_DELUXE_DEFAULTS = {
-  blockHeight: 0 as unknown as bigint,
+  blockHeight: 0n,
   blockHash: UNKNOWN_FR,
   initializationHash: UNKNOWN_FR,
   immutablesHash: UNKNOWN_FR,
@@ -58,7 +58,7 @@ const getCIandCC = async ({
     currentContractClassId: contractClass.id.toString(),
     originalContractClassId: contractClass.id.toString(),
     ...CONTRACT_INSTANCE_DELUXE_DEFAULTS,
-  } as ChicmozL2ContractInstanceDeluxe;
+  };
   const contractClassRegistered: ChicmozL2ContractClassRegisteredEvent = {
     contractClassId: contractInstance.contractClassId,
     blockHash: UNKNOWN_FR,
