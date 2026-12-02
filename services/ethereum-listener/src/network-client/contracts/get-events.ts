@@ -24,13 +24,7 @@ import {
   payloadSubmittableEventCallbacks,
   payloadSubmittedEventCallbacks,
 } from "./callbacks/governance.js";
-import {
-  GENERIC_EVENT_ALLOWLIST,
-  STRUCTURED_FEE_JUICE_PORTAL_EVENT_NAMES,
-  STRUCTURED_GOVERNANCE_EVENT_NAMES,
-  STRUCTURED_GOVERNANCE_PROPOSER_EVENT_NAMES,
-  STRUCTURED_ROLLUP_EVENT_NAMES,
-} from "./event-allowlist.js";
+import { getGenericEventNames } from "./event-allowlist.js";
 import {
   type AztecContract,
   type AztecContracts,
@@ -141,24 +135,8 @@ const getAllGenericContractEventLogs = ({
     keyof AztecContracts,
     AztecContract,
   ][]) {
-    const abiEventNames = new Set(
-      contract.abi
-        .filter(
-          (item) => item.type === "event" && typeof item.name === "string",
-        )
-        .map((item) => (item as { name: string }).name),
-    );
-    const eventNames = GENERIC_EVENT_ALLOWLIST[name].filter(
-      (eventName) =>
-        abiEventNames.has(eventName) &&
-        !STRUCTURED_ROLLUP_EVENT_NAMES.has(eventName) &&
-        !STRUCTURED_GOVERNANCE_EVENT_NAMES.has(eventName) &&
-        !STRUCTURED_GOVERNANCE_PROPOSER_EVENT_NAMES.has(eventName) &&
-        !STRUCTURED_FEE_JUICE_PORTAL_EVENT_NAMES.has(eventName),
-    );
-
     pollers.push(
-      ...eventNames.map((eventName) => ({
+      ...getGenericEventNames(name, contract).map((eventName) => ({
         stream: `${name} ${eventName}(generic)`,
         poll: getGenericContractEventLogs({
           name,
