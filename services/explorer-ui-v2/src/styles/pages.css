@@ -2135,6 +2135,7 @@ a.block-tx-row:focus-visible {
   }
 }
 
+/* TopBar lists Health in its menu below this width (PILL_HIDDEN_QUERY). */
 @media (max-width: 900px) {
   .topbar .chainpill {
     display: none;

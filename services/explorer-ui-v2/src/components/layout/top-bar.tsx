@@ -11,6 +11,7 @@ import {
 import { searchL2Api } from "~/api";
 import { ExternalAnchor } from "~/components/common/external-anchor";
 import { useChainHealth } from "~/hooks/use-chain-health";
+import { useMediaQuery } from "~/hooks/use-media-query";
 import {
   type ResponsiveBreakpoint,
   useResponsiveNavItems,
@@ -48,6 +49,8 @@ interface NavItem {
   group: NavGroup;
   /** Opens in a new tab with href instead of router `Link`. */
   external?: boolean;
+  /** Listed only while the chain pill, which links to the same page, is hidden. */
+  pillTwin?: boolean;
 }
 
 const DOCS_URL = "https://docs.aztecscan.xyz/";
@@ -82,6 +85,13 @@ const MORE_NAV_ITEMS: NavItem[] = [
     group: "aztec",
   },
   {
+    key: "health",
+    label: "Health",
+    to: "/health",
+    group: "dev",
+    pillTwin: true,
+  },
+  {
     key: "fee-recipients",
     label: "Fee Recipients",
     to: "/fee-recipients",
@@ -111,6 +121,9 @@ const BREAKPOINTS: ResponsiveBreakpoint[] = [
   { maxWidth: 1061, visible: 3 },
   { maxWidth: 1179, visible: 4 },
 ];
+
+/** The stylesheet's query under which the chain pill is hidden. */
+const PILL_HIDDEN_QUERY = "(max-width: 900px)";
 
 const SunIcon: FC = () => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden>
@@ -175,6 +188,7 @@ export const TopBar: FC<Props> = ({ active }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const pillHidden = useMediaQuery(PILL_HIDDEN_QUERY);
   const { label: statusLabel, dotClass, reason: statusReason } = useChainHealth();
   const { theme, setTheme } = useTheme();
 
@@ -186,12 +200,15 @@ export const TopBar: FC<Props> = ({ active }) => {
   /** Dropdown items grouped in source order by `group`. */
   const dropdownGroups: { group: NavGroup; items: NavItem[] }[] =
     useMemo(() => {
-      const all = [...primaryOverflow, ...MORE_NAV_ITEMS];
+      const all = [
+        ...primaryOverflow,
+        ...MORE_NAV_ITEMS.filter((i) => pillHidden || !i.pillTwin),
+      ];
       const order: NavGroup[] = ["main", "aztec", "dev"];
       return order
         .map((g) => ({ group: g, items: all.filter((i) => i.group === g) }))
         .filter((entry) => entry.items.length > 0);
-    }, [primaryOverflow]);
+    }, [primaryOverflow, pillHidden]);
 
   useEffect(() => {
     if (!menuOpen) {
@@ -302,7 +319,7 @@ export const TopBar: FC<Props> = ({ active }) => {
             : dotClass === "dot warn"
               ? "unhealthy"
               : "down"
-        }`}
+        }${active === "health" ? " active" : ""}`}
         title={`Open chain health · ${statusReason}`}
       >
         <span className={`dot pulse`} />

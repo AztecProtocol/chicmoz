@@ -523,6 +523,11 @@
   border-color: var(--purple);
   background: var(--bg-2);
 }
+/* On a health page, like a nav link's underline. */
+.chainpill.active {
+  color: var(--purple);
+  border-color: var(--purple);
+}
 .chainpill.down .dot {
   background: var(--red);
   box-shadow: 0 0 0 3px rgba(255, 119, 100, 0.18);

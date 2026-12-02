@@ -46,8 +46,12 @@ vi.mock("~/api", () => ({ searchL2Api: {} }));
 vi.mock("./network-selector", () => ({ NetworkSelector: () => null }));
 vi.mock("./version-selector", () => ({ VersionSelector: () => null }));
 
-// How many primary links the viewport leaves visible.
-const viewport = vi.hoisted(() => ({ visible: Infinity }));
+// How many primary links the viewport leaves visible, and whether it is narrow
+// enough for the stylesheet to hide the chain pill and wrap the bar.
+const viewport = vi.hoisted(() => ({ visible: Infinity, narrow: false }));
+vi.mock("~/hooks/use-media-query", () => ({
+  useMediaQuery: () => viewport.narrow,
+}));
 vi.mock("~/hooks/use-responsive-nav-items", () => ({
   useResponsiveNavItems: <T,>(items: T[]) => ({
     primaryVisible: items.slice(0, viewport.visible),
@@ -104,5 +108,19 @@ describe("TopBar", () => {
       "/contracts",
     ]);
     expect(html).toContain('class="more-btn active on"');
+  });
+
+  it("marks the chain pill on a health page, or the menu's Health entry while the bar is narrow", () => {
+    viewport.visible = Infinity;
+    const wide = renderToStaticMarkup(<TopBar active="health" />);
+    expect(wide).toMatch(/<a href="\/health" class="chainpill +active"/);
+    expect(menuLinksOf(wide)).not.toContain("/health *");
+    expect(wide).toContain('class="more-btn on"');
+
+    viewport.narrow = true;
+    const narrow = renderToStaticMarkup(<TopBar active="health" />);
+    viewport.narrow = false;
+    expect(menuLinksOf(narrow)).toContain("/health *");
+    expect(narrow).toContain('class="more-btn active on"');
   });
 });
