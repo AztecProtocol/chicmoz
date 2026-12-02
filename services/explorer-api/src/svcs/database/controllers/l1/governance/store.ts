@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { eq, and, sql } from "drizzle-orm";
+import { type PgColumn } from "drizzle-orm/pg-core";
 import { getDb as db } from "@chicmoz-pkg/postgres-helper";
 import {
   l1GovernanceProposalsTable,
@@ -9,6 +10,7 @@ import {
   l1GovernanceConfigurationsTable,
   l1GovernanceProposerHistoryTable,
 } from "../../../schema/l1/governance.js";
+import { excluded, replacesStoredRow } from "../once-per-log.js";
 import type {
   ChicmozL1GovernanceProposed,
   ChicmozL1GovernanceVoteCast,
@@ -26,6 +28,29 @@ const toNumericString = (value: bigint | string | number | null | undefined) =>
 
 const toTimestamp = (value: number | null | undefined) =>
   value === null || value === undefined ? null : new Date(value).getTime();
+
+const proposals = l1GovernanceProposalsTable;
+
+const txHash = proposals.l1TransactionHash;
+
+/**
+ * Whether the delivered Proposed copy is of the stored row's log: the same
+ * block hash, and transaction hashes that do not differ. A missing one matches,
+ * since on one Governance contract a block holds at most one Proposed log per
+ * proposal id.
+ */
+const ofStoredLog = sql`(${excluded(proposals.l1BlockHash)} = ${proposals.l1BlockHash} AND (${excluded(txHash)} IS NULL OR ${txHash} IS NULL OR ${excluded(txHash)} = ${txHash}))`;
+
+/**
+ * The copy's value, or the stored one when the copy lacks it and is of the
+ * stored row's log: another log's row is another inclusion of the proposal.
+ */
+const fromCopy = (copyHasValue: boolean, column: PgColumn) =>
+  copyHasValue
+    ? excluded(column)
+    : sql`CASE WHEN ${ofStoredLog} THEN ${column} ELSE ${excluded(column)} END`;
+
+const present = (value: unknown) => value !== null && value !== undefined;
 
 const serializeConfiguration = (configuration: Record<string, unknown> | null) => {
   if (!configuration) {
@@ -125,34 +150,70 @@ export const storeGovernanceProposed = async (
       isFinalized: event.isFinalized,
     })
     .onConflictDoUpdate({
-      target: [l1GovernanceProposalsTable.proposalId],
+      target: [proposals.proposalId],
+      // Each copy reads the snapshot at the chain head when it is published,
+      // so within one log each field takes the last delivered value a copy
+      // carried. executedAt and droppedAt come from later events and are kept.
       set: {
-        payloadAddress: event.proposalAddress,
-        originalPayloadAddress:
-          event.originalPayloadAddress ??
-          sql`${l1GovernanceProposalsTable.originalPayloadAddress}`,
-        proposer: event.proposer ?? null,
-        governanceProposerAddress: event.governanceProposerAddress ?? null,
-        state: event.state ?? "Pending",
-        cachedState: event.cachedState ?? "Pending",
-        pendingThrough: toTimestamp(event.pendingThrough),
-        activeThrough: toTimestamp(event.activeThrough),
-        queuedThrough: toTimestamp(event.queuedThrough),
-        executableThrough: toTimestamp(event.executableThrough),
-        summedYea: toNumericString(event.summedYea ?? 0n) ?? "0",
-        summedNay: toNumericString(event.summedNay ?? 0n) ?? "0",
-        snapshotTotalPower: toNumericString(event.snapshotTotalPower),
-        votesNeeded: toNumericString(event.votesNeeded),
-        configuration:
-          proposalConfiguration ?? sql`${l1GovernanceProposalsTable.configuration}`,
-        uri: event.uri ?? sql`${l1GovernanceProposalsTable.uri}`,
-        metadata: metadata ?? sql`${l1GovernanceProposalsTable.metadata}`,
-        l1BlockNumber: event.l1BlockNumber,
-        l1BlockHash: event.l1BlockHash,
-        l1BlockTimestamp: event.l1BlockTimestamp,
-        l1TransactionHash: event.l1TransactionHash ?? null,
-        isFinalized: event.isFinalized,
+        payloadAddress: excluded(proposals.payloadAddress),
+        originalPayloadAddress: fromCopy(
+          present(event.originalPayloadAddress),
+          proposals.originalPayloadAddress,
+        ),
+        proposer: fromCopy(present(event.proposer), proposals.proposer),
+        governanceProposerAddress: fromCopy(
+          present(event.governanceProposerAddress),
+          proposals.governanceProposerAddress,
+        ),
+        state: fromCopy(present(event.state), proposals.state),
+        cachedState: fromCopy(
+          present(event.cachedState),
+          proposals.cachedState,
+        ),
+        createdAt: excluded(proposals.createdAt),
+        pendingThrough: fromCopy(
+          present(event.pendingThrough),
+          proposals.pendingThrough,
+        ),
+        activeThrough: fromCopy(
+          present(event.activeThrough),
+          proposals.activeThrough,
+        ),
+        queuedThrough: fromCopy(
+          present(event.queuedThrough),
+          proposals.queuedThrough,
+        ),
+        executableThrough: fromCopy(
+          present(event.executableThrough),
+          proposals.executableThrough,
+        ),
+        summedYea: fromCopy(present(event.summedYea), proposals.summedYea),
+        summedNay: fromCopy(present(event.summedNay), proposals.summedNay),
+        snapshotTotalPower: fromCopy(
+          present(event.snapshotTotalPower),
+          proposals.snapshotTotalPower,
+        ),
+        votesNeeded: fromCopy(
+          present(event.votesNeeded),
+          proposals.votesNeeded,
+        ),
+        configuration: fromCopy(
+          present(proposalConfiguration),
+          proposals.configuration,
+        ),
+        // The metadata is resolved from the URI, so the two change together.
+        uri: fromCopy(present(event.uri), proposals.uri),
+        metadata: fromCopy(present(event.uri), proposals.metadata),
+        l1BlockNumber: excluded(proposals.l1BlockNumber),
+        l1BlockHash: excluded(proposals.l1BlockHash),
+        l1BlockTimestamp: excluded(proposals.l1BlockTimestamp),
+        l1TransactionHash: fromCopy(
+          present(event.l1TransactionHash),
+          proposals.l1TransactionHash,
+        ),
+        isFinalized: sql`${excluded(proposals.isFinalized)} OR (${ofStoredLog} AND ${proposals.isFinalized})`,
       },
+      setWhere: sql`${ofStoredLog} OR (${replacesStoredRow(proposals, "latest")})`,
     });
 };
 

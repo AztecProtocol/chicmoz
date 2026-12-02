@@ -3,43 +3,11 @@ import {
   type ChicmozL1L2BlockProposed,
   type ChicmozL1L2ProofVerified,
 } from "@chicmoz-pkg/types";
-import { type SQL, sql } from "drizzle-orm";
-import { type PgColumn } from "drizzle-orm/pg-core";
 import {
   l1L2BlockProposedTable,
   l1L2ProofVerifiedTable,
 } from "../../schema/index.js";
-
-const excluded = (column: PgColumn): SQL =>
-  sql`excluded.${sql.identifier(column.name)}`;
-
-/**
- * When a delivered frame replaces the stored row of its key. A finalized
- * frame replaces a row that is not, and a frame that is not never replaces a
- * finalized row; a stored NULL counts as not finalized. Within one tier the
- * frame from the higher L1 block wins, or with `finalizedWins: "earliest"`
- * the lower one among finalized frames. Between frames of one tier and one
- * L1 block the last delivered wins; otherwise the order of delivery or
- * replay does not change the stored row.
- */
-const replacesStoredRow = (
-  {
-    isFinalized,
-    l1BlockNumber,
-  }: { isFinalized: PgColumn; l1BlockNumber: PgColumn },
-  finalizedWins: "latest" | "earliest",
-): SQL => {
-  const incomingFinal = sql`${excluded(isFinalized)} IS TRUE`;
-  const storedFinal = sql`${isFinalized} IS TRUE`;
-  const storedLive = sql`${isFinalized} IS NOT TRUE`;
-  const later = sql`${excluded(l1BlockNumber)} >= ${l1BlockNumber}`;
-  if (finalizedWins === "latest") {
-    return sql`(${incomingFinal} AND ${storedLive}) OR ((${incomingFinal}) = (${storedFinal}) AND ${later})`;
-  }
-  const incomingLive = sql`${excluded(isFinalized)} IS NOT TRUE`;
-  const earlier = sql`${excluded(l1BlockNumber)} <= ${l1BlockNumber}`;
-  return sql`(${incomingFinal} AND ${storedLive}) OR (${incomingLive} AND ${storedLive} AND ${later}) OR (${incomingFinal} AND ${storedFinal} AND ${earlier})`;
-};
+import { replacesStoredRow } from "../l1/once-per-log.js";
 
 const frameColumns = (
   frame: ChicmozL1L2BlockProposed | ChicmozL1L2ProofVerified,
