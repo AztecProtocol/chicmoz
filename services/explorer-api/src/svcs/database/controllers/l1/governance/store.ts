@@ -31,11 +31,14 @@ const toTimestamp = (value: number | null | undefined) =>
 
 const proposals = l1GovernanceProposalsTable;
 
+const txHash = proposals.l1TransactionHash;
+
 /**
- * Whether the delivered Proposed copy is of the stored row's log. A NULL
- * transaction hash on either side matches nothing, so it counts as another log.
+ * Whether the delivered Proposed copy is of the stored row's log: the same
+ * block hash, and transaction hashes that do not differ. A missing one matches,
+ * since one block holds at most one Proposed log per proposal id.
  */
-const ofStoredLog = sql`(${excluded(proposals.l1BlockHash)} = ${proposals.l1BlockHash} AND ${excluded(proposals.l1TransactionHash)} = ${proposals.l1TransactionHash}) IS TRUE`;
+const ofStoredLog = sql`(${excluded(proposals.l1BlockHash)} = ${proposals.l1BlockHash} AND (${excluded(txHash)} IS NULL OR ${txHash} IS NULL OR ${excluded(txHash)} = ${txHash}))`;
 
 /**
  * The copy's value, or the stored one when the copy lacks it and is of the
@@ -162,7 +165,10 @@ export const storeGovernanceProposed = async (
           proposals.governanceProposerAddress,
         ),
         state: fromCopy(present(event.state), proposals.state),
-        cachedState: fromCopy(present(event.cachedState), proposals.cachedState),
+        cachedState: fromCopy(
+          present(event.cachedState),
+          proposals.cachedState,
+        ),
         createdAt: excluded(proposals.createdAt),
         pendingThrough: fromCopy(
           present(event.pendingThrough),
@@ -186,7 +192,10 @@ export const storeGovernanceProposed = async (
           present(event.snapshotTotalPower),
           proposals.snapshotTotalPower,
         ),
-        votesNeeded: fromCopy(present(event.votesNeeded), proposals.votesNeeded),
+        votesNeeded: fromCopy(
+          present(event.votesNeeded),
+          proposals.votesNeeded,
+        ),
         configuration: fromCopy(
           present(proposalConfiguration),
           proposals.configuration,
@@ -197,7 +206,10 @@ export const storeGovernanceProposed = async (
         l1BlockNumber: excluded(proposals.l1BlockNumber),
         l1BlockHash: excluded(proposals.l1BlockHash),
         l1BlockTimestamp: excluded(proposals.l1BlockTimestamp),
-        l1TransactionHash: excluded(proposals.l1TransactionHash),
+        l1TransactionHash: fromCopy(
+          present(event.l1TransactionHash),
+          proposals.l1TransactionHash,
+        ),
         isFinalized: sql`${excluded(proposals.isFinalized)} OR (${ofStoredLog} AND ${proposals.isFinalized})`,
       },
       setWhere: sql`${ofStoredLog} OR (${replacesStoredRow(proposals, "latest")})`,

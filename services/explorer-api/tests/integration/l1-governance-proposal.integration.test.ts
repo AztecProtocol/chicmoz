@@ -17,6 +17,30 @@ const PROPOSED = producerFrameData(
   "L1_GOVERNANCE_PROPOSED_EVENT",
   "ethereum-listener",
 ) as Copy;
+// Every field the producer reads from contracts rather than from the log.
+const CONTRACT_READS = new Set([
+  "originalPayloadAddress",
+  "proposer",
+  "governanceProposerAddress",
+  "state",
+  "cachedState",
+  "pendingThrough",
+  "activeThrough",
+  "queuedThrough",
+  "executableThrough",
+  "summedYea",
+  "summedNay",
+  "snapshotTotalPower",
+  "votesNeeded",
+  "configuration",
+  "uri",
+]);
+// Constructed: the finalized copy with every contract read missing; the
+// schema requires the URI, as null.
+const FINALIZED_WITHOUT_READS: Copy = {
+  ...omit(PROPOSED, CONTRACT_READS),
+  uri: null,
+};
 const inBlock = (offset: bigint, hashByte: string): Copy => ({
   isFinalized: false,
   l1BlockNumber: String(BigInt(String(PROPOSED.l1BlockNumber)) + offset),
@@ -32,15 +56,8 @@ const LOWER_REORGED_LIVE: Copy = {
   summedYea: "0",
 };
 const HIGHER_REORGED_LIVE: Copy = { ...PROPOSED, ...inBlock(1n, "cd") };
-// Constructed: the finalized copy read before the snapshot power could be,
-// and without a URI.
-const FINALIZED_WITHOUT_POWER_OR_URI: Copy = {
-  ...PROPOSED,
-  snapshotTotalPower: null,
-  votesNeeded: null,
-  uri: null,
-};
-// Constructed: a live copy of the finalized log published after votes.
+// Constructed: a live copy of the finalized log published after votes, its
+// snapshot power read failing.
 const NEWER_SNAPSHOT = {
   state: "Queued",
   cachedState: "Active",
@@ -50,25 +67,30 @@ const NEWER_SNAPSHOT = {
 const NEWER_SNAPSHOT_LIVE: Copy = {
   ...PROPOSED,
   ...NEWER_SNAPSHOT,
+  snapshotTotalPower: null,
+  votesNeeded: null,
   isFinalized: false,
 };
-// Every field the producer reads from contracts rather than from the log.
-const SNAPSHOT_FIELDS = new Set([
-  "originalPayloadAddress",
-  "proposer",
-  "governanceProposerAddress",
-  "state",
-  "cachedState",
-  "pendingThrough",
-  "activeThrough",
-  "queuedThrough",
-  "executableThrough",
-  "summedYea",
-  "summedNay",
-  "snapshotTotalPower",
-  "votesNeeded",
-  "configuration",
-]);
+// Constructed: live copies of other logs at the finalized log's height, one
+// from another block and one from another transaction.
+const OTHER_TALLIES = {
+  summedYea: "800000000000000000000000000",
+  summedNay: "2",
+};
+const OTHER_LOGS_AT_ITS_HEIGHT: Copy[] = [
+  {
+    ...PROPOSED,
+    ...OTHER_TALLIES,
+    isFinalized: false,
+    l1BlockHash: `0x${"ef".repeat(32)}`,
+  },
+  {
+    ...PROPOSED,
+    ...OTHER_TALLIES,
+    isFinalized: false,
+    l1TransactionHash: `0x${"12".repeat(32)}`,
+  },
+];
 
 describe("the governance proposal row across copies of its Proposed log", () => {
   let api: ExplorerApiForTest;
@@ -115,9 +137,9 @@ describe("the governance proposal row across copies of its Proposed log", () => 
 
   // Catches a live copy of another log replacing the finalized copy, also one
   // from a higher L1 block; a lower block's live copy replacing a higher one's;
-  // and a replacing copy keeping the replaced row's power, URI or metadata.
+  // and a replacing copy keeping any value of the replaced row it lacks.
   it("is the finalized copy once delivered, else the live copy from the highest L1 block, each as stored alone", async () => {
-    const finalizedAlone = await alone(FINALIZED_WITHOUT_POWER_OR_URI);
+    const finalizedAlone = await alone(FINALIZED_WITHOUT_READS);
     const higherAlone = await alone(HIGHER_REORGED_LIVE);
 
     for (const copy of [
@@ -129,32 +151,36 @@ describe("the governance proposal row across copies of its Proposed log", () => 
     }
     expect(await row()).toEqual(higherAlone);
     for (const copy of [
-      FINALIZED_WITHOUT_POWER_OR_URI,
+      FINALIZED_WITHOUT_READS,
       HIGHER_REORGED_LIVE,
       LOWER_REORGED_LIVE,
-      FINALIZED_WITHOUT_POWER_OR_URI,
+      FINALIZED_WITHOUT_READS,
     ]) {
       await send(copy);
       expect(await row()).toEqual(finalizedAlone);
     }
   });
 
-  // Catches a live copy of the finalized log un-finalizing the row or being
-  // dropped with its newer snapshot, and a copy without the snapshot or URI
-  // resetting state and tallies to their defaults, clearing the other snapshot
-  // fields or the URI, or replacing the metadata alone.
-  it("keeps its log's finality and the last copy's snapshot, and what a copy lacks", async () => {
-    await send(PROPOSED);
-    const finalized = await row();
+  // Catches finality kept from the stored copy or lost to a later live one; a
+  // later copy's snapshot dropped, or its missing power or votes needed taken;
+  // a copy without reads or a transaction hash resetting values, replacing
+  // the metadata alone, blanking the hash, or counted as another log; and a
+  // copy at its height from another block or transaction counted as its log.
+  it("merges the copies of its own log and ignores live copies of other logs at its height", async () => {
+    const finalizedAlone = await alone(PROPOSED);
 
+    await send({ ...PROPOSED, isFinalized: false });
+    await send(PROPOSED);
+    expect(await row()).toEqual(finalizedAlone);
     await send(NEWER_SNAPSHOT_LIVE);
-    const newer = { ...finalized, ...NEWER_SNAPSHOT };
+    const newer = { ...finalizedAlone, ...NEWER_SNAPSHOT };
     expect(await row()).toEqual(newer);
-    await send({
-      ...omit(PROPOSED, SNAPSHOT_FIELDS),
-      isFinalized: false,
-      uri: null,
-    });
-    expect(await row()).toEqual(newer);
+    for (const copy of [
+      ...OTHER_LOGS_AT_ITS_HEIGHT,
+      { ...FINALIZED_WITHOUT_READS, l1TransactionHash: null },
+    ]) {
+      await send(copy);
+      expect(await row()).toEqual(newer);
+    }
   });
 });
