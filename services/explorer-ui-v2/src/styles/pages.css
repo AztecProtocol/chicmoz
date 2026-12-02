@@ -1517,6 +1517,42 @@ a.block-tx-row:focus-visible {
   text-align: right;
   font-size: 11px;
 }
+/* Contract instance balance history: amounts and the 19-character timestamp
+   get fixed tracks, the hashes share the rest. */
+.hist-snapshots {
+  grid-template-columns: 80px 130px 120px minmax(0, 1fr) 150px;
+}
+.hist-snapshots.with-paid-for {
+  grid-template-columns: 80px 130px 120px minmax(0, 1fr) minmax(0, 1fr) 150px;
+}
+.hist-sponsored {
+  grid-template-columns: 80px 130px minmax(0, 1fr) minmax(0, 1fr) 150px;
+}
+.hist-snapshots .hash,
+.hist-sponsored .hash {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.hist-snapshots .age,
+.hist-sponsored .age {
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  /* Snapshots keep block, balance and change; sponsored fees keep block, fee and tx. */
+  .hist-snapshots,
+  .hist-snapshots.with-paid-for {
+    grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .hist-snapshots > :nth-child(n + 4),
+  .hist-sponsored > :is(:nth-child(3), :nth-child(5)) {
+    display: none;
+  }
+  .hist-sponsored {
+    grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1.4fr);
+  }
+}
 
 /* ====================================================================
  * VALIDATORS

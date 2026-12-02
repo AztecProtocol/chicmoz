@@ -141,6 +141,11 @@ export const ContractInstancePage: FC = () => {
       )
     : 0;
 
+  const snapshotCols =
+    fpcTx && fpcTx.asFeePayer.length > 0
+      ? "hist-snapshots with-paid-for"
+      : "hist-snapshots";
+
   const balanceChange = history
     ? balanceChangeOverDay(history, Date.now())
     : undefined;
@@ -442,7 +447,7 @@ export const ContractInstancePage: FC = () => {
         {tab === "history" && (
           <>
             {timeline.length > 0 && (
-              <div className="hist-head" style={fpcTx && fpcTx.asFeePayer.length > 0 ? { gridTemplateColumns: "80px 1fr 130px 120px 130px 100px" } : undefined}>
+              <div className={`hist-head ${snapshotCols}`}>
                 <div>Block</div>
                 <div>Balance</div>
                 <div>Paid/Received</div>
@@ -478,7 +483,7 @@ export const ContractInstancePage: FC = () => {
               }
 
               return (
-                <div key={`snap-${i}`} className="hist-row" style={fpcTx && fpcTx.asFeePayer.length > 0 ? { gridTemplateColumns: "80px 1fr 130px 120px 130px 100px" } : undefined}>
+                <div key={`snap-${i}`} className={`hist-row ${snapshotCols}`}>
                   <span className="hash" style={{ textAlign: "left" }}>
                     {blockNumber !== undefined ? (
                       <Link to="/blocks/$blockNumber" params={{ blockNumber: blockNumber.toString() }}>
@@ -500,7 +505,7 @@ export const ContractInstancePage: FC = () => {
                   <span className="hash">
                     {sourceTxHash ? (
                       <Link to="/tx-effects/$hash" params={{ hash: sourceTxHash }}>
-                        {truncateHashString(sourceTxHash, 8, 6)}
+                        <HashCell value={sourceTxHash} />
                       </Link>
                     ) : (
                       <span style={{ color: "var(--ink-3)" }}>—</span>
@@ -524,8 +529,8 @@ export const ContractInstancePage: FC = () => {
                   {fpcTx && fpcTx.asFeePayer.length > 0 && (
                     <span className="hash">
                       {fpcMatch ? (
-                        <Link to="/address/$address" params={{ address: fpcMatch.sponsoredAddress }} className="hash" style={{ fontSize: "0.85em" }}>
-                          {truncateHashString(fpcMatch.sponsoredAddress, 6, 4)}
+                        <Link to="/address/$address" params={{ address: fpcMatch.sponsoredAddress }}>
+                          <HashCell value={fpcMatch.sponsoredAddress} />
                         </Link>
                       ) : (
                         <span style={{ color: "var(--ink-3)" }}>—</span>
@@ -545,7 +550,7 @@ export const ContractInstancePage: FC = () => {
             )}
             {timeline.length === 0 && fpcTx && fpcTx.asSponsored.length > 0 && (
               <>
-                <div className="hist-head">
+                <div className="hist-head hist-sponsored">
                   <div>Block</div>
                   <div>Fee</div>
                   <div>Paid by</div>
@@ -553,7 +558,7 @@ export const ContractInstancePage: FC = () => {
                   <div className="right">Timestamp</div>
                 </div>
                 {fpcTx.asSponsored.map((entry, i) => (
-                  <div key={`fpc-tx-${i}`} className="hist-row">
+                  <div key={`fpc-tx-${i}`} className="hist-row hist-sponsored">
                     <span className="hash" style={{ textAlign: "left" }}>
                       <Link
                         to="/blocks/$blockNumber"
@@ -574,9 +579,8 @@ export const ContractInstancePage: FC = () => {
                       <Link
                         to="/address/$address"
                         params={{ address: entry.feePayer }}
-                        className="hash"
                       >
-                        {truncateHashString(entry.feePayer, 6, 4)}
+                        <HashCell value={entry.feePayer} />
                       </Link>
                     </span>
                     <span className="hash">
@@ -584,7 +588,7 @@ export const ContractInstancePage: FC = () => {
                         to="/tx-effects/$hash"
                         params={{ hash: entry.txHash }}
                       >
-                        {truncateHashString(entry.txHash, 8, 6)}
+                        <HashCell value={entry.txHash} />
                       </Link>
                     </span>
                     <span className="age" style={{ textAlign: "right" }}>
