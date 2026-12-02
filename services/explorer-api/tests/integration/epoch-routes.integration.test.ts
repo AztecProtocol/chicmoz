@@ -688,6 +688,17 @@ describe("the epoch routes", () => {
     await changeStored(sql`"rollup_version" = "rollup_version" - 1`);
     expect(await closeOf()).toEqual([CLOSE, CLOSE]);
 
+    // A writer that knows nothing of the timing moves the row to another
+    // rollup at the same version, as an older API version would.
+    const moveTo = (address: string) =>
+      changeStored(
+        sql`"l1_contract_addresses" = jsonb_set("l1_contract_addresses", '{rollupAddress}', to_jsonb(${address}::text))`,
+      );
+    await moveTo(`0x${"0e".repeat(20)}`);
+    expect(await closeOf()).toEqual(ABSENT);
+    await moveTo(ROLLUP);
+    expect(await closeOf()).toEqual([CLOSE, CLOSE]);
+
     await changeStored(sql`"genesis_time" = NULL`);
     expect(await closeOf()).toEqual(ABSENT);
     // Past what a date holds.

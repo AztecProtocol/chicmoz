@@ -160,10 +160,13 @@ describe("the rollup's epoch duration in the chain info", () => {
     },
   );
 
-  describe("and its slot timing, under the same rule", () => {
+  describe("and its slot timing, stored as a pair for the rollup it was read for", () => {
     const TIMING = { slotDuration: 36, genesisTime: 1_700_000_000 };
-    const withTiming = (timing: Record<string, unknown>) => ({
-      chainInfo: { ...chainInfo, epochDuration: 32, ...timing },
+    const withTiming = (
+      timing: Record<string, unknown>,
+      info: typeof chainInfo = chainInfo,
+    ) => ({
+      chainInfo: { ...info, epochDuration: 32, ...timing },
     });
     /** The slot timing `act` leaves stored, and whether it bumped the revision. */
     const timingAfter = async (act: () => Promise<void>) => {
@@ -177,7 +180,7 @@ describe("the rollup's epoch duration in the chain info", () => {
       };
     };
 
-    it("is stored; its first arrival and a change of either value bump the chain revision once; a message without it keeps it", async () => {
+    it("is stored; its first arrival and a change of either value bump the chain revision once; a message without both keeps it", async () => {
       expect(
         await timingAfter(() =>
           send(fromEthereumListener, withTiming(TIMING)),
@@ -193,13 +196,21 @@ describe("the rollup's epoch duration in the chain info", () => {
       ).toEqual({ ...TIMING, bumped: false });
       expect(
         await timingAfter(() =>
-          send(fromEthereumListener, withTiming({ genesisTime: 1_700_000_001 })),
+          send(fromEthereumListener, withTiming({ slotDuration: 72 })),
+        ),
+      ).toEqual({ ...TIMING, bumped: false });
+      expect(
+        await timingAfter(() =>
+          send(
+            fromEthereumListener,
+            withTiming({ ...TIMING, genesisTime: 1_700_000_001 }),
+          ),
         ),
       ).toEqual({ ...TIMING, genesisTime: 1_700_000_001, bumped: true });
     });
 
     it.each(ROLLUP_CHANGES)(
-      "is cleared when %s changes and the message carries none",
+      "is not served when %s changes and the message carries none, and is once a message carries the new rollup's",
       async (_what, changed) => {
         await send(fromEthereumListener, withTiming(TIMING));
         expect(
@@ -209,6 +220,11 @@ describe("the rollup's epoch duration in the chain info", () => {
           genesisTime: undefined,
           bumped: true,
         });
+        expect(
+          await timingAfter(() =>
+            send(fromEthereumListener, withTiming(TIMING, changed)),
+          ),
+        ).toEqual({ ...TIMING, bumped: true });
       },
     );
 
@@ -225,7 +241,7 @@ describe("the rollup's epoch duration in the chain info", () => {
         await send(fromEthereumListener, withTiming(TIMING));
         expect(
           await timingAfter(() =>
-            send(fromEthereumListener, withTiming({ [field]: invalid })),
+            send(fromEthereumListener, withTiming({ ...TIMING, [field]: invalid })),
           ),
         ).toEqual({ ...TIMING, bumped: false });
       },

@@ -12,6 +12,6 @@ BEGIN
   END IF;
 END
 $$;
-ALTER TABLE "l2_chain_info" DROP COLUMN IF EXISTS "slot_duration", DROP COLUMN IF EXISTS "genesis_time";
+ALTER TABLE "l2_chain_info" DROP COLUMN IF EXISTS "slot_duration", DROP COLUMN IF EXISTS "genesis_time", DROP COLUMN IF EXISTS "slot_timing_rollup_address", DROP COLUMN IF EXISTS "slot_timing_rollup_version";
 DELETE FROM "drizzle"."__drizzle_migrations" WHERE "created_at" = 1779960000025;
 COMMIT;
