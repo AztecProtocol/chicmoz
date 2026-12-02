@@ -22,7 +22,10 @@ import {
 } from "../../network-client/contracts/utils.js";
 import { type CheckedLog } from "./raw-logs.js";
 
-type DecodedLog = onLogsLogs[number];
+type DecodedLog = onLogsLogs[number] & {
+  /** The block's time in seconds, when the node sent it. */
+  blockTimestamp?: Hex;
+};
 
 export type LiveRoute = {
   contractName: keyof AztecContracts;
