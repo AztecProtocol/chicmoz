@@ -51,7 +51,14 @@ export async function get(): Promise<ChicmozL1GenericContractEvent[]> {
     .orderBy(desc(l1GenericContractEventTable.l1BlockNumber))
     .limit(LIMIT);
 
-  return z.array(chicmozL1GenericContractEventSchema).parse(res);
+  // A copy sent without arguments stores SQL NULL; the schema wants them omitted.
+  return z
+    .array(chicmozL1GenericContractEventSchema)
+    .parse(
+      res.map(({ eventArgs, ...event }) =>
+        eventArgs === null ? event : { ...event, eventArgs },
+      ),
+    );
 }
 
 const HOUR_MS = 60 * 60 * 1000;

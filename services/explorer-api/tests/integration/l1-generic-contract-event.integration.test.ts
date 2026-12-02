@@ -1,5 +1,6 @@
 import { deliver } from "@chicmoz/test-harness";
 import { type ChicmozMessageBusPayload } from "@chicmoz-pkg/message-registry";
+import { type ChicmozL1GenericContractEvent } from "@chicmoz-pkg/types";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   type ExplorerApiForTest,
@@ -8,7 +9,6 @@ import {
 import { producerFrameData } from "./support/recorded-blocks.js";
 
 type Copy = Record<string, unknown>;
-type Stored = { id: string; eventArgs: unknown; version: string };
 
 const EVENT = producerFrameData(
   "rollup-validator-queued",
@@ -23,11 +23,25 @@ const withAmount = (amount: number | string): Copy => ({
 });
 const AS_NUMBER = withAmount(2 ** 53 + 1);
 const AS_STRING = withAmount((2n ** 53n + 1n).toString());
+// Constructed: pending copies of the log before and after a reorg moved its
+// transaction to the next block, at the same log index.
+const BEFORE_REORG: Copy = { ...AS_STRING, isFinalized: false };
+const AFTER_REORG: Copy = {
+  ...AS_NUMBER,
+  isFinalized: false,
+  l1BlockHash: `0x${"ab".repeat(32)}`,
+  l1BlockNumber: Number(EVENT.l1BlockNumber) + 1,
+  l1BlockTimestamp: Number(EVENT.l1BlockTimestamp) + 12_000,
+};
+// Undefined, as the producer sends it: BSON drops the field.
+const WITHOUT_ARGS: Copy = { ...EVENT, eventArgs: undefined };
 
 describe("a generic L1 contract event across copies of its log", () => {
   let api: ExplorerApiForTest;
   let send: (copy: Copy) => Promise<void>;
-  let stored: () => Promise<Stored>;
+  let row: () => Promise<Copy>;
+  let version: () => Promise<string>;
+  let read: () => Promise<ChicmozL1GenericContractEvent[]>;
   let clear: () => Promise<void>;
 
   beforeAll(async () => {
@@ -40,19 +54,22 @@ describe("a generic L1 contract event across copies of its log", () => {
     const { l1GenericContractEventTable: table } = await import(
       "../../src/svcs/database/schema/l1/generic-contract-event.js"
     );
+    ({ get: read } = await import(
+      "../../src/svcs/database/controllers/l1/generic-contract-event/get.js"
+    ));
     send = async (copy) =>
       deliver(l1GenericContractEventHandler, copy as ChicmozMessageBusPayload);
-    // `xmin` is the transaction that wrote the row's current version.
-    stored = async () => {
-      const rows = await getDb()
-        .select({
-          id: table.id,
-          eventArgs: table.eventArgs,
-          version: sql<string>`xmin::text`,
-        })
-        .from(table);
+    row = async () => {
+      const rows = await getDb().select().from(table);
       expect(rows).toHaveLength(1);
       return rows[0];
+    };
+    // The transaction that wrote the row's current version.
+    version = async () => {
+      const [{ xmin }] = await getDb()
+        .select({ xmin: sql<string>`xmin::text` })
+        .from(table);
+      return xmin;
     };
     clear = async () => {
       await getDb().delete(table);
@@ -67,22 +84,39 @@ describe("a generic L1 contract event across copies of its log", () => {
     await api?.close();
   });
 
-  it("holds the arguments of the latest copy, in the row the first copy made", async () => {
+  it("holds the arguments of the latest delivered copy, in the row the first copy made", async () => {
     await send(AS_NUMBER);
-    const first = await stored();
-    expect(first.eventArgs).toEqual(AS_NUMBER.eventArgs);
-    await send(AS_STRING);
-    const { id, eventArgs } = await stored();
-    expect({ id, eventArgs }).toEqual({
-      id: first.id,
-      eventArgs: AS_STRING.eventArgs,
-    });
+    const { id } = await row();
+    for (const copy of [AS_STRING, AS_NUMBER]) {
+      await send(copy);
+      const { id: storedId, eventArgs } = await row();
+      expect({ id: storedId, eventArgs }).toEqual({
+        id,
+        eventArgs: copy.eventArgs,
+      });
+    }
   });
 
-  it("is not rewritten by a copy with the same arguments", async () => {
+  it("holds every field of a copy from another block, in the row the first copy made", async () => {
+    await send(AFTER_REORG);
+    const afterReorgAlone = await row();
+    await clear();
+    await send(BEFORE_REORG);
+    const { id } = await row();
+    await send(AFTER_REORG);
+    expect(await row()).toEqual({ ...afterReorgAlone, id });
+  });
+
+  // Catches NULL arguments compared with `<>`, which no copy would replace.
+  it("reads a copy without arguments, is not rewritten by it again, and takes a copy's arguments", async () => {
+    await send(WITHOUT_ARGS);
+    const written = await version();
+    await send(WITHOUT_ARGS);
+    expect(await version()).toBe(written);
+    const events = await read();
+    expect(events).toHaveLength(1);
+    expect(events[0]).not.toHaveProperty("eventArgs");
     await send(AS_STRING);
-    const first = await stored();
-    await send(AS_STRING);
-    expect(await stored()).toEqual(first);
+    expect((await row()).eventArgs).toEqual(AS_STRING.eventArgs);
   });
 });
