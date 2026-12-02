@@ -289,7 +289,7 @@ exports[`request schemas > public call requests keep one absent address absent a
 }
 `;
 
-exports[`request schemas > public call requests summary takes one address 1`] = `
+exports[`request schemas > public call requests summary lowercases its address 1`] = `
 {
   "query": {
     "senderAddress": "0xabababababababababababababababababababababababababababababababab",

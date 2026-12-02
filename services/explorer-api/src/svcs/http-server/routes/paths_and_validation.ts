@@ -2,7 +2,6 @@ import { verifyInstanceDeploymentPayloadSchema } from "@chicmoz-pkg/contract-ver
 import {
   NODE_ENV,
   NodeEnv,
-  aztecAddressSchema,
   chicmozL2BlockSchema,
   chicmozL2ContractInstanceDeployerMetadataSchema,
   chicmozL2RpcNodeSchema,
@@ -233,9 +232,18 @@ const queryIntegerSchema = (min: number, max: number) =>
 export const PUBLIC_CALL_REQUESTS_PAGE_LIMIT = { max: 100, default: 20 };
 export const PUBLIC_CALL_REQUESTS_MAX_OFFSET = 10_000_000;
 
+/**
+ * One 32-byte address in any letter case, lowercased: addresses are stored
+ * lowercase, and the lookup and the cache key must both see that one form.
+ */
+const queryAztecAddressSchema = z
+  .string()
+  .regex(/^0x[0-9a-f]{64}$/i)
+  .transform((address) => address.toLowerCase());
+
 const publicCallRequestsFilterSchema = z.object({
-  contractAddress: aztecAddressSchema.optional(),
-  senderAddress: aztecAddressSchema.optional(),
+  contractAddress: queryAztecAddressSchema.optional(),
+  senderAddress: queryAztecAddressSchema.optional(),
 });
 
 export const getPublicCallRequestsSchema = z.object({

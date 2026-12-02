@@ -68,9 +68,9 @@ const cases: Array<[string, SafeParser, unknown]> = [
     { query: { senderAddress: HASH, limit: "100", offset: "40" } },
   ],
   [
-    "public call requests summary takes one address",
+    "public call requests summary lowercases its address",
     routes.getPublicCallRequestsSummarySchema,
-    { query: { senderAddress: HASH } },
+    { query: { senderAddress: `0x${"AB".repeat(32)}` } },
   ],
   [
     "contract instance reads includeArtifactJson=false as true",

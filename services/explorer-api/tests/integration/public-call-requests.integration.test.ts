@@ -183,6 +183,24 @@ describe("the public call request pages and their summary", () => {
     });
   });
 
+  it("reads an address in any letter case as the same address, on the list and the summary", async () => {
+    const upper = (address: string) => `0x${address.slice(2).toUpperCase()}`;
+
+    expect(await listed(`senderAddress=${upper(senderS)}&offset=20`)).toEqual([
+      keyOf(eCall),
+    ]);
+    expect(
+      await get(
+        `/l2/stats/public-call-requests-summary?contractAddress=${upper(contractD)}`,
+      ),
+    ).toEqual({
+      total: 21,
+      staticCalls: 0,
+      distinctContracts: 1,
+      distinctSenders: 2,
+    });
+  });
+
   it("refuses a page bound that is not a decimal integer in range, an address that is not 32 bytes, and none or both addresses", async () => {
     const byContract = `contractAddress=${contractA}`;
     const refused = [
@@ -205,7 +223,13 @@ describe("the public call request pages and their summary", () => {
         `${route}?contractAddress=0x01`,
         `${route}?${byContract}&senderAddress=${senderS}`,
         route,
+        // Repeated or bracketed keys: Express hands over an array or an object.
+        `${route}?${byContract}&${byContract}`,
+        `${route}?contractAddress[]=${contractA}`,
+        `${route}?contractAddress[x]=${contractA}`,
       ]),
+      `/l2/public-call-requests?${byContract}&limit=1&limit=2`,
+      `/l2/public-call-requests?${byContract}&offset[]=0`,
     ];
     const statuses = [];
     for (const path of refused) {
