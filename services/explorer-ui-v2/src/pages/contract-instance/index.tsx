@@ -38,6 +38,8 @@ import { balanceChangeOverDay, describeBalanceChange } from "./balance-change";
 
 type Tab = "balance" | "history" | "calls" | "l2l1" | "deposits";
 
+const ORPHANED_TITLE_ID = "instance-orphaned-title";
+
 type TimelineEntry = {
   ts: number;
   balance: bigint;
@@ -163,6 +165,21 @@ export const ContractInstancePage: FC = () => {
           { label: truncateHashString(address, 10, 8), active: true },
         ]}
       />
+
+      {instance.isOrphaned && (
+        <section
+          className="retired-notice danger"
+          aria-labelledby={ORPHANED_TITLE_ID}
+        >
+          <div className="retired-notice-text">
+            <strong id={ORPHANED_TITLE_ID}>Orphaned</strong>
+            <p>
+              This instance was deployed in a block that is no longer part of
+              the chain. It may be deployed again in a later block.
+            </p>
+          </div>
+        </section>
+      )}
 
       <div className="detail-header">
         <div className="kicker">Contract instance</div>
@@ -296,9 +313,6 @@ export const ContractInstancePage: FC = () => {
               blockHeight={instance.blockHeight}
               orphaned={instance.isOrphaned}
             />
-          </DetailField>
-          <DetailField label="Status" width="extra-wide">
-            {instance.isOrphaned ? "orphaned" : "active"}
           </DetailField>
           <DetailField label="Artifact hash" width="extra-wide">
             {instance.artifactHash}

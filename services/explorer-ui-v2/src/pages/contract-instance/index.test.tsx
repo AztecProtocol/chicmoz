@@ -52,22 +52,24 @@ vi.stubEnv("VITE_API_KEY", "dev-api-key");
 
 const { ContractInstancePage } = await import("./index");
 
-const statusOf = (isOrphaned: boolean) => {
+/** The page's notice on an orphaned deployment, as text. */
+const orphanNoticeOf = (isOrphaned: boolean) => {
   found.instance = {
     address: ADDRESS,
     blockHash: `0x${"ab".repeat(32)}`,
     contractClassId: `0x${"12".repeat(32)}`,
     version: 1,
-    deployer: `0x${"34".repeat(32)}`,
-    salt: `0x${"56".repeat(32)}`,
-    initializationHash: `0x${"78".repeat(32)}`,
-    immutablesHash: `0x${"9a".repeat(32)}`,
     isOrphaned,
   };
   const html = renderToStaticMarkup(<ContractInstancePage />);
-  return /<span class="k">Status<\/span><span class="v">([^<]*)<\/span>/.exec(
-    html,
-  )?.[1];
+  return {
+    notice: /<section class="retired-notice danger"[^>]*>(.*?)<\/section>/
+      .exec(html)?.[1]
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim(),
+    statusRow: html.includes('<span class="k">Status</span>'),
+  };
 };
 
 const BLOCK_HASH = `0x${"ab".repeat(32)}`;
@@ -160,7 +162,14 @@ describe("ContractInstancePage", () => {
     ]);
   });
 
-  it("shows whether the instance's deployment is orphaned, as the instance lists do", () => {
-    expect([statusOf(true), statusOf(false)]).toEqual(["orphaned", "active"]);
+  it("warns when the deploying block is no longer on the chain, and says nothing about status otherwise", () => {
+    expect([orphanNoticeOf(true), orphanNoticeOf(false)]).toEqual([
+      {
+        notice:
+          "Orphaned This instance was deployed in a block that is no longer part of the chain. It may be deployed again in a later block.",
+        statusRow: false,
+      },
+      { notice: undefined, statusRow: false },
+    ]);
   });
 });
