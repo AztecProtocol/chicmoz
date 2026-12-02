@@ -617,6 +617,9 @@
 .u {
   margin-left: 0.35em;
 }
+.hidden-unit::after {
+  content: " " attr(data-unit);
+}
 
 /* ===== stats strip =====
    `auto-fit` + `minmax(0, 1fr)` makes the grid spread the children evenly

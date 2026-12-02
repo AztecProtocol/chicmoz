@@ -125,7 +125,7 @@ const render = ({
   return {
     rows: [
       ...html.matchAll(
-        /href="\/tx-effects\/([^"]+)">.*?<span class="idx">(.*?)<\/span><span class="num">([^<]*)(?:<span class="sr-only">([^<]*)<\/span>)?<\/span>/g,
+        /href="\/tx-effects\/([^"]+)">.*?<span class="idx">(.*?)<\/span><span class="num">([^<]*)(?:<span class="sr-only hidden-unit" data-unit="([^"]*)"><\/span>)?<\/span>/g,
       ),
     ].map(([, txHash, index, fee, unit]) => [txHash, index, fee, unit]),
     note: html.includes("a later block also mined"),
@@ -164,8 +164,8 @@ describe("BlockDetailPage", () => {
       }),
     ).toEqual({
       rows: [
-        [TX_B, "0", formatFees(ONE), " AZTEC"],
-        [TX_C, "1", formatFees(TWO), " AZTEC"],
+        [TX_B, "0", formatFees(ONE), "AZTEC"],
+        [TX_C, "1", formatFees(TWO), "AZTEC"],
       ],
       note: false,
     });
