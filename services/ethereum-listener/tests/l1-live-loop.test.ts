@@ -1093,6 +1093,52 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
       },
     );
 
+    // Catches what the frames do not show: a field going astray, or changing
+    // type, between the node's answer and a handler.
+    it("a handler gets a log's checked fields only, typed as viem's log reads give them", async () => {
+      await load();
+      const { checkLogsAnswer } = await import(
+        "../src/svcs/events-watcher/raw-logs.js"
+      );
+      const { buildLiveRoutes, decodeRoutedLog, routeKey } = await import(
+        "../src/svcs/events-watcher/routes.js"
+      );
+      const { getL1Contracts } = await import(
+        "../src/network-client/contracts/index.js"
+      );
+      const routes = buildLiveRoutes((await getL1Contracts())!);
+      const handed = (raw: Record<string, unknown>) => {
+        const [log] = checkLogsAnswer([raw], {
+          fromBlock: 901n,
+          toBlock: 901n,
+        });
+        const route = routes.byKey.get(routeKey(log.address, log.topics[0]));
+        return decodeRoutedLog(route!, log);
+      };
+      // Without `removed`, which some nodes leave out.
+      const raw: Partial<RawLog> = logAt("rollup.CheckpointProposed", 901n, 7, {
+        transactionIndex: "0x2a",
+      });
+      delete raw.removed;
+
+      expect(
+        handed({ ...raw, blockTimestamp: "noon", extra: "from the node" }),
+      ).toStrictEqual({
+        address: raw.address,
+        blockHash: raw.blockHash,
+        blockNumber: 901n,
+        data: raw.data,
+        logIndex: 7,
+        removed: false,
+        topics: raw.topics,
+        transactionHash: raw.transactionHash,
+        transactionIndex: 42,
+        args: expect.any(Object) as unknown,
+        eventName: "CheckpointProposed",
+      });
+      expect(handed(raw).blockTimestamp).toBe(BLOCK_SECONDS);
+    });
+
     // Catches the node's answer overriding the event's decoding.
     it("a log answered with its own event name and arguments is published as its ABI decodes it", async () => {
       const { node } = await load();
