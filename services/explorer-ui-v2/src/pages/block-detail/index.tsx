@@ -85,17 +85,22 @@ export const BlockDetailPage: FC = () => {
   const { data: txs } = useGetTableTxEffectsByBlockHeight(
     block?.height !== undefined ? block.height : undefined,
   );
+  // Both stay false until the chain info names the current rollup.
   const isOldRollup =
     block !== undefined &&
     chainInfo?.rollupVersion !== undefined &&
     BigInt(block.header.globalVariables.version) !== chainInfo.rollupVersion;
+  const isCurrentRollup =
+    block !== undefined &&
+    chainInfo?.rollupVersion !== undefined &&
+    BigInt(block.header.globalVariables.version) === chainInfo.rollupVersion;
   // The checkpoint routes serve the current rollup's checkpoints, and an
   // orphaned block's number may now name another branch's checkpoint.
   const linkedCheckpoint =
     block?.checkpointNumber !== null &&
     block?.checkpointNumber !== undefined &&
     !block.orphan &&
-    !isOldRollup
+    isCurrentRollup
       ? block.checkpointNumber
       : undefined;
   // Only the checkpoint's own list says how many blocks it holds and whether
@@ -154,7 +159,7 @@ export const BlockDetailPage: FC = () => {
   // parent only of a canonical block of that rollup. An orphan's parent may be
   // off the chain or never stored, and the page cannot tell which.
   const linkedParentHeight =
-    height !== undefined && height > 0 && !orphaned && !isOldRollup
+    height !== undefined && height > 0 && !orphaned && isCurrentRollup
       ? height - 1
       : undefined;
   const neighbourName = (n: number) =>

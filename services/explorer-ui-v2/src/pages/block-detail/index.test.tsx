@@ -1,6 +1,14 @@
 import { type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 const BLOCK = `0x${"ab".repeat(32)}`;
 const tx = (byte: string) => `0x${byte.repeat(32)}`;
@@ -254,6 +262,14 @@ const renderCheckpointRows = (
 };
 
 describe("BlockDetailPage checkpoint row", () => {
+  // The blocks below are of the current rollup unless a test says otherwise.
+  beforeEach(() => {
+    shown.chainInfo = { rollupVersion: 1n };
+  });
+  afterEach(() => {
+    shown.chainInfo = undefined;
+  });
+
   it("links the checkpoint with the block's position and count once the checkpoint lists the block", () => {
     expect(
       renderCheckpointRows(IN_CHECKPOINT, listing(BLOCK_SECOND_OF_SIX)),
@@ -338,6 +354,19 @@ describe("BlockDetailPage checkpoint row", () => {
       checkpoint: '<span class="mute">not known</span>',
       proposalTx: "<span>—</span>",
       proofTx: "<span>—</span>",
+    });
+  });
+
+  it("shows the checkpoint number as plain text, and asks for no checkpoint, until the chain info names the current rollup", () => {
+    shown.chainInfo = undefined;
+    expect(
+      renderCheckpointRows(
+        { ...IN_CHECKPOINT, proofVerifiedOnL1: PROOF },
+        { ...listing(BLOCK_SECOND_OF_SIX), proofs: [PROOF, PROOF] },
+      ),
+    ).toMatchObject({
+      checkpoint: "Checkpoint #33,600 · block 2",
+      proofTx: `<span>0x878787878787…878787878787</span><span class="mute"> · earliest finalized proof</span>`,
     });
   });
 
@@ -440,11 +469,17 @@ describe("BlockDetailPage checkpoint row", () => {
 
 describe("BlockDetailPage parent and neighbour links", () => {
   // Block 7, of rollup version 1: its parent archive row and its previous/next
-  // links.
-  const renderNavigation = (orphan: unknown, currentRollupVersion = 1n) => {
+  // links, with the chain info naming the current rollup, or missing.
+  const renderNavigation = (
+    orphan: unknown,
+    currentRollupVersion: bigint | undefined,
+  ) => {
     shown.block = blockWith({ orphan });
     shown.heightRead = [];
-    shown.chainInfo = { rollupVersion: currentRollupVersion };
+    shown.chainInfo =
+      currentRollupVersion === undefined
+        ? undefined
+        : { rollupVersion: currentRollupVersion };
     onTestFinished(() => {
       shown.chainInfo = undefined;
     });
@@ -458,7 +493,7 @@ describe("BlockDetailPage parent and neighbour links", () => {
   };
 
   it("links a canonical block's parent archive by height", () => {
-    expect(renderNavigation(undefined).parent).toBe(
+    expect(renderNavigation(undefined, 1n).parent).toBe(
       `<a href="/blocks/6">${BLOCK}</a>`,
     );
   });
@@ -471,6 +506,7 @@ describe("BlockDetailPage parent and neighbour links", () => {
     ],
     ["an orphan whose parent is not known to be off the chain", ORPHAN, 1n],
     ["a block of an older rollup", undefined, 2n],
+    ["a block whose rollup is not known yet", undefined, undefined],
   ])(
     "shows the parent archive of %s as text, since its height may open another block",
     (_, orphan, currentRollupVersion) => {
@@ -479,11 +515,11 @@ describe("BlockDetailPage parent and neighbour links", () => {
   );
 
   it("names an orphan's previous and next as heights on the chain, not as blocks", () => {
-    expect(renderNavigation(ORPHAN).neighbours).toBe(
+    expect(renderNavigation(ORPHAN, 1n).neighbours).toBe(
       '<a href="/blocks/6" title="height #6 on the chain" aria-label="height #6 on the chain">‹ #6</a>' +
         '<a href="/blocks/8" title="height #8 on the chain" aria-label="height #8 on the chain">#8 ›</a>',
     );
-    expect(renderNavigation(undefined).neighbours).toBe(
+    expect(renderNavigation(undefined, 1n).neighbours).toBe(
       '<a href="/blocks/6">‹ #6</a><a href="/blocks/8">#8 ›</a>',
     );
   });
