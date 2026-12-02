@@ -4491,6 +4491,10 @@
                         ]
                       },
                       "blockHash": {},
+                      "blockHeight": {
+                        "description": "Height of the registering block, `blockHash`",
+                        "type": "string"
+                      },
                       "contractClassId": {
                         "maxLength": 66,
                         "minLength": 66,
@@ -4604,6 +4608,10 @@
                         ]
                       },
                       "blockHash": {},
+                      "blockHeight": {
+                        "description": "Height of the registering block, `blockHash`",
+                        "type": "string"
+                      },
                       "contractClassId": {
                         "maxLength": 66,
                         "minLength": 66,
@@ -4810,6 +4818,7 @@
                       },
                       "blockHash": {},
                       "blockHeight": {
+                        "description": "Height of the deploying block, `blockHash`",
                         "type": "string"
                       },
                       "contractClassId": {
@@ -5680,6 +5689,10 @@
                       ]
                     },
                     "blockHash": {},
+                    "blockHeight": {
+                      "description": "Height of the registering block, `blockHash`",
+                      "type": "string"
+                    },
                     "contractClassId": {
                       "maxLength": 66,
                       "minLength": 66,
@@ -6170,6 +6183,7 @@
                       },
                       "blockHash": {},
                       "blockHeight": {
+                        "description": "Height of the deploying block, `blockHash`",
                         "type": "string"
                       },
                       "contractClassId": {
@@ -6651,6 +6665,7 @@
                       },
                       "blockHash": {},
                       "blockHeight": {
+                        "description": "Height of the deploying block, `blockHash`",
                         "type": "string"
                       },
                       "contractClassId": {
@@ -7124,6 +7139,7 @@
                       },
                       "blockHash": {},
                       "blockHeight": {
+                        "description": "Height of the deploying block, `blockHash`",
                         "type": "string"
                       },
                       "contractClassId": {
@@ -7663,6 +7679,7 @@
                     },
                     "blockHash": {},
                     "blockHeight": {
+                      "description": "Height of the deploying block, `blockHash`",
                       "type": "string"
                     },
                     "contractClassId": {
@@ -8217,7 +8234,7 @@
     },
     "/l2/contract-instances/{address}/balance/history": {
       "get": {
-        "description": "Returns the balance history for a contract instance, ordered chronologically by timestamp. Results are limited to the 1000 most recent entries for performance optimization.",
+        "description": "Returns the balance history for a contract instance: its 1000 most recent entries, ordered chronologically by timestamp (oldest first, so the last entry is the latest).",
         "parameters": [
           {
             "in": "path",

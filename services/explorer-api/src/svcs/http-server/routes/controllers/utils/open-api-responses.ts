@@ -249,12 +249,20 @@ export const txResponseArray = getResponse(
   "txArray",
 );
 
+const cleanedContractClassSchema =
+  chicmozL2ContractClassRegisteredEventSchema.extend({
+    blockHeight: z
+      .string()
+      .optional()
+      .describe("Height of the registering block, `blockHash`"),
+  });
+
 export const contractClassResponse = getResponse(
-  chicmozL2ContractClassRegisteredEventSchema,
+  cleanedContractClassSchema,
   "contractClass",
 );
 export const contractClassResponseArray = getResponse(
-  z.array(chicmozL2ContractClassRegisteredEventSchema),
+  z.array(cleanedContractClassSchema),
   "contractClassArray",
 );
 
@@ -280,7 +288,10 @@ export const contractClassUtilityFunctionResponseArray = getResponse(
 const cleanedContractInstanceDeluxeSchema = z.object({
   ...chicmozL2ContractInstanceDeployedEventSchema.shape,
   ...chicmozL2ContractClassRegisteredEventSchema.shape,
-  blockHeight: z.string().optional(), // Convert BigInt to string
+  blockHeight: z
+    .string()
+    .optional()
+    .describe("Height of the deploying block, `blockHash`"),
   isOrphaned: z.boolean(),
   deployerMetadata: chicmozL2ContractInstanceDeployerMetadataSchema.optional(),
   verifiedDeploymentArguments:

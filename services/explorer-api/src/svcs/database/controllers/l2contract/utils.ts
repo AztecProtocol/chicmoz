@@ -16,6 +16,7 @@ export const parseDeluxe = ({
   verifiedDeploymentArguments,
   aztecScanNotes,
   isOrphaned,
+  blockHeight,
 }: {
   contractClass: ChicmozL2ContractClassRegisteredEvent;
   instance: Omit<ChicmozL2ContractInstanceDeployedEvent, "publicKeys"> & {
@@ -51,6 +52,8 @@ export const parseDeluxe = ({
       })
     | null;
   isOrphaned: boolean;
+  /** Height of the deploying block, `instance.blockHash`. */
+  blockHeight?: bigint;
 }): ChicmozL2ContractInstanceDeluxe => {
   const objToParse: ChicmozL2ContractInstanceDeluxe = {
     ...contractClass,
@@ -66,6 +69,7 @@ export const parseDeluxe = ({
       (aztecScanNotes as ChicmozL2ContractInstanceDeluxe["aztecScanNotes"]) ??
       undefined,
     blockHash: instance.blockHash,
+    blockHeight,
     // Ensure we have a Buffer as required by the schema
     packedBytecode: Buffer.isBuffer(contractClass.packedBytecode)
       ? contractClass.packedBytecode

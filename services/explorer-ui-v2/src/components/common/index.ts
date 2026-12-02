@@ -1,5 +1,6 @@
 export * from "./address-link";
 export * from "./block-clock";
+export * from "./contract-block-link";
 export * from "./copyable-amount";
 export * from "./copyable-address";
 export * from "./dashtec-address-link";

@@ -178,6 +178,21 @@ export const readDeploymentArguments = async (address: string) => {
   return rows[0];
 };
 
+export const blockHeightOf = async (hash: string) => {
+  const { getDb } = await import("@chicmoz-pkg/postgres-helper");
+  const { l2Block } = await import(
+    "../../../src/svcs/database/schema/l2block/root.js"
+  );
+  const [row] = await getDb()
+    .select({ height: l2Block.height })
+    .from(l2Block)
+    .where(eq(l2Block.hash, hash));
+  if (!row) {
+    throw new Error(`no block row for ${hash}`);
+  }
+  return row.height;
+};
+
 export const instancePath = (address: string) =>
   `/l2/contract-instances/${address}`;
 

@@ -27,6 +27,7 @@ export const getL2DeployedContractInstanceByAddress = async (
       ),
       aztecScanNotes: getTableColumns(l2ContractInstanceAztecScanNotes),
       isOrphaned: isNotNull(l2Block.orphan_timestamp),
+      blockHeight: l2Block.height,
     })
     .from(l2ContractInstanceDeployed)
     .innerJoin(l2Block, eq(l2ContractInstanceDeployed.blockHash, l2Block.hash))
@@ -81,6 +82,7 @@ export const getL2DeployedContractInstanceByAddress = async (
     deployerMetadata,
     aztecScanNotes,
     isOrphaned,
+    blockHeight,
   } = result[0];
 
   return parseDeluxe({
@@ -90,5 +92,6 @@ export const getL2DeployedContractInstanceByAddress = async (
     deployerMetadata,
     aztecScanNotes,
     isOrphaned: Boolean(isOrphaned),
+    blockHeight,
   });
 };

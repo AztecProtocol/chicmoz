@@ -1,5 +1,6 @@
 import { createErrorMiddleware } from "@chicmoz-pkg/error-middleware";
 import { isHealthy } from "@chicmoz-pkg/microservice-base";
+import { jsonReplacer } from "@chicmoz-pkg/types";
 import cors from "cors";
 import express from "express";
 import asyncHandler from "express-async-handler";
@@ -76,6 +77,9 @@ export function setup(
   app: express.Application,
   options: ExpressOptions,
 ): express.Application {
+  // res.json writes a bigint as its decimal string, as the cache does, so a
+  // row with a bigint field can be answered as it is.
+  app.set("json replacer", jsonReplacer);
   if (options.NODE_ENV === "production") {
     app.use(helmet());
   }

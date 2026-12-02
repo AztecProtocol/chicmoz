@@ -394,11 +394,7 @@ export const POST_L2_REGISTERED_CONTRACT_CLASS_ARTIFACT = asyncHandler(
         stringifiedArtifactJson: body.stringifiedArtifactJson,
       });
 
-      if (result.alreadyExists) {
-        res.status(200).json(result.contractClass);
-      } else {
-        res.status(201).json(result.contractClass);
-      }
+      res.status(result.alreadyExists ? 200 : 201).json(result.contractClass);
     } catch (error) {
       if (error instanceof Error) {
         if (isBadArtifactMessage(error.message)) {

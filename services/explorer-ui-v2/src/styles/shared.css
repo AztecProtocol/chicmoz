@@ -278,6 +278,19 @@
 .light .retired-notice-dismiss:focus-visible {
   outline-color: var(--purple);
 }
+/* The same notice in red, for a record the chain no longer holds. */
+.retired-notice.danger {
+  border-color: rgba(255, 119, 100, 0.55);
+  background:
+    linear-gradient(rgba(255, 119, 100, 0.08), rgba(255, 119, 100, 0.08)),
+    var(--bg-1);
+}
+.retired-notice.danger strong {
+  color: var(--red);
+}
+.light .retired-notice.danger strong {
+  color: #b3261e;
+}
 /* The topbar wraps at this width too. */
 @media (max-width: 720px) {
   .retired-notice {

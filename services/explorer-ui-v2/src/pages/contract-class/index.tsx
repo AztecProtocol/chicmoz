@@ -3,10 +3,10 @@ import { Link, Outlet, useLocation, useParams } from "@tanstack/react-router";
 import { type FC, useState } from "react";
 import { isNotFoundError } from "~/api/client";
 import {
+  ContractBlockLink,
   DetailEmptyState,
   DetailField,
   ExternalAnchor,
-  HashCell,
   VerificationPillLink,
 } from "~/components/common";
 import { ConsoleHead, Shell } from "~/components/layout";
@@ -146,12 +146,10 @@ export const ContractClassPage: FC = () => {
           </DetailField>
           <DetailField label="Registered block" width="extra-wide">
             {classData.blockHash ? (
-              <Link
-                to="/blocks/$blockNumber"
-                params={{ blockNumber: classData.blockHash }}
-              >
-                <HashCell value={classData.blockHash} />
-              </Link>
+              <ContractBlockLink
+                blockHash={classData.blockHash}
+                blockHeight={classData.blockHeight}
+              />
             ) : (
               "—"
             )}

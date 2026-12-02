@@ -114,3 +114,6 @@ export const chicmozContractInstanceBalanceSchema = z.object({
 export type ChicmozContractInstanceBalance = z.infer<
   typeof chicmozContractInstanceBalanceSchema
 >;
+
+/** A balance history answer holds at most this many snapshots, the newest. */
+export const CONTRACT_INSTANCE_BALANCE_HISTORY_LIMIT = 1000;

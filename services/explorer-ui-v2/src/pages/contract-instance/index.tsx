@@ -3,6 +3,7 @@ import { Link, useParams } from "@tanstack/react-router";
 import { type FC, useMemo, useState } from "react";
 import { isNotFoundError } from "~/api/client";
 import {
+  ContractBlockLink,
   DetailEmptyState,
   DetailField,
   EtherscanAddressLink,
@@ -34,12 +35,17 @@ import {
   truncateHashString,
 } from "~/lib/utils";
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "~/components/ui/tooltip";
+  balanceChangeOverDay,
+  describeBalanceChange,
+  describeSnapshotCount,
+} from "./balance-change";
 
 type Tab = "balance" | "history" | "calls" | "l2l1" | "deposits";
+
+const ORPHANED_TITLE_ID = "instance-orphaned-title";
+
+const BALANCE_RECORDING_NOTE =
+  "A balance is recorded only for a transaction this explorer saw while it was pending, once its block is proven, and only for the address that paid its fee and the addresses that sent its public calls. A public call made from inside another public call records nothing. A zero balance is not recorded, so an address that has spent all of it still shows its last recorded balance.";
 
 type TimelineEntry = {
   ts: number;
@@ -61,7 +67,8 @@ export const ContractInstancePage: FC = () => {
     refetch,
   } = useContractInstance(address);
   const { data: balance } = useContractInstanceBalance(address);
-  const { data: history } = useContractInstanceBalanceHistory(address);
+  const { data: history, isError: historyFailed } =
+    useContractInstanceBalanceHistory(address);
   const { data: fpcRelationships } = useContractInstanceFpcRelationships(address);
   const { data: fpcTx } = useContractInstanceFpcTransactions(address);
   const { data: chainInfo } = useChainInfo();
@@ -74,10 +81,6 @@ export const ContractInstancePage: FC = () => {
   const feeJuiceDecimals = chainInfo?.feeJuiceDecimals ?? 18;
   const feeJuiceSymbol = getFeeJuiceSymbol(chainInfo?.feeJuiceSymbol);
   const feeJuiceAddress = chainInfo?.l1ContractAddresses?.feeJuiceAddress;
-  const balanceValue =
-    balance?.balance == null
-      ? null
-      : formatFees(balance.balance, feeJuiceDecimals);
 
   // Build pure balance-snapshot timeline (newest-first).
   const timeline = useMemo((): TimelineEntry[] => {
@@ -149,11 +152,30 @@ export const ContractInstancePage: FC = () => {
       )
     : 0;
 
-  const latest = history?.[history.length - 1];
-  const prev24 = history?.[Math.max(0, history.length - 25)];
-  const delta = latest && prev24 ? latest.balance - prev24.balance : 0n;
-  const deltaAbs = delta < 0n ? -delta : delta;
-  const deltaValue = formatFees(deltaAbs, feeJuiceDecimals);
+  const snapshotCols =
+    fpcTx && fpcTx.asFeePayer.length > 0
+      ? "hist-snapshots with-paid-for"
+      : "hist-snapshots";
+
+  const balanceChange =
+    balance && history
+      ? balanceChangeOverDay(history, balance, Date.now())
+      : undefined;
+  const balanceChangeText =
+    balanceChange && describeBalanceChange(balanceChange, feeJuiceDecimals);
+
+  // The two answers are read apart and the history is cached, so either can
+  // hold a snapshot the other lacks. Only an empty balance answer may say
+  // nothing is recorded, and never beside a history that shows a snapshot.
+  const noBalanceRecorded = balance === null && !history?.length;
+  let emptyHistoryText = "no snapshots in the balance history";
+  if (history === undefined) {
+    emptyHistoryText = historyFailed
+      ? "couldn't load the balance history"
+      : "loading balance history…";
+  } else if (noBalanceRecorded) {
+    emptyHistoryText = "no fee juice balance recorded for this address";
+  }
 
   return (
     <Shell active="contracts">
@@ -165,6 +187,21 @@ export const ContractInstancePage: FC = () => {
           { label: truncateHashString(address, 10, 8), active: true },
         ]}
       />
+
+      {instance.isOrphaned && (
+        <section
+          className="retired-notice danger"
+          aria-labelledby={ORPHANED_TITLE_ID}
+        >
+          <div className="retired-notice-text">
+            <strong id={ORPHANED_TITLE_ID}>Orphaned</strong>
+            <p>
+              This instance was deployed in a block that is no longer part of
+              the chain. It may be deployed again in a later block.
+            </p>
+          </div>
+        </section>
+      )}
 
       <div className="detail-header">
         <div className="kicker">Contract instance</div>
@@ -201,43 +238,21 @@ export const ContractInstancePage: FC = () => {
           {fpcRelationships && fpcRelationships.sponsoredAddresses.length > 0 && (
             <span className="tag-chip tag-chip-fpc">FPC</span>
           )}
-          <span className="meta-line">
-            class{" "}
-            <Link
-              to="/contracts/classes/$id/versions/$version"
-              params={{
-                id: instance.contractClassId,
-                version: String(instance.version),
-              }}
-            >
-              {truncateHashString(instance.contractClassId, 8, 6)}
-            </Link>{" "}
-            v{instance.version}
-          </span>
-          <span className="meta-line">
-            fee balance {balanceValue ?? (
-              <Tooltip>
-                <TooltipTrigger>
-                  <span style={{ color: "var(--ink-3)", cursor: "help" }}>?</span>
-                </TooltipTrigger>
-                <TooltipContent>
-                  <p>This address does not hold any Fee Juice. Fees may be paid by a Fee Paying Contract (FPC).</p>
-                </TooltipContent>
-              </Tooltip>
-            )}
+        </div>
+        {balance && (
+          <div className="meta-line balance-line">
+            last recorded fee balance{" "}
+            {formatFees(balance.balance, feeJuiceDecimals)}
             <TokenEtherscanLink
               symbol={feeJuiceSymbol}
               address={feeJuiceAddress}
               className="u"
-            />{" "}
-            ·{" "}
-            {delta === 0n
-              ? "no change · 24h"
-              : delta > 0n
-                ? `▲ ${deltaValue} · 24h`
-                : `▼ ${deltaValue} · 24h`}
-          </span>
-        </div>
+            />
+            {" · "}
+            {ageStr(balance.timestamp)}
+            {balanceChangeText && <> · {balanceChangeText}</>}
+          </div>
+        )}
       </div>
 
       {instance.aztecScanNotes && (
@@ -317,16 +332,12 @@ export const ContractInstancePage: FC = () => {
           <DetailField label="Salt" width="extra-wide">
             {instance.salt}
           </DetailField>
-          <DetailField label="Block hash" width="extra-wide">
-            <Link
-              to="/blocks/$blockNumber"
-              params={{ blockNumber: instance.blockHash }}
-            >
-              <HashCell value={instance.blockHash} />
-            </Link>
-          </DetailField>
-          <DetailField label="Status" width="extra-wide">
-            {instance.isOrphaned ? "orphaned" : "active"}
+          <DetailField label="Deployment block" width="extra-wide">
+            <ContractBlockLink
+              blockHash={instance.blockHash}
+              blockHeight={instance.blockHeight}
+              orphaned={instance.isOrphaned}
+            />
           </DetailField>
           <DetailField label="Artifact hash" width="extra-wide">
             {instance.artifactHash}
@@ -425,31 +436,37 @@ export const ContractInstancePage: FC = () => {
         </div>
         {tab === "balance" && (
           <div className="balance-block">
-            <div className="balance-big">
-              {balanceValue ?? (
-                <Tooltip>
-                  <TooltipTrigger>
-                    <span style={{ color: "var(--ink-3)", cursor: "help" }}>?</span>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>This address does not hold any Fee Juice. Fees may be paid by a Fee Paying Contract (FPC).</p>
-                  </TooltipContent>
-                </Tooltip>
-              )}
-              <TokenEtherscanLink
-                symbol={feeJuiceSymbol}
-                address={feeJuiceAddress}
-                className="u"
-              />
-            </div>
-            <div className="balance-sub">
-              {delta === 0n
-                ? "no change · 24h"
-                : delta > 0n
-                  ? `+${deltaValue} · 24h`
-                  : `-${deltaValue} · 24h`}{" "}
-              · {history?.length ?? 0} snapshots
-            </div>
+            {noBalanceRecorded && (
+              <div className="balance-sub">
+                No fee juice balance is recorded for this address.
+              </div>
+            )}
+            {!balance && !noBalanceRecorded && (
+              <div className="balance-big">—</div>
+            )}
+            {balance && (
+              <>
+                <div className="balance-big">
+                  {formatFees(balance.balance, feeJuiceDecimals)}
+                  <TokenEtherscanLink
+                    symbol={feeJuiceSymbol}
+                    address={feeJuiceAddress}
+                    className="u"
+                  />
+                </div>
+                <div className="balance-sub">
+                  {[
+                    `last recorded ${ageStr(balance.timestamp)}`,
+                    balanceChangeText,
+                    history && history.length > 0
+                      ? describeSnapshotCount(history.length)
+                      : undefined,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </div>
+              </>
+            )}
             {history && history.length > 1 && maxBal > 0 && (
               <>
                 <div className="spark">
@@ -465,18 +482,21 @@ export const ContractInstancePage: FC = () => {
                   ))}
                 </div>
                 <div className="spark-axis">
-                  <span>oldest</span>
+                  <span>{ageStr(history[0].timestamp)}</span>
                   <span>·</span>
-                  <span>now</span>
+                  <span>{ageStr(history[history.length - 1].timestamp)}</span>
                 </div>
               </>
+            )}
+            {balance !== undefined && (
+              <p className="balance-note">{BALANCE_RECORDING_NOTE}</p>
             )}
           </div>
         )}
         {tab === "history" && (
           <>
             {timeline.length > 0 && (
-              <div className="hist-head" style={fpcTx && fpcTx.asFeePayer.length > 0 ? { gridTemplateColumns: "80px 1fr 130px 120px 130px 100px" } : undefined}>
+              <div className={`hist-head ${snapshotCols}`}>
                 <div>Block</div>
                 <div>Balance</div>
                 <div>Paid/Received</div>
@@ -512,7 +532,7 @@ export const ContractInstancePage: FC = () => {
               }
 
               return (
-                <div key={`snap-${i}`} className="hist-row" style={fpcTx && fpcTx.asFeePayer.length > 0 ? { gridTemplateColumns: "80px 1fr 130px 120px 130px 100px" } : undefined}>
+                <div key={`snap-${i}`} className={`hist-row ${snapshotCols}`}>
                   <span className="hash" style={{ textAlign: "left" }}>
                     {blockNumber !== undefined ? (
                       <Link to="/blocks/$blockNumber" params={{ blockNumber: blockNumber.toString() }}>
@@ -534,7 +554,7 @@ export const ContractInstancePage: FC = () => {
                   <span className="hash">
                     {sourceTxHash ? (
                       <Link to="/tx-effects/$hash" params={{ hash: sourceTxHash }}>
-                        {truncateHashString(sourceTxHash, 8, 6)}
+                        <HashCell value={sourceTxHash} />
                       </Link>
                     ) : (
                       <span style={{ color: "var(--ink-3)" }}>—</span>
@@ -558,8 +578,8 @@ export const ContractInstancePage: FC = () => {
                   {fpcTx && fpcTx.asFeePayer.length > 0 && (
                     <span className="hash">
                       {fpcMatch ? (
-                        <Link to="/address/$address" params={{ address: fpcMatch.sponsoredAddress }} className="hash" style={{ fontSize: "0.85em" }}>
-                          {truncateHashString(fpcMatch.sponsoredAddress, 6, 4)}
+                        <Link to="/address/$address" params={{ address: fpcMatch.sponsoredAddress }}>
+                          <HashCell value={fpcMatch.sponsoredAddress} />
                         </Link>
                       ) : (
                         <span style={{ color: "var(--ink-3)" }}>—</span>
@@ -575,11 +595,11 @@ export const ContractInstancePage: FC = () => {
               );
             })}
             {timeline.length === 0 && !(fpcTx && fpcTx.asSponsored.length > 0) && (
-              <div className="empty-state">no fee juice history</div>
+              <div className="empty-state">{emptyHistoryText}</div>
             )}
             {timeline.length === 0 && fpcTx && fpcTx.asSponsored.length > 0 && (
               <>
-                <div className="hist-head">
+                <div className="hist-head hist-sponsored">
                   <div>Block</div>
                   <div>Fee</div>
                   <div>Paid by</div>
@@ -587,7 +607,7 @@ export const ContractInstancePage: FC = () => {
                   <div className="right">Timestamp</div>
                 </div>
                 {fpcTx.asSponsored.map((entry, i) => (
-                  <div key={`fpc-tx-${i}`} className="hist-row">
+                  <div key={`fpc-tx-${i}`} className="hist-row hist-sponsored">
                     <span className="hash" style={{ textAlign: "left" }}>
                       <Link
                         to="/blocks/$blockNumber"
@@ -608,9 +628,8 @@ export const ContractInstancePage: FC = () => {
                       <Link
                         to="/address/$address"
                         params={{ address: entry.feePayer }}
-                        className="hash"
                       >
-                        {truncateHashString(entry.feePayer, 6, 4)}
+                        <HashCell value={entry.feePayer} />
                       </Link>
                     </span>
                     <span className="hash">
@@ -618,7 +637,7 @@ export const ContractInstancePage: FC = () => {
                         to="/tx-effects/$hash"
                         params={{ hash: entry.txHash }}
                       >
-                        {truncateHashString(entry.txHash, 8, 6)}
+                        <HashCell value={entry.txHash} />
                       </Link>
                     </span>
                     <span className="age" style={{ textAlign: "right" }}>
