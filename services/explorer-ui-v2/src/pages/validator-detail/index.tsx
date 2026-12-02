@@ -190,7 +190,7 @@ export const ValidatorDetailPage: FC = () => {
       <div className="panel">
         <div className="panel-head">
           <h3>
-            Lifecycle history<span className="tag">/history</span>
+            Lifecycle history
           </h3>
         </div>
         <div className="timeline">

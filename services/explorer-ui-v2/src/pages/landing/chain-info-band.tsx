@@ -74,7 +74,7 @@ export const ChainInfoBand: FC<Props> = ({
       <div className="band-grid">
         <div className="band-cell">
           <h4>
-            Chain info<span className="tag">/api/l2/info</span>
+            Chain info
           </h4>
           <div className="kv-list">
             <div className="kv">
@@ -144,7 +144,7 @@ export const ChainInfoBand: FC<Props> = ({
 
         <div className="band-cell">
           <h4>
-            Mempool<span className="tag">/api/l2/txs</span>
+            Mempool
           </h4>
           <div className="mempool">
             <div>

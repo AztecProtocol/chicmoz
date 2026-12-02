@@ -221,7 +221,7 @@ export const CatchupDevPage: FC = () => {
       <div className="panel">
         <div className="panel-head">
           <h3>
-            Tip buckets<span className="tag">/api/l2/tips</span>
+            Tip buckets
           </h3>
         </div>
         <div className="kv-grid">

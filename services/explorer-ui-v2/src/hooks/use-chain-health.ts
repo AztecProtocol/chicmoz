@@ -45,7 +45,7 @@ export const useChainHealth = (): ChainHealthStatus => {
       evaluationDetails: chainInfo
         ? `network: ${chainInfo.l2NetworkId}\nrollup version: ${chainInfo.rollupVersion.toString()}`
         : chainInfoLoading
-          ? "loading /api/l2/info"
+          ? "loading chain info"
           : `chain info unavailable: ${chainInfoError?.message ?? "no data"}`,
     },
     {
@@ -59,7 +59,7 @@ export const useChainHealth = (): ChainHealthStatus => {
       evaluationDetails: chainErrorsError
         ? `error feed unavailable: ${chainErrorsError.message}`
         : chainErrorsLoading
-          ? "loading /api/l2/errors"
+          ? "loading the error feed"
           : recentErrors.length > 0
             ? `${recentErrors.length} recent error${recentErrors.length === 1 ? "" : "s"}: ${recentErrors.map((error) => error.name).join(", ")}`
             : `no errors in the last ${windowString}`,

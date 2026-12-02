@@ -317,9 +317,6 @@ export const TxDetailPage: FC = () => {
             <div className="panel-head">
               <h3>
                 Pending
-                <span className="tag">
-                  /api/l2/txs/{truncateHashString(hash, 6, 4)}
-                </span>
               </h3>
             </div>
             <div className="kv-grid">
@@ -380,9 +377,6 @@ export const TxDetailPage: FC = () => {
           <div className="panel-head">
             <h3>
               Dropped
-              <span className="tag">
-                /api/l2/dropped-txs/{truncateHashString(hash, 6, 4)}
-              </span>
             </h3>
           </div>
           <div className="kv-grid">

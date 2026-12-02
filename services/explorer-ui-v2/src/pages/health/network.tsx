@@ -200,10 +200,10 @@ export const NetworkHealthPage: FC = () => {
           </div>
           <div className="sub">
             {tipsHealth
-              ? `observed ${tipsObservedAge} · /api/l2/tips`
+              ? `observed ${tipsObservedAge}`
               : tipsHealthError
                 ? tipsHealthError.message
-                : "loading /api/l2/tips"}
+                : "loading"}
           </div>
         </div>
         <div className="sc">
@@ -255,7 +255,7 @@ export const NetworkHealthPage: FC = () => {
       <div className="panel">
         <div className="panel-head">
           <h3>
-            Native L2 tips<span className="tag">/api/l2/tips</span>
+            Native L2 tips
           </h3>
         </div>
         <div className="kv-grid">
@@ -311,7 +311,7 @@ export const NetworkHealthPage: FC = () => {
       <div className="panel">
         <div className="panel-head">
           <h3>
-            Chain info<span className="tag">/api/l2/info</span>
+            Chain info
           </h3>
         </div>
         <div className="kv-grid">
@@ -398,7 +398,7 @@ export const NetworkHealthPage: FC = () => {
         <div className="panel">
           <div className="panel-head">
             <h3>
-              Reorgs<span className="tag">/api/l2/reorgs</span>
+              Reorgs
             </h3>
           </div>
           <div className="events-list">
@@ -429,7 +429,6 @@ export const NetworkHealthPage: FC = () => {
           <div className="panel-head">
             <h3>
               Top fee recipients
-              <span className="tag">/api/l2/fee-recipients</span>
             </h3>
           </div>
           <div className="fee-head">
@@ -460,7 +459,7 @@ export const NetworkHealthPage: FC = () => {
         <div className="panel">
           <div className="panel-head">
             <h3>
-              Chain errors<span className="tag">/api/l2/errors</span>
+              Chain errors
             </h3>
           </div>
           <div className="events-list">
