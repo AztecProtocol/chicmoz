@@ -114,24 +114,75 @@ const getEpochDuration = async (
   }
 };
 
+// The slot timing's bounds are those of the chain info fields, checked on the
+// contract's uint256 before it becomes a number.
+const SLOT_TIMING_READS = {
+  getSlotDuration: { name: "slot duration", min: 1n, max: 2n ** 31n - 1n },
+  getGenesisTime: {
+    name: "genesis time",
+    min: 0n,
+    max: BigInt(Number.MAX_SAFE_INTEGER),
+  },
+} as const;
+
+/** Like getEpochDuration, and a value out of its bounds is also left out. */
+const getSlotTimingValue = async (
+  rollupAddress: string,
+  functionName: keyof typeof SLOT_TIMING_READS,
+): Promise<number | undefined> => {
+  const { name, min, max } = SLOT_TIMING_READS[functionName];
+  if (!isAddress(rollupAddress)) {
+    logger.warn(
+      `Skipping the ${name} read due to invalid rollup address: ${rollupAddress}`,
+    );
+    return undefined;
+  }
+  try {
+    const value = await getPublicHttpClient().readContract({
+      address: rollupAddress,
+      abi: RollupAbi,
+      functionName,
+    });
+    if (value < min || value > max) {
+      logger.warn(
+        `Leaving out the ${name} of rollup ${rollupAddress}: ${value} is out of range`,
+      );
+      return undefined;
+    }
+    return Number(value);
+  } catch (error) {
+    logger.error(
+      `Failed to read the ${name} of rollup ${rollupAddress}: ${describeError(error)}`,
+    );
+    return undefined;
+  }
+};
+
 const publishChainInfoTokenMetadata = async (
   chainInfo: ChicmozChainInfo,
 ): Promise<void> => {
   const { stakingAssetAddress, feeJuiceAddress, rollupAddress } =
     chainInfo.l1ContractAddresses;
 
-  const [stakingAssetMetadata, feeJuiceMetadata, epochDuration] =
-    await Promise.all([
-      getTokenMetadata({
-        address: stakingAssetAddress,
-        tokenName: "staking asset",
-      }),
-      getTokenMetadata({
-        address: feeJuiceAddress,
-        tokenName: "fee juice",
-      }),
-      getEpochDuration(rollupAddress),
-    ]);
+  const [
+    stakingAssetMetadata,
+    feeJuiceMetadata,
+    epochDuration,
+    slotDuration,
+    genesisTime,
+  ] = await Promise.all([
+    getTokenMetadata({
+      address: stakingAssetAddress,
+      tokenName: "staking asset",
+    }),
+    getTokenMetadata({
+      address: feeJuiceAddress,
+      tokenName: "fee juice",
+    }),
+    getEpochDuration(rollupAddress),
+    getSlotTimingValue(rollupAddress, "getSlotDuration"),
+    getSlotTimingValue(rollupAddress, "getGenesisTime"),
+  ]);
 
   await emit.stakingAssetInfo({
     chainInfo: {
@@ -141,6 +192,8 @@ const publishChainInfoTokenMetadata = async (
       feeJuiceSymbol: feeJuiceMetadata.symbol,
       feeJuiceDecimals: feeJuiceMetadata.decimals,
       epochDuration,
+      slotDuration,
+      genesisTime,
     },
   });
 };
