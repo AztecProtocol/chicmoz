@@ -45,7 +45,7 @@ type Tab = "balance" | "history" | "calls" | "l2l1" | "deposits";
 const ORPHANED_TITLE_ID = "instance-orphaned-title";
 
 const BALANCE_RECORDING_NOTE =
-  "A balance is recorded when this address pays a transaction's fee or calls a public function, in a transaction this explorer saw while pending, once its block is proven. A zero balance is not recorded, so an address that has spent all of it still shows its last recorded balance.";
+  "A balance is recorded only for a transaction this explorer saw while it was pending, once its block is proven, and only for the address that paid its fee and the addresses that sent its public calls. A public call made from inside another public call records nothing. A zero balance is not recorded, so an address that has spent all of it still shows its last recorded balance.";
 
 type TimelineEntry = {
   ts: number;
