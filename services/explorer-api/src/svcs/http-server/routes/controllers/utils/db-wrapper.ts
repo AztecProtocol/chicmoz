@@ -41,6 +41,10 @@ const latestHeightAt = async (revision: string) => {
 export const getLatestHeight = async () =>
   latestHeightAt(await getChainRevision());
 
+// NOTE: we add one second to the TTL to ensure that stale cache is not stored
+/** How long `getLatest` keeps an answer, so how old one it serves can be. */
+export const LATEST_ANSWER_TTL_SECONDS = CACHE_LATEST_TTL_SECONDS + 1;
+
 export const getLatest = async (
   keys: CacheKeys,
   dbFn: () => Promise<unknown>,
@@ -50,11 +54,10 @@ export const getLatest = async (
   if (!latestHeight) {
     throw new Error("CACHE_ERROR: latest height not found");
   }
-  // NOTE: we add one second to the TTL to ensure that stale cache is not stored
   return get(
     [...keys, latestHeight, revision],
     dbFn,
-    CACHE_LATEST_TTL_SECONDS + 1,
+    LATEST_ANSWER_TTL_SECONDS,
   );
 };
 
