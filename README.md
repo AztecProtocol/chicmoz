@@ -383,8 +383,8 @@ such as a 6-character token after `Bearer `, is redacted only as part of the
 whole value.
 
 `ETHEREUM_WS_RPC_URL` is no longer read: live L1 events come over
-`ETHEREUM_HTTP_RPC_URL`. When it is set, the service logs one warning that
-names the variable, never its value.
+`ETHEREUM_HTTP_RPC_URL`. When it has a non-empty value, the service logs one
+warning that names the variable, never its value.
 
 ### explorer-api Configuration
 
