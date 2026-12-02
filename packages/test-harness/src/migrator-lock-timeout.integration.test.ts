@@ -75,13 +75,14 @@ const startMigrator = (cwd: string, env: Record<string, string>) => {
     child.on("close", resolve);
   });
 
-  /** Resolves with the time `pattern` first matched the output; rejects if the child exits first or `ms` pass. */
+  /** Resolves with `pattern`'s first match in the output and when it was seen; rejects if the child exits first or `ms` pass. */
   const matched = (pattern: RegExp, ms: number) =>
-    new Promise<number>((resolve, reject) => {
+    new Promise<{ at: number; match: RegExpExecArray }>((resolve, reject) => {
       const check = () => {
-        if (pattern.test(output)) {
+        const match = pattern.exec(output);
+        if (match) {
           stop();
-          resolve(performance.now());
+          resolve({ at: performance.now(), match });
         }
       };
       const fail = (why: string) => () => {
@@ -160,21 +161,24 @@ it.concurrent(
       await holder.query("BEGIN");
       await holder.query(`SELECT * FROM "contended"`);
 
+      const started = performance.now();
       migrator = startMigrator(
         cwd,
         migratorEnv(db, { PGOPTIONS: "-c lock_timeout=0" }),
       );
-      const [, altering, timedOut] = await Promise.all([
-        migrator.matched(/Attempt 1: lock_timeout 10s\n/, 45_000),
-        migrator.matched(/QUERY:\s+ALTER TABLE "contended"/, 45_000),
+      const [first, timedOut] = await Promise.all([
+        migrator.matched(
+          /Attempt 1: lock_timeout 10s, backend (\d+)\n/,
+          45_000,
+        ),
         migrator.matched(
           /Attempt 1 failed: a lock wait passed lock_timeout/,
           45_000,
         ),
       ]);
-      // Timed from the child's output, so the upper bound leaves room for a slow runner.
-      expect(timedOut - altering).toBeGreaterThanOrEqual(9_000);
-      expect(timedOut - altering).toBeLessThan(30_000);
+      // On the parent's clock from the spawn: buffered output can delay a line, never advance it.
+      expect(timedOut.at - started).toBeGreaterThanOrEqual(9_000);
+      expect(timedOut.at - started).toBeLessThan(30_000);
 
       expect(await appliedMigrations(stack, db)).toEqual([]);
       const before = await probe.query(
@@ -184,6 +188,12 @@ it.concurrent(
 
       await holder.query("COMMIT");
       expect(await migrator.exit, migrator.output()).toBe(0);
+      // A failed attempt's session is closed, so the retry runs on a new one.
+      const retry = await migrator.matched(
+        /Attempt 2: lock_timeout 10s, backend (\d+)\n/,
+        0,
+      );
+      expect(retry.match[1]).not.toBe(first.match[1]);
       expect(await appliedMigrations(stack, db)).toHaveLength(1);
       const after = await probe.query(
         `SELECT to_regclass('public.applied_first') AS t,
