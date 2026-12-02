@@ -121,16 +121,21 @@ describe("a generic L1 contract event across copies of its log", () => {
 
   // Catches stored arguments kept for a copy without them, and NULL compared
   // with `<>`, which no copy would replace.
-  it("takes a later copy without arguments and reads it, is not rewritten by it again, and takes arguments again", async () => {
+  it("takes and reads a later copy without arguments, then one with them, and is not rewritten by an identical copy", async () => {
     await send(AS_STRING);
     await send(WITHOUT_ARGS);
     const events = await read();
     expect(events).toHaveLength(1);
     expect(events[0]).not.toHaveProperty("eventArgs");
-    const written = await version();
+    const withoutArgs = await version();
     await send(WITHOUT_ARGS);
-    expect(await version()).toBe(written);
+    expect(await version()).toBe(withoutArgs);
     await send(AS_STRING);
     expect((await row()).eventArgs).toEqual(AS_STRING.eventArgs);
+    const [restored] = await read();
+    expect(restored.eventArgs).toEqual(AS_STRING.eventArgs);
+    const withArgs = await version();
+    await send(AS_STRING);
+    expect(await version()).toBe(withArgs);
   });
 });
