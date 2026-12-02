@@ -422,7 +422,7 @@
     "frames": [
       {
         "payload": {
-          "cachedState": "Pending",
+          "cachedState": "Droppable",
           "isFinalized": false,
           "l1BlockHash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
           "l1BlockNumber": "12257758",
@@ -430,11 +430,11 @@
           "l1LogIndex": 2,
           "l1TransactionHash": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7",
           "proposalId": "9",
-          "snapshotTotalPower": "1000000000000000000000000000",
-          "state": "Active",
-          "summedNay": "100000000000000000000000",
-          "summedYea": "2000000000000000000000000",
-          "votesNeeded": "100000000000000000000000000"
+          "snapshotTotalPower": "300000000000000000000000000",
+          "state": "Dropped",
+          "summedNay": "3000000000000000000000000",
+          "summedYea": "500000000000000000000000",
+          "votesNeeded": "60000000000000000000000000"
         },
         "topic": "TESTNET_ETH_SEPOLIA__L1_GOVERNANCE_PROPOSAL_DROPPED_EVENT"
       }
@@ -520,6 +520,10 @@
   },
   {
     "at": "12257758:7 rollup.Slashed at the governance address",
+    "frames": []
+  },
+  {
+    "at": "12257758:8 rollup.CheckpointProposed at the governance address",
     "frames": []
   }
 ]

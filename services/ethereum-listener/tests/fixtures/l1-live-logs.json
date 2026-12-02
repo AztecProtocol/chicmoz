@@ -1,5 +1,5 @@
 {
-  "about": "Raw eth_getLogs answers in block then log-index order: one log for each of the 21 live routes of the L1 contracts below, and four that must publish nothing (a removed log, a governance event that only the rollup routes by that name, a rollup event at the governance address, a routed event from an address outside the contracts). blockTimestamps and transactionSenders answer the block and transaction reads their handlers make.",
+  "about": "Raw eth_getLogs answers in block then log-index order: one log for each of the 21 live routes of the L1 contracts below, and five that must publish nothing (a removed log, a governance event that only the rollup routes by that name, two rollup events at the governance address, a routed event from an address outside the contracts). blockTimestamps and transactionSenders answer the block and transaction reads their handlers make.",
   "chainId": 11155111,
   "contracts": {
     "rollupAddress": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
@@ -498,6 +498,26 @@
         "transactionHash": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7",
         "transactionIndex": "0x0",
         "logIndex": "0x7",
+        "removed": false
+      }
+    },
+    {
+      "name": "rollup.CheckpointProposed at the governance address",
+      "source": "Constructed: the topics and data of the rollup CheckpointProposed log recorded on chain 11155111, block 12257723, log 53, at the governance address, in its own transaction of the made-up block",
+      "log": {
+        "address": "0xcaf7447721447b22cd0076ac7c63877c3afd329f",
+        "topics": [
+          "0x6ff492bf2b4ca1b93a175167d14b3e46085b935cab3f39ca94013000799b93a0",
+          "0x000000000000000000000000000000000000000000000000000000000000bfcc",
+          "0x12645119282c81cfe42f2f955641e03d323e18c5bd9ffcde42271337ee45318b"
+        ],
+        "data": "0x00000000000000000000000000000000000000000000000000000000000000606a332c5d33df6b3cbba2fe7fd88772d96c0a1cb7196a1cea6445b589145fea00d9479250677b099c7377dc0d28b740180abdfd39a5f920ee5246fc55697317860000000000000000000000000000000000000000000000000000000000000001015870e0c6cf65d06a8f659c59e8cfa1599af973a6e7538f5ca21e174bbd2840",
+        "blockNumber": "0xbb09de",
+        "blockHash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "blockTimestamp": "0x6b1045d8",
+        "transactionHash": "0xc8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8c8",
+        "transactionIndex": "0x1",
+        "logIndex": "0x8",
         "removed": false
       }
     }

@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { type AddressInfo } from "node:net";
 import { GovernanceAbi, RegistryAbi } from "@aztec-foundation/l1-artifacts";
 import { canonicalJson } from "@chicmoz/test-harness";
+import { getL2NetworkId } from "@chicmoz-pkg/types";
 import {
   type Hex,
   type PublicClient,
@@ -17,41 +18,35 @@ import {
   toHex,
 } from "viem";
 import { sepolia } from "viem/chains";
-import { afterAll, afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import { z } from "zod";
 
-const { seam, onTeardown, runTeardown } = await vi.hoisted(async () => {
-  const { getL2NetworkId } = await import("@chicmoz-pkg/types");
-  // Both are read at import and name every topic the snapshot pins; the
-  // network id is the one whose L1 chain the corpus was recorded on.
-  vi.stubEnv("KAFKA_NAMESPACE", "");
-  vi.stubEnv("L2_NETWORK_ID", getL2NetworkId("ETH_SEPOLIA"));
+/** What one attempt at the test records, and what it must undo. */
+const newAttempt = () => {
   const steps: (() => unknown)[] = [];
-  let begun = false;
+  let closing = false;
   return {
-    seam: {
-      contracts: {} as Record<string, string>,
-      published: [] as { topic: string; payload: unknown }[],
-      errors: [] as string[],
-      heightReads: 0,
-      heightWrites: 0,
+    contracts: {} as Record<string, string>,
+    published: [] as { topic: string; payload: unknown }[],
+    errors: [] as string[],
+    heightReads: 0,
+    heightWrites: 0,
+    /** Set once teardown began: a watcher still starting then is never started. */
+    get closing() {
+      return closing;
     },
-    /**
-     * Runs `step` after the test, whether it passed or not. A step added after
-     * teardown began runs at once: a watcher can finish starting after the
-     * start that launched it failed.
-     */
     onTeardown: (step: () => unknown) => {
-      if (begun) {
-        void step();
-      } else {
-        steps.push(step);
+      if (closing) {
+        throw new Error(
+          "teardown already began: a step added now would run late",
+        );
       }
+      steps.push(step);
     },
-    /** Runs the steps in reverse order and rethrows the first failure. */
-    runTeardown: async () => {
-      begun = true;
+    /** Runs every step in reverse order, then fails with each step that failed. */
+    teardown: async () => {
+      closing = true;
       const failures: unknown[] = [];
       for (const step of steps.splice(0).reverse()) {
         try {
@@ -61,102 +56,122 @@ const { seam, onTeardown, runTeardown } = await vi.hoisted(async () => {
         }
       }
       if (failures.length > 0) {
-        throw failures[0];
+        throw new AggregateError(
+          failures,
+          `teardown: ${failures.length} step(s) failed`,
+        );
       }
     },
   };
-});
+};
+type Attempt = ReturnType<typeof newAttempt>;
 
-// The client's close and each watcher's unwatch are kept as they are made, so
-// a start that fails partway leaves nothing polling.
-vi.mock(
-  "../src/network-client/client/web-socket-client.js",
-  async (importOriginal) => {
-    const actual =
-      await importOriginal<
-        typeof import("../src/network-client/client/web-socket-client.js")
-      >();
-    return {
-      ...actual,
-      createWebSocketClient: (
-        options: Parameters<typeof actual.createWebSocketClient>[0],
-      ) => {
-        const created = actual.createWebSocketClient(options);
-        onTeardown(created.close);
-        const client = {
-          ...created.client,
-          watchContractEvent: (parameters: WatchContractEventParameters) => {
-            // viem's default interval is 4 s.
-            const unwatch = created.client.watchContractEvent({
-              ...parameters,
-              pollingInterval: 20,
-            });
-            onTeardown(unwatch);
-            return unwatch;
-          },
-        } as PublicClient;
-        return { ...created, client };
-      },
-    };
-  },
-);
-
-vi.mock("@chicmoz-pkg/message-bus", () => ({
-  publishMessage: (topic: string, payload: unknown) => {
-    seam.published.push({ topic, payload: structuredClone(payload) });
-    return Promise.resolve();
-  },
-  generateSvc: () => ({}),
-  startSubscribe: () => Promise.resolve(),
-}));
-// No stored rows: every stream starts from scratch.
-vi.mock("@chicmoz-pkg/postgres-helper", async () => {
-  const { getTableName } = await import("drizzle-orm");
-  type Table = Parameters<typeof getTableName>[0];
-  return {
-    generateSvc: () => ({}),
-    getDb: () => ({
-      select: () => ({
-        from: (table: Table) => ({
-          where: () => ({
-            limit: () => {
-              if (getTableName(table) === "heights") {
-                seam.heightReads++;
-                return Promise.resolve([]);
+/**
+ * A fresh copy of the service for `attempt`, its environment and mocks bound
+ * to it, so a retry neither shares nor inherits another attempt's state.
+ */
+const loadService = (attempt: Attempt) => {
+  vi.resetModules();
+  attempt.onTeardown(() => vi.unstubAllEnvs());
+  // Both are read at import and name every topic the snapshot pins; the
+  // network id is the one whose L1 chain the corpus was recorded on.
+  vi.stubEnv("KAFKA_NAMESPACE", "");
+  vi.stubEnv("L2_NETWORK_ID", getL2NetworkId("ETH_SEPOLIA"));
+  // The client's close and each watcher's unwatch are kept as they are made,
+  // so a start that fails partway leaves nothing polling.
+  vi.doMock(
+    "../src/network-client/client/web-socket-client.js",
+    async (importOriginal) => {
+      const actual =
+        await importOriginal<
+          typeof import("../src/network-client/client/web-socket-client.js")
+        >();
+      return {
+        ...actual,
+        createWebSocketClient: (
+          options: Parameters<typeof actual.createWebSocketClient>[0],
+        ) => {
+          const created = actual.createWebSocketClient(options);
+          attempt.onTeardown(created.close);
+          const client = {
+            ...created.client,
+            watchContractEvent: (parameters: WatchContractEventParameters) => {
+              if (attempt.closing) {
+                return () => undefined;
               }
-              return Promise.resolve([{ addresses: seam.contracts }]);
+              // viem's default interval is 4 s.
+              const unwatch = created.client.watchContractEvent({
+                ...parameters,
+                pollingInterval: 20,
+              });
+              attempt.onTeardown(unwatch);
+              return unwatch;
+            },
+          } as PublicClient;
+          return { ...created, client };
+        },
+      };
+    },
+  );
+  vi.doMock("@chicmoz-pkg/message-bus", () => ({
+    publishMessage: (topic: string, payload: unknown) => {
+      attempt.published.push({ topic, payload: structuredClone(payload) });
+      return Promise.resolve();
+    },
+    generateSvc: () => ({}),
+    startSubscribe: () => Promise.resolve(),
+  }));
+  // No stored rows: every stream starts from scratch.
+  vi.doMock("@chicmoz-pkg/postgres-helper", async () => {
+    const { getTableName } = await import("drizzle-orm");
+    type Table = Parameters<typeof getTableName>[0];
+    return {
+      generateSvc: () => ({}),
+      getDb: () => ({
+        select: () => ({
+          from: (table: Table) => ({
+            where: () => ({
+              limit: () => {
+                if (getTableName(table) === "heights") {
+                  attempt.heightReads++;
+                  return Promise.resolve([]);
+                }
+                return Promise.resolve([{ addresses: attempt.contracts }]);
+              },
+            }),
+          }),
+        }),
+        insert: (table: Table) => ({
+          values: () => ({
+            onConflictDoUpdate: () => {
+              if (getTableName(table) === "heights") {
+                attempt.heightWrites++;
+              }
+              return Promise.resolve();
             },
           }),
         }),
       }),
-      insert: (table: Table) => ({
-        values: () => ({
-          onConflictDoUpdate: () => {
-            if (getTableName(table) === "heights") {
-              seam.heightWrites++;
-            }
-            return Promise.resolve();
-          },
-        }),
-      }),
-    }),
-  };
-});
-vi.mock("../src/logger.js", () => ({
-  logger: {
-    debug: () => undefined,
-    info: () => undefined,
-    warn: () => undefined,
-    error: (message: string) => {
-      seam.errors.push(message);
+    };
+  });
+  vi.doMock("../src/logger.js", () => ({
+    logger: {
+      debug: () => undefined,
+      info: () => undefined,
+      warn: () => undefined,
+      error: (message: string) => {
+        attempt.errors.push(message);
+      },
     },
-  },
-}));
+  }));
+};
 
-afterEach(runTeardown);
-afterAll(() => {
-  vi.unstubAllEnvs();
+let current: Attempt;
+beforeEach(() => {
+  current = newAttempt();
+  loadService(current);
 });
+afterEach(() => current.teardown());
 
 const hex = z
   .string()
@@ -225,7 +240,7 @@ const CLOCK_MS = Number(
 );
 
 // Constructed: what the registry, the governance contract and a proposal's
-// payload answer to the reads the handlers make, the same for every proposal.
+// payload answer to the reads the handlers make.
 const { registryAddress, governanceAddress } = corpus.contracts;
 const governance = getAddress(governanceAddress);
 const governanceProposer = getAddress(
@@ -235,7 +250,6 @@ const governanceProposer = getAddress(
 const proposalPayload = getAddress(
   "0x5e9d4e98a9258951fcbbe644d6cbf122845f93be",
 );
-const creation = 1_792_668_936n;
 const timing = {
   votingDelay: 60n,
   votingDuration: 3_600n,
@@ -275,23 +289,30 @@ const read = (
   ),
   result,
 ];
-const proposal = encodeFunctionResult({
-  abi: GovernanceAbi,
-  functionName: "getProposal",
-  result: {
+// Proposal 8 is the recorded logs'; 9, the constructed ProposalDropped's, differs
+// in everything a frame carries, so reading one for the other shows.
+const proposals = [
+  {
+    id: 8n,
     config: timing,
     cachedState: 0, // Pending
-    payload: proposalPayload,
+    state: 1, // Active
     proposer: governanceProposer,
-    creation,
+    creation: 1_792_668_936n,
     summedBallot: { yea: 2n * 10n ** 24n, nay: 10n ** 23n },
+    totalPower: 10n ** 27n,
   },
-});
-const proposalState = encodeFunctionResult({
-  abi: GovernanceAbi,
-  functionName: "getProposalState",
-  result: 1, // Active
-});
+  {
+    id: 9n,
+    config: { ...timing, votingDuration: 7_200n, quorum: 2n * 10n ** 17n },
+    cachedState: 6, // Droppable
+    state: 7, // Dropped
+    proposer: getAddress(`0x${"99".repeat(20)}`),
+    creation: 1_792_700_000n,
+    summedBallot: { yea: 5n * 10n ** 23n, nay: 3n * 10n ** 24n },
+    totalPower: 3n * 10n ** 26n,
+  },
+];
 // By address, calldata and block tag: a read with other arguments or at
 // another block is unexpected.
 const CALLS = new Map<string, Hex>([
@@ -317,28 +338,41 @@ const CALLS = new Map<string, Hex>([
       result: governanceProposer,
     }),
   ),
-  // Proposal 8 is the recorded logs', 9 the constructed ProposalDropped's.
-  ...[8n, 9n].flatMap((id) => [
-    read(governance, "latest", "getProposal(uint256)", [id], proposal),
+  ...proposals.flatMap(({ id, state, totalPower, ...proposal }) => [
+    read(
+      governance,
+      "latest",
+      "getProposal(uint256)",
+      [id],
+      encodeFunctionResult({
+        abi: GovernanceAbi,
+        functionName: "getProposal",
+        result: { ...proposal, payload: proposalPayload },
+      }),
+    ),
     read(
       governance,
       "latest",
       "getProposalState(uint256)",
       [id],
-      proposalState,
+      encodeFunctionResult({
+        abi: GovernanceAbi,
+        functionName: "getProposalState",
+        result: state,
+      }),
+    ),
+    read(
+      governance,
+      "latest",
+      "totalPowerAt(uint256)",
+      [proposal.creation + proposal.config.votingDelay],
+      encodeFunctionResult({
+        abi: GovernanceAbi,
+        functionName: "totalPowerAt",
+        result: totalPower,
+      }),
     ),
   ]),
-  read(
-    governance,
-    "latest",
-    "totalPowerAt(uint256)",
-    [creation + timing.votingDelay],
-    encodeFunctionResult({
-      abi: GovernanceAbi,
-      functionName: "totalPowerAt",
-      result: 10n ** 27n,
-    }),
-  ),
   read(
     governance,
     blockOf("governance.ConfigurationUpdated"),
@@ -410,13 +444,10 @@ const inFilter = (log: RawLog, filter: Filter) =>
  * no filters, as many public endpoints do. Anything else asked of it is
  * recorded in `unexpected`.
  */
-const startNode = async ({
-  finalized,
-  head,
-}: {
-  finalized: bigint;
-  head: bigint;
-}) => {
+const startNode = async (
+  attempt: Attempt,
+  { finalized, head }: { finalized: bigint; head: bigint },
+) => {
   const unexpected: string[] = [];
   const filtersRefused: Filter[] = [];
   const logReads: { filter: Filter; logs: number }[] = [];
@@ -500,7 +531,7 @@ const startNode = async ({
     socket.on("message", (data) => socket.send(reply(String(data))));
   });
   server.listen(0, "127.0.0.1");
-  onTeardown(async () => {
+  attempt.onTeardown(async () => {
     wss.clients.forEach((client) => client.terminate());
     wss.close();
     server.closeAllConnections();
@@ -533,7 +564,7 @@ const until = async (done: () => boolean, progress: () => string) => {
 };
 
 /** Runs the live path against `node` until every stream has handled what it read. */
-const runLivePath = async (node: Node) => {
+const runLivePath = async (attempt: Attempt, node: Node) => {
   const webSocketUrl = `ws://127.0.0.1:${node.port}`;
   vi.stubEnv("ETHEREUM_WS_RPC_URL", webSocketUrl);
   const { initClient } = await import("../src/network-client/client/index.js");
@@ -555,14 +586,14 @@ const runLivePath = async (node: Node) => {
           .map(({ filter }) => key(filter)),
       );
       return (
-        seam.heightReads > 0 &&
-        node.filtersRefused.length === seam.heightReads &&
+        attempt.heightReads > 0 &&
+        node.filtersRefused.length === attempt.heightReads &&
         node.filtersRefused.every((filter) => readToHead.has(key(filter))) &&
-        seam.heightWrites === batches()
+        attempt.heightWrites === batches()
       );
     },
     () =>
-      `${seam.heightReads} streams, ${node.filtersRefused.length} first polls, ${seam.heightWrites} of ${batches()} batches handled`,
+      `${attempt.heightReads} streams, ${node.filtersRefused.length} first polls, ${attempt.heightWrites} of ${batches()} batches handled`,
   );
 };
 
@@ -583,9 +614,9 @@ const sourceOf = (payload: Record<string, unknown>) => {
   return matches[0].log;
 };
 
-const framesByLog = () => {
+const framesByLog = (attempt: Attempt) => {
   const frames = new Map<RawLog, { topic: string; payload: unknown }[]>();
-  for (const { topic, payload } of seam.published) {
+  for (const { topic, payload } of attempt.published) {
     const log = sourceOf(payload as Record<string, unknown>);
     frames.set(log, [...(frames.get(log) ?? []), { topic, payload }]);
   }
@@ -599,23 +630,24 @@ const framesByLog = () => {
 };
 
 it("the live path publishes the committed frames for the corpus logs", async () => {
+  const attempt = current;
   // From the block after the finalized one to the block after the last log.
-  const node = await startNode({
+  const node = await startNode(attempt, {
     finalized: FIRST_BLOCK - 1n,
     head: LAST_BLOCK + 1n,
   });
-  seam.contracts = corpus.contracts;
+  attempt.contracts = corpus.contracts;
   vi.stubEnv("ETHEREUM_HTTP_RPC_URL", `http://127.0.0.1:${node.port}`);
   vi.useFakeTimers({ now: CLOCK_MS, toFake: ["Date"] });
-  onTeardown(() => vi.useRealTimers());
+  attempt.onTeardown(() => vi.useRealTimers());
 
-  await runLivePath(node);
+  await runLivePath(attempt, node);
 
-  expect({ unexpected: node.unexpected, errors: seam.errors }).toEqual({
+  expect({ unexpected: node.unexpected, errors: attempt.errors }).toEqual({
     unexpected: [],
     errors: [],
   });
-  await expect(canonicalJson(framesByLog())).toMatchFileSnapshot(
+  await expect(canonicalJson(framesByLog(attempt))).toMatchFileSnapshot(
     "__snapshots__/l1-live-frames.json.snap",
   );
 }, 60_000);
