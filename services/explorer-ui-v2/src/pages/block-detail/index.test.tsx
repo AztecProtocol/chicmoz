@@ -111,7 +111,7 @@ const render = ({
   return {
     rows: [
       ...html.matchAll(
-        /href="\/tx-effects\/([^"]+)">.*?<span class="idx">(.*?)<\/span><span class="num">(.*?)<span/g,
+        /href="\/tx-effects\/([^"]+)">.*?<span class="idx">(.*?)<\/span><span class="num">(.*?)<\/span>/g,
       ),
     ].map(([, txHash, index, fee]) => [txHash, index, fee]),
     note: html.includes("a later block also mined"),
@@ -157,8 +157,8 @@ describe("BlockDetailPage", () => {
     });
   });
 
-  it("nests no link inside a tx row: the fee's unit is plain text there", async () => {
-    // Only a network with an L1 explorer makes the unit a link elsewhere.
+  it("nests no link inside a tx row, though the page links the fee token elsewhere", async () => {
+    // Only a network with an L1 explorer makes the token a link.
     vi.resetModules();
     vi.stubEnv("VITE_L2_NETWORK_ID", "TESTNET");
     onTestFinished(() => {
