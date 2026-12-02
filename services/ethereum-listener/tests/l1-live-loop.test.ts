@@ -873,6 +873,9 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
       await vi.advanceTimersByTimeAsync(1);
       await stopping;
       expect(stopped).toBe(true);
+      // The poll is still under way: its watchdog must end with the stop.
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(linesOf("error", /still running/)).toEqual([]);
 
       release();
       await new Promise((resolve) => realSetTimeout(resolve, 50));
@@ -933,6 +936,22 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
       await vi.advanceTimersByTimeAsync(8_500);
       await until(() => node.cut() === 1, "the log read to be closed");
       expect(unhandled).toEqual([]);
+    });
+
+    // Catches a stopped loop that goes on reading the node.
+    it("shutdown during a read lets the poll start no other read", async () => {
+      const { node } = await load();
+      await service!.ensureStarted();
+      node.script(({ method }) =>
+        method === "eth_chainId" ? "hold" : undefined,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      await until(() => node.held.length === 1, "the chain id read");
+
+      const stopping = service!.eventsWatcherService.shutdown();
+      node.held.shift()?.();
+      await stopping;
+      expect(loopReads(node)).toEqual(["eth_chainId"]);
     });
 
     // Catches a node's Retry-After stretching viem's pauses between retries,

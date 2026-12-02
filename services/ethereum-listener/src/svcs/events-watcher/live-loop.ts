@@ -66,6 +66,13 @@ class PollHold extends Error {
   }
 }
 
+class LoopStoppedError extends Error {
+  constructor() {
+    super("the live loop is stopped");
+    this.name = "LoopStoppedError";
+  }
+}
+
 class ChainMismatchError extends Error {
   constructor(actual: number, expected: number) {
     super(`the L1 node is on chain ${actual}, not ${expected}`);
@@ -155,6 +162,7 @@ export const createLiveLoop = ({
   let timer: ReturnType<typeof setTimeout> | undefined;
   let nextPollAt: number | undefined;
   let polling: Promise<void> | undefined;
+  let watchdog: ReturnType<typeof setInterval> | undefined;
   let stage: Stage = { name: "reading" };
   /** Failed deliveries of each log, until the cursor passes its block. */
   const strikes = new Map<string, { blockNumber: bigint; count: number }>();
@@ -165,6 +173,9 @@ export const createLiveLoop = ({
     method: string,
     params: unknown[],
   ) => {
+    if (stopped) {
+      throw new LoopStoppedError();
+    }
     const answer = request({ method, params }, { retryCount: 0 });
     // Abandoned at the deadline, the request may still reject: that is expected.
     answer.catch(() => undefined);
@@ -384,7 +395,7 @@ export const createLiveLoop = ({
       return;
     }
     const startedAt = Date.now();
-    const watchdog = setInterval(() => {
+    watchdog = setInterval(() => {
       logger.error(
         `L1 live event poll still running after ${seconds(Date.now() - startedAt)}: ${describeStage(stage)}`,
       );
@@ -446,6 +457,8 @@ export const createLiveLoop = ({
         }),
       ]);
       clearTimeout(wait);
+      // A poll stuck past the wait would otherwise go on reporting.
+      clearInterval(watchdog);
     },
     status: () => ({ cursor, nextPollAt, stopped }),
   };
