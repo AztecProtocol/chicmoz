@@ -145,6 +145,7 @@ const balanceChangeOf = (history: ReturnType<typeof snapshot>[]) => {
 const historyNoteOf = (
   tab: "balance" | "history",
   answers: { balance: unknown; history: unknown; historyFailed?: boolean },
+  note = tab === "history" ? "empty-state" : "balance-sub",
 ) => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   found.instance = {
@@ -159,7 +160,6 @@ const historyNoteOf = (
   found.history = answers.history;
   found.historyFailed = answers.historyFailed ?? false;
   const html = renderToStaticMarkup(<ContractInstancePage />);
-  const note = tab === "history" ? "empty-state" : "balance-sub";
   return new RegExp(`<div class="${note}">(.*?)</div>`)
     .exec(html)?.[1]
     .replace(/&#x27;/g, "'")
@@ -210,9 +210,16 @@ describe("ContractInstancePage", () => {
     ]);
   });
 
-  it("says no balance is recorded only when the balance answer says so, and counts no snapshots from an empty history", () => {
+  it("says no balance is recorded only when the balance answer says so and the history shows none, and counts no snapshots from an empty history", () => {
     const recorded = snapshot(1, 5n);
+    // The balance read can come before the first snapshot, the cached history after it.
+    const rows = [snapshot(2, 5n), snapshot(1, 4n)];
 
+    expect([
+      historyNoteOf("balance", { balance: null, history: [] }),
+      historyNoteOf("balance", { balance: null, history: rows }),
+      historyNoteOf("balance", { balance: null, history: rows }, "balance-big"),
+    ]).toEqual(["No fee juice balance is recorded for this address.", undefined, "—"]);
     expect([
       historyNoteOf("history", { balance: recorded, history: undefined }),
       historyNoteOf("history", {

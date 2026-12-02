@@ -164,14 +164,16 @@ export const ContractInstancePage: FC = () => {
   const balanceChangeText =
     balanceChange && describeBalanceChange(balanceChange, feeJuiceDecimals);
 
-  // Only the balance answer may say nothing is recorded: the history can be
-  // pending, failed, or a cached answer older than the first snapshot.
+  // The two answers are read apart and the history is cached, so either can
+  // hold a snapshot the other lacks. Only an empty balance answer may say
+  // nothing is recorded, and never beside a history that shows a snapshot.
+  const noBalanceRecorded = balance === null && !history?.length;
   let emptyHistoryText = "no snapshots in the balance history";
   if (history === undefined) {
     emptyHistoryText = historyFailed
       ? "couldn't load the balance history"
       : "loading balance history…";
-  } else if (balance === null) {
+  } else if (noBalanceRecorded) {
     emptyHistoryText = "no fee juice balance recorded for this address";
   }
 
@@ -434,12 +436,14 @@ export const ContractInstancePage: FC = () => {
         </div>
         {tab === "balance" && (
           <div className="balance-block">
-            {balance === null && (
+            {noBalanceRecorded && (
               <div className="balance-sub">
                 No fee juice balance is recorded for this address.
               </div>
             )}
-            {balance === undefined && <div className="balance-big">—</div>}
+            {!balance && !noBalanceRecorded && (
+              <div className="balance-big">—</div>
+            )}
             {balance && (
               <>
                 <div className="balance-big">
