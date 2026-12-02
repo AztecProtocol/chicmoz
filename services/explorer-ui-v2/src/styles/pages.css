@@ -1479,7 +1479,7 @@ a.block-tx-row:focus-visible {
   margin: 18px 0 0;
   font-size: 12px;
   line-height: 1.5;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .hist-head {
