@@ -2085,6 +2085,68 @@ a.block-tx-row:focus-visible {
 .eco-link:hover .ext {
   color: var(--purple-soft);
 }
+.commission-drop {
+  margin-top: 24px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-2);
+  overflow: hidden;
+}
+.commission-drop summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  cursor: pointer;
+  color: var(--ink-1);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  list-style: none;
+}
+.commission-drop summary::-webkit-details-marker {
+  display: none;
+}
+.commission-drop summary::after {
+  content: "+";
+  color: var(--purple);
+  font-size: 16px;
+  line-height: 1;
+}
+.commission-drop[open] summary::after {
+  content: "–";
+}
+.commission-drop summary:hover {
+  color: var(--purple);
+}
+.commission-body {
+  border-top: 1px solid var(--line-soft);
+  padding: 16px;
+}
+.commission-body p {
+  font-size: 14px;
+  margin-bottom: 12px;
+}
+.commission-body h4 {
+  font-family: var(--sans);
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--ink-1);
+  margin: 18px 0 6px;
+}
+.commission-body h4 .mute {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.commission-body p a {
+  color: var(--purple);
+  text-decoration: none;
+}
+.commission-body p a:hover {
+  text-decoration: underline;
+}
 
 .disclaimer {
   border: 1px solid rgba(201, 152, 0, 0.3);
