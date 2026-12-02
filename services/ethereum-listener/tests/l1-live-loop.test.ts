@@ -1056,6 +1056,20 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
             transactionIndex: undefined,
           }),
       },
+      {
+        answer: "a log index over 2**53 - 1",
+        extra: (B: bigint) =>
+          logAt("governanceProposer.SignalCast", B, 3, {
+            logIndex: toHex(2n ** 53n),
+          }),
+      },
+      {
+        answer: "a transaction index over 2**53 - 1",
+        extra: (B: bigint) =>
+          logAt("governanceProposer.SignalCast", B, 3, {
+            transactionIndex: toHex(2n ** 53n),
+          }),
+      },
     ])(
       "an answer with $answer fails the poll and publishes nothing",
       async ({ extra }) => {

@@ -18,6 +18,11 @@ export const quantitySchema = hexQuantitySchema.transform((hex) =>
   BigInt(hex),
 );
 
+// Handed to handlers as a number, so it must be exact as one.
+const indexSchema = quantitySchema.refine(
+  (index) => index <= BigInt(Number.MAX_SAFE_INTEGER),
+);
+
 const bytesSchema = (size: number) =>
   z
     .string()
@@ -38,8 +43,8 @@ const rawLogSchema = z.object({
   // implausible.
   blockTimestamp: hexQuantitySchema.optional().catch(undefined),
   transactionHash: bytesSchema(32),
-  transactionIndex: quantitySchema,
-  logIndex: quantitySchema,
+  transactionIndex: indexSchema,
+  logIndex: indexSchema,
   removed: z.boolean().optional(),
 });
 
