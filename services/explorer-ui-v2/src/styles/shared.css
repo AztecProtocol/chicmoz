@@ -702,9 +702,11 @@
   border-radius: var(--radius-lg);
   overflow: hidden;
 }
-/* Only stack-spacing for panels directly inside the page shell — NOT inside
- * grid-based split/twin layouts where the gap comes from the grid itself. */
-.shell > .panel + .panel {
+/* A page section after a panel in the shell; a split or twin already leaves
+ * the same space below itself, and panels inside one take its grid gap. */
+.shell > .panel + .panel,
+.shell > .panel + .split,
+.shell > .panel + .twin {
   margin-top: 18px;
 }
 
