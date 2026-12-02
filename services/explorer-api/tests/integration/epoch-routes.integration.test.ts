@@ -726,7 +726,7 @@ describe("the epoch routes", () => {
   });
 
   it("once the rollup's slot timing is stored for the version read, an epoch and the list give when it closes, also after cached reads", async () => {
-    const storeTiming = (timing: Message) =>
+    const storeTiming = (fields: Message) =>
       deliver(stakingAssetInfoHandler, {
         chainInfo: {
           ...chainInfoEvent.chainInfo,
@@ -736,7 +736,7 @@ describe("the epoch routes", () => {
             rollupAddress: ROLLUP,
           },
           epochDuration: EPOCH_DURATION,
-          ...timing,
+          ...fields,
         },
       });
     const changeStored = async (set: SQL) => {
@@ -768,15 +768,16 @@ describe("the epoch routes", () => {
     await changeStored(sql`"rollup_version" = "rollup_version" - 1`);
     expect(await closeOf()).toEqual([CLOSE, CLOSE]);
 
-    // A writer that knows nothing of the timing moves the row to another
-    // rollup at the same version, as an older API version would.
-    const moveTo = (address: string) =>
-      changeStored(
-        sql`"l1_contract_addresses" = jsonb_set("l1_contract_addresses", '{rollupAddress}', to_jsonb(${address}::text))`,
-      );
-    await moveTo(`0x${"0e".repeat(20)}`);
+    // Chain info of another rollup at the same version, without its timing,
+    // clears the stored timing.
+    await storeTiming({
+      l1ContractAddresses: {
+        ...chainInfoEvent.chainInfo.l1ContractAddresses,
+        rollupAddress: `0x${"0e".repeat(20)}`,
+      },
+    });
     expect(await closeOf()).toEqual(ABSENT);
-    await moveTo(ROLLUP);
+    await storeTiming({ slotDuration: 36, genesisTime: 1_700_000_000 });
     expect(await closeOf()).toEqual([CLOSE, CLOSE]);
 
     await changeStored(sql`"genesis_time" = NULL`);

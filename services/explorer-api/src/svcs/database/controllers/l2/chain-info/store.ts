@@ -4,6 +4,7 @@ import {
   type ChicmozChainInfo,
 } from "@chicmoz-pkg/types";
 import { eq, sql } from "drizzle-orm";
+import { type AnyPgColumn } from "drizzle-orm/pg-core";
 import { logger } from "../../../../../logger.js";
 import { l2ChainInfoTable } from "../../../schema/l2/chain-info.js";
 import {
@@ -48,8 +49,6 @@ const storedRollup = {
   epochDuration: l2ChainInfoTable.epochDuration,
   slotDuration: l2ChainInfoTable.slotDuration,
   genesisTime: l2ChainInfoTable.genesisTime,
-  slotTimingRollupAddress: l2ChainInfoTable.slotTimingRollupAddress,
-  slotTimingRollupVersion: l2ChainInfoTable.slotTimingRollupVersion,
   rollupVersion: l2ChainInfoTable.rollupVersion,
   rollupAddress: sql<
     string | null
@@ -60,37 +59,26 @@ type StoredRollup = {
   epochDuration: number | null;
   slotDuration: number | null;
   genesisTime: number | null;
-  slotTimingRollupAddress: string | null;
-  slotTimingRollupVersion: bigint | null;
   rollupVersion: bigint;
   rollupAddress: string | null;
 };
 
 const rollupChangedBetween = (before?: StoredRollup, after?: StoredRollup) =>
   (
-    [
-      "epochDuration",
-      "slotDuration",
-      "genesisTime",
-      "slotTimingRollupAddress",
-      "slotTimingRollupVersion",
-      "rollupAddress",
-    ] as const
+    ["epochDuration", "slotDuration", "genesisTime", "rollupAddress"] as const
   ).some((key) => (before?.[key] ?? null) !== (after?.[key] ?? null)) ||
   before?.rollupVersion !== after?.rollupVersion;
 
 /**
- * Stores the chain info of the current rollup version. The epoch duration
- * belongs to one rollup: a message without it keeps the stored one, unless
- * the rollup version or address changed, which clears it. The slot duration
- * and genesis time are stored together, only from a message that carries
- * both, with the rollup they were read for; they are served only while that
- * is the stored rollup, so no writer has to clear them.
+ * Stores the chain info of the current rollup version. The epoch duration,
+ * and the slot duration and genesis time as a pair, belong to one rollup: a
+ * message without them keeps the stored ones, unless the rollup version or
+ * address changed, which clears them. A message with one of the pair only
+ * changes neither.
  *
- * @returns true when the epoch duration, the slot timing or the rollup it was
- * read for, the rollup version or the rollup address changed, the first row
- * included: cached block and epoch reads show L1 data and times only under
- * the stored rollup.
+ * @returns true when any of those three, the rollup version or the rollup
+ * address changed, the first row included: cached block and epoch reads show
+ * L1 data and times only under the stored rollup.
  */
 export async function storeChainInfo(
   chainInfo: ChicmozChainInfo,
@@ -116,14 +104,8 @@ export async function storeChainInfo(
   const genesisTime = validRollupValue("genesisTime", chainInfo.genesisTime);
   const slotTiming =
     slotDuration === undefined || genesisTime === undefined
-      ? {}
-      : {
-          slotDuration,
-          genesisTime,
-          slotTimingRollupAddress:
-            l1ContractAddresses.rollupAddress.toLowerCase(),
-          slotTimingRollupVersion: normalizedRollupVersion,
-        };
+      ? undefined
+      : { slotDuration, genesisTime };
 
   const baseValues = {
     l2NetworkId,
@@ -164,7 +146,8 @@ export async function storeChainInfo(
   // In the SET, the table's columns hold the stored row, before any of the
   // SET's own assignments.
   const rollupChanged = sql`(${l2ChainInfoTable.rollupVersion} IS DISTINCT FROM excluded.${sql.identifier(l2ChainInfoTable.rollupVersion.name)} OR lower(${l2ChainInfoTable.l1ContractAddresses} ->> 'rollupAddress') IS DISTINCT FROM lower(excluded.${sql.identifier(l2ChainInfoTable.l1ContractAddresses.name)} ->> 'rollupAddress'))`;
-  const keptEpochDuration = sql`CASE WHEN ${rollupChanged} THEN NULL ELSE ${l2ChainInfoTable.epochDuration} END`;
+  const kept = (column: AnyPgColumn) =>
+    sql`CASE WHEN ${rollupChanged} THEN NULL ELSE ${column} END`;
 
   // The row lock orders concurrent writers, so `before` is the value this
   // write replaces.
@@ -183,8 +166,11 @@ export async function storeChainInfo(
         set: {
           ...baseValues,
           ...optionalValues,
-          epochDuration: epochDuration ?? keptEpochDuration,
-          ...slotTiming,
+          epochDuration: epochDuration ?? kept(l2ChainInfoTable.epochDuration),
+          ...(slotTiming ?? {
+            slotDuration: kept(l2ChainInfoTable.slotDuration),
+            genesisTime: kept(l2ChainInfoTable.genesisTime),
+          }),
           updatedAt: new Date(),
         },
       })

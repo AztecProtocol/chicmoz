@@ -160,13 +160,10 @@ describe("the rollup's epoch duration in the chain info", () => {
     },
   );
 
-  describe("and its slot timing, stored as a pair for the rollup it was read for", () => {
+  describe("and its slot timing, as a pair under the same rule", () => {
     const TIMING = { slotDuration: 36, genesisTime: 1_700_000_000 };
-    const withTiming = (
-      timing: Record<string, unknown>,
-      info: typeof chainInfo = chainInfo,
-    ) => ({
-      chainInfo: { ...info, epochDuration: 32, ...timing },
+    const withTiming = (timing: Record<string, unknown>) => ({
+      chainInfo: { ...chainInfo, epochDuration: 32, ...timing },
     });
     /** The slot timing `act` leaves stored, and whether it bumped the revision. */
     const timingAfter = async (act: () => Promise<void>) => {
@@ -210,7 +207,7 @@ describe("the rollup's epoch duration in the chain info", () => {
     });
 
     it.each(ROLLUP_CHANGES)(
-      "is not served when %s changes and the message carries none, and is once a message carries the new rollup's",
+      "is cleared, both values, when %s changes and the message carries none",
       async (_what, changed) => {
         await send(fromEthereumListener, withTiming(TIMING));
         expect(
@@ -220,11 +217,6 @@ describe("the rollup's epoch duration in the chain info", () => {
           genesisTime: undefined,
           bumped: true,
         });
-        expect(
-          await timingAfter(() =>
-            send(fromEthereumListener, withTiming(TIMING, changed)),
-          ),
-        ).toEqual({ ...TIMING, bumped: true });
       },
     );
 

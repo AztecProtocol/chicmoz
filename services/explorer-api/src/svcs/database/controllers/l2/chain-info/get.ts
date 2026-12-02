@@ -4,9 +4,8 @@ import {
   type L2NetworkId,
   chicmozChainInfoSchema,
 } from "@chicmoz-pkg/types";
-import { desc, eq, getTableColumns } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { l2ChainInfoTable } from "../../../schema/l2/chain-info.js";
-import { slotTimingOfStoredRollup } from "../../l2-checkpoint/matched-block.js";
 import { getCurrentRollupVersion } from "./rollup-version-cache.js";
 
 type ChicmozChainInfoWithTokenMetadata = ChicmozChainInfo & {
@@ -20,15 +19,7 @@ export async function getL2ChainInfo(
   l2NetworkId: L2NetworkId,
 ): Promise<ChicmozChainInfo | null> {
   const result = await db()
-    .select({
-      ...getTableColumns(l2ChainInfoTable),
-      slotDuration: slotTimingOfStoredRollup(
-        l2ChainInfoTable.slotDuration,
-      ).mapWith(l2ChainInfoTable.slotDuration),
-      genesisTime: slotTimingOfStoredRollup(
-        l2ChainInfoTable.genesisTime,
-      ).mapWith(l2ChainInfoTable.genesisTime),
-    })
+    .select()
     .from(l2ChainInfoTable)
     .where(eq(l2ChainInfoTable.l2NetworkId, l2NetworkId))
     .orderBy(desc(l2ChainInfoTable.updatedAt))

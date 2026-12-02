@@ -30,21 +30,12 @@ export type DbReader = {
   ) => Promise<PgQueryResultKind<NodePgQueryResultHKT, TRow>>;
 };
 
-const storedRollupAddress = sql`lower(${l2ChainInfoTable.l1ContractAddresses} ->> 'rollupAddress')`;
-
-/**
- * An `l2_chain_info` slot timing column, NULL unless the timing was read for
- * the row's own rollup version and address.
- */
-export const slotTimingOfStoredRollup = (column: SQLWrapper): SQL =>
-  sql`CASE WHEN ${l2ChainInfoTable.slotTimingRollupVersion} = ${l2ChainInfoTable.rollupVersion} AND ${l2ChainInfoTable.slotTimingRollupAddress} = ${storedRollupAddress} THEN ${column} END`;
-
 /**
  * The current rollup in `l2_chain_info`: its `address`, lower-cased, its
  * `epoch_duration` and `rollup_version`, and its `slot_duration` and
  * `genesis_time`. No row while there is no chain info.
  */
-export const currentRollup: SQL = sql`(SELECT ${storedRollupAddress} AS address, ${l2ChainInfoTable.epochDuration}, ${l2ChainInfoTable.rollupVersion}, ${slotTimingOfStoredRollup(l2ChainInfoTable.slotDuration)} AS slot_duration, ${slotTimingOfStoredRollup(l2ChainInfoTable.genesisTime)} AS genesis_time FROM ${l2ChainInfoTable} WHERE ${l2ChainInfoTable.l2NetworkId} = ${L2_NETWORK_ID})`;
+export const currentRollup: SQL = sql`(SELECT lower(${l2ChainInfoTable.l1ContractAddresses} ->> 'rollupAddress') AS address, ${l2ChainInfoTable.epochDuration}, ${l2ChainInfoTable.rollupVersion}, ${l2ChainInfoTable.slotDuration}, ${l2ChainInfoTable.genesisTime} FROM ${l2ChainInfoTable} WHERE ${l2ChainInfoTable.l2NetworkId} = ${L2_NETWORK_ID})`;
 
 /** The current rollup's address, lower-cased; NULL while there is no chain info. */
 export const currentRollupAddress: SQL = sql`(SELECT r.address FROM ${currentRollup} r)`;

@@ -1,1 +1,1 @@
-ALTER TABLE "l2_chain_info" ADD COLUMN IF NOT EXISTS "slot_duration" integer, ADD COLUMN IF NOT EXISTS "genesis_time" bigint, ADD COLUMN IF NOT EXISTS "slot_timing_rollup_address" varchar(42), ADD COLUMN IF NOT EXISTS "slot_timing_rollup_version" bigint;
+ALTER TABLE "l2_chain_info" ADD COLUMN IF NOT EXISTS "slot_duration" integer, ADD COLUMN IF NOT EXISTS "genesis_time" bigint;
