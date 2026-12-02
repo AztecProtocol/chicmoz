@@ -74,7 +74,8 @@ it("never retries an attempt whose migration committed, so TOTAL_DB_RESET runs o
   expect(exit).not.toHaveBeenCalled();
   expect(h.migrate).toHaveBeenCalledTimes(1);
   expect(h.queries.filter((q) => q.startsWith("DROP SCHEMA"))).toHaveLength(1);
-});
+  // Room for one 5 s backoff, so a retry fails the counts above rather than the timeout.
+}, 15_000);
 
 it.each([
   [
