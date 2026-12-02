@@ -18,6 +18,7 @@ import { readEndpoints } from "./endpoints.js";
 import {
   type Expected,
   expectedBlocks,
+  rollupEpochClose,
   rollupEpochDuration,
 } from "./oracle.js";
 import { type SentTx, sendTx } from "./send-tx.js";
@@ -224,11 +225,12 @@ describe("explorer pipeline on a local Aztec network", () => {
     );
   });
 
-  it("serves the transaction's epoch with the rollup's slots and its checkpoints as the checkpoint list gives them, alone and in its list page", async () => {
+  it("serves the transaction's epoch with the rollup's slots, its close and its checkpoints as the checkpoint list gives them, alone and in its list page", async () => {
     const own = ownBlock();
     const epochDuration = await rollupEpochDuration(node, endpoints.anvilUrl);
     const epochNumber = Math.floor(own.slot / epochDuration);
     const firstSlot = epochNumber * epochDuration;
+    const close = await rollupEpochClose(node, endpoints.anvilUrl, epochNumber);
     // Later blocks can join the epoch, so the oracle knows its checkpoints up
     // to the transaction's.
     const known = [
@@ -257,6 +259,17 @@ describe("explorer pipeline on a local Aztec network", () => {
           firstSlot,
           lastSlot: firstSlot + epochDuration - 1,
         });
+        expect(
+          {
+            slotDuration: epoch.slotDuration,
+            endTimestamp: epoch.endTimestamp,
+          },
+          "close",
+        ).toEqual(close);
+        expect(
+          epoch.lastBlockTimestamp,
+          "last block before the close",
+        ).toBeLessThan(close.endTimestamp);
         expect(
           epoch.checkpoints
             .map((c) => Number(c.checkpointNumber))
