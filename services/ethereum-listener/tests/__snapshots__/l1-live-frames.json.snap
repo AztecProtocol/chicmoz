@@ -1,0 +1,509 @@
+[
+  {
+    "at": "11969282:36 governance.Proposed",
+    "frames": [
+      {
+        "event": "L1_GOVERNANCE_PROPOSED_EVENT",
+        "payload": {
+          "activeThrough": 1792672596000,
+          "cachedState": "Pending",
+          "configuration": {
+            "executionDelay": "60",
+            "gracePeriod": "3600",
+            "minimumVotes": "1000000000000000000000000",
+            "quorum": "100000000000000000",
+            "requiredYeaMargin": "40000000000000000",
+            "votingDelay": "60",
+            "votingDuration": "3600"
+          },
+          "executableThrough": 1792676256000,
+          "governanceProposerAddress": "0x01C7D4ca153748D2377968Fef22894cB162E9480",
+          "isFinalized": false,
+          "l1BlockHash": "0x8e2c427852a488f2f9eede1a5a42804a4bc46f7c3405ea14965012a9e13213d3",
+          "l1BlockNumber": "11969282",
+          "l1BlockTimestamp": 1792668936000,
+          "l1LogIndex": 36,
+          "l1TransactionHash": "0x9201b09b633dc5db0146a7ce1f9c519c1dea52347e20c3a257d18e6e7e9f45e4",
+          "originalPayloadAddress": "0x1111111111111111111111111111111111111111",
+          "pendingThrough": 1792668996000,
+          "proposalAddress": "0x5e9d4e98a9258951fCBbe644d6cBF122845F93be",
+          "proposalId": "8",
+          "proposer": "0x01C7D4ca153748D2377968Fef22894cB162E9480",
+          "queuedThrough": 1792672656000,
+          "snapshotTotalPower": "1000000000000000000000000000",
+          "state": "Active",
+          "summedNay": "100000000000000000000000",
+          "summedYea": "2000000000000000000000000",
+          "uri": "https://example.com/payload.md",
+          "votesNeeded": "100000000000000000000000000"
+        }
+      }
+    ]
+  },
+  {
+    "at": "11969294:442 governance.VoteCast",
+    "frames": [
+      {
+        "event": "L1_GOVERNANCE_VOTE_CAST_EVENT",
+        "payload": {
+          "amount": "682500000000000000000000000",
+          "cachedState": "Pending",
+          "isFinalized": false,
+          "l1BlockHash": "0x0c8ad57386c987a297c3dab1252f538a7e7b4224ded7472d67cd9844f91ba26c",
+          "l1BlockNumber": "11969294",
+          "l1BlockTimestamp": 1792669080000,
+          "l1LogIndex": 442,
+          "l1TransactionHash": "0x486a5d3f73c20f666dc60644103c42a59e14398f13756fe9f4b7d126a0bfd5d9",
+          "proposalId": "8",
+          "snapshotTotalPower": "1000000000000000000000000000",
+          "state": "Active",
+          "summedNay": "100000000000000000000000",
+          "summedYea": "2000000000000000000000000",
+          "support": true,
+          "voter": "0x3b218d0F26d15B36C715cB06c949210a0d630637",
+          "votesNeeded": "100000000000000000000000000"
+        }
+      }
+    ]
+  },
+  {
+    "at": "11969334:83 registry.CanonicalRollupUpdated",
+    "frames": [
+      {
+        "event": "L1_GENERIC_CONTRACT_EVENT",
+        "payload": {
+          "eventArgs": {
+            "instance": "0x1f435a7F2dA358caF887A470FAeEE7d5D5f4eFBA",
+            "version": "679261766"
+          },
+          "eventName": "CanonicalRollupUpdated",
+          "isFinalized": false,
+          "l1BlockHash": "0x3f0033239281b4ad5a369e75394f7aa2ee7bfe14e5050df40734d2c87f809de2",
+          "l1BlockNumber": {
+            "$bigint": "11969334"
+          },
+          "l1BlockTimestamp": 1792669572000,
+          "l1ContractAddress": "0xa0bfb1b494fb49041e5c6e8c2c1be09cd171c6ba",
+          "l1LogIndex": 83,
+          "l1TransactionHash": "0x1623677fb691097c6ae6f99d1de68056753a33a1d148c660a3c459fa7cced381"
+        }
+      }
+    ]
+  },
+  {
+    "at": "11969334:84 governance.ProposalExecuted",
+    "frames": [
+      {
+        "event": "L1_GOVERNANCE_PROPOSAL_EXECUTED_EVENT",
+        "payload": {
+          "cachedState": "Pending",
+          "isFinalized": false,
+          "l1BlockHash": "0x3f0033239281b4ad5a369e75394f7aa2ee7bfe14e5050df40734d2c87f809de2",
+          "l1BlockNumber": "11969334",
+          "l1BlockTimestamp": 1792669572000,
+          "l1LogIndex": 84,
+          "l1TransactionHash": "0x1623677fb691097c6ae6f99d1de68056753a33a1d148c660a3c459fa7cced381",
+          "proposalId": "8",
+          "snapshotTotalPower": "1000000000000000000000000000",
+          "state": "Active",
+          "summedNay": "100000000000000000000000",
+          "summedYea": "2000000000000000000000000",
+          "votesNeeded": "100000000000000000000000000"
+        }
+      }
+    ]
+  },
+  {
+    "at": "11992935:102 rollup.PrunedPending",
+    "frames": [
+      {
+        "event": "L1_GENERIC_CONTRACT_EVENT",
+        "payload": {
+          "eventArgs": {
+            "pendingCheckpointNumber": "3886",
+            "provenCheckpointNumber": "3822"
+          },
+          "eventName": "PrunedPending",
+          "isFinalized": false,
+          "l1BlockHash": "0x3c8e89f114867ac67a3b448e038dbbd7406f3a42532428b5ea5652544c4c1614",
+          "l1BlockNumber": {
+            "$bigint": "11992935"
+          },
+          "l1BlockTimestamp": 1792956468000,
+          "l1ContractAddress": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+          "l1LogIndex": 102,
+          "l1TransactionHash": "0xf752316b70da0f5feda773b589919b08aa1bd809ec2e4152da6aaab35914cdd4"
+        }
+      }
+    ]
+  },
+  {
+    "at": "12048442:130 rollup.WithdrawInitiated",
+    "frames": [
+      {
+        "event": "L1_GENERIC_CONTRACT_EVENT",
+        "payload": {
+          "eventArgs": {
+            "amount": "100000000000000000000000",
+            "attester": "0x5b95A88eEe8fC506bcBc13c819E7816BE3B202fc",
+            "recipient": "0x86aF665D9039Ea73c3f81aD2978572cf20e46531"
+          },
+          "eventName": "WithdrawInitiated",
+          "isFinalized": false,
+          "l1BlockHash": "0xf1f808b971575d919c358e52d1250154181e77ed85714547f1fcc88d80398694",
+          "l1BlockNumber": {
+            "$bigint": "12048442"
+          },
+          "l1BlockTimestamp": 1793626068000,
+          "l1ContractAddress": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+          "l1LogIndex": 130,
+          "l1TransactionHash": "0x3d774f8fa968293df120dc667eea82253329e844c22bdbbfcbc662e1ff09ce62"
+        }
+      }
+    ]
+  },
+  {
+    "at": "12049326:172 rollup.WithdrawFinalized",
+    "frames": [
+      {
+        "event": "L1_GENERIC_CONTRACT_EVENT",
+        "payload": {
+          "eventArgs": {
+            "amount": "100000000000000000000000",
+            "attester": "0x5b95A88eEe8fC506bcBc13c819E7816BE3B202fc",
+            "recipient": "0x86aF665D9039Ea73c3f81aD2978572cf20e46531"
+          },
+          "eventName": "WithdrawFinalized",
+          "isFinalized": false,
+          "l1BlockHash": "0x24af892d38b0c45eb49732ffefb6c580a78a577fd002c6448da62ac0a7054ca3",
+          "l1BlockNumber": {
+            "$bigint": "12049326"
+          },
+          "l1BlockTimestamp": 1793636748000,
+          "l1ContractAddress": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+          "l1LogIndex": 172,
+          "l1TransactionHash": "0x077ceffc0b7a517f3158fce478da5b0e24ec770e0c435647d857e5f30ac5b2aa"
+        }
+      }
+    ]
+  },
+  {
+    "at": "12109851:307 rollup.ValidatorQueued",
+    "frames": [
+      {
+        "event": "L1_GENERIC_CONTRACT_EVENT",
+        "payload": {
+          "eventArgs": {
+            "attester": "0x4b7EA307821Bba59614F143693445725F7D906A6",
+            "withdrawer": "0x7Bf737252dA367D925256382aE01990C0232b872"
+          },
+          "eventName": "ValidatorQueued",
+          "isFinalized": false,
+          "l1BlockHash": "0x03b6cd1ddab16fc775c3c5e0ce81b529c0445d6f6f10c0e139faddc890451f15",
+          "l1BlockNumber": {
+            "$bigint": "12109851"
+          },
+          "l1BlockTimestamp": 1794377076000,
+          "l1ContractAddress": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+          "l1LogIndex": 307,
+          "l1TransactionHash": "0x6e768262410c6c1979d0840d426c8615b6d40f34a0be3338cc88177e0238baca"
+        }
+      }
+    ]
+  },
+  {
+    "at": "12124383:16 rollup.Deposit",
+    "frames": [
+      {
+        "event": "L1_GENERIC_CONTRACT_EVENT",
+        "payload": {
+          "eventArgs": {
+            "amount": "200000000000000000000000",
+            "attester": "0x3235c77ABE65450fCbb521c8505391A3E5C8da85",
+            "proofOfPossession": {
+              "x": "18353198483352847746878493452435648794462148438732858126115136536784411985207",
+              "y": "6385894845406885347820884134925573563635557553307989474905723192166449138495"
+            },
+            "publicKeyInG1": {
+              "x": "21021369418599469873171628819529735616396427076743903294169361706988215954857",
+              "y": "11816094836613712706684318958532983763766220490294572383494515908618644089047"
+            },
+            "publicKeyInG2": {
+              "x0": "6537932663858031086492819305561241149933677708895837346869919138614692449497",
+              "x1": "3614279624613510512563387840567178276456783866782919152908264356923193289993",
+              "y0": "12681275743482841255782192844196304864989452616466163454094392764509609217431",
+              "y1": "13944146510955096605584133002645699703416248744030902221506656916542933885970"
+            },
+            "withdrawer": "0xB2b1aC036a9c88Ffc245389a4982223a8B839072"
+          },
+          "eventName": "Deposit",
+          "isFinalized": false,
+          "l1BlockHash": "0x841af40e648fefebd61ca70a082ecd75f27fbf53c35a1573d106c8f12eefff1c",
+          "l1BlockNumber": {
+            "$bigint": "12124383"
+          },
+          "l1BlockTimestamp": 1794553776000,
+          "l1ContractAddress": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+          "l1LogIndex": 16,
+          "l1TransactionHash": "0x40006ce49d70de8ac3ba843b7e1a905ee7e38165aec37a8f65e22e166aec5387"
+        }
+      }
+    ]
+  },
+  {
+    "at": "12130024:30 rollup.Slashed",
+    "frames": [
+      {
+        "event": "L1_GENERIC_CONTRACT_EVENT",
+        "payload": {
+          "eventArgs": {
+            "amount": "100000000000000000000000",
+            "attester": "0x4b7EA307821Bba59614F143693445725F7D906A6"
+          },
+          "eventName": "Slashed",
+          "isFinalized": false,
+          "l1BlockHash": "0x87f752742f3e9c2323f62c012f02031b56dfc922cf2ba967096e66d04acae2be",
+          "l1BlockNumber": {
+            "$bigint": "12130024"
+          },
+          "l1BlockTimestamp": 1794622044000,
+          "l1ContractAddress": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+          "l1LogIndex": 30,
+          "l1TransactionHash": "0xace7294ead6106db06d5c09520130ba583bd1a682c3854bf1e3e3d493f77dc23"
+        }
+      }
+    ]
+  },
+  {
+    "at": "12168183:174 feeJuicePortal.DepositToAztecPublic",
+    "frames": [
+      {
+        "event": "L1_FEE_JUICE_PORTAL_DEPOSIT_EVENT",
+        "payload": {
+          "amount": "1000000000000000000000",
+          "index": "3487",
+          "isFinalized": false,
+          "key": "0x008b75ab3e522b2d8a62948f09db17c0f4ba3b3f4b9e6b342bf5723a3fa5eff0",
+          "l1BlockHash": "0xd373900cc034f5a6eac9d6bc2194ec2c7e557e9df9c879197d32cdded3dcc11d",
+          "l1BlockNumber": "12168183",
+          "l1BlockTimestamp": 1795088376000,
+          "l1ContractAddress": "0xe59acba462a0324b1d619a7a1b219419f156f505",
+          "l1LogIndex": 174,
+          "l1Sender": "0xab9ad51e9838325fd61a76ed9ae5ace3896f232b",
+          "l1TransactionHash": "0x2050c37e80d667366d9f2768c8c5514be5f328a9a6f8ee88472498019dfc2e7e",
+          "secretHash": "0x125d729e69fd88cd8923813073df8317962b1e41ca9f0f158840c7f1d59cd9dd",
+          "to": "0x2cbf857a43f5e01983c3ec6da10e7e3c4cd215fca8e43a45e11c8f7fb49b51d5"
+        }
+      }
+    ]
+  },
+  {
+    "at": "12257553:32 feeJuicePortal.FeesDistributed",
+    "frames": [
+      {
+        "event": "L1_GENERIC_CONTRACT_EVENT",
+        "payload": {
+          "eventArgs": {
+            "amount": "2936257863011929300000",
+            "to": "0x1f435a7F2dA358caF887A470FAeEE7d5D5f4eFBA"
+          },
+          "eventName": "FeesDistributed",
+          "isFinalized": false,
+          "l1BlockHash": "0x522732fe01a3eea930900ea4636983426dac8e43a3023edb99b5166916c18743",
+          "l1BlockNumber": {
+            "$bigint": "12257553"
+          },
+          "l1BlockTimestamp": 1796225880000,
+          "l1ContractAddress": "0xe59acba462a0324b1d619a7a1b219419f156f505",
+          "l1LogIndex": 32,
+          "l1TransactionHash": "0x66b51409be49d5a6e50c79c142c51a29e55a7ec4ee188c198c340304c0f05a26"
+        }
+      }
+    ]
+  },
+  {
+    "at": "12257723:53 rollup.CheckpointProposed",
+    "frames": [
+      {
+        "event": "L1_L2_BLOCK_PROPOSED_EVENT",
+        "payload": {
+          "archive": "0x12645119282c81cfe42f2f955641e03d323e18c5bd9ffcde42271337ee45318b",
+          "checkpointNumber": "49100",
+          "isFinalized": false,
+          "l1BlockHash": "0xf2cd50b197a7a25d3cf84364777955ac5be9a40e4184755ace0a25a1126b6d9e",
+          "l1BlockNumber": "12257723",
+          "l1BlockTimestamp": 1796228148000,
+          "l1ContractAddress": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+          "l1TransactionHash": "0x8ca959977529444dd2ba2182142aebc2367e505c40f54176fc014d9b978a5afb",
+          "l2BlockNumber": "49100"
+        }
+      }
+    ]
+  },
+  {
+    "at": "12257723:207 rollup.L2ProofVerified",
+    "frames": [
+      {
+        "event": "L1_L2_PROOF_VERIFIED_EVENT",
+        "payload": {
+          "checkpointNumber": "49096",
+          "isFinalized": false,
+          "l1BlockHash": "0xf2cd50b197a7a25d3cf84364777955ac5be9a40e4184755ace0a25a1126b6d9e",
+          "l1BlockNumber": "12257723",
+          "l1BlockTimestamp": 1796228148000,
+          "l1ContractAddress": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+          "l1TransactionHash": "0x5993396385dfe4980531c2c8c9cdec79ada534ab138086066ed6b5964fc77167",
+          "l2BlockNumber": "49096",
+          "proverId": "0xA09d54BcFB72099c286c5FBBC044A5d1873e99b2"
+        }
+      }
+    ]
+  },
+  {
+    "at": "12257758:0 governance.ConfigurationUpdated",
+    "frames": [
+      {
+        "event": "L1_GOVERNANCE_CONFIG_UPDATED_EVENT",
+        "payload": {
+          "configuration": {
+            "executionDelay": "60",
+            "gracePeriod": "3600",
+            "minimumVotes": "1000000000000000000000000",
+            "proposeConfig": {
+              "lockAmount": "10000000000000000000000000",
+              "lockDelay": "86400"
+            },
+            "quorum": "100000000000000000",
+            "requiredYeaMargin": "40000000000000000",
+            "votingDelay": "60",
+            "votingDuration": "3600"
+          },
+          "isFinalized": false,
+          "l1BlockHash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "l1BlockNumber": "12257758",
+          "l1BlockTimestamp": 1796228568000,
+          "l1LogIndex": 0,
+          "l1TransactionHash": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7"
+        }
+      }
+    ]
+  },
+  {
+    "at": "12257758:1 governance.GovernanceProposerUpdated",
+    "frames": [
+      {
+        "event": "L1_GOVERNANCE_PROPOSER_UPDATED_EVENT",
+        "payload": {
+          "governanceProposerAddress": "0x01C7D4ca153748D2377968Fef22894cB162E9480",
+          "isFinalized": false,
+          "l1BlockHash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "l1BlockNumber": "12257758",
+          "l1BlockTimestamp": 1796228568000,
+          "l1LogIndex": 1,
+          "l1TransactionHash": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7"
+        }
+      }
+    ]
+  },
+  {
+    "at": "12257758:2 governance.ProposalDropped",
+    "frames": [
+      {
+        "event": "L1_GOVERNANCE_PROPOSAL_DROPPED_EVENT",
+        "payload": {
+          "cachedState": "Pending",
+          "isFinalized": false,
+          "l1BlockHash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "l1BlockNumber": "12257758",
+          "l1BlockTimestamp": 1796228568000,
+          "l1LogIndex": 2,
+          "l1TransactionHash": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7",
+          "proposalId": "9",
+          "snapshotTotalPower": "1000000000000000000000000000",
+          "state": "Active",
+          "summedNay": "100000000000000000000000",
+          "summedYea": "2000000000000000000000000",
+          "votesNeeded": "100000000000000000000000000"
+        }
+      }
+    ]
+  },
+  {
+    "at": "12257758:3 governanceProposer.SignalCast",
+    "frames": [
+      {
+        "event": "L1_GOVERNANCE_SIGNAL_CAST_EVENT",
+        "payload": {
+          "isFinalized": false,
+          "l1BlockHash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "l1BlockNumber": "12257758",
+          "l1BlockTimestamp": 1796228568000,
+          "l1LogIndex": 3,
+          "l1TransactionHash": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7",
+          "payloadAddress": "0x5a5A5a5a5A5a5a5a5a5A5a5A5A5a5a5A5A5A5A5A",
+          "round": "12",
+          "signaler": "0x5151515151515151515151515151515151515151"
+        }
+      }
+    ]
+  },
+  {
+    "at": "12257758:4 governanceProposer.PayloadSubmittable",
+    "frames": [
+      {
+        "event": "L1_GOVERNANCE_PAYLOAD_SUBMITTABLE_EVENT",
+        "payload": {
+          "isFinalized": false,
+          "l1BlockHash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "l1BlockNumber": "12257758",
+          "l1BlockTimestamp": 1796228568000,
+          "l1LogIndex": 4,
+          "l1TransactionHash": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7",
+          "payloadAddress": "0x5a5A5a5a5A5a5a5a5a5A5a5A5A5a5a5A5A5A5A5A",
+          "round": "12"
+        }
+      }
+    ]
+  },
+  {
+    "at": "12257758:5 governanceProposer.PayloadSubmitted",
+    "frames": [
+      {
+        "event": "L1_GOVERNANCE_PAYLOAD_SUBMITTED_EVENT",
+        "payload": {
+          "isFinalized": false,
+          "l1BlockHash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "l1BlockNumber": "12257758",
+          "l1BlockTimestamp": 1796228568000,
+          "l1LogIndex": 5,
+          "l1TransactionHash": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7",
+          "payloadAddress": "0x5a5A5a5a5A5a5a5a5a5A5a5A5A5a5a5A5A5A5A5A",
+          "round": "12"
+        }
+      }
+    ]
+  },
+  {
+    "at": "12257758:6 rollup.CheckpointInvalidated",
+    "frames": [
+      {
+        "event": "L1_GENERIC_CONTRACT_EVENT",
+        "payload": {
+          "eventArgs": {
+            "checkpointNumber": "47001"
+          },
+          "eventName": "CheckpointInvalidated",
+          "isFinalized": false,
+          "l1BlockHash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "l1BlockNumber": {
+            "$bigint": "12257758"
+          },
+          "l1BlockTimestamp": 1796228568000,
+          "l1ContractAddress": "0x1f435a7F2dA358caF887A470FAeEE7d5D5f4eFBA",
+          "l1LogIndex": 6,
+          "l1TransactionHash": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7"
+        }
+      }
+    ]
+  }
+]
