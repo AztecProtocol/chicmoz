@@ -78,17 +78,17 @@ export const BlocksPage: FC = () => {
       return sortDir === "asc" ? d : -d;
     });
   }, [blocks, sortKey, sortDir]);
-  // Only the newest page in its default order shows blocks as they come;
-  // a placeholder is the page the table is leaving.
+  // Only the newest page in its default order shows blocks as they come.
+  // A placeholder is the page the table is leaving: until this page answers,
+  // it has no rows of its own, as on a first load.
   const newBlocks = useArrivedKeys(
-    sortedBlocks.map((b) => b.blockHash),
+    blocksPlaceholder ? [] : sortedBlocks.map((b) => b.blockHash),
     {
       enabled:
         page === 0 &&
         backendStatusFilter === undefined &&
         sortKey === "height" &&
-        sortDir === "desc" &&
-        !blocksPlaceholder,
+        sortDir === "desc",
       answeredAt: blocksAnsweredAt,
     },
   );
