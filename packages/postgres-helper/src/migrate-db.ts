@@ -5,6 +5,11 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { dbCredentials } from "./environment.js";
 import { backOff } from "exponential-backoff";
 import pg, { PoolClient } from "pg";
+import {
+  isLockTimeout,
+  migrationRetry,
+  migratorOptions,
+} from "./lock-timeout.js";
 
 class MyLogger implements Logger {
   logQuery(query: string): void {
@@ -26,43 +31,46 @@ async function printTableList(client: PoolClient, ID: string): Promise<void> {
   console.log("==============================");
 }
 
-async function tryMigrate(pool: pg.Pool, db: ReturnType<typeof drizzle>) {
+async function tryMigrate(pool: pg.Pool, attempt: number) {
   const client = await pool.connect();
-  await printTableList(client, "BEFORE MIGRATION");
-  if (TOTAL_DB_RESET) {
-    try {
-      await dropAllTables(client);
-    } catch (e) {
-      console.log("🤷‍♂️ Could not drop tables, perhaps already dropped?");
+  try {
+    const { rows } = await client.query<{ lock_timeout: string }>(
+      "SHOW lock_timeout"
+    );
+    console.log(`🔒 Attempt ${attempt}: lock_timeout ${rows[0].lock_timeout}`);
+    await printTableList(client, "BEFORE MIGRATION");
+    if (TOTAL_DB_RESET) {
+      try {
+        await dropAllTables(client);
+      } catch (e) {
+        if (isLockTimeout(e)) {
+          throw e;
+        }
+        console.log("🤷‍♂️ Could not drop tables, perhaps already dropped?");
+      }
     }
-  }
 
-  await migrate(db, { migrationsFolder: "./migrations" });
-  await printTableList(client, "AFTER MIGRATION");
-  client.release();
+    // Bound to this client, the migration runs in the session read above.
+    await migrate(drizzle(client, { logger: new MyLogger() }), {
+      migrationsFolder: "./migrations",
+    });
+    await printTableList(client, "AFTER MIGRATION");
+  } finally {
+    client.release();
+  }
   console.log("👌 Client released");
 }
 
-async function run(
-  dbCredentials: pg.PoolConfig,
-  db: ReturnType<typeof drizzle>
-) {
+async function run(dbCredentials: pg.PoolConfig, pool: pg.Pool) {
   console.log("🥸 Running migrations...");
   console.log(
     `host: ${dbCredentials.host} port: ${dbCredentials.port} db: ${dbCredentials.database} user: ${dbCredentials.user}`
   );
-  await backOff(() => tryMigrate(new pg.Pool(dbCredentials), db), {
+  let attempt = 0;
+  await backOff(() => tryMigrate(pool, (attempt += 1)), {
     maxDelay: 10000,
     numOfAttempts: retries,
-    retry: (e, attemptNumber: number) => {
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-      if (e.code === "ECONNREFUSED") {
-        console.log(`Retrying attempt ${attemptNumber} of ${retries}...`);
-        return true;
-      }
-      console.error(e);
-      return false;
-    },
+    retry: migrationRetry(retries),
   });
   console.log("🤩 Migrations complete!");
   if (TOTAL_DB_RESET) {console.log("🔥🔥🔥 Total DB reset!");}
@@ -79,10 +87,9 @@ async function dropAllTables(client: PoolClient) {
 }
 
 export async function runMigrations() {
-  const pool = new pg.Pool(dbCredentials);
-  const db = drizzle(pool, { logger: new MyLogger() });
+  const pool = new pg.Pool({ ...dbCredentials, options: migratorOptions() });
   try {
-    await run(dbCredentials, db);
+    await run(dbCredentials, pool);
     await pool.end();
     console.log("👋 Pool closed!");
   } catch (e) {

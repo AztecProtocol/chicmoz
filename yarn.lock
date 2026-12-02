@@ -1563,6 +1563,8 @@ __metadata:
     exponential-backoff: "npm:3.1.1"
     pg: "npm:8.11.3"
     typescript: "npm:5.8.3"
+    vite: "npm:8.3.8"
+    vitest: "npm:5.1.0"
   languageName: unknown
   linkType: soft
 
