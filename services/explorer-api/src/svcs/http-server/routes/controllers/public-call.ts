@@ -1,10 +1,9 @@
+import { PUBLIC_CALL_REQUESTS_PAGING } from "@chicmoz-pkg/types";
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
 import { type PublicCallRequestsFilter } from "../../../database/controllers/l2Public-call/index.js";
 import { controllers as db } from "../../../database/index.js";
 import {
-  PUBLIC_CALL_REQUESTS_MAX_OFFSET,
-  PUBLIC_CALL_REQUESTS_PAGE_LIMIT,
   getPublicCallRequestsSchema,
   getPublicCallRequestsSummarySchema,
   getTxEffectsByTxHashSchema,
@@ -103,8 +102,8 @@ export const openapi_GET_PUBLIC_CALL_REQUESTS: OpenAPIObject["paths"] = {
           schema: {
             type: "integer",
             minimum: 1,
-            maximum: PUBLIC_CALL_REQUESTS_PAGE_LIMIT.max,
-            default: PUBLIC_CALL_REQUESTS_PAGE_LIMIT.default,
+            maximum: PUBLIC_CALL_REQUESTS_PAGING.maxLimit,
+            default: PUBLIC_CALL_REQUESTS_PAGING.defaultLimit,
           },
         },
         {
@@ -114,7 +113,7 @@ export const openapi_GET_PUBLIC_CALL_REQUESTS: OpenAPIObject["paths"] = {
           schema: {
             type: "integer",
             minimum: 0,
-            maximum: PUBLIC_CALL_REQUESTS_MAX_OFFSET,
+            maximum: PUBLIC_CALL_REQUESTS_PAGING.maxOffset,
             default: 0,
           },
         },

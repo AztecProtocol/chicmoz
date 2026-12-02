@@ -45,6 +45,13 @@ export const publicCallRequestSchema = z.object({
     .optional(),
 });
 
+/** The pages GET /l2/public-call-requests serves: `limit` up to `maxLimit`, `offset` up to `maxOffset`. */
+export const PUBLIC_CALL_REQUESTS_PAGING = {
+  defaultLimit: 20,
+  maxLimit: 100,
+  maxOffset: 10_000_000,
+} as const;
+
 /** Figures over every public call of one contract or one sender, not over one page of them. */
 export const publicCallRequestsSummarySchema = z.object({
   total: z.number().int().nonnegative(),

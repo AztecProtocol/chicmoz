@@ -2,6 +2,7 @@ import { verifyInstanceDeploymentPayloadSchema } from "@chicmoz-pkg/contract-ver
 import {
   NODE_ENV,
   NodeEnv,
+  PUBLIC_CALL_REQUESTS_PAGING,
   chicmozL2BlockSchema,
   chicmozL2ContractInstanceDeployerMetadataSchema,
   chicmozL2RpcNodeSchema,
@@ -229,9 +230,6 @@ const queryIntegerSchema = (min: number, max: number) =>
     .transform(Number)
     .pipe(z.number().int().min(min).max(max));
 
-export const PUBLIC_CALL_REQUESTS_PAGE_LIMIT = { max: 100, default: 20 };
-export const PUBLIC_CALL_REQUESTS_MAX_OFFSET = 10_000_000;
-
 /**
  * One 32-byte address in any letter case, lowercased: addresses are stored
  * lowercase, and the lookup and the cache key must both see that one form.
@@ -248,10 +246,13 @@ const publicCallRequestsFilterSchema = z.object({
 
 export const getPublicCallRequestsSchema = z.object({
   query: publicCallRequestsFilterSchema.extend({
-    limit: queryIntegerSchema(1, PUBLIC_CALL_REQUESTS_PAGE_LIMIT.max).default(
-      PUBLIC_CALL_REQUESTS_PAGE_LIMIT.default,
+    limit: queryIntegerSchema(1, PUBLIC_CALL_REQUESTS_PAGING.maxLimit).default(
+      PUBLIC_CALL_REQUESTS_PAGING.defaultLimit,
     ),
-    offset: queryIntegerSchema(0, PUBLIC_CALL_REQUESTS_MAX_OFFSET).default(0),
+    offset: queryIntegerSchema(
+      0,
+      PUBLIC_CALL_REQUESTS_PAGING.maxOffset,
+    ).default(0),
   }),
 });
 
