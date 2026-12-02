@@ -4,11 +4,12 @@ import { type ChicmozL2RpcNodeError } from "@chicmoz-pkg/types";
 // character class keeps a trailing colon or period out of the match. Node
 // prints an ES module's stack frames as file URLs, which name no node.
 //
-// The part from `://` on is optional so that a run of scheme characters
-// without it still matches, as itself, and the scan resumes after the run: a
-// failed match would resume one character in and rescan the rest of the run
-// from each word boundary inside it, in time quadratic in its length. A match
-// without that part is not a URL.
+// The part from `://` on is optional, so the first letter on a word boundary
+// takes the rest of its run of scheme characters even when no URL follows,
+// and the scan resumes after the run: a failed match would resume one
+// character in and rescan the rest of the run from each word boundary inside
+// it, in time quadratic in its length. A match without that part is not a
+// URL.
 const URL_PATTERN =
   /\b(?!file:)[a-z][a-z0-9+.-]*(:\/\/[^\s"'<>]*[^\s"'<>.,:;)])?/gi;
 
