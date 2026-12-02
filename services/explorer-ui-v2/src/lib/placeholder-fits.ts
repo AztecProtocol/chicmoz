@@ -5,7 +5,13 @@ const TEXT_WIDTH_PROPERTIES = [
   "font-weight",
   "font-style",
   "font-stretch",
-  "font-variant",
+  // Longhands: the shorthand serializes as "" when only some are set.
+  "font-variant-caps",
+  "font-variant-numeric",
+  "font-variant-ligatures",
+  "font-variant-east-asian",
+  "font-variant-position",
+  "font-variant-alternates",
   "font-feature-settings",
   "font-variation-settings",
   "font-kerning",
@@ -17,14 +23,20 @@ const TEXT_WIDTH_PROPERTIES = [
 /** Room left spare, so a box at the exact boundary never clips the text. */
 const MARGIN_PX = 1;
 
-const px = (value: string) => parseFloat(value) || 0;
+/**
+ * A resolved length in px; NaN for anything else, such as "auto" on an
+ * element with no layout box.
+ */
+const px = (value: string) =>
+  value.endsWith("px") ? parseFloat(value) : Number.NaN;
 
 /**
  * Whether `text` fits, unclipped, inside `input`'s padding when drawn in the
  * input's placeholder style. Both sides are fractional layout widths read
- * from computed styles, which neither rounding nor transforms change. A
- * browser that reports no separate placeholder style gives the input's own,
- * so the check then uses that.
+ * from computed styles, which neither rounding nor transforms change; where
+ * either has no layout box, the text does not fit. A browser that reports no
+ * separate placeholder style gives the input's own, so the check then uses
+ * that.
  */
 export const placeholderFits = (
   input: HTMLInputElement,
@@ -52,5 +64,8 @@ export const placeholderFits = (
   document.body.appendChild(probe);
   const width = px(getComputedStyle(probe).width);
   probe.remove();
+  if (Number.isNaN(room) || Number.isNaN(width)) {
+    return false;
+  }
   return width + MARGIN_PX <= room;
 };

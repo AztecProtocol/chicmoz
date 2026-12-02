@@ -18,19 +18,25 @@ const unlisten = (_type: string, listener: () => void) => {
   viewport.listeners.delete(listener);
 };
 const assign = vi.fn();
-// Web fonts that never finish loading.
+// Web fonts that never finish loading, unless a test hands `ready` a promise
+// it settles.
+const fontsNeverReady = new Promise<void>(() => undefined);
 const fonts = {
   addEventListener: () => undefined,
   removeEventListener: () => undefined,
-  ready: new Promise<never>(() => undefined),
+  ready: fontsNeverReady,
 };
 const doc: FakeDocument & { fonts?: typeof fonts } = Object.assign(
   new FakeDocument(),
   { fonts },
 );
 // Whether the search box is wide enough for its full hint, as measured
-// whenever its observers are told the box resized.
-const box = { fitsHint: true, observers: new Set<() => void>() };
+// whenever its observers are told the box resized, and how often it was.
+const box = {
+  fitsHint: true,
+  measurements: 0,
+  observers: new Set<() => void>(),
+};
 class FakeResizeObserver {
   constructor(private readonly onResize: () => void) {}
   observe() {
@@ -42,7 +48,10 @@ class FakeResizeObserver {
 }
 vi.stubGlobal("ResizeObserver", FakeResizeObserver);
 vi.mock("~/lib/placeholder-fits", () => ({
-  placeholderFits: () => box.fitsHint,
+  placeholderFits: () => {
+    box.measurements += 1;
+    return box.fitsHint;
+  },
 }));
 const resizeBox = (fitsHint: boolean) =>
   act(() => {
@@ -292,6 +301,48 @@ describe("TopBar, mounted", () => {
       kept: true,
       composingOrder: wideOrder,
     });
+  });
+
+  it("measures the hint again once the web fonts are ready, and not after it unmounts", async () => {
+    const settleable = () => {
+      let settle: () => void = () => undefined;
+      const ready = new Promise<void>((resolve) => {
+        settle = resolve;
+      });
+      fonts.ready = ready;
+      // The hook's `then` was queued first, so it has run once this resolves.
+      return () =>
+        act(async () => {
+          settle();
+          await ready;
+        });
+    };
+    try {
+      box.fitsHint = true;
+      const fontsReady = settleable();
+      const bar = mount();
+      const before = bar.input().getAttribute("placeholder");
+      // The web font draws the hint wider than the fallback did.
+      box.fitsHint = false;
+      await fontsReady();
+      const afterReady = bar.input().getAttribute("placeholder");
+      bar.unmount();
+
+      const lateFontsReady = settleable();
+      mount().unmount();
+      const measuredAtUnmount = box.measurements;
+      await lateFontsReady();
+      const measuredLate = box.measurements - measuredAtUnmount;
+
+      expect({ before, afterReady, measuredLate }).toEqual({
+        before: "search number, hash or address…",
+        afterReady: "search…",
+        measuredLate: 0,
+      });
+    } finally {
+      fonts.ready = fontsNeverReady;
+      box.fitsHint = true;
+    }
   });
 
   it("mounts where the browser has no font API or ResizeObserver", () => {
