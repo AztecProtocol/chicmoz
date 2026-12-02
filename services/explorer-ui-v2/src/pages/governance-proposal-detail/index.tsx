@@ -487,23 +487,37 @@ const DetailRow: FC<{ label: string; value: ReactNode }> = ({ label, value }) =>
   </div>
 );
 
+// The page looks for the payload only among this many of the newest
+// proposals, the most the API lists in one request.
+const PROPOSALS_SEARCHED = 100;
+
 const EmptyProposalState: FC<{
   isLoading: boolean;
+  isError: boolean;
+  searchedAll: boolean;
   payloadAddress: string;
-}> = ({ isLoading, payloadAddress }) => (
+}> = ({ isLoading, isError, searchedAll, payloadAddress }) => (
   <div className="panel">
     <div className="panel-head"><h3>Governance proposal concept</h3></div>
     <div className="empty-state" style={{ padding: "2rem", textAlign: "center" }}>
       {isLoading
         ? "loading governance proposals…"
-        : `no governance proposal with payload ${truncateHashString(payloadAddress, 8, 6)}`}
+        : isError
+          ? "couldn't load governance proposals"
+          : `no governance proposal with payload ${truncateHashString(payloadAddress, 8, 6)}${
+              searchedAll ? "" : ` among the latest ${PROPOSALS_SEARCHED}`
+            }`}
     </div>
   </div>
 );
 
 export const GovernanceProposalDetailPage: FC = () => {
   const { payloadAddress = "" } = useParams({ strict: false });
-  const { data: proposals, isLoading: proposalsLoading } = useGovernanceProposals({ limit: 100 });
+  const {
+    data: proposals,
+    isLoading: proposalsLoading,
+    isError: proposalsFailed,
+  } = useGovernanceProposals({ limit: PROPOSALS_SEARCHED });
   const selectedProposal = useMemo(() => {
     if (!proposals || proposals.length === 0) {
       return undefined;
@@ -547,6 +561,8 @@ export const GovernanceProposalDetailPage: FC = () => {
       {!proposal ? (
         <EmptyProposalState
           isLoading={proposalsLoading}
+          isError={proposalsFailed}
+          searchedAll={(proposals?.length ?? 0) < PROPOSALS_SEARCHED}
           payloadAddress={payloadAddress}
         />
       ) : (
