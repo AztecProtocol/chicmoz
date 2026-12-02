@@ -63,6 +63,8 @@ export type ChicmozL2ContractInstanceVerifiedDeploymentArgumnetsSchema =
 
 export const chicmozL2ContractClassRegisteredEventSchema = z.object({
   blockHash: chicmozL2BlockSchema.shape.hash,
+  // Height of `blockHash`; the routes that read classes by id set it.
+  blockHeight: chicmozL2BlockSchema.shape.height.optional(),
   contractClassId: frSchema,
   version: z.number(),
   artifactHash: frSchema,

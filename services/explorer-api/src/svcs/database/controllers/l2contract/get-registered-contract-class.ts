@@ -64,8 +64,12 @@ export const getL2RegisteredContractClasses = async ({
   const resultLimit = version ? 1 : DB_MAX_CONTRACTS;
 
   const result = await db()
-    .select(getContractClassRegisteredColumns(includeArtifactJson))
+    .select({
+      ...getContractClassRegisteredColumns(includeArtifactJson),
+      blockHeight: l2Block.height,
+    })
     .from(l2ContractClassRegistered)
+    .innerJoin(l2Block, eq(l2Block.hash, l2ContractClassRegistered.blockHash))
     .where(whereQuery)
     .limit(resultLimit)
     .orderBy(desc(l2ContractClassRegistered.version));

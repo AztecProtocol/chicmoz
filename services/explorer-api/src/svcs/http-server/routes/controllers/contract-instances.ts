@@ -14,6 +14,7 @@ import {
   NodeEnv,
   chicmozL2ContractInstanceDeployedEventSchema,
   type ChicmozL2ContractInstanceDeluxe,
+  jsonStringify,
 } from "@chicmoz-pkg/types";
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
@@ -518,7 +519,7 @@ export const POST_L2_VERIFY_CONTRACT_INSTANCE_DEPLOYMENT = asyncHandler(
         await l2Contract.getL2DeployedContractInstanceByAddress(address, true);
       await setEntry(
         instanceKeys,
-        JSON.stringify(freshInstance),
+        jsonStringify(freshInstance),
         CACHE_TTL_SECONDS,
       ).catch((err) => {
         logger.warn(`Failed to cache contract instance(${address}): ${err}`);
@@ -551,15 +552,16 @@ export const POST_L2_VERIFY_CONTRACT_INSTANCE_DEPLOYMENT = asyncHandler(
     const newContractInstance =
       await l2Contract.getL2DeployedContractInstanceByAddress(address, true);
 
+    const newContractInstanceJson = jsonStringify(newContractInstance);
     await setEntry(
       instanceKeys,
-      JSON.stringify(newContractInstance),
+      newContractInstanceJson,
       CACHE_TTL_SECONDS,
     ).catch((err) => {
       logger.warn(`Failed to cache contract instance(${address}): ${err}`);
     });
 
-    res.status(200).json(newContractInstance);
+    res.status(200).json(JSON.parse(newContractInstanceJson));
   },
 );
 

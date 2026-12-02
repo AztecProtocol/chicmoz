@@ -76,6 +76,7 @@ exports[`recorded chain data read back through Postgres and Redis > contract ins
     "shape": "string",
   },
   "blockHash": "0x140a7a6f041c79a930c774ae8a5f8eb5a85d4291d1468369c6aeb7ca4e850870",
+  "blockHeight": "2",
   "contractClassId": "0x280746c6b1377b8ca1414d898b0c1e63b02fc20f42b89c2e84fed4a615084a71",
   "currentContractClassId": "0x280746c6b1377b8ca1414d898b0c1e63b02fc20f42b89c2e84fed4a615084a71",
   "deployer": "0x0000000000000000000000000000000000000000000000000000000000000000",
@@ -129,6 +130,7 @@ exports[`recorded chain data read back through Postgres and Redis > contract ins
   "artifactContractName": "AuthRegistry",
   "artifactHash": "0x1d5f899f6dad791d8f2591bed29f998f8ea07a6ec06f1781e4a8685f611c64ab",
   "blockHash": "0x03934e79fbc953bb0eada7ead3d403826ff8c6f2ca2c63edac7f0605f5cff26b",
+  "blockHeight": "1",
   "contractClassId": "0x280746c6b1377b8ca1414d898b0c1e63b02fc20f42b89c2e84fed4a615084a71",
   "packedBytecode": {
     "bytes": 11040,
@@ -166,6 +168,7 @@ exports[`recorded chain data read back through Postgres and Redis > contract ins
     "shape": "string",
   },
   "blockHash": "0x03934e79fbc953bb0eada7ead3d403826ff8c6f2ca2c63edac7f0605f5cff26b",
+  "blockHeight": "1",
   "contractClassId": "0x280746c6b1377b8ca1414d898b0c1e63b02fc20f42b89c2e84fed4a615084a71",
   "packedBytecode": {
     "bytes": 11040,
@@ -217,6 +220,7 @@ exports[`recorded chain data read back through Postgres and Redis > contract ins
     },
   },
   "blockHash": "0x140a7a6f041c79a930c774ae8a5f8eb5a85d4291d1468369c6aeb7ca4e850870",
+  "blockHeight": "2",
   "contractClassId": "0x280746c6b1377b8ca1414d898b0c1e63b02fc20f42b89c2e84fed4a615084a71",
   "currentContractClassId": "0x280746c6b1377b8ca1414d898b0c1e63b02fc20f42b89c2e84fed4a615084a71",
   "deployer": "0x0000000000000000000000000000000000000000000000000000000000000000",
@@ -306,6 +310,7 @@ exports[`recorded chain data read back through Postgres and Redis > contract ins
     },
   },
   "blockHash": "0x140a7a6f041c79a930c774ae8a5f8eb5a85d4291d1468369c6aeb7ca4e850870",
+  "blockHeight": "2",
   "contractClassId": "0x280746c6b1377b8ca1414d898b0c1e63b02fc20f42b89c2e84fed4a615084a71",
   "currentContractClassId": "0x280746c6b1377b8ca1414d898b0c1e63b02fc20f42b89c2e84fed4a615084a71",
   "deployer": "0x0000000000000000000000000000000000000000000000000000000000000000",
@@ -976,6 +981,7 @@ exports[`recorded chain data read back through Postgres and Redis > local-networ
   "artifactContractName": null,
   "artifactHash": "0x1d5f899f6dad791d8f2591bed29f998f8ea07a6ec06f1781e4a8685f611c64ab",
   "blockHash": "0x03934e79fbc953bb0eada7ead3d403826ff8c6f2ca2c63edac7f0605f5cff26b",
+  "blockHeight": "1",
   "contractClassId": "0x280746c6b1377b8ca1414d898b0c1e63b02fc20f42b89c2e84fed4a615084a71",
   "packedBytecode": {
     "bytes": 11040,
@@ -997,6 +1003,7 @@ exports[`recorded chain data read back through Postgres and Redis > local-networ
   "artifactHash": "0x1d5f899f6dad791d8f2591bed29f998f8ea07a6ec06f1781e4a8685f611c64ab",
   "artifactJson": null,
   "blockHash": "0x03934e79fbc953bb0eada7ead3d403826ff8c6f2ca2c63edac7f0605f5cff26b",
+  "blockHeight": "1",
   "contractClassId": "0x280746c6b1377b8ca1414d898b0c1e63b02fc20f42b89c2e84fed4a615084a71",
   "packedBytecode": {
     "bytes": 11040,
@@ -1018,6 +1025,7 @@ exports[`recorded chain data read back through Postgres and Redis > local-networ
   "artifactContractName": null,
   "artifactHash": "0x1d5f899f6dad791d8f2591bed29f998f8ea07a6ec06f1781e4a8685f611c64ab",
   "blockHash": "0x140a7a6f041c79a930c774ae8a5f8eb5a85d4291d1468369c6aeb7ca4e850870",
+  "blockHeight": "2",
   "contractClassId": "0x280746c6b1377b8ca1414d898b0c1e63b02fc20f42b89c2e84fed4a615084a71",
   "currentContractClassId": "0x280746c6b1377b8ca1414d898b0c1e63b02fc20f42b89c2e84fed4a615084a71",
   "deployer": "0x0000000000000000000000000000000000000000000000000000000000000000",
