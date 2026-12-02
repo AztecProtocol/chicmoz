@@ -57,11 +57,54 @@ export type CreditedProofs = {
    * The earliest L1 block time, in Unix ms, of the proofs credited to the
    * anchor whose end is its `fullEnd`, also those past the limit. Null when
    * there is none, no `fullEnd`, or nothing shows `fullEnd` is the epoch's
-   * last: that takes canonical blocks of the version labelled `fullEnd + 1`,
-   * at most 72, all in later epochs than the anchor's.
+   * last: that takes checkpoint `fullEnd + 1` resolved as an end is before a
+   * proof is credited through it (at most 72 canonical blocks carry it, one
+   * of them matched to an L1 proposal of it), its matched block in a later
+   * epoch than the anchor's.
    */
   fullProofTimestamp: number | null;
 };
+
+/**
+ * For the row `r` (`version`, `end_number`, `rollup`): `e.labelled`, how
+ * many canonical blocks of the version carry the number, counted up to 73,
+ * and `e.slot`, the slot of the one whose archive root a stored L1 proposal
+ * of that number under the rollup carries, by MATCH_ORDER; NULL without one.
+ * A LIMIT or an aggregate keeps each LATERAL correlated to `r` rather than
+ * flattened into a join.
+ */
+const MATCHED_END = sql`
+  CROSS JOIN LATERAL (
+    SELECT count(*) AS labelled,
+      (array_agg(cgv.slot_number ORDER BY ${MATCH_ORDER})
+        FILTER (WHERE cgv.slot_number IS NOT NULL))[1] AS slot
+    FROM (
+      -- The checkpoint index's order, so that index can satisfy the LIMIT
+      -- without a sort.
+      SELECT l.hash, l.height FROM ${l2Block} l
+      WHERE l.version = r.version AND l.checkpoint_number = r.end_number
+        AND l.orphan_timestamp IS NULL
+      ORDER BY l.index_within_checkpoint
+      LIMIT ${MAX_BLOCKS_PER_CHECKPOINT + 1}
+    ) c
+    LEFT JOIN LATERAL (
+      SELECT ar.root FROM ${archive} ar WHERE ar.block_hash = c.hash LIMIT 1
+    ) ca ON true
+    LEFT JOIN LATERAL (
+      SELECT pp.is_finalized, pp.l1_block_number FROM ${l1L2BlockProposedTable} pp
+      WHERE pp.l2_block_number = r.end_number AND pp.archive = ca.root
+        AND lower(pp.l1_contract_address) = r.rollup
+      LIMIT 1
+    ) p ON true
+    LEFT JOIN LATERAL (
+      SELECT h.id FROM ${header} h
+      WHERE h.block_hash = c.hash AND p.l1_block_number IS NOT NULL
+      LIMIT 1
+    ) ch ON true
+    LEFT JOIN LATERAL (
+      SELECT gv.slot_number FROM ${globalVariables} gv WHERE gv.header_id = ch.id LIMIT 1
+    ) cgv ON true
+  ) e`;
 
 /**
  * The finalized proofs that cover each checkpoint, earliest L1 block first,
@@ -105,28 +148,20 @@ export const readCreditedProofs = async (
     ? sql`,
     full_proofs AS MATERIALIZED (
       SELECT f.i, f.ts FROM (
-        SELECT reach.i, reach.version, reach.full_end, reach.slot, reach.d,
-          min(reach.l1_block_timestamp) AS ts
+        SELECT reach.i, reach.version, reach.full_end, reach.rollup, reach.slot,
+          reach.d, min(reach.l1_block_timestamp) AS ts
         ${creditedReach}
           AND reach.l2_block_number = reach.full_end
-        GROUP BY reach.i, reach.version, reach.full_end, reach.slot, reach.d
+        GROUP BY reach.i, reach.version, reach.full_end, reach.rollup, reach.slot, reach.d
       ) f
-      -- NULL, so no row, when no such block is stored or more than 72 are.
-      WHERE (
-        SELECT CASE WHEN count(*) <= ${MAX_BLOCKS_PER_CHECKPOINT} THEN min(gv.slot_number) END
-        FROM (
-          SELECT l.hash FROM ${l2Block} l
-          WHERE l.version = f.version
-            AND l.checkpoint_number = (CASE WHEN f.full_end < ${INT8_MAX}::bigint THEN f.full_end + 1 END)
-            AND l.orphan_timestamp IS NULL
-          ORDER BY l.index_within_checkpoint
-          LIMIT ${MAX_BLOCKS_PER_CHECKPOINT + 1}
-        ) c
-        CROSS JOIN LATERAL (SELECT h.id FROM ${header} h WHERE h.block_hash = c.hash LIMIT 1) h
-        CROSS JOIN LATERAL (
-          SELECT gv.slot_number FROM ${globalVariables} gv WHERE gv.header_id = h.id LIMIT 1
-        ) gv
-      ) / f.d > f.slot / f.d
+      -- The next checkpoint, resolved as an end is; a NULL number matches no block.
+      CROSS JOIN LATERAL (
+        SELECT f.version, f.rollup,
+          CASE WHEN f.full_end < ${INT8_MAX}::bigint THEN f.full_end + 1 END AS end_number
+      ) r
+      ${MATCHED_END}
+      WHERE e.labelled <= ${MAX_BLOCKS_PER_CHECKPOINT}
+        AND e.slot / f.d > f.slot / f.d
     )`
     : sql``;
   const fullProofJoin = asksFullProof
@@ -136,8 +171,7 @@ export const readCreditedProofs = async (
     ? sql`fp.ts::text`
     : sql`NULL::text`;
   // `ends` resolves each distinct end once, however many anchors and provers
-  // reach it; a LIMIT or an aggregate keeps each of its LATERALs correlated to
-  // the end rather than flattened into a join.
+  // reach it.
   const { rows } = await dbTx.execute<Row>(sql`
     WITH reach AS (
       SELECT a.i, a.version, a.slot, a.full_end, chain.address AS rollup,
@@ -153,37 +187,7 @@ export const readCreditedProofs = async (
     ends AS (
       SELECT r.version, r.end_number, e.labelled, e.slot
       FROM (SELECT DISTINCT version, l2_block_number AS end_number, rollup FROM reach) r
-      CROSS JOIN LATERAL (
-        SELECT count(*) AS labelled,
-          (array_agg(cgv.slot_number ORDER BY ${MATCH_ORDER})
-            FILTER (WHERE cgv.slot_number IS NOT NULL))[1] AS slot
-        FROM (
-          -- The checkpoint index's order, so that index can satisfy the
-          -- LIMIT without a sort.
-          SELECT l.hash, l.height FROM ${l2Block} l
-          WHERE l.version = r.version AND l.checkpoint_number = r.end_number
-            AND l.orphan_timestamp IS NULL
-          ORDER BY l.index_within_checkpoint
-          LIMIT ${MAX_BLOCKS_PER_CHECKPOINT + 1}
-        ) c
-        LEFT JOIN LATERAL (
-          SELECT ar.root FROM ${archive} ar WHERE ar.block_hash = c.hash LIMIT 1
-        ) ca ON true
-        LEFT JOIN LATERAL (
-          SELECT pp.is_finalized, pp.l1_block_number FROM ${l1L2BlockProposedTable} pp
-          WHERE pp.l2_block_number = r.end_number AND pp.archive = ca.root
-            AND lower(pp.l1_contract_address) = r.rollup
-          LIMIT 1
-        ) p ON true
-        LEFT JOIN LATERAL (
-          SELECT h.id FROM ${header} h
-          WHERE h.block_hash = c.hash AND p.l1_block_number IS NOT NULL
-          LIMIT 1
-        ) ch ON true
-        LEFT JOIN LATERAL (
-          SELECT gv.slot_number FROM ${globalVariables} gv WHERE gv.header_id = ch.id LIMIT 1
-        ) cgv ON true
-      ) e
+      ${MATCHED_END}
     )${fullProofs}
     SELECT credited.*, ${fullProofTimestamp} AS full_proof_timestamp FROM (
       SELECT false AS untrusted, reach.i AS anchor,

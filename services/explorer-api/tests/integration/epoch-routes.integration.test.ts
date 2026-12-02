@@ -13,6 +13,7 @@ import {
   buildBlock,
   freshTxHash,
   orderedEvent,
+  withPlacement,
 } from "./support/blocks.js";
 import {
   type ExplorerApiForTest,
@@ -631,11 +632,13 @@ describe("the epoch routes", () => {
       detail: undefined,
       list: undefined,
     });
-    // The next checkpoint, in the next epoch: 4850001 was this epoch's last.
+    // The next checkpoint, proposed on L1 in the next epoch: 4850001 was
+    // this epoch's last.
     await checkpoint({
       height: 87020n,
       checkpointNumber: 4850002,
       slotNumber: first(48501),
+      l1Block: 4852,
     });
     expect(await fullProofOf()).toEqual({
       ended: true,
@@ -678,6 +681,45 @@ describe("the epoch routes", () => {
     }).toEqual({
       ended: true,
       proofs: [[prover(0xb1), "4860001"]],
+      detail: undefined,
+      list: undefined,
+    });
+  });
+
+  it("an ended epoch gives no full proof's time while the next number is carried in a later epoch only by a block no L1 proposal of it matches", async () => {
+    await checkpoint({
+      height: 87200n,
+      checkpointNumber: 4870000,
+      slotNumber: first(48700) + 30,
+      l1Block: 4870,
+    });
+    // The real 4870001, in the epoch's last slot and proposed on L1, is
+    // stored without its number; a block of the next epoch carries it.
+    const real = await buildBlock(87210n, [freshTxHash()], {
+      version: VERSION,
+      slotNumber: first(48700) + 31,
+    });
+    await store(withPlacement(real, 4870001, 2 ** 31));
+    await propose(4870001, real.archive.root.toString(), 4871);
+    await checkpoint({
+      height: 87220n,
+      checkpointNumber: 4870001,
+      slotNumber: first(48701),
+    });
+    await prove(4870000, prover(0xc1), 4950);
+
+    const epoch = await detail(48700);
+    const [summary] = await page("from=48700&limit=1");
+    expect({
+      ended: epoch.ended,
+      lastCheckpoint: epoch.lastCheckpoint,
+      proofs: proofsOf(epoch),
+      detail: epoch.fullProofTimestamp,
+      list: summary?.fullProofTimestamp,
+    }).toEqual({
+      ended: true,
+      lastCheckpoint: "4870000",
+      proofs: [[prover(0xc1), "4870000"]],
       detail: undefined,
       list: undefined,
     });
