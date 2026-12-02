@@ -65,14 +65,13 @@ export const initClient = () => {
     ETHEREUM_WS_RPC_URL,
     ETHEREUM_ALCHEMY_HTTP_URL,
   ]);
-  const headers = Object.entries(ETHEREUM_HTTP_RPC_HEADERS ?? {});
-  setRedactedSecrets(headers.map(([, value]) => value));
-  const unredacted = headers
-    .filter(([, value]) => !isRedactable(value))
-    .map(([name]) => name);
+  const headerValues = Object.values(ETHEREUM_HTTP_RPC_HEADERS ?? {});
+  setRedactedSecrets(headerValues);
+  // A count only: a header name is not redacted and may hold a value.
+  const unredacted = headerValues.filter((value) => !isRedactable(value));
   if (unredacted.length > 0) {
     logger.warn(
-      `ETHEREUM_HTTP_RPC_HEADERS: a value under 9 characters is too short to be redacted from logs, so these are not: ${unredacted.join(", ")}`,
+      `ETHEREUM_HTTP_RPC_HEADERS: ${unredacted.length === 1 ? "1 header value is" : `${unredacted.length} header values are`} under 9 characters and not redacted from logs`,
     );
   }
   if (

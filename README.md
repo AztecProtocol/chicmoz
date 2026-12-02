@@ -374,9 +374,12 @@ leading or trailing whitespace. The service refuses to start on an invalid
 value, without printing it. The headers go to `ETHEREUM_HTTP_RPC_URL` only,
 never to the backup endpoint `ETHEREUM_ALCHEMY_HTTP_URL`; a redirect from that
 endpoint fails the request instead of being followed; with an `http://` URL the
-service warns at start that the headers travel unencrypted. Header values are
-redacted from log lines and errors. A value shorter than 9 characters is sent
-but not redacted, and the service names its header in a warning at start.
+service warns at start that the headers travel unencrypted. A value of 9 or
+more characters is redacted from log lines and errors whole (as written,
+JSON-escaped or URL-encoded), and so is each of its space-separated parts of 9
+or more characters. A shorter value is sent but not redacted (the start warning
+counts them), and a shorter part of a longer value, such as a 6-character token
+after `Bearer `, is redacted only as part of the whole value.
 
 ### explorer-api Configuration
 

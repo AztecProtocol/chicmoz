@@ -52,6 +52,7 @@ vi.mock("../src/logger.js", () => ({
 const KEY = "hk-7d41c9e2b8a05f36";
 const TOKEN = 'Bearer 9f3c"2b\\d17e6a';
 const SHORT = "invalid";
+const HEADERS = { "X-Api-Key": KEY, "X-Token": TOKEN, "X-Short": SHORT };
 
 type Answer = {
   status: number;
@@ -127,10 +128,7 @@ beforeAll(async () => {
   backup = await startServer(answerAsNode);
   vi.stubEnv("ETHEREUM_HTTP_RPC_URL", node.origin);
   vi.stubEnv("ETHEREUM_ALCHEMY_HTTP_URL", backup.origin);
-  vi.stubEnv(
-    "ETHEREUM_HTTP_RPC_HEADERS",
-    JSON.stringify({ "X-Api-Key": KEY, "X-Token": TOKEN, "X-Short": SHORT }),
-  );
+  vi.stubEnv("ETHEREUM_HTTP_RPC_HEADERS", JSON.stringify(HEADERS));
   // Imported after the stubs: the environment is read at import.
   client = await import("../src/network-client/client/index.js");
   client.initClient();
@@ -218,17 +216,44 @@ describe("ETHEREUM_HTTP_RPC_HEADERS", () => {
   );
 
   // Catches a short value redacted inside error text the service reads (a
-  // pre-deploy read is told apart by "Missing or invalid parameters"), or one
-  // left unredacted without a word.
-  it("a value under 9 characters leaves error text intact, and a start warning names its header but not the value", () => {
+  // pre-deploy read is told apart by "Missing or invalid parameters"), one
+  // left unredacted without a word, or a warning that prints a header name,
+  // which redaction does not cover and which can hold another header's value.
+  it("a value under 9 characters leaves error text intact, and a start warning counts such values without a name or value", async () => {
     const text = "Missing or invalid parameters";
-    const warnings = warningsAtStart.filter((line) =>
-      line.includes("too short to be redacted"),
-    );
+    const shortValueWarnings = (lines: string[]) =>
+      lines.filter((line) => line.includes("not redacted from logs"));
 
     expect(describeError(new Error(text))).toContain(text);
-    expect(warnings).toEqual([expect.stringContaining("X-Short")]);
-    expect(warnings[0]).not.toContain(SHORT);
+    expect(shortValueWarnings(warningsAtStart)).toEqual([
+      "ETHEREUM_HTTP_RPC_HEADERS: 1 header value is under 9 characters and not redacted from logs",
+    ]);
+
+    const collision = {
+      "X-Api-Key": "tenant-1234",
+      "X-tenant-1234": "1",
+      "X-Region": "eu",
+    };
+    vi.stubEnv("ETHEREUM_HTTP_RPC_HEADERS", JSON.stringify(collision));
+    vi.resetModules();
+    seam.warnings.splice(0);
+    try {
+      // A fresh module graph reads the environment again.
+      const fresh = await import("../src/network-client/client/index.js");
+      fresh.initClient();
+    } finally {
+      vi.stubEnv("ETHEREUM_HTTP_RPC_HEADERS", JSON.stringify(HEADERS));
+      vi.resetModules();
+    }
+
+    const warnings = shortValueWarnings(seam.warnings);
+    expect(warnings).toEqual([
+      "ETHEREUM_HTTP_RPC_HEADERS: 2 header values are under 9 characters and not redacted from logs",
+    ]);
+    for (const name of [...Object.keys(collision), ...Object.keys(HEADERS)]) {
+      expect(warnings[0]).not.toContain(name);
+    }
+    expect(warnings[0]).not.toContain("tenant-1234");
   });
 
   // Catches headers, a key among them, sent in clear text without a word.
