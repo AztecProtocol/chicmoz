@@ -34,11 +34,18 @@ import {
   getFeeJuiceSymbol,
   truncateHashString,
 } from "~/lib/utils";
-import { balanceChangeOverDay, describeBalanceChange } from "./balance-change";
+import {
+  balanceChangeOverDay,
+  describeBalanceChange,
+  describeSnapshotCount,
+} from "./balance-change";
 
 type Tab = "balance" | "history" | "calls" | "l2l1" | "deposits";
 
 const ORPHANED_TITLE_ID = "instance-orphaned-title";
+
+const BALANCE_RECORDING_NOTE =
+  "A balance is recorded when this address pays a transaction's fee or calls a public function, in a transaction this explorer saw while pending, once its block is proven. A zero balance is not recorded, so an address that has spent all of it still shows its last recorded balance.";
 
 type TimelineEntry = {
   ts: number;
@@ -149,9 +156,10 @@ export const ContractInstancePage: FC = () => {
       ? "hist-snapshots with-paid-for"
       : "hist-snapshots";
 
-  const balanceChange = history
-    ? balanceChangeOverDay(history, Date.now())
-    : undefined;
+  const balanceChange =
+    balance && history
+      ? balanceChangeOverDay(history, balance, Date.now())
+      : undefined;
   const balanceChangeText =
     balanceChange && describeBalanceChange(balanceChange, feeJuiceDecimals);
 
@@ -219,12 +227,15 @@ export const ContractInstancePage: FC = () => {
         </div>
         {balance && (
           <div className="meta-line balance-line">
-            fee balance {formatFees(balance.balance, feeJuiceDecimals)}
+            last recorded fee balance{" "}
+            {formatFees(balance.balance, feeJuiceDecimals)}
             <TokenEtherscanLink
               symbol={feeJuiceSymbol}
               address={feeJuiceAddress}
               className="u"
             />
+            {" · "}
+            {ageStr(balance.timestamp)}
             {balanceChangeText && <> · {balanceChangeText}</>}
           </div>
         )}
@@ -413,9 +424,7 @@ export const ContractInstancePage: FC = () => {
           <div className="balance-block">
             {balance === null && (
               <div className="balance-sub">
-                No fee juice balance is recorded for this address. One is
-                recorded when the address pays a transaction fee or makes a
-                public call, once that block is proven.
+                No fee juice balance is recorded for this address.
               </div>
             )}
             {balance === undefined && <div className="balance-big">—</div>}
@@ -430,8 +439,13 @@ export const ContractInstancePage: FC = () => {
                   />
                 </div>
                 <div className="balance-sub">
-                  {balanceChangeText && `${balanceChangeText} · `}
-                  {history?.length ?? 0} snapshots
+                  {[
+                    `last recorded ${ageStr(balance.timestamp)}`,
+                    balanceChangeText,
+                    history && describeSnapshotCount(history.length),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </div>
               </>
             )}
@@ -450,11 +464,14 @@ export const ContractInstancePage: FC = () => {
                   ))}
                 </div>
                 <div className="spark-axis">
-                  <span>oldest</span>
+                  <span>{ageStr(history[0].timestamp)}</span>
                   <span>·</span>
-                  <span>now</span>
+                  <span>{ageStr(history[history.length - 1].timestamp)}</span>
                 </div>
               </>
+            )}
+            {balance !== undefined && (
+              <p className="balance-note">{BALANCE_RECORDING_NOTE}</p>
             )}
           </div>
         )}
@@ -560,7 +577,9 @@ export const ContractInstancePage: FC = () => {
               );
             })}
             {timeline.length === 0 && !(fpcTx && fpcTx.asSponsored.length > 0) && (
-              <div className="empty-state">no fee juice history</div>
+              <div className="empty-state">
+                no fee juice balance recorded for this address
+              </div>
             )}
             {timeline.length === 0 && fpcTx && fpcTx.asSponsored.length > 0 && (
               <>

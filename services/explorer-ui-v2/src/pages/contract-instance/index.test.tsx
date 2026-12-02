@@ -102,7 +102,7 @@ const snapshot = (hoursAgo: number, aztec: bigint) => ({
   timestamp: NOW - hoursAgo * HOUR,
 });
 
-/** What the header says after the fee balance's amount and unit. */
+/** What the header says after the fee balance's amount, unit and age. */
 const balanceChangeOf = (history: ReturnType<typeof snapshot>[]) => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   found.instance = {
@@ -118,7 +118,9 @@ const balanceChangeOf = (history: ReturnType<typeof snapshot>[]) => {
     /<[^>]+>/g,
     "",
   );
-  return /fee balance [^·]*· (.*?· (?:24h|since [^·]*? ago))/.exec(text)?.[1];
+  return /fee balance [^·]*· [^·]*ago · (.*?· (?:24h|since [^·]*? ago))/.exec(
+    text,
+  )?.[1];
 };
 
 afterEach(() => {
