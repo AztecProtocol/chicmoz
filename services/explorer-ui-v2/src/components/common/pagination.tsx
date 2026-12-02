@@ -5,6 +5,8 @@ interface Props {
   totalPages?: number;
   hasMore?: boolean;
   onPageChange: (next: number) => void;
+  /** Names the navigation landmark; two controls on one page need two names. */
+  label?: string;
 }
 
 export const Pagination: FC<Props> = ({
@@ -12,6 +14,7 @@ export const Pagination: FC<Props> = ({
   totalPages,
   hasMore,
   onPageChange,
+  label = "Pages",
 }) => {
   const hasTotal = totalPages !== undefined && totalPages > 1;
   const atFirst = page === 0;
@@ -26,13 +29,14 @@ export const Pagination: FC<Props> = ({
     ).filter((n) => n < totalPages);
 
     return (
-      <div className="pagination">
+      <nav className="pagination" aria-label={label}>
         <div>
           page {page + 1} of {totalPages}
         </div>
         <div className="pages">
           <button
             title="first page"
+            aria-label="first page"
             onClick={() => onPageChange(0)}
             disabled={atFirst}
           >
@@ -40,6 +44,7 @@ export const Pagination: FC<Props> = ({
           </button>
           <button
             title="previous page"
+            aria-label="previous page"
             onClick={() => onPageChange(Math.max(0, page - 1))}
             disabled={atFirst}
           >
@@ -49,6 +54,8 @@ export const Pagination: FC<Props> = ({
             <button
               key={n}
               className={page === n ? "on" : ""}
+              aria-label={`page ${n + 1}`}
+              aria-current={page === n ? "page" : undefined}
               onClick={() => onPageChange(n)}
             >
               {n + 1}
@@ -56,6 +63,7 @@ export const Pagination: FC<Props> = ({
           ))}
           <button
             title="next page"
+            aria-label="next page"
             onClick={() => onPageChange(Math.min(totalPages - 1, page + 1))}
             disabled={atLast}
           >
@@ -63,23 +71,25 @@ export const Pagination: FC<Props> = ({
           </button>
           <button
             title="last page"
+            aria-label="last page"
             onClick={() => onPageChange(totalPages - 1)}
             disabled={atLast}
           >
             »
           </button>
         </div>
-      </div>
+      </nav>
     );
   }
 
   // Filtered view: no known total, only prev/next navigation.
   return (
-    <div className="pagination">
+    <nav className="pagination" aria-label={label}>
       <div>page {page + 1}</div>
       <div className="pages">
         <button
           title="first page"
+          aria-label="first page"
           onClick={() => onPageChange(0)}
           disabled={atFirst}
         >
@@ -87,6 +97,7 @@ export const Pagination: FC<Props> = ({
         </button>
         <button
           title="previous page"
+          aria-label="previous page"
           onClick={() => onPageChange(Math.max(0, page - 1))}
           disabled={atFirst}
         >
@@ -94,15 +105,16 @@ export const Pagination: FC<Props> = ({
         </button>
         <button
           title="next page"
+          aria-label="next page"
           onClick={() => onPageChange(page + 1)}
           disabled={!canGoNext}
         >
           ›
         </button>
-        <button title="last page" disabled>
+        <button title="last page" aria-label="last page" disabled>
           »
         </button>
       </div>
-    </div>
+    </nav>
   );
 };
