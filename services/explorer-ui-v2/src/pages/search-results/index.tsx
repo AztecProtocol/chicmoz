@@ -1,7 +1,7 @@
 import { type ChicmozSearchResults } from "@chicmoz-pkg/types";
 import { Link, useSearch as useRouteSearch } from "@tanstack/react-router";
 import { type FC, type ReactNode, useEffect } from "react";
-import { HashCell } from "~/components/common";
+import { DetailField, HashCell } from "~/components/common";
 import { ConsoleHead, Shell } from "~/components/layout";
 import { useSearch } from "~/hooks/api";
 import {
@@ -30,6 +30,27 @@ type SearchResultLinkProps = {
 );
 
 type SearchBlock = ChicmozSearchResults["results"]["blocks"][number];
+
+/** What the API's search matches, by the shape of the query. */
+const SearchHelp: FC = () => (
+  <div className="panel">
+    <div className="panel-head">
+      <h3>What you can search</h3>
+    </div>
+    <div className="kv-grid search-help">
+      <DetailField label="A number" width="wide">
+        block height · slot · checkpoint · epoch
+      </DetailField>
+      <DetailField label="A hash or address" width="wide">
+        block · tx (mined, pending or dropped) · contract instance · contract
+        class · validator · account
+      </DetailField>
+      <DetailField label="Shortcut" width="wide">
+        press <kbd>/</kbd> on any page to jump to the search box
+      </DetailField>
+    </div>
+  </div>
+);
 
 const SearchResultSection: FC<SearchResultSectionProps> = ({
   title,
@@ -174,20 +195,20 @@ export const SearchResultsPage: FC = () => {
         <div>
           <div className="kicker">Search results</div>
           <h1 className="search-query-title">{query || "empty query"}</h1>
-          <div className="hash">
-            {isLoading
-              ? "searching…"
-              : isError
-                ? "search failed"
-                : `${totalResults} result${totalResults === 1 ? "" : "s"}`}
-          </div>
+          {query && (
+            <div className="hash">
+              {isLoading
+                ? "searching…"
+                : isError
+                  ? "search failed"
+                  : `${totalResults} result${totalResults === 1 ? "" : "s"}`}
+            </div>
+          )}
         </div>
       </div>
 
       {!query ? (
-        <div className="panel">
-          <div className="empty-state">enter a search query in the header</div>
-        </div>
+        <SearchHelp />
       ) : isLoading ? (
         <div className="panel">
           <div className="empty-state">searching…</div>

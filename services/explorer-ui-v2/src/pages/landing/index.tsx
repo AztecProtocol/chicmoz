@@ -55,7 +55,7 @@ export const Landing: FC = () => {
   const feeJuiceAddress = chainInfo?.l1ContractAddresses?.feeJuiceAddress;
 
   return (
-    <Shell active="home">
+    <Shell>
       <HeroTip
         finalizedBlock={finalizedBlock}
         latestBlock={latestBlock}

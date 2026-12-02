@@ -20,8 +20,8 @@ import { BrandLogo } from "./brand-logo";
 import { NetworkSelector } from "./network-selector";
 import { VersionSelector } from "./version-selector";
 
+/** The nav link a page belongs to, highlighted wherever the link is shown. */
 export type TopBarActive =
-  | "home"
   | "blocks"
   | "checkpoints"
   | "epochs"
@@ -31,6 +31,7 @@ export type TopBarActive =
   | "ecosystem"
   | "l1events"
   | "governance"
+  | "fee-recipients"
   | "health";
 
 interface Props {
@@ -40,7 +41,7 @@ interface Props {
 type NavGroup = "main" | "aztec" | "dev";
 
 interface NavItem {
-  key: string;
+  key: TopBarActive | "docs";
   label: string;
   to: string;
   /** Group the item belongs to in the More-menu dropdown. */
@@ -51,21 +52,21 @@ interface NavItem {
 
 const DOCS_URL = "https://docs.aztecscan.xyz/";
 
+/** The chain from block to contract; the logo links home. */
 const PRIMARY_NAV_ITEMS: NavItem[] = [
-  { key: "home", label: "Home", to: "/", group: "main" },
   { key: "blocks", label: "Blocks", to: "/blocks", group: "main" },
+  {
+    key: "checkpoints",
+    label: "Checkpoints",
+    to: "/checkpoints",
+    group: "main",
+  },
+  { key: "epochs", label: "Epochs", to: "/epochs", group: "main" },
   { key: "txs", label: "Txs", to: "/tx-effects", group: "main" },
   { key: "contracts", label: "Contracts", to: "/contracts", group: "main" },
 ];
 
 const MORE_NAV_ITEMS: NavItem[] = [
-  {
-    key: "checkpoints",
-    label: "Checkpoints",
-    to: "/checkpoints",
-    group: "aztec",
-  },
-  { key: "epochs", label: "Epochs", to: "/epochs", group: "aztec" },
   { key: "ecosystem", label: "Ecosystem", to: "/ecosystem", group: "aztec" },
   { key: "validators", label: "Validators", to: "/validators", group: "aztec" },
   {
@@ -95,12 +96,20 @@ const MORE_NAV_ITEMS: NavItem[] = [
   },
 ];
 
-/** Primary nav collapses right-to-left into the More menu as the viewport shrinks. */
+/**
+ * Primary nav collapses right-to-left into the More menu as the viewport
+ * shrinks. Measured with both pickers as menus and the longest chain label,
+ * plus about 10 px of slack: a one-row bar keeps the search at least 220 px
+ * wide, and no link comes back as the viewport narrows. Above 720 px the
+ * search joins the row and above 900 px the chain pill shows; each takes the
+ * room a second link had, so one link holds from 415 to 943 px.
+ */
 const BREAKPOINTS: ResponsiveBreakpoint[] = [
-  { maxWidth: 560, visible: 0 },
-  { maxWidth: 720, visible: 1 },
-  { maxWidth: 900, visible: 2 },
-  { maxWidth: 1100, visible: 3 },
+  { maxWidth: 414, visible: 0 },
+  { maxWidth: 943, visible: 1 },
+  { maxWidth: 1015, visible: 2 },
+  { maxWidth: 1061, visible: 3 },
+  { maxWidth: 1179, visible: 4 },
 ];
 
 const SunIcon: FC = () => (
@@ -161,7 +170,7 @@ const MoonIcon: FC = () => (
   </svg>
 );
 
-export const TopBar: FC<Props> = ({ active = "home" }) => {
+export const TopBar: FC<Props> = ({ active }) => {
   const [query, setQuery] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -270,7 +279,7 @@ export const TopBar: FC<Props> = ({ active = "home" }) => {
 
   return (
     <div className="topbar">
-      <Link to="/" className="brand">
+      <Link to="/" className="brand" aria-label="Aztec-Scan home">
         <div className="brand-mark">
           <BrandLogo />
         </div>
@@ -302,7 +311,8 @@ export const TopBar: FC<Props> = ({ active = "home" }) => {
         <span className="prompt">{"›"}</span>
         <input
           ref={searchInputRef}
-          placeholder="search height · slot · checkpoint · epoch · hash · tx · contract · class · address…"
+          placeholder="search number, hash or address…"
+          aria-label="Search by number, hash or address"
           spellCheck={false}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -310,17 +320,19 @@ export const TopBar: FC<Props> = ({ active = "home" }) => {
         <span className="hint">/</span>
       </form>
 
-      <nav className="topnav">
-        {primaryVisible.map((item) => (
-          <Link
-            key={item.key}
-            to={item.to}
-            className={active === item.key ? "active" : ""}
-          >
-            {item.label}
-          </Link>
-        ))}
-      </nav>
+      {primaryVisible.length > 0 && (
+        <nav className="topnav">
+          {primaryVisible.map((item) => (
+            <Link
+              key={item.key}
+              to={item.to}
+              className={active === item.key ? "active" : ""}
+            >
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+      )}
 
       <div className="more-menu" ref={menuRef}>
         <button
