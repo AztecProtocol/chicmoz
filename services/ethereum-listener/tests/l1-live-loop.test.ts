@@ -873,6 +873,30 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
       },
     );
 
+    // Catches the node's answer overriding the event's decoding.
+    it("a log answered with its own event name and arguments is published as its ABI decodes it", async () => {
+      const { node } = await load();
+      const B = node.chain.finalized + 1n;
+      node.chain.head = B + 2n;
+      node.chain.logs = [
+        logAt("feeJuicePortal.FeesDistributed", B, 9),
+        {
+          ...logAt("feeJuicePortal.FeesDistributed", B + 1n, 9),
+          eventName: "CheckpointProposed",
+          args: { forged: "1" },
+        } as RawLog,
+      ];
+      await startLoop();
+
+      const published = seam.published.map(({ payload }) => ({
+        eventName: payload.eventName,
+        eventArgs: payload.eventArgs,
+      }));
+      expect(published).toHaveLength(2);
+      expect(published[0].eventName).toBe("FeesDistributed");
+      expect(published[1]).toEqual(published[0]);
+    });
+
     // Catches a removed, unrouted or repeated log delivered, and a log that
     // does not decode holding back the others.
     it("removed, unrouted and repeated logs are dropped and counted, and a log that does not decode is skipped alone", async () => {

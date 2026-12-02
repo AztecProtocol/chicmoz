@@ -157,9 +157,8 @@ export const decodeRoutedLog = (
     topics,
     strict: true,
   });
-  return {
+  return formatLog(raw as Partial<RpcLog>, {
+    args,
     eventName,
-    args: args as Record<string, unknown>,
-    ...formatLog(raw as Partial<RpcLog>),
-  } as DecodedLog;
+  }) as DecodedLog;
 };
