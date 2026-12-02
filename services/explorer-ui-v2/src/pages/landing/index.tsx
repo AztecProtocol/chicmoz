@@ -27,7 +27,6 @@ export const Landing: FC = () => {
   const {
     data: tableBlocks,
     isPending: blocksLoading,
-    isFetching: blocksFetching,
     dataUpdatedAt: blocksObservedAt,
   } = useLatestTableBlocks();
   const { data: provenBlocks } = useLatestTableBlocksByStatus("proven");
@@ -35,7 +34,7 @@ export const Landing: FC = () => {
   const {
     data: tableTxs,
     isPending: txsLoading,
-    isFetching: txsFetching,
+    dataUpdatedAt: txsAnsweredAt,
   } = useLatestTableTxEffects();
   const { data: pendingTxs } = usePendingTxs();
   const { data: droppedTxs24h } = useDroppedTxsLast24h();
@@ -53,11 +52,11 @@ export const Landing: FC = () => {
   const txRows = (tableTxs ?? []).slice(0, 10);
   const newBlocks = useArrivedKeys(
     blockRows.map((block) => block.blockHash),
-    { fetching: blocksFetching },
+    { answeredAt: blocksObservedAt },
   );
   const newTxs = useArrivedKeys(
     txRows.map((tx) => tx.txHash),
-    { fetching: txsFetching },
+    { answeredAt: txsAnsweredAt },
   );
   const latestBlock = blockRows.find((block) => !block.orphan);
   const rhythm = blockRhythm(tableBlocks ?? []);

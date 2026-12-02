@@ -41,7 +41,8 @@ export const TxsPage: FC = () => {
   })();
   const [filter, setFilter] = useState<Filter>(initialFilter);
 
-  const { data: mined, isFetching: minedFetching } = useLatestTableTxEffects();
+  const { data: mined, dataUpdatedAt: minedAnsweredAt } =
+    useLatestTableTxEffects();
   const { data: pending } = usePendingTxs();
   const { data: totalTxEffects } = useTotalTxEffects();
   const { data: txEffects24h } = useTotalTxEffectsLast24h();
@@ -65,7 +66,7 @@ export const TxsPage: FC = () => {
   // Only the first page of mined txs shows them as they come.
   const newTxs = useArrivedKeys(
     paged.map((t) => t.txHash),
-    { enabled: filter === "mined" && page === 0, fetching: minedFetching },
+    { enabled: filter === "mined" && page === 0, answeredAt: minedAnsweredAt },
   );
 
   const avgFee = averageFees

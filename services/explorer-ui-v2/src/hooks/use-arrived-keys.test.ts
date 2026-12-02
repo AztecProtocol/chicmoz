@@ -1,188 +1,158 @@
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
+import {
+  ARRIVAL_MS,
+  type Arrivals,
+  type ArrivalView,
+  NO_ARRIVALS,
+  SEEN_KEPT,
+  arrivedKeys,
+  drawBatches,
+  expireBatches,
+  nextExpiry,
+  takeView,
+} from "./use-arrived-keys";
 
-// One mounted component's hooks, kept across calls as React keeps them.
-const r = vi.hoisted(() => ({
-  slots: [] as unknown[],
-  committed: [] as (readonly unknown[] | undefined)[],
-  pass: [] as [number, () => void, readonly unknown[]][],
-  i: 0,
-}));
-vi.mock("react", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  useState: (initial: unknown) => {
-    const i = r.i++;
-    if (!(i in r.slots)) {
-      r.slots[i] =
-        typeof initial === "function" ? (initial as () => unknown)() : initial;
-    }
-    return [
-      r.slots[i],
-      (next: unknown) => {
-        r.slots[i] =
-          typeof next === "function"
-            ? (next as (prev: unknown) => unknown)(r.slots[i])
-            : next;
-      },
-    ];
-  },
-  useRef: (initial: unknown) => {
-    const i = r.i++;
-    if (!(i in r.slots)) {
-      r.slots[i] = { current: initial };
-    }
-    return r.slots[i];
-  },
-  useEffect: (effect: () => void, deps: readonly unknown[]) => {
-    r.pass.push([r.i++, effect, deps]);
-  },
-}));
-vi.stubGlobal("document", {
-  hidden: false,
-  addEventListener: () => undefined,
-  removeEventListener: () => undefined,
-});
+type Step =
+  | (Partial<ArrivalView> & { keys: string[]; answeredAt: number })
+  | { drawAt: number }
+  | { expireAt: number };
 
-const { ARRIVAL_MS, SEEN_KEPT, UNSEEDED, arrivalsOf, useArrivedKeys } =
-  await import("./use-arrived-keys");
-
-type Step = {
-  keys: string[];
-  fetching?: boolean;
-  hidden?: boolean;
-  hides?: number;
-  enabled?: boolean;
-};
-
-/** The keys marked new at each step of one list's life. */
-const arrivals = (...steps: Step[]) => {
-  let tracker = UNSEEDED;
+/** The keys marked new after each step of one list's life. */
+const marked = (...steps: Step[]) => {
+  let arrivals: Arrivals = NO_ARRIVALS;
   return steps.map((step) => {
-    const next = arrivalsOf(tracker, {
-      enabled: true,
-      fetching: false,
-      hidden: false,
-      hides: 0,
-      ...step,
-    });
-    tracker = next.tracker;
-    return next.arrived;
-  });
-};
-
-describe("arrivalsOf", () => {
-  it("is silent for the first rows, then marks only the keys that join", () => {
-    expect(
-      arrivals(
-        { keys: [], fetching: true },
-        { keys: ["c", "b", "a"] },
-        { keys: ["d", "c", "b"] },
-        { keys: ["c", "d", "b"] },
-      ),
-    ).toEqual([[], [], ["d"], []]);
-  });
-
-  it("marks a burst of keys together", () => {
-    expect(
-      arrivals({ keys: ["c", "b", "a"] }, { keys: ["f", "e", "d", "c", "b"] }),
-    ).toEqual([[], ["f", "e", "d"]]);
-  });
-
-  it("is silent while a cached list taken on back-navigation catches up", () => {
-    expect(
-      arrivals(
-        { keys: ["b", "a"], fetching: true },
-        { keys: ["d", "c", "b"] },
-        { keys: ["e", "d", "c"] },
-      ),
-    ).toEqual([[], [], ["e"]]);
-  });
-
-  it("is silent for what changed while the tab was hidden, and for the first change after it returns", () => {
-    expect(
-      arrivals(
-        { keys: ["b", "a"] },
-        { keys: ["c", "b"], hidden: true, hides: 1 },
-        { keys: ["d", "c"], hides: 1 },
-        { keys: ["e", "d"], hides: 1 },
-        { keys: ["g", "f", "e"], hides: 2 },
-        { keys: ["h", "g", "f"], hides: 2 },
-      ),
-    ).toEqual([[], [], [], ["e"], [], ["h"]]);
-  });
-
-  it("is silent when every row is new", () => {
-    expect(
-      arrivals(
-        { keys: ["b", "a"] },
-        { keys: ["d", "c"] },
-        { keys: ["e", "d"] },
-      ),
-    ).toEqual([[], [], ["e"]]);
-  });
-
-  it("keeps the last SEEN_KEPT keys: a row that comes back within them is not new, one forgotten is", () => {
-    const window = (newest: number) => [String(newest), String(newest - 1)];
-    const steps = Array.from({ length: SEEN_KEPT }, (_, i) => ({
-      keys: window(i + 1),
-    }));
-    const marked = arrivals(
-      ...steps,
-      { keys: ["50", ...window(SEEN_KEPT)] },
-      { keys: ["0", ...window(SEEN_KEPT)] },
-    );
-
-    expect(marked.slice(-2)).toEqual([[], ["0"]]);
-  });
-
-  it("starts again, silently, after the list leaves its live view", () => {
-    expect(
-      arrivals(
-        { keys: ["b", "a"] },
-        { keys: ["y", "x"], enabled: false },
-        { keys: ["d", "c", "b"] },
-        { keys: ["e", "d", "c"] },
-      ),
-    ).toEqual([[], [], [], ["e"]]);
-  });
-});
-
-const List = (props: { keys: string[]; fetching?: boolean }) =>
-  useArrivedKeys(props.keys, { fetching: props.fetching });
-
-/** One committed render: the list re-runs until its state settles, then its changed effects run. */
-const render = (keys: string[], options: { fetching?: boolean } = {}) => {
-  let arrived: ReadonlySet<string>;
-  let before: unknown[];
-  do {
-    before = [...r.slots];
-    r.i = 0;
-    r.pass = [];
-    arrived = List({ keys, ...options });
-  } while (r.slots.some((slot, i) => slot !== before[i]));
-  for (const [i, effect, deps] of r.pass) {
-    if (!r.committed[i]?.every((dep, k) => dep === deps[k])) {
-      r.committed[i] = deps;
-      effect();
+    if ("drawAt" in step) {
+      arrivals = { ...arrivals, batches: drawBatches(arrivals.batches, step.drawAt) };
+    } else if ("expireAt" in step) {
+      arrivals = { ...arrivals, batches: expireBatches(arrivals.batches, step.expireAt) };
+    } else {
+      arrivals = takeView(arrivals, { enabled: true, hidden: false, hides: 0, ...step });
     }
-  }
-  return [...arrived];
+    return [...arrivedKeys(arrivals.batches)];
+  });
 };
 
-vi.useFakeTimers();
-afterAll(() => {
-  vi.useRealTimers();
+/** The keys each answer brings in as new, the batches never expiring. */
+const arrivals = (...views: Step[]) => {
+  const all = marked(...views);
+  return all.map((keys, i) => keys.slice(i > 0 ? all[i - 1].length : 0));
+};
+
+const heights = (from: number, to: number) =>
+  Array.from({ length: from - to + 1 }, (_, i) => String(from - i));
+
+describe("takeView", () => {
+  it("is silent for the first answer after the list is shown, cached or not, then marks what later answers bring in on top", () => {
+    expect(
+      arrivals(
+        { keys: [], answeredAt: 0 },
+        { keys: ["c", "b", "a"], answeredAt: 1 },
+        { keys: ["c", "b", "a"], answeredAt: 2 },
+        { keys: ["e", "d", "c", "b"], answeredAt: 3 },
+      ),
+    ).toEqual([[], [], [], ["e", "d"]]);
+    expect(
+      arrivals(
+        { keys: ["c", "b", "a"], answeredAt: 5 },
+        { keys: ["f", "e", "d", "c"], answeredAt: 6 },
+        { keys: ["g", "f", "e", "d"], answeredAt: 7 },
+      ),
+    ).toEqual([[], [], ["g"]]);
+  });
+
+  it("treats rows that enter below a seen row as fill", () => {
+    expect(
+      arrivals(
+        { keys: heights(100, 91), answeredAt: 1 },
+        { keys: heights(100, 91), answeredAt: 2 },
+        { keys: heights(98, 89), answeredAt: 3 },
+        { keys: ["100b", "99b", ...heights(98, 91)], answeredAt: 4 },
+      ),
+    ).toEqual([[], [], [], ["100b", "99b"]]);
+  });
+
+  it("is silent while the tab is hidden and for the first answer after it shows, even one that changes nothing", () => {
+    expect(
+      arrivals(
+        { keys: ["b", "a"], answeredAt: 1 },
+        { keys: ["b", "a"], answeredAt: 2 },
+        { keys: ["c", "b"], answeredAt: 3, hidden: true, hides: 1 },
+        { keys: ["c", "b"], answeredAt: 4, hides: 1 },
+        { keys: ["d", "c"], answeredAt: 5, hides: 1 },
+      ),
+    ).toEqual([[], [], [], [], ["d"]]);
+  });
+
+  it("is silent for a list first shown in a hidden tab until an answer after the tab shows", () => {
+    expect(
+      arrivals(
+        { keys: [], answeredAt: 0, hidden: true },
+        { keys: ["b", "a"], answeredAt: 1, hidden: true },
+        { keys: ["c", "b"], answeredAt: 2 },
+        { keys: ["d", "c"], answeredAt: 3 },
+      ),
+    ).toEqual([[], [], [], ["d"]]);
+  });
+
+  it("keeps the last SEEN_KEPT keys: one that comes back on top within them is not new, one forgotten is", () => {
+    const answers = Array.from({ length: SEEN_KEPT + 1 }, (_, i) => ({
+      keys: [String(i + 1), String(i)],
+      answeredAt: i + 1,
+    }));
+    const last = SEEN_KEPT + 1;
+    expect(
+      arrivals(
+        ...answers,
+        { keys: ["50", String(last)], answeredAt: last + 1 },
+        { keys: ["0", "50"], answeredAt: last + 2 },
+      ).slice(-2),
+    ).toEqual([[], ["0"]]);
+  });
 });
 
-describe("useArrivedKeys", () => {
-  it("keeps each batch through other renders for ARRIVAL_MS, on its own timer", () => {
-    render(["b", "a"]);
-    expect(render(["c", "b", "a"])).toEqual(["c"]);
-    vi.advanceTimersByTime(ARRIVAL_MS / 2);
-    expect(render(["c", "b", "a"], { fetching: true })).toEqual(["c"]);
-    expect(render(["d", "c", "b"])).toEqual(["c", "d"]);
-    vi.advanceTimersByTime(ARRIVAL_MS / 2);
-    expect(render(["d", "c", "b"])).toEqual(["d"]);
-    vi.advanceTimersByTime(ARRIVAL_MS / 2);
-    expect(render(["d", "c", "b"])).toEqual([]);
+describe("arrival batches", () => {
+  it("each leave ARRIVAL_MS after they are drawn, and none outlives the list's live view", () => {
+    const steps: Step[] = [
+      { keys: ["a"], answeredAt: 1 },
+      { keys: ["a"], answeredAt: 2 },
+      // Two answers before one draw: both batches start at the draw.
+      { keys: ["b", "a"], answeredAt: 3 },
+      { keys: ["c", "b", "a"], answeredAt: 4 },
+      { drawAt: 0 },
+      { keys: ["d", "c", "b", "a"], answeredAt: 5 },
+      { drawAt: 1000 },
+      { expireAt: ARRIVAL_MS - 1 },
+      { expireAt: ARRIVAL_MS },
+      // Off its live view and back: "x" arrives again, on its own clock.
+      { keys: ["x"], answeredAt: 6, enabled: false },
+      { keys: ["y"], answeredAt: 6 },
+      { keys: ["y"], answeredAt: 7 },
+      { keys: ["x", "y"], answeredAt: 8 },
+      { drawAt: 1200 },
+      { expireAt: 1000 + ARRIVAL_MS },
+      { expireAt: 1200 + ARRIVAL_MS },
+    ];
+    expect(marked(...steps).slice(4)).toEqual([
+      ["b", "c"],
+      ["b", "c", "d"],
+      ["b", "c", "d"],
+      ["b", "c", "d"],
+      ["d"],
+      [],
+      [],
+      [],
+      ["x"],
+      ["x"],
+      ["x"],
+      [],
+    ]);
+  });
+
+  it("names the next deadline, and draws or expires nothing when there is nothing to do", () => {
+    const drawn = drawBatches([{ keys: ["a"] }, { keys: ["b"], until: 900 }], 0);
+    expect(nextExpiry(drawn)).toBe(900);
+    expect(drawBatches(drawn, 50)).toBe(drawn);
+    expect(expireBatches(drawn, 899)).toBe(drawn);
+    expect(nextExpiry([])).toBeUndefined();
   });
 });

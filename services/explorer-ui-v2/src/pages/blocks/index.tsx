@@ -55,6 +55,7 @@ export const BlocksPage: FC = () => {
     isError: blocksError,
     isFetching: blocksFetching,
     isPlaceholderData: blocksPlaceholder,
+    dataUpdatedAt: blocksAnsweredAt,
     refetch: refetchBlocks,
   } = usePaginatedTableBlocks(
     page,
@@ -88,7 +89,7 @@ export const BlocksPage: FC = () => {
         sortKey === "height" &&
         sortDir === "desc" &&
         !blocksPlaceholder,
-      fetching: blocksFetching,
+      answeredAt: blocksAnsweredAt,
     },
   );
 
