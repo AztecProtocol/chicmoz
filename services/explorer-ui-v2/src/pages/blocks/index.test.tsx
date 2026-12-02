@@ -79,13 +79,24 @@ describe("BlocksPage", () => {
     expect(
       [
         ...html.matchAll(
-          /<a href="\/blocks\/(\d+)">.*?<span class="hash"[^>]*>[^<]*<\/span><span class="num">([^<]*)<\/span>/g,
+          /<span class="h"><span class="pfx">#<\/span>([\d,]+)<\/span><span class="hash"[^>]*>[^<]*<\/span><span class="num">([^<]*)<\/span>/g,
         ),
       ].map(([, height, checkpoint]) => [height, checkpoint]),
     ).toEqual([
-      ["46973", "#33,600"],
-      ["46972", "#33,600"],
+      ["46,973", "#33,600"],
+      ["46,972", "#33,600"],
       ["12", "—"],
     ]);
+  });
+
+  it("opens an orphaned block by its hash, since its height opens the block now on the chain there", () => {
+    const canonical = row(46973n, 33600n);
+    const orphaned = row(46972n, 33600n, true);
+    shown.blocks = [canonical, orphaned];
+    const html = renderToStaticMarkup(<BlocksPage />);
+
+    expect(
+      [...html.matchAll(/<a href="([^"]*)"/g)].map(([, href]) => href),
+    ).toEqual(["/blocks/46973", `/blocks/${orphaned.blockHash}`]);
   });
 });
