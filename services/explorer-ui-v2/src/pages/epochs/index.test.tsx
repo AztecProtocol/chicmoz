@@ -231,7 +231,7 @@ describe("EpochsPage", () => {
     };
     const page = render(lists);
     const lagCell = (short: string, full: string) =>
-      `<span class="num" title="${full}"><span aria-hidden="true">${short}</span><span class="sr-only">${full}</span></span>`;
+      `<span class="num"><span aria-hidden="true" title="${full}">${short}</span><span class="sr-only">${full}</span></span>`;
 
     expect(page.text).toContain("Provers Proof lag");
     expect(page.text).toContain("# 8 32 – 35 1 1 0 proposed 0 — # 7");

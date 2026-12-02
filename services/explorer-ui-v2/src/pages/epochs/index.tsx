@@ -34,8 +34,11 @@ const LagCell: FC<{
     return <span className="num">—</span>;
   }
   return (
-    <span className="num" title={full}>
-      <span aria-hidden="true">{proofLagShort(timestamp, close)}</span>
+    <span className="num">
+      {/* The title on the hidden span only: on the cell it would describe it twice. */}
+      <span aria-hidden="true" title={full}>
+        {proofLagShort(timestamp, close)}
+      </span>
       <span className="sr-only">{full}</span>
     </span>
   );

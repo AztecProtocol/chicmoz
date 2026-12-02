@@ -207,20 +207,30 @@ describe("the rollup's epoch duration in the chain info", () => {
     });
 
     it.each([
-      ["omitted", {}],
-      ["invalid", { slotDuration: 0 }],
+      ["the genesis time", "the slot duration omitted", { genesisTime: 1_700_000_002 }],
+      ["the genesis time", "the slot duration invalid", { slotDuration: 0, genesisTime: 1_700_000_002 }],
+      ["the slot duration", "the genesis time invalid", { slotDuration: 72, genesisTime: -1 }],
     ])(
-      "keeps both values, and the chain revision, when a message changes the genesis time with the slot duration %s",
-      async (_what, slot) => {
+      "keeps both values, and the chain revision, when a message changes %s with %s",
+      async (_changed, _other, timing) => {
         await send(fromEthereumListener, withTiming(TIMING));
         expect(
-          await timingAfter(() =>
-            send(
-              fromEthereumListener,
-              withTiming({ ...slot, genesisTime: 1_700_000_002 }),
-            ),
-          ),
+          await timingAfter(() => send(fromEthereumListener, withTiming(timing))),
         ).toEqual({ ...TIMING, bumped: false });
+      },
+    );
+
+    it.each([[{ slotDuration: 36 }], [{ genesisTime: 1_700_000_000 }]])(
+      "writes neither value when the first row arrives with only %j",
+      async (timing) => {
+        await truncate();
+        expect(
+          await timingAfter(() => send(fromEthereumListener, withTiming(timing))),
+        ).toEqual({
+          slotDuration: undefined,
+          genesisTime: undefined,
+          bumped: true,
+        });
       },
     );
 
