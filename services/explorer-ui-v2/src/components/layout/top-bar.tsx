@@ -14,6 +14,7 @@ import { searchL2Api } from "~/api";
 import { ExternalAnchor } from "~/components/common/external-anchor";
 import { useChainHealth } from "~/hooks/use-chain-health";
 import { useMediaQuery } from "~/hooks/use-media-query";
+import { usePlaceholderFits } from "~/hooks/use-placeholder-fits";
 import {
   type FoldableItem,
   type ResponsiveBreakpoint,
@@ -152,6 +153,9 @@ const SEARCH_ROW_QUERY = "(max-width: 720px)";
 /** The stylesheet's query under which the chain pill is hidden. */
 const PILL_HIDDEN_QUERY = "(max-width: 900px)";
 
+/** The search's placeholder; a box too narrow for it reads "search…". */
+const SEARCH_HINT = "search number, hash or address…";
+
 const SunIcon: FC = () => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden>
     <circle cx="12" cy="12" r="4" stroke="currentColor" strokeWidth="1.8" />
@@ -214,6 +218,7 @@ export const TopBar: FC<Props> = ({ active }) => {
   const [query, setQuery] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchHintFits = usePlaceholderFits(searchInputRef, SEARCH_HINT);
   const menuRef = useRef<HTMLDivElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
@@ -352,7 +357,7 @@ export const TopBar: FC<Props> = ({ active }) => {
       <span className="prompt">{"›"}</span>
       <input
         ref={searchInputRef}
-        placeholder="search number, hash or address…"
+        placeholder={searchHintFits ? SEARCH_HINT : "search…"}
         aria-label="Search by number, hash or address"
         spellCheck={false}
         value={query}

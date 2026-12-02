@@ -18,7 +18,34 @@ const unlisten = (_type: string, listener: () => void) => {
   viewport.listeners.delete(listener);
 };
 const assign = vi.fn();
-const doc = new FakeDocument();
+const doc = Object.assign(new FakeDocument(), {
+  fonts: { addEventListener: () => undefined, removeEventListener: () => undefined },
+});
+// Whether the search box is wide enough for its full hint, as measured
+// whenever its observers are told the box resized.
+const box = { fitsHint: true, observers: new Set<() => void>() };
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    constructor(private readonly onResize: () => void) {}
+    observe() {
+      box.observers.add(this.onResize);
+    }
+    disconnect() {
+      box.observers.delete(this.onResize);
+    }
+  },
+);
+vi.mock("~/lib/placeholder-fits", () => ({
+  placeholderFits: () => box.fitsHint,
+}));
+const resizeBox = (fitsHint: boolean) =>
+  act(() => {
+    box.fitsHint = fitsHint;
+    for (const onResize of [...box.observers]) {
+      onResize();
+    }
+  });
 // react-dom reads `window` for the current event and the focused element,
 // and maps composition events only where it finds a document and
 // CompositionEvent when it loads.
@@ -210,6 +237,38 @@ describe("TopBar, mounted", () => {
       composing: ["brand", "chainpill", "search", "topnav", "more-menu"],
       done: ["brand", "chainpill", "topnav", "more-menu", "search"],
       kept: true,
+    });
+  });
+
+  it('reads "search…" in a box too narrow for the full hint, from the first paint, on the same input and through a composition', () => {
+    const placeholder = (field: FakeElement) => field.getAttribute("placeholder");
+    box.fitsHint = false;
+    const opensNarrow = mount();
+    const firstPaint = placeholder(opensNarrow.input());
+    opensNarrow.unmount();
+
+    box.fitsHint = true;
+    const { input, order, unmount } = mount();
+    const field = input();
+    const wide = placeholder(field);
+    const wideOrder = order();
+    act(() => fire(field, "compositionstart"));
+    resizeBox(false);
+    const narrow = placeholder(input());
+    const composingOrder = order();
+    act(() => fire(field, "compositionend", "ab"));
+    resizeBox(true);
+    const back = placeholder(input());
+    const kept = input() === field;
+    unmount();
+
+    expect({ firstPaint, wide, narrow, back, kept, composingOrder }).toEqual({
+      firstPaint: "search…",
+      wide: "search number, hash or address…",
+      narrow: "search…",
+      back: "search number, hash or address…",
+      kept: true,
+      composingOrder: wideOrder,
     });
   });
 });
