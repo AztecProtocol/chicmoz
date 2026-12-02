@@ -572,6 +572,29 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
     ]);
   });
 
+  // Catches one answer from a node far ahead, or on another chain, stopping
+  // live delivery without a word.
+  it("a head far below the last block handled starts the loop again after the finalized block, with one line", async () => {
+    const { node } = await load();
+    const { head, finalized } = node.chain;
+    node.chain.head = 25_000_000n;
+    node.chain.finalized = 24_999_900n;
+    await startLoop();
+    expect(status().cursor).toBe(24_999_999n);
+
+    node.chain.head = head;
+    node.chain.finalized = finalized;
+    node.chain.logs = [logAt("rollup.CheckpointProposed", finalized + 1n, 7)];
+    await nextPoll();
+    await nextPoll();
+    expect(delivered()).toEqual([
+      `L1_L2_BLOCK_PROPOSED_EVENT ${finalized + 1n}:-`,
+    ]);
+    expect(linesOf("error")).toEqual([
+      `L1 live events: the head ${head} is ${24_999_999n - head} blocks below block 24999999, the last handled; starting again after the finalized block`,
+    ]);
+  });
+
   describe("failures", () => {
     // Catches a range lost to an L1 read that failed, viem's retry stacked on
     // the loop's, and a retry without a pause.

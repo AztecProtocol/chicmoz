@@ -294,6 +294,14 @@ export const createLiveLoop = ({
       await read(deadlineAt, "eth_blockNumber", []),
       "eth_blockNumber",
     );
+    // An earlier answer from a node far ahead, or on another chain, would
+    // otherwise hold the loop until this head passed it.
+    if (cursor !== undefined && cursor - head > FAR_BEHIND) {
+      logger.error(
+        `L1 live events: the head ${head} is ${cursor - head} blocks below block ${cursor}, the last handled; starting again after the finalized block`,
+      );
+      cursor = undefined;
+    }
     const target = head - LAG;
     if (
       cursor === undefined ||
