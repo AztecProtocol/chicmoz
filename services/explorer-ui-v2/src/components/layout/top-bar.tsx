@@ -249,6 +249,8 @@ export const TopBar: FC<Props> = ({ active }) => {
   const handleSearch = async () => {
     const q = query.trim();
     if (!q) {
+      // The search page says what can be searched.
+      window.location.assign("/search");
       return;
     }
 
