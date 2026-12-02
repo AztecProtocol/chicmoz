@@ -487,11 +487,16 @@ const DetailRow: FC<{ label: string; value: ReactNode }> = ({ label, value }) =>
   </div>
 );
 
-const EmptyProposalState: FC<{ isLoading: boolean }> = ({ isLoading }) => (
+const EmptyProposalState: FC<{
+  isLoading: boolean;
+  payloadAddress: string;
+}> = ({ isLoading, payloadAddress }) => (
   <div className="panel">
     <div className="panel-head"><h3>Governance proposal concept</h3></div>
     <div className="empty-state" style={{ padding: "2rem", textAlign: "center" }}>
-      {isLoading ? "loading governance proposals…" : "no governance proposals are available yet"}
+      {isLoading
+        ? "loading governance proposals…"
+        : `no governance proposal with payload ${truncateHashString(payloadAddress, 8, 6)}`}
     </div>
   </div>
 );
@@ -540,7 +545,10 @@ export const GovernanceProposalDetailPage: FC = () => {
       />
 
       {!proposal ? (
-        <EmptyProposalState isLoading={proposalsLoading} />
+        <EmptyProposalState
+          isLoading={proposalsLoading}
+          payloadAddress={payloadAddress}
+        />
       ) : (
         <div style={{ display: "grid", gap: "1rem" }}>
           <ProposalHero
