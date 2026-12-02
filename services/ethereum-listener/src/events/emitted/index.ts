@@ -100,7 +100,12 @@ export const l2ProofVerified = async (
 export const genericContractEvent = async (
   genericContractEvent: ChicmozL1GenericContractEvent,
 ) => {
-  await publishMessage("L1_GENERIC_CONTRACT_EVENT", genericContractEvent);
+  await publishMessage("L1_GENERIC_CONTRACT_EVENT", {
+    ...genericContractEvent,
+    eventArgs: stringifyBigInts(
+      genericContractEvent.eventArgs,
+    ) as ChicmozL1GenericContractEvent["eventArgs"],
+  });
 };
 
 export const stakingAssetInfo = async (event: StakingAssetInfoEvent) => {

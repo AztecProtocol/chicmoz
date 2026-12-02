@@ -8,9 +8,17 @@ import {
   type FixtureData,
   type FixtureSource,
 } from "@chicmoz/test-harness";
+import { RollupAbi } from "@aztec-foundation/l1-artifacts";
 import { chicmozChainInfoSchema } from "@chicmoz-pkg/types";
 import { BSON } from "bson";
-import { getAddress } from "viem";
+import {
+  encodeAbiParameters,
+  encodeEventTopics,
+  getAbiItem,
+  getAddress,
+  parseEventLogs,
+  type Hex,
+} from "viem";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { initClient } from "../src/network-client/client/index.js";
 import {
@@ -335,6 +343,70 @@ describe("L1 contract addresses read back from the database", () => {
     expect(canonical(storedAddresses("local-network", result))).toStrictEqual(
       canonical(
         JSON.parse(JSON.stringify(frame.data.chainInfo.l1ContractAddresses)),
+      ),
+    );
+  });
+});
+
+describe("generic event integer arguments", () => {
+  // BSON writes a bigint as an int64: above 2^63 it wraps, and above 2^53 it
+  // reads back as a Long object.
+  it("reach the bus as exact decimal strings, nested ones included", async () => {
+    const args = {
+      attester: getAddress("0x00000000000000000000000000000000000000a1"),
+      withdrawer: getAddress("0x00000000000000000000000000000000000000b2"),
+      publicKeyInG1: { x: 2n ** 62n + 1n, y: 7n },
+      publicKeyInG2: {
+        x0: 2n ** 254n - 1n,
+        x1: 2n ** 64n,
+        y0: 2n ** 63n,
+        y1: 0n,
+      },
+      proofOfPossession: { x: 2n ** 53n + 1n, y: 1n },
+      amount: 200_000n * 10n ** 18n,
+    };
+    const { attester, withdrawer, ...data } = args;
+    const deposit = getAbiItem({ abi: RollupAbi, name: "Deposit" });
+    const blockHash: Hex = `0x${"11".repeat(32)}`;
+    const logs = parseEventLogs({
+      abi: RollupAbi,
+      eventName: "Deposit",
+      logs: [
+        {
+          address: "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+          blockHash,
+          blockNumber: 1n,
+          data: encodeAbiParameters(
+            deposit.inputs.filter((input) => !input.indexed),
+            Object.values(data),
+          ),
+          logIndex: 0,
+          removed: false,
+          // Single-valued arguments encode to one topic each, never a list.
+          topics: encodeEventTopics({
+            abi: RollupAbi,
+            eventName: "Deposit",
+            args: { attester, withdrawer },
+          }) as [Hex, ...Hex[]],
+          transactionHash: `0x${"22".repeat(32)}`,
+          transactionIndex: 0,
+        },
+      ],
+    });
+    initClient();
+    seam.timestamps.set(blockHash, 1_700_000_000n);
+    seam.published.splice(0);
+
+    await genericOnLogs({ ...wrapper, logs });
+
+    const frame = BSON.deserialize(seam.published[0].bytes) as {
+      data: { eventArgs: unknown };
+    };
+    expect(frame.data.eventArgs).toStrictEqual(
+      JSON.parse(
+        JSON.stringify(args, (_key, value: unknown) =>
+          typeof value === "bigint" ? value.toString() : value,
+        ),
       ),
     );
   });

@@ -77,7 +77,7 @@ export type ChicmozL1L2ProofVerifiedMessage = z.infer<
 export const chicmozL1GenericContractEventSchema = z.object({
   id: z.string().uuid().optional(),
   eventName: z.string(),
-  // TODO: does some events have bigints in args?
+  // A decoded integer wider than 48 bits arrives as a decimal string, a narrower one as a number.
   eventArgs: z.record(z.string(), z.unknown()).optional(),
   l1BlockNumber: z.coerce.bigint(),
   l1BlockHash: z.string().startsWith("0x"),
