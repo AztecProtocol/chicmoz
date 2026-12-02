@@ -87,6 +87,30 @@ export const readCreditedProofs = async (
     ),
     sql`, `,
   );
+  const creditedReach = sql`
+    FROM reach
+    JOIN ends ON ends.version = reach.version AND ends.end_number = reach.l2_block_number
+    WHERE ends.labelled <= ${MAX_BLOCKS_PER_CHECKPOINT}
+      AND ends.slot / reach.d = reach.slot / reach.d`;
+  // Aggregated apart from the cut list, so its row_number can stop each
+  // anchor's rows at the limit; and only when an anchor asks. MATERIALIZED
+  // keeps it to one evaluation, however the join below is planned.
+  const asksFullProof = anchors.some((a) => a.fullEnd !== undefined);
+  const fullProofs = asksFullProof
+    ? sql`,
+    full_proofs AS MATERIALIZED (
+      SELECT reach.i, min(reach.l1_block_timestamp) AS ts
+      ${creditedReach}
+        AND reach.l2_block_number = reach.full_end
+      GROUP BY reach.i
+    )`
+    : sql``;
+  const fullProofJoin = asksFullProof
+    ? sql`LEFT JOIN full_proofs fp ON fp.i = credited.anchor`
+    : sql``;
+  const fullProofTimestamp = asksFullProof
+    ? sql`fp.ts::text`
+    : sql`NULL::text`;
   // `ends` resolves each distinct end once, however many anchors and provers
   // reach it; a LIMIT or an aggregate keeps each of its LATERALs correlated to
   // the end rather than flattened into a join.
@@ -136,8 +160,8 @@ export const readCreditedProofs = async (
           SELECT gv.slot_number FROM ${globalVariables} gv WHERE gv.header_id = ch.id LIMIT 1
         ) cgv ON true
       ) e
-    )
-    SELECT * FROM (
+    )${fullProofs}
+    SELECT credited.*, ${fullProofTimestamp} AS full_proof_timestamp FROM (
       SELECT false AS untrusted, reach.i AS anchor,
         row_number() OVER (
           PARTITION BY reach.i
@@ -146,15 +170,10 @@ export const readCreditedProofs = async (
         reach.l1_contract_address, reach.l2_block_number::text AS end_number,
         reach.l1_block_number::text AS l1_block_number, reach.l1_block_hash,
         reach.l1_transaction_hash, reach.l1_block_timestamp::text AS l1_block_timestamp,
-        reach.is_finalized, reach.prover_id,
-        -- Over every credited row of the anchor, before the cut below.
-        (min(reach.l1_block_timestamp) FILTER (WHERE reach.l2_block_number = reach.full_end)
-          OVER (PARTITION BY reach.i))::text AS full_proof_timestamp
-      FROM reach
-      JOIN ends ON ends.version = reach.version AND ends.end_number = reach.l2_block_number
-      WHERE ends.labelled <= ${MAX_BLOCKS_PER_CHECKPOINT}
-        AND ends.slot / reach.d = reach.slot / reach.d
+        reach.is_finalized, reach.prover_id
+      ${creditedReach}
     ) credited
+    ${fullProofJoin}
     WHERE rn <= ${limit}
     UNION ALL
     SELECT true, NULL, NULL, NULL, end_number::text, NULL, NULL, NULL, NULL, NULL, NULL, NULL
