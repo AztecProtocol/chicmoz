@@ -34,7 +34,7 @@ const GENERIC_EVENT_ALLOWLIST = {
   registry: ["CanonicalRollupUpdated"],
   inbox: [],
   outbox: [],
-  feeJuicePortal: ["DepositToAztecPublic", "FeesDistributed"],
+  feeJuicePortal: ["FeesDistributed"],
   governance: [],
   governanceProposer: [],
 } satisfies Record<keyof AztecContracts, string[]>;
