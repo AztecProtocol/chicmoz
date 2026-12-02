@@ -70,8 +70,8 @@ const matching = ({ by, address }: PublicCallRequestsFilter) =>
 
 /**
  * Calls of a pending tx (no tx effect, so no time) come first, then the
- * newest tx first. The primary key breaks ties, so the order is total and
- * consecutive pages neither repeat nor skip a row.
+ * newest tx first. The primary key breaks ties, so the order is total: pages
+ * neither repeat nor skip a row while no matching row is written or deleted.
  */
 export const getPublicCallRequestsPage = async (
   filter: PublicCallRequestsFilter,
