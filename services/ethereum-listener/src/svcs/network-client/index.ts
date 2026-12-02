@@ -4,7 +4,6 @@ import {
   ETHEREUM_ALCHEMY_HTTP_URL,
   ETHEREUM_HTTP_RPC_HEADERS,
   ETHEREUM_HTTP_RPC_URL,
-  ETHEREUM_WS_RPC_URL,
   L2_NETWORK_ID,
 } from "../../environment.js";
 import { logger } from "../../logger.js";
@@ -23,7 +22,6 @@ export const ethereumNetworkClientService: MicroserviceBaseSvc = {
     `Ethereum Network Client
 ETHEREUM_HTTP_RPC_URL:      ${redactUrlForLogs(ETHEREUM_HTTP_RPC_URL)}
 ETHEREUM_HTTP_RPC_HEADERS:  ${ETHEREUM_HTTP_RPC_HEADERS ? "configured (redacted)" : "not configured"}
-ETHEREUM_WS_RPC_URL:        ${redactUrlForLogs(ETHEREUM_WS_RPC_URL)}
 ETHEREUM_ALCHEMY_HTTP_URL:  ${redactUrlForLogs(ETHEREUM_ALCHEMY_HTTP_URL)}
 L1_ID:                      ${getL1NetworkId(L2_NETWORK_ID)}`,
 };

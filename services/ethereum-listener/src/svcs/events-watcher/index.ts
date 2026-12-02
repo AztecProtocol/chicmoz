@@ -1,31 +1,53 @@
 import { MicroserviceBaseSvc } from "@chicmoz-pkg/microservice-base";
+import { getL1NetworkId } from "@chicmoz-pkg/types";
+import { L1_LIVE_POLL_INTERVAL_MS, L2_NETWORK_ID } from "../../environment.js";
 import { logger } from "../../logger.js";
-import { watchContractsEvents } from "../../network-client/client/index.js";
+import { getPublicHttpClient } from "../../network-client/client/index.js";
+import { getL1Contracts } from "../../network-client/contracts/index.js";
+import { refusePublishes } from "../message-bus/index.js";
+import { type LiveLoop, type RawRequest, createLiveLoop } from "./live-loop.js";
+import { buildLiveRoutes } from "./routes.js";
 
-let started = false;
-let unwatchAllContracts: (() => void) | undefined;
+let starting: Promise<void> | undefined;
+let loop: LiveLoop | undefined;
+let shuttingDown = false;
 
-export const refreshWatchers = async () => {
-  await stopWatchers();
-  unwatchAllContracts = await watchContractsEvents();
-};
-
-// eslint-disable-next-line @typescript-eslint/require-await
-export const ensureStarted = async () => {
-  if (started) {
+const start = async () => {
+  if (shuttingDown) {
     return;
   }
-  unwatchAllContracts = await watchContractsEvents();
-  started = true;
+  const routes = buildLiveRoutes(await getL1Contracts());
+  if (shuttingDown) {
+    return;
+  }
+  const client = getPublicHttpClient();
+  const l1NetworkId = getL1NetworkId(L2_NETWORK_ID);
+  loop = createLiveLoop({
+    request: client.request as unknown as RawRequest,
+    routes,
+    intervalMs: L1_LIVE_POLL_INTERVAL_MS,
+    chainId: client.chain?.id,
+    // A local network may run against another chain (a devnet on Sepolia).
+    enforceChainId:
+      l1NetworkId === "ETH_MAINNET" || l1NetworkId === "ETH_SEPOLIA",
+  });
+  loop.start();
 };
 
-// eslint-disable-next-line @typescript-eslint/require-await
-const stopWatchers = async () => {
-  if (unwatchAllContracts) {
-    unwatchAllContracts();
-    unwatchAllContracts = undefined;
-  }
+/**
+ * Starts the live L1 event loop once, whoever calls first; a start that
+ * failed is tried again by the next call.
+ */
+export const ensureStarted = () => {
+  starting ??= start().catch((error: unknown) => {
+    starting = undefined;
+    throw error;
+  });
+  return starting;
 };
+
+/** Where the live loop stands, once it started. */
+export const getLiveLoopStatus = () => loop?.status();
 
 export const eventsWatcherService: MicroserviceBaseSvc = {
   svcId: "eventsWatcher",
@@ -42,7 +64,13 @@ export const eventsWatcherService: MicroserviceBaseSvc = {
       }
     }
   },
-  shutdown: stopWatchers,
+  // The pollers stop before this; the publishes this refuses are those of
+  // consumer handlers, whose messages are delivered again.
+  shutdown: async () => {
+    shuttingDown = true;
+    refusePublishes();
+    await loop?.stop();
+  },
   health: () => true,
-  getConfigStr: () => `N/A`,
+  getConfigStr: () => `L1_LIVE_POLL_INTERVAL_MS: ${L1_LIVE_POLL_INTERVAL_MS}`,
 };

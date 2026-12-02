@@ -20,7 +20,6 @@ import {
   it,
   vi,
 } from "vitest";
-import { WebSocketServer } from "ws";
 import { describeError } from "../src/utils/describe-error.js";
 
 const seam = vi.hoisted(() => {
@@ -73,16 +72,14 @@ vi.mock("../src/logger.js", () => {
   return { logger: { debug: log, info: log, warn: log, error: log } };
 });
 
-// Every secret-bearing part of the endpoints holds the marker. fetch refuses
-// a URL with credentials, so only the WebSocket endpoint has userinfo.
+// Every secret-bearing part of the endpoint holds the marker.
 const MARKER = "mk7c19e";
 const KEY = `${MARKER}-key`;
 const PATH = `${MARKER}-path/v1`;
 
 /**
- * JSON-RPC over HTTP and WebSocket on one port that refuses every request
- * with a message echoing its host and the key, without a scheme; over HTTP,
- * eth_getBlockByHash is refused with status 404.
+ * JSON-RPC over HTTP that refuses every request with a message echoing its
+ * host and the key, without a scheme; eth_getBlockByHash with status 404.
  */
 const startNode = async () => {
   let host = "";
@@ -112,18 +109,12 @@ const startNode = async () => {
       res.end(body);
     });
   });
-  const wss = new WebSocketServer({ server });
-  wss.on("connection", (socket) => {
-    socket.on("message", (data) => socket.send(reply(String(data)).body));
-  });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     host,
     close: async () => {
-      wss.clients.forEach((client) => client.terminate());
-      wss.close();
       server.closeAllConnections();
       server.close();
       await once(server, "close");
@@ -139,10 +130,6 @@ let received: typeof import("../src/events/received/index.js");
 beforeAll(async () => {
   node = await startNode();
   vi.stubEnv("ETHEREUM_HTTP_RPC_URL", `http://${node.host}/${PATH}?key=${KEY}`);
-  vi.stubEnv(
-    "ETHEREUM_WS_RPC_URL",
-    `ws://${MARKER}-user:${MARKER}-pass@${node.host}/${PATH}?key=${KEY}`,
-  );
   // Imported after the stubs: the environment is read at import.
   client = await import("../src/network-client/client/index.js");
   network = await import("../src/network-client/index.js");
@@ -180,8 +167,8 @@ describe("L1 endpoint in errors", () => {
     expectNoEndpoint(error);
   });
 
-  // Catches the same through an error viem builds above the transport, over
-  // the WebSocket, escaping to the message bus.
+  // Catches the same through an error viem builds above the transport,
+  // escaping to the message bus.
   it("an error escaping the chain info handler holds no part of the endpoint", async () => {
     const { l1ContractAddresses } = loadFixture(
       "testnet",

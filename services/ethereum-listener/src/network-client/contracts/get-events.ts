@@ -96,7 +96,6 @@ const getGenericContractEventLogs = async ({
     contractName: name,
     contractAddress: contract.address,
     eventName: eventName + "(generic)",
-    isFinalized: GET_EVENTS_DEFAULT_IS_FINALIZED,
     latestHeight,
   });
   if (fromBlock > latestHeight) {
@@ -170,7 +169,6 @@ const getRollupL2BlockProposedLogs = async ({
     contractName: "rollup",
     contractAddress: contracts.rollup.address,
     eventName: "CheckpointProposed",
-    isFinalized: GET_EVENTS_DEFAULT_IS_FINALIZED,
     latestHeight,
   });
   if (fromBlock > latestHeight) {
@@ -213,7 +211,6 @@ const getRollupL2ProofVerifiedLogs = async ({
     contractName: "rollup",
     contractAddress: contracts.rollup.address,
     eventName: "L2ProofVerified",
-    isFinalized: GET_EVENTS_DEFAULT_IS_FINALIZED,
     latestHeight,
   });
   if (fromBlock > latestHeight) {
@@ -256,7 +253,6 @@ const getFeeJuicePortalDepositLogs = async ({
     contractName: "feeJuicePortal",
     contractAddress: contracts.feeJuicePortal.address,
     eventName: "DepositToAztecPublic",
-    isFinalized: GET_EVENTS_DEFAULT_IS_FINALIZED,
     latestHeight,
   });
   if (fromBlock > latestHeight) {
@@ -300,7 +296,6 @@ const getDepositLogs = async ({
     contractName: "rollup",
     contractAddress: contracts.rollup.address,
     eventName: "Deposit",
-    isFinalized: GET_EVENTS_DEFAULT_IS_FINALIZED,
     latestHeight,
   });
   if (fromBlock > latestHeight) {
@@ -344,7 +339,6 @@ const getWithdrawInitiatedLogs = async ({
     contractName: "rollup",
     contractAddress: contracts.rollup.address,
     eventName: "WithdrawInitiated",
-    isFinalized: GET_EVENTS_DEFAULT_IS_FINALIZED,
     latestHeight,
   });
   if (fromBlock > latestHeight) {
@@ -388,7 +382,6 @@ const getWithdrawFinalizedLogs = async ({
     contractName: "rollup",
     contractAddress: contracts.rollup.address,
     eventName: "WithdrawFinalised",
-    isFinalized: GET_EVENTS_DEFAULT_IS_FINALIZED,
     latestHeight,
   });
   if (fromBlock > latestHeight) {
@@ -432,7 +425,6 @@ const getSlashedLogs = async ({
     contractName: "rollup",
     contractAddress: contracts.rollup.address,
     eventName: "Slashed",
-    isFinalized: GET_EVENTS_DEFAULT_IS_FINALIZED,
     latestHeight,
   });
   if (fromBlock > latestHeight) {
@@ -497,7 +489,6 @@ const getGovernanceStructuredEventLogs = async ({
     contractName,
     contractAddress: contract.address,
     eventName,
-    isFinalized: GET_EVENTS_DEFAULT_IS_FINALIZED,
     latestHeight,
   });
   if (fromBlock > latestHeight) {
@@ -548,7 +539,6 @@ const getGovernanceProposerStructuredEventLogs = async ({
     contractName,
     contractAddress: contract.address,
     eventName,
-    isFinalized: GET_EVENTS_DEFAULT_IS_FINALIZED,
     latestHeight,
   });
   if (fromBlock > latestHeight) {
@@ -673,7 +663,7 @@ export const getAllContractsEvents = async ({
     failures,
   );
 
-  // FeeJuicePortal structured events (chunked HTTP backfill mirrors the WS watcher)
+  // FeeJuicePortal structured events
   const feeJuicePortalPollResults = await settleStreams(
     [
       {

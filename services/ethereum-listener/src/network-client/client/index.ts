@@ -23,7 +23,7 @@ import {
   ETHEREUM_ALCHEMY_HTTP_URL,
   ETHEREUM_HTTP_RPC_HEADERS,
   ETHEREUM_HTTP_RPC_URL,
-  ETHEREUM_WS_RPC_URL,
+  ETHEREUM_WS_RPC_URL_IS_SET,
   L2_NETWORK_ID,
 } from "../../environment.js";
 import { logger } from "../../logger.js";
@@ -36,19 +36,9 @@ import {
 import { getL1Contracts } from "../contracts/index.js";
 import { getCachedBlockTimestamp } from "./cached-block-timestamps.js";
 import { withRedactedErrors } from "./redacting-transport.js";
-import { createWebSocketClient } from "./web-socket-client.js";
-export { startContractWatchers as watchContractsEvents } from "../contracts/index.js";
 
-let publicWsClient: PublicClient | undefined = undefined;
 let publicHttpClient: PublicClient | undefined = undefined;
 let publicHttpBackupClient: PublicClient | undefined = undefined;
-
-export const getPublicWsClient = () => {
-  if (!publicWsClient) {
-    throw new Error("Client not initialized");
-  }
-  return publicWsClient;
-};
 
 export const getPublicHttpClient = () => {
   if (!publicHttpClient) {
@@ -60,11 +50,12 @@ export const getPublicHttpClient = () => {
 export const getPublicHttpBackupClient = () => publicHttpBackupClient;
 
 export const initClient = () => {
-  setRedactedEndpoints([
-    ETHEREUM_HTTP_RPC_URL,
-    ETHEREUM_WS_RPC_URL,
-    ETHEREUM_ALCHEMY_HTTP_URL,
-  ]);
+  setRedactedEndpoints([ETHEREUM_HTTP_RPC_URL, ETHEREUM_ALCHEMY_HTTP_URL]);
+  if (ETHEREUM_WS_RPC_URL_IS_SET) {
+    logger.warn(
+      "ETHEREUM_WS_RPC_URL is set and ignored: live L1 events are read over ETHEREUM_HTTP_RPC_URL",
+    );
+  }
   const headerValues = Object.values(ETHEREUM_HTTP_RPC_HEADERS ?? {});
   setRedactedSecrets(headerValues);
   // A count only: a header name is not redacted and may hold a value.
@@ -98,14 +89,9 @@ export const initClient = () => {
     rpcUrls: {
       default: {
         http: [ETHEREUM_HTTP_RPC_URL],
-        webSocket: [ETHEREUM_WS_RPC_URL],
       },
     },
   });
-  publicWsClient = createWebSocketClient({
-    chain,
-    url: ETHEREUM_WS_RPC_URL,
-  }).client;
   publicHttpClient = createPublicClient({
     chain,
     // No off-chain lookups: this service resolves no names, and viem makes

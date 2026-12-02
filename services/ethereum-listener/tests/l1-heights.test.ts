@@ -10,22 +10,15 @@ import {
   vi,
 } from "vitest";
 import { initClient } from "../src/network-client/client/index.js";
-import { governanceProposerUpdatedEventCallbacks } from "../src/network-client/contracts/callbacks/index.js";
 import { getAllContractsEvents } from "../src/network-client/contracts/get-events.js";
 import { getL1Contracts } from "../src/network-client/contracts/index.js";
 import { type AztecContracts } from "../src/network-client/contracts/utils.js";
-import {
-  watchAllContractsEvents,
-  watchContractEventsGeneric,
-  watchGovernanceStructuredEvent,
-  watchRollupL2ProofVerified,
-} from "../src/network-client/contracts/watch-events.js";
+import { buildLiveRoutes } from "../src/svcs/events-watcher/routes.js";
 
 type Range = { fromBlock: bigint; toBlock: bigint | "finalized" };
 type Log = { blockNumber: bigint; logIndex: number };
 type Row = { latestPendingHeight: bigint; latestFinalizedHeight: bigint };
 type EventQuery = { address: string; eventName: string };
-type Watch = { fromBlock: bigint; onLogs: (logs: Log[]) => void };
 
 const seam = vi.hoisted(() => {
   vi.stubEnv("L2_NETWORK_ID", "TESTNET");
@@ -36,8 +29,6 @@ const seam = vi.hoisted(() => {
     /** Logs on L1, keyed `<contract address>.<event name>`. */
     chain: new Map<string, Log[]>(),
     reads: [] as ({ stream: string } & Range)[],
-    /** Every watcher started on a stream, in order. */
-    watches: new Map<string, Watch[]>(),
     contractReads: {} as Record<string, unknown>,
     /** L1 block number of every event the bus accepted. */
     published: [] as bigint[],
@@ -52,7 +43,7 @@ const seam = vi.hoisted(() => {
   };
 });
 
-// viem's contract getEvents and watchEvent dispatch to these client actions.
+// viem's contract getEvents dispatches to this client action.
 vi.mock("viem", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   createPublicClient: () => ({
@@ -82,22 +73,12 @@ vi.mock("viem", async (importOriginal) => ({
         ),
       );
     },
-    watchContractEvent: ({
-      address,
-      eventName,
-      fromBlock,
-      onLogs,
-    }: EventQuery & Watch) => {
-      const stream = `${address}.${eventName}`;
-      seam.watches.set(stream, [
-        ...(seam.watches.get(stream) ?? []),
-        { fromBlock, onLogs },
-      ]);
-      return () => undefined;
-    },
   }),
 }));
-vi.mock("@chicmoz-pkg/message-bus", () => ({
+vi.mock("@chicmoz-pkg/message-bus", async (importOriginal) => ({
+  MessageSerializationError: (
+    await importOriginal<typeof import("@chicmoz-pkg/message-bus")>()
+  ).MessageSerializationError,
   publishMessage: (topic: string, payload: { l1BlockNumber: unknown }) => {
     const height = BigInt(String(payload.l1BlockNumber));
     if (seam.failPublish.has(height)) {
@@ -196,8 +177,7 @@ const recorded = (name: string) =>
   loadFixture("testnet", "l1-log", name).data.log;
 const proofVerified = recorded("proof-verified-33608");
 
-// Stored before each test, above the rollup's genesis; also the finalized
-// block when a live watcher starts, so it resumes after the stored height.
+// Stored before each test, above the rollup's genesis.
 const H0 = 12_200_000n;
 const TIP = H0 + 800n; // finalized tip: the first poll reads one 500-block chunk
 const CHUNK_END = H0 + 501n;
@@ -213,7 +193,6 @@ const ROLLUP = {
   contract: "rollup" as const,
   eventName: "L2ProofVerified",
   template: proofVerified,
-  watch: () => watchRollupL2ProofVerified({ contracts, latestHeight: H0 }),
 };
 const GOVERNANCE = {
   family: "governance GovernanceProposerUpdated (batch throws)",
@@ -228,26 +207,12 @@ const GOVERNANCE = {
       governanceProposer: getAddress(address("governanceProposerAddress")),
     },
   },
-  watch: () =>
-    watchGovernanceStructuredEvent({
-      contract: contracts.governance,
-      contractName: "governance",
-      eventName: "GovernanceProposerUpdated",
-      latestHeight: H0,
-      callbacksFactory: governanceProposerUpdatedEventCallbacks,
-    }),
 };
 const GENERIC = {
   family: "generic rollup ValidatorQueued (batch throws, dedupes)",
   contract: "rollup" as const,
   eventName: "ValidatorQueued",
   template: recorded("rollup-validator-queued"),
-  watch: () =>
-    watchContractEventsGeneric({
-      name: "rollup",
-      contract: contracts.rollup,
-      latestHeight: H0,
-    }),
 };
 type Family = typeof ROLLUP | typeof GOVERNANCE | typeof GENERIC;
 const DEPOSIT = {
@@ -282,12 +247,6 @@ const logsAt = (f: Family | typeof DEPOSIT, heights: bigint[]) =>
   }));
 const stream = (f: Family | typeof DEPOSIT) =>
   `${contracts[f.contract].address}.${f.eventName}`;
-// Every watcher started on the stream receives the logs, as each polls the node.
-const deliver = async (f: Family | typeof DEPOSIT, logs: Log[]) => {
-  seam.watches.get(stream(f))?.forEach(({ onLogs }) => onLogs(logs));
-  // onLogs is fire-and-forget; every fake settles in microtasks.
-  await new Promise((resolve) => setImmediate(resolve));
-};
 const heightKey = (f: Family | typeof DEPOSIT) =>
   [
     "heights",
@@ -307,15 +266,6 @@ const readsOf = (f: Family) =>
     .filter((read) => read.stream === stream(f))
     .map(({ fromBlock, toBlock }) => ({ fromBlock, toBlock }));
 const poll = () => getAllContractsEvents({ contracts, latestHeight: TIP });
-const watchAll = () => watchAllContractsEvents({ contracts, latestHeight: H0 });
-const watchedFrom = (f: Family) =>
-  seam.watches.get(stream(f))?.at(-1)?.fromBlock;
-// A generic stream reads its own stored row, named `<event>(generic)`.
-const genericRowsRead = async (run: () => Promise<unknown>) => {
-  seam.rowReads.splice(0);
-  await run();
-  return seam.rowReads.filter((rowKey) => rowKey.endsWith("(generic)")).sort();
-};
 
 beforeAll(async () => {
   initClient();
@@ -331,7 +281,6 @@ beforeEach(() => {
   seam.tip = TIP;
   seam.chain.clear();
   seam.reads.splice(0);
-  seam.watches.clear();
   seam.published.splice(0);
   seam.publishedTypes.splice(0);
   seam.failPublish.clear();
@@ -426,40 +375,30 @@ describe("finalized poller heights", () => {
   });
 });
 
-describe("live watcher heights", () => {
-  // Catches a pending height that never moves, so each restart re-watches from the old block.
-  it.each([ROLLUP, GOVERNANCE, GENERIC])(
-    "$family: a restarted watcher resumes after the last delivered log",
-    async (f) => {
-      await f.watch();
-      expect(watchedFrom(f)).toBe(H0 + 1n);
-      await deliver(f, logsAt(f, [B1, B2, B3]));
-      expect(seam.published).toEqual([B1, B2, B3]);
-      expect(stored(f).latestPendingHeight).toBe(B3);
-      await f.watch();
-      expect(watchedFrom(f)).toBe(B3 + 1n);
-    },
-  );
-});
-
 describe("generic contract events", () => {
   // Catches an event published as generic only live, so its rows never become finalized.
-  it("the live watchers and the finalized poller read the same generic events", async () => {
-    const live = await genericRowsRead(watchAll);
+  it("the live routes and the finalized poller cover the same generic events", async () => {
+    seam.rowReads.splice(0);
+    await poll();
+    // A generic stream reads its own stored row, named `<event>(generic)`.
+    const finalized = seam.rowReads
+      .filter((rowKey) => rowKey.endsWith("(generic)"))
+      .map((rowKey) => rowKey.split("|"))
+      .map(([, name, , event]) => `${name} ${event.replace("(generic)", "")}`)
+      .sort();
+    const live = [...buildLiveRoutes(contracts).byKey.values()]
+      .filter(({ generic }) => generic)
+      .map(({ contractName, eventName }) => `${contractName} ${eventName}`)
+      .sort();
     expect(live.length).toBeGreaterThan(0);
-    expect(await genericRowsRead(poll)).toEqual(live);
+    expect(finalized).toEqual(live);
   });
 
   // Catches a second, generic copy of a deposit, or a deposit losing its structured frame.
-  it("DepositToAztecPublic has no generic copy: a deposit is published once, as its structured event, live and finalized", async () => {
+  it("DepositToAztecPublic has no generic copy: a finalized deposit is published once, as its structured event", async () => {
     seam.chain.set(stream(DEPOSIT), logsAt(DEPOSIT, [B1]));
     await poll();
-    await watchAll();
-    await deliver(DEPOSIT, logsAt(DEPOSIT, [B2]));
-    expect(seam.published).toEqual([B1, B2]);
-    expect(seam.publishedTypes).toEqual([
-      "L1_FEE_JUICE_PORTAL_DEPOSIT_EVENT",
-      "L1_FEE_JUICE_PORTAL_DEPOSIT_EVENT",
-    ]);
+    expect(seam.published).toEqual([B1]);
+    expect(seam.publishedTypes).toEqual(["L1_FEE_JUICE_PORTAL_DEPOSIT_EVENT"]);
   });
 });

@@ -7,8 +7,6 @@ import { canonicalJson } from "@chicmoz/test-harness";
 import { getL2NetworkId } from "@chicmoz-pkg/types";
 import {
   type Hex,
-  type PublicClient,
-  type WatchContractEventParameters,
   concat,
   encodeFunctionResult,
   getAddress,
@@ -19,7 +17,6 @@ import {
 } from "viem";
 import { sepolia } from "viem/chains";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { WebSocketServer } from "ws";
 import { z } from "zod";
 
 /** What one attempt at the test records, and what it must undo. */
@@ -30,12 +27,6 @@ const newAttempt = () => {
     contracts: {} as Record<string, string>,
     published: [] as { topic: string; payload: unknown }[],
     errors: [] as string[],
-    heightReads: 0,
-    heightWrites: 0,
-    /** Set once teardown began: a watcher still starting then is never started. */
-    get closing() {
-      return closing;
-    },
     onTeardown: (step: () => unknown) => {
       if (closing) {
         throw new Error(
@@ -77,42 +68,6 @@ const loadService = (attempt: Attempt) => {
   // network id is the one whose L1 chain the corpus was recorded on.
   vi.stubEnv("KAFKA_NAMESPACE", "");
   vi.stubEnv("L2_NETWORK_ID", getL2NetworkId("ETH_SEPOLIA"));
-  // The client's close and each watcher's unwatch are kept as they are made,
-  // so a start that fails partway leaves nothing polling.
-  vi.doMock(
-    "../src/network-client/client/web-socket-client.js",
-    async (importOriginal) => {
-      const actual =
-        await importOriginal<
-          typeof import("../src/network-client/client/web-socket-client.js")
-        >();
-      return {
-        ...actual,
-        createWebSocketClient: (
-          options: Parameters<typeof actual.createWebSocketClient>[0],
-        ) => {
-          const created = actual.createWebSocketClient(options);
-          attempt.onTeardown(created.close);
-          const client = {
-            ...created.client,
-            watchContractEvent: (parameters: WatchContractEventParameters) => {
-              if (attempt.closing) {
-                return () => undefined;
-              }
-              // viem's default interval is 4 s.
-              const unwatch = created.client.watchContractEvent({
-                ...parameters,
-                pollingInterval: 20,
-              });
-              attempt.onTeardown(unwatch);
-              return unwatch;
-            },
-          } as PublicClient;
-          return { ...created, client };
-        },
-      };
-    },
-  );
   vi.doMock("@chicmoz-pkg/message-bus", () => ({
     publishMessage: (topic: string, payload: unknown) => {
       attempt.published.push({ topic, payload: structuredClone(payload) });
@@ -121,39 +76,19 @@ const loadService = (attempt: Attempt) => {
     generateSvc: () => ({}),
     startSubscribe: () => Promise.resolve(),
   }));
-  // No stored rows: every stream starts from scratch.
-  vi.doMock("@chicmoz-pkg/postgres-helper", async () => {
-    const { getTableName } = await import("drizzle-orm");
-    type Table = Parameters<typeof getTableName>[0];
-    return {
-      generateSvc: () => ({}),
-      getDb: () => ({
-        select: () => ({
-          from: (table: Table) => ({
-            where: () => ({
-              limit: () => {
-                if (getTableName(table) === "heights") {
-                  attempt.heightReads++;
-                  return Promise.resolve([]);
-                }
-                return Promise.resolve([{ addresses: attempt.contracts }]);
-              },
-            }),
-          }),
-        }),
-        insert: (table: Table) => ({
-          values: () => ({
-            onConflictDoUpdate: () => {
-              if (getTableName(table) === "heights") {
-                attempt.heightWrites++;
-              }
-              return Promise.resolve();
-            },
+  // The live path reads the contract addresses and stores nothing.
+  vi.doMock("@chicmoz-pkg/postgres-helper", () => ({
+    generateSvc: () => ({}),
+    getDb: () => ({
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: () => Promise.resolve([{ addresses: attempt.contracts }]),
           }),
         }),
       }),
-    };
-  });
+    }),
+  }));
   vi.doMock("../src/logger.js", () => ({
     logger: {
       debug: () => undefined,
@@ -438,19 +373,25 @@ const inFilter = (log: RawLog, filter: Filter) =>
     anyOf(wanted, (topic) => topic === log.topics[i]),
   );
 
+const logBlocks = [...new Set(blocks)].sort((a, b) => (a < b ? -1 : 1));
+
 /**
- * The corpus chain over JSON-RPC, on HTTP and WebSocket at one port: logs by
- * filter, timestamps and senders by hash, contract reads from CALLS. It keeps
- * no filters, as many public endpoints do. Anything else asked of it is
- * recorded in `unexpected`.
+ * The corpus chain over JSON-RPC on HTTP: logs by filter, timestamps and
+ * senders by hash, contract reads from CALLS. Its finalized block is the one
+ * before the first corpus log above every range already read, so the corpus's
+ * many blocks are read in one range per cluster of logs. Anything else asked
+ * of it is recorded in `unexpected`.
  */
-const startNode = async (
-  attempt: Attempt,
-  { finalized, head }: { finalized: bigint; head: bigint },
-) => {
+const startNode = async (attempt: Attempt, { head }: { head: bigint }) => {
   const unexpected: string[] = [];
-  const filtersRefused: Filter[] = [];
-  const logReads: { filter: Filter; logs: number }[] = [];
+  const rangesRead: Filter[] = [];
+  const finalized = () => {
+    const readTo = latest([
+      FIRST_BLOCK - 1n,
+      ...rangesRead.map(({ toBlock }) => BigInt(toBlock)),
+    ]);
+    return (logBlocks.find((block) => block > readTo) ?? readTo + 1n) - 1n;
+  };
   const refuse = (what: string): Reply => {
     unexpected.push(what);
     return { error: { code: -32601, message: `unexpected ${what}` } };
@@ -460,15 +401,15 @@ const startNode = async (
     switch (method) {
       case "eth_chainId":
         return { result: toHex(corpus.chainId) };
-      // viem's WebSocket keepalive.
-      case "net_version":
-        return { result: String(corpus.chainId) };
       case "eth_blockNumber":
         return { result: toHex(head) };
       case "eth_getBlockByNumber":
         return first === "finalized"
           ? {
-              result: { number: toHex(finalized), hash: pad(toHex(finalized)) },
+              result: {
+                number: toHex(finalized()),
+                hash: pad(toHex(finalized())),
+              },
             }
           : refuse(`${method} ${String(first)}`);
       case "eth_getBlockByHash": {
@@ -489,16 +430,13 @@ const startNode = async (
         const result = CALLS.get(key);
         return result === undefined ? refuse(`${method} ${key}`) : { result };
       }
-      case "eth_newFilter":
-        filtersRefused.push(first as Filter);
-        return { error: { code: -32601, message: "method not supported" } };
       case "eth_getLogs": {
         const filter = first as Filter;
         const logs = corpus.logs
           .map(({ log }) => log)
           .filter((log) => inFilter(log, filter))
           .sort(byPosition);
-        logReads.push({ filter, logs: logs.length });
+        rangesRead.push(filter);
         return { result: logs };
       }
       default:
@@ -526,14 +464,8 @@ const startNode = async (
       res.end(reply(raw));
     });
   });
-  const wss = new WebSocketServer({ server });
-  wss.on("connection", (socket) => {
-    socket.on("message", (data) => socket.send(reply(String(data))));
-  });
   server.listen(0, "127.0.0.1");
   attempt.onTeardown(async () => {
-    wss.clients.forEach((client) => client.terminate());
-    wss.close();
     server.closeAllConnections();
     if (server.listening) {
       server.close();
@@ -543,58 +475,42 @@ const startNode = async (
   await once(server, "listening");
   return {
     port: (server.address() as AddressInfo).port,
-    head,
     unexpected,
-    filtersRefused,
-    logReads,
   };
 };
 type Node = Awaited<ReturnType<typeof startNode>>;
 
+// Kept before the test fakes the clock.
+const realSetTimeout = setTimeout;
 const BOUND_MS = 30_000;
-/** Resolves once `done` holds; rejects after BOUND_MS with `progress`. */
-const until = async (done: () => boolean, progress: () => string) => {
-  const start = performance.now();
-  while (!done()) {
-    if (performance.now() - start > BOUND_MS) {
-      throw new Error(`not done after ${BOUND_MS} ms: ${progress()}`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-};
 
-/** Runs the live path against `node` until every stream has handled what it read. */
+/** Runs the live path against `node` until it has handled every block up to LAST_BLOCK. */
 const runLivePath = async (attempt: Attempt, node: Node) => {
-  const webSocketUrl = `ws://127.0.0.1:${node.port}`;
-  vi.stubEnv("ETHEREUM_WS_RPC_URL", webSocketUrl);
+  vi.stubEnv("ETHEREUM_HTTP_RPC_URL", `http://127.0.0.1:${node.port}`);
   const { initClient } = await import("../src/network-client/client/index.js");
-  const { startContractWatchers } = await import(
-    "../src/network-client/contracts/index.js"
-  );
+  const { ensureStarted, eventsWatcherService, getLiveLoopStatus } =
+    await import("../src/svcs/events-watcher/index.js");
   initClient();
-  await startContractWatchers();
-  // A watcher reads its height row at start, asks for a filter on its first
-  // poll and reads logs on its second; a handler ends a batch with a height write.
-  const key = ({ address, topics }: Filter) =>
-    JSON.stringify([address, topics]);
-  const batches = () => node.logReads.filter(({ logs }) => logs > 0).length;
-  await until(
-    () => {
-      const readToHead = new Set(
-        node.logReads
-          .filter(({ filter }) => BigInt(filter.toBlock) >= node.head)
-          .map(({ filter }) => key(filter)),
+  attempt.onTeardown(() => eventsWatcherService.shutdown());
+  await ensureStarted();
+  // The loop waits on the fake clock between polls; the node answers in real time.
+  const start = performance.now();
+  for (;;) {
+    const status = getLiveLoopStatus();
+    if (status?.cursor !== undefined && status.cursor >= LAST_BLOCK) {
+      return;
+    }
+    if (performance.now() - start > BOUND_MS) {
+      throw new Error(
+        `not done after ${BOUND_MS} ms: the loop has handled blocks up to ${status?.cursor}`,
       );
-      return (
-        attempt.heightReads > 0 &&
-        node.filtersRefused.length === attempt.heightReads &&
-        node.filtersRefused.every((filter) => readToHead.has(key(filter))) &&
-        attempt.heightWrites === batches()
-      );
-    },
-    () =>
-      `${attempt.heightReads} streams, ${node.filtersRefused.length} first polls, ${attempt.heightWrites} of ${batches()} batches handled`,
-  );
+    }
+    if (status?.nextPollAt !== undefined) {
+      await vi.advanceTimersByTimeAsync(status.nextPollAt - Date.now());
+    } else {
+      await new Promise((resolve) => realSetTimeout(resolve, 10));
+    }
+  }
 };
 
 // A frame names its log by block and transaction hash, and by log index when it carries one.
@@ -631,14 +547,19 @@ const framesByLog = (attempt: Attempt) => {
 
 it("the live path publishes the committed frames for the corpus logs", async () => {
   const attempt = current;
-  // From the block after the finalized one to the block after the last log.
-  const node = await startNode(attempt, {
-    finalized: FIRST_BLOCK - 1n,
-    head: LAST_BLOCK + 1n,
-  });
+  // One block past the last log, so the last log's block is behind the head.
+  const node = await startNode(attempt, { head: LAST_BLOCK + 1n });
   attempt.contracts = corpus.contracts;
-  vi.stubEnv("ETHEREUM_HTTP_RPC_URL", `http://127.0.0.1:${node.port}`);
-  vi.useFakeTimers({ now: CLOCK_MS, toFake: ["Date"] });
+  vi.useFakeTimers({
+    now: CLOCK_MS,
+    toFake: [
+      "Date",
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+    ],
+  });
   attempt.onTeardown(() => vi.useRealTimers());
 
   await runLivePath(attempt, node);

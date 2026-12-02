@@ -179,7 +179,7 @@ const wrapper = {
 // The recorded log is what viem hands each callback; only its static type differs.
 const asLogs = <T>(log: RecordedLog["log"]): T => [log] as unknown as T;
 
-// The callback production gives each event (watch-events.ts, get-events.ts).
+// The callback production gives each event (events-watcher/routes.ts, get-events.ts).
 const ROUTES: Partial<
   Record<string, (log: RecordedLog["log"]) => Promise<void>>
 > = {
