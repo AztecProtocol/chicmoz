@@ -36,7 +36,8 @@ const txHash = proposals.l1TransactionHash;
 /**
  * Whether the delivered Proposed copy is of the stored row's log: the same
  * block hash, and transaction hashes that do not differ. A missing one matches,
- * since one block holds at most one Proposed log per proposal id.
+ * since on one Governance contract a block holds at most one Proposed log per
+ * proposal id.
  */
 const ofStoredLog = sql`(${excluded(proposals.l1BlockHash)} = ${proposals.l1BlockHash} AND (${excluded(txHash)} IS NULL OR ${txHash} IS NULL OR ${excluded(txHash)} = ${txHash}))`;
 
@@ -151,8 +152,8 @@ export const storeGovernanceProposed = async (
     .onConflictDoUpdate({
       target: [proposals.proposalId],
       // Each copy reads the snapshot at the chain head when it is published,
-      // so within one log the copy delivered last wins. executedAt and
-      // droppedAt come from later events and are kept.
+      // so within one log each field takes the last delivered value a copy
+      // carried. executedAt and droppedAt come from later events and are kept.
       set: {
         payloadAddress: excluded(proposals.payloadAddress),
         originalPayloadAddress: fromCopy(
