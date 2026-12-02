@@ -10,14 +10,14 @@ export const MAX_LOCK_TIMEOUTS = 12;
  * is unset, so it is kept here, before ours: the last `-c lock_timeout` wins,
  * and PGOPTIONS cannot lift the bound, not even with 0.
  */
-export const migratorOptions = (pgOptions = process.env.PGOPTIONS): string =>
+export const migratorOptions = (pgOptions: string | undefined): string =>
   [pgOptions, `-c lock_timeout=${LOCK_TIMEOUT}`].filter(Boolean).join(" ");
 
 const hasCode = (e: unknown, code: string): boolean =>
   typeof e === "object" && e !== null && "code" in e && e.code === code;
 
 /** Postgres `lock_not_available`: here, a lock wait passed `lock_timeout`. */
-export const isLockTimeout = (e: unknown): boolean => hasCode(e, "55P03");
+const isLockTimeout = (e: unknown): boolean => hasCode(e, "55P03");
 
 /**
  * The backOff `retry` predicate for one migrate run. A refused connection is
@@ -31,7 +31,7 @@ export const migrationRetry = (numOfAttempts: number) => {
       lockTimeouts += 1;
       const retrying = lockTimeouts < MAX_LOCK_TIMEOUTS;
       console.log(
-        `🔒 Attempt ${attempt}: a lock wait passed lock_timeout; the transaction rolled back and nothing was applied. Lock timeout ${lockTimeouts} of ${MAX_LOCK_TIMEOUTS}, ${
+        `🔒 Attempt ${attempt} failed: a lock wait passed lock_timeout (an open transaction rolls back). Lock timeout ${lockTimeouts} of ${MAX_LOCK_TIMEOUTS}, ${
           retrying ? "retrying" : "giving up"
         }.`,
       );

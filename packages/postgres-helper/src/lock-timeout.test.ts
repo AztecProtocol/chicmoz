@@ -12,7 +12,10 @@ const pgError = (code: string) => Object.assign(new Error(code), { code });
 
 describe("migratorOptions", () => {
   it("keeps PGOPTIONS but sets lock_timeout last, so PGOPTIONS cannot lift the bound", () => {
+    // The caller passes PGOPTIONS; the environment must not leak in.
+    vi.stubEnv("PGOPTIONS", "-c lock_timeout=0");
     expect(migratorOptions(undefined)).toBe("-c lock_timeout=10s");
+    vi.unstubAllEnvs();
     expect(migratorOptions("-c lock_timeout=0 -c work_mem=64MB")).toBe(
       "-c lock_timeout=0 -c work_mem=64MB -c lock_timeout=10s",
     );
