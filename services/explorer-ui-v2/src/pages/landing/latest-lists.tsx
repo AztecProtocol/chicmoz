@@ -1,7 +1,12 @@
 import { type UiBlockTable, type UiTxEffectTable } from "@chicmoz-pkg/types";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type FC, type KeyboardEvent, type MouseEvent } from "react";
-import { HashCell, SkeletonRows, StatusPill } from "~/components/common";
+import {
+  HashCell,
+  HiddenUnit,
+  SkeletonRows,
+  StatusPill,
+} from "~/components/common";
 import { blockStatusToDisplay } from "~/lib/block-status";
 import { ageStr, fmtNum, formatFees } from "~/lib/utils";
 
@@ -17,12 +22,17 @@ interface Props {
 interface LatestTxRowProps {
   tx: UiTxEffectTable;
   feeJuiceDecimals: number;
+  feeJuiceSymbol: string;
 }
 
 const isFromInteractiveElement = (target: EventTarget): boolean =>
   target instanceof Element && Boolean(target.closest("a, button"));
 
-const LatestTxRow: FC<LatestTxRowProps> = ({ tx, feeJuiceDecimals }) => {
+const LatestTxRow: FC<LatestTxRowProps> = ({
+  tx,
+  feeJuiceDecimals,
+  feeJuiceSymbol,
+}) => {
   const navigate = useNavigate();
   const ts = Number(tx.timestamp);
 
@@ -62,6 +72,7 @@ const LatestTxRow: FC<LatestTxRowProps> = ({ tx, feeJuiceDecimals }) => {
       <span className="num">#{fmtNum(Number(tx.blockNumber))}</span>
       <span className="num">
         {formatFees(tx.transactionFee, feeJuiceDecimals)}
+        <HiddenUnit unit={feeJuiceSymbol} />
       </span>
       <span className="age">{ageStr(ts)}</span>
     </div>
@@ -150,6 +161,7 @@ export const LatestLists: FC<Props> = ({
             key={t.txHash}
             tx={t}
             feeJuiceDecimals={feeJuiceDecimals}
+            feeJuiceSymbol={feeJuiceSymbol}
           />
         ))}
         {!isLoadingTxs && txs.length === 0 && (

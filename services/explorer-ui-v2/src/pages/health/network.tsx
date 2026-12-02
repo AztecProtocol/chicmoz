@@ -4,6 +4,7 @@ import {
   AddressEtherscanLink,
   CopyableAddress,
   EtherscanAddressLink,
+  HiddenUnit,
   L2AddressLink,
 } from "~/components/common";
 import { ConsoleHead, Shell } from "~/components/layout";
@@ -446,6 +447,7 @@ export const NetworkHealthPage: FC = () => {
               <span className="num">{fmtNum(r.nbrOfBlocks)}</span>
               <span className="num">
                 {formatFees(r.feesReceived, feeJuiceDecimals)}
+                <HiddenUnit unit={feeJuiceSymbol} />
               </span>
             </div>
           ))}

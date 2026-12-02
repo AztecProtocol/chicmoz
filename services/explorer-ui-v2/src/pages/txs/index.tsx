@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { type FC, useMemo, useState } from "react";
 import {
   HashCell,
+  HiddenUnit,
   Pagination,
   StatusPill,
   TokenEtherscanLink,
@@ -178,6 +179,7 @@ export const TxsPage: FC = () => {
                   </span>
                   <span className="num">
                     {formatFees(row.transactionFee, feeJuiceDecimals, 5)}
+                    <HiddenUnit unit={feeJuiceSymbol} />
                   </span>
                   <span className="status-cell">
                     <StatusPill status="mined" />

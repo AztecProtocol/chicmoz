@@ -99,8 +99,9 @@ const blockWith = (fields: Record<string, unknown>) => ({
   ...fields,
 });
 
-// The tx rows, as [tx hash, index, fee], and whether the page notes where a
-// tx mined again is listed.
+// The tx rows, as [tx hash, index, fee, the fee's unit that only assistive
+// technology reads], and whether the page notes where a tx mined again is
+// listed.
 const render = ({
   body,
   orphaned,
@@ -124,9 +125,9 @@ const render = ({
   return {
     rows: [
       ...html.matchAll(
-        /href="\/tx-effects\/([^"]+)">.*?<span class="idx">(.*?)<\/span><span class="num">(.*?)<\/span>/g,
+        /href="\/tx-effects\/([^"]+)">.*?<span class="idx">(.*?)<\/span><span class="num">([^<]*)(?:<span class="sr-only">([^<]*)<\/span>)?<\/span>/g,
       ),
-    ].map(([, txHash, index, fee]) => [txHash, index, fee]),
+    ].map(([, txHash, index, fee, unit]) => [txHash, index, fee, unit]),
     note: html.includes("a later block also mined"),
   };
 };
@@ -144,8 +145,8 @@ describe("BlockDetailPage", () => {
       }),
     ).toEqual({
       rows: [
-        [TX_A, "—", "—"],
-        [TX_B, "—", "—"],
+        [TX_A, "—", "—", undefined],
+        [TX_B, "—", "—", undefined],
       ],
       note: true,
     });
@@ -163,8 +164,8 @@ describe("BlockDetailPage", () => {
       }),
     ).toEqual({
       rows: [
-        [TX_B, "0", formatFees(ONE)],
-        [TX_C, "1", formatFees(TWO)],
+        [TX_B, "0", formatFees(ONE), " AZTEC"],
+        [TX_C, "1", formatFees(TWO), " AZTEC"],
       ],
       note: false,
     });

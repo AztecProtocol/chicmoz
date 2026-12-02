@@ -8,6 +8,7 @@ import {
   DetailField,
   EtherscanResourceLink,
   HashCell,
+  HiddenUnit,
   StatusPill,
   TokenEtherscanLink,
   TxEtherscanLink,
@@ -515,9 +516,14 @@ export const BlockDetailPage: FC = () => {
                   <HashCell value={txHash} />
                   <span className="idx">{orphaned ? "—" : i}</span>
                   <span className="num">
-                    {fee === undefined
-                      ? "—"
-                      : formatFees(fee, feeJuiceDecimals)}
+                    {fee === undefined ? (
+                      "—"
+                    ) : (
+                      <>
+                        {formatFees(fee, feeJuiceDecimals)}
+                        <HiddenUnit unit={feeJuiceSymbol} />
+                      </>
+                    )}
                   </span>
                 </Link>
               );
