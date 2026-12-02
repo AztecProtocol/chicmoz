@@ -68,9 +68,9 @@ Add a fee-juice balance history view to the **address page** in the explorer UI.
 
 | File                                                                           | Line    | Notes                                                                                                                 |
 | ------------------------------------------------------------------------------ | ------- | --------------------------------------------------------------------------------------------------------------------- |
-| `services/explorer-api/src/svcs/http-server/routes/paths_and_validation.ts`    | 48, 155 | Path + `getPublicCallRequestsSchema` (optional `senderAddress` query param)                                           |
-| `services/explorer-api/src/svcs/http-server/routes/controllers/public-call.ts` | 120–154 | Controller — dispatches to `getPublicCallRequestsBySenderAddress`                                                     |
-| `services/explorer-api/src/svcs/database/controllers/l2Public-call/get.ts`     | 61–71   | `SELECT * FROM tx_public_call_request WHERE msg_sender = :address` — **no DB index on `msg_sender`**, full table scan |
+| `services/explorer-api/src/svcs/http-server/routes/paths_and_validation.ts`    | 58, 241 | Path + `getPublicCallRequestsSchema` (`senderAddress`, `limit` 1–100 default 20, `offset`)                            |
+| `services/explorer-api/src/svcs/http-server/routes/controllers/public-call.ts` | 164–194 | Page controller and `/l2/stats/public-call-requests-summary` (total, static calls, distinct contracts and senders)    |
+| `services/explorer-api/src/svcs/database/controllers/l2Public-call/get.ts`     | 76–114  | One page by `msg_sender` (pending first, then newest tx first), and the summary, filtered on the indexed `msg_sender` |
 
 ---
 
@@ -90,10 +90,6 @@ There is no cross-table index of unique addresses. To populate balance history f
 ### 3. `tx_effect` rows don't populate `feePayer`/`initiator` from on-chain blocks
 
 `services/explorer-api/src/svcs/database/controllers/l2block/store.ts` lines 160–172 — `feePayer` and `initiator` exist in the `tx_effect` schema but are **not set** during block ingestion. Only the pending-tx path populates them.
-
-### 4. Missing DB index on `msg_sender`
-
-`tx_public_call_request.msg_sender` has no index — `/l2/public-call-requests?senderAddress=` does a full table scan.
 
 ---
 
