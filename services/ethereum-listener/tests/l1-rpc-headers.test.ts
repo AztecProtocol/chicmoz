@@ -52,7 +52,13 @@ vi.mock("../src/logger.js", () => ({
 const KEY = "hk-7d41c9e2b8a05f36";
 const TOKEN = 'Bearer 9f3c"2b\\d17e6a';
 const SHORT = "invalid";
-const HEADERS = { "X-Api-Key": KEY, "X-Token": TOKEN, "X-Short": SHORT };
+const WITH_URL = "key=tenant-1234;issuer=https://issuer.example";
+const HEADERS = {
+  "X-Api-Key": KEY,
+  "X-Token": TOKEN,
+  "X-Short": SHORT,
+  "X-Issuer": WITH_URL,
+};
 
 type Answer = {
   status: number;
@@ -193,24 +199,32 @@ describe("ETHEREUM_HTTP_RPC_HEADERS", () => {
     expect(inspected).toContain("refused for key <redacted>");
   });
 
-  // Catches a form in which a node may echo the value that is not redacted.
+  // Catches a form in which a node may echo the value that is not redacted,
+  // a value cut at the URL it holds, or a URL left with its tail after a value.
   it.each([
-    ["whole", TOKEN],
-    ["JSON-escaped", 'Bearer 9f3c\\"2b\\\\d17e6a'],
-    ["URL-encoded", "Bearer%209f3c%222b%5Cd17e6a"],
-    ["form-encoded", "Bearer+9f3c%222b%5Cd17e6a"],
-    ["as its part after the space", '9f3c"2b\\d17e6a'],
+    ["whole", TOKEN, "<redacted>"],
+    ["JSON-escaped", 'Bearer 9f3c\\"2b\\\\d17e6a', "<redacted>"],
+    ["URL-encoded", "Bearer%209f3c%222b%5Cd17e6a", "<redacted>"],
+    ["form-encoded", "Bearer+9f3c%222b%5Cd17e6a", "<redacted>"],
+    ["as its part after the space", '9f3c"2b\\d17e6a', "<redacted>"],
+    ["whole, holding a URL", WITH_URL, "<redacted>"],
+    [
+      "in a URL's query, before a short parameter",
+      `https://node.example/rpc?key=${KEY}&x=1`,
+      "<url>",
+    ],
   ])(
     "describeError and summarizeError redact a header value echoed %s",
-    (_form, echo) => {
+    (_form, echo, replacement) => {
       const error = new RpcRequestError({
         body: { method: "eth_blockNumber" },
-        error: { code: -32000, message: `echo [${echo}]` },
+        // Spaces around it: a URL runs to the next space or quote.
+        error: { code: -32000, message: `echo ${echo} end` },
         url: node.origin,
       });
 
       for (const line of [describeError(error), summarizeError(error)]) {
-        expect(line).toContain("echo [<redacted>]");
+        expect(line).toContain(`echo ${replacement} end`);
       }
     },
   );

@@ -376,8 +376,8 @@ never to the backup endpoint `ETHEREUM_ALCHEMY_HTTP_URL`; a redirect from that
 endpoint fails the request instead of being followed; with an `http://` URL the
 service warns at start that the headers travel unencrypted. A value of 9 or
 more characters is redacted from log lines and errors whole (as written,
-JSON-escaped or URL-encoded), and so is each of its space-separated parts of 9
-or more characters. A shorter value is sent but not redacted (the start warning
+JSON-escaped or URL-encoded), and each of its space-separated parts of 9 or
+more characters is redacted as written only. A shorter value is sent but not redacted (the start warning
 counts them), and a shorter part of a longer value, such as a 6-character token
 after `Bearer `, is redacted only as part of the whole value.
 

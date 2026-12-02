@@ -113,10 +113,10 @@ export const setRedactedEndpoints = (urls: (string | undefined)[]) => {
 
 /**
  * Makes `redactEndpoints` replace these values from now on, anywhere in a
- * text: each whole, JSON-escaped and URL-encoded, and each of its
- * whitespace-separated parts of at least 9 characters. A value that is not
- * `isRedactable` is skipped. Neither they nor the pattern built from them may
- * be logged.
+ * text: each whole as written, JSON-escaped and URL-encoded, and each of its
+ * whitespace-separated parts of at least 9 characters as written only. A value
+ * that is not `isRedactable` is skipped. Neither they nor the pattern built
+ * from them may be logged.
  */
 export const setRedactedSecrets = (values: string[]) => {
   secretPatterns = [
@@ -135,17 +135,52 @@ export const setRedactedSecrets = (values: string[]) => {
 };
 
 /**
+ * `text` with each match of the patterns replaced by its label, all matched
+ * against `text` as it is: matches that overlap become one replacement, from
+ * the first start to the last end, labelled by the match that starts first
+ * (the longer one on a tie).
+ */
+const replaceMatches = (
+  text: string,
+  patterns: (readonly [RegExp, string])[],
+): string => {
+  const matches = patterns
+    .flatMap(([pattern, label]) =>
+      [...text.matchAll(pattern)].map((match) => ({
+        start: match.index,
+        end: match.index + match[0].length,
+        label,
+      })),
+    )
+    .sort((a, b) => a.start - b.start || b.end - a.end);
+  let replaced = "";
+  let end = 0;
+  for (const match of matches) {
+    if (match.start >= end) {
+      replaced += text.slice(end, match.start) + match.label;
+    }
+    end = Math.max(end, match.end);
+  }
+  return replaced + text.slice(end);
+};
+
+/**
  * `text` with every URL replaced by `<url>`, and by `<redacted>` every IP
  * address with a port, every value given to `setRedactedSecrets` in any of its
  * forms, and every whole-token part of an endpoint given to
  * `setRedactedEndpoints` (host, hostname label, userinfo, path segment, query
  * value) of at least 9 characters, so a node that echoes its host or a key
- * without the scheme is covered too.
+ * without the scheme is covered too. URLs and values are found in the text as
+ * it arrived, so a value holding a URL goes whole, and so does a URL holding a
+ * value.
  */
 export const redactEndpoints = (text: string): string =>
-  [...secretPatterns, ...endpointPatterns]
+  endpointPatterns
     .reduce(
       (redacted, pattern) => redacted.replace(pattern, "<redacted>"),
-      text.replace(URL_PATTERN, "<url>"),
+      replaceMatches(text, [
+        [URL_PATTERN, "<url>"],
+        ...secretPatterns.map((pattern) => [pattern, "<redacted>"] as const),
+      ]),
     )
     .replace(ADDRESS_WITH_PORT_PATTERN, "<redacted>");
