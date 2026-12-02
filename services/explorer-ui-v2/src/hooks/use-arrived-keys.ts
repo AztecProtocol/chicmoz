@@ -201,30 +201,29 @@ export const useArrivedKeys = (
   // never moves one.
   const committed = state.arrivals.batches;
   useEffect(() => {
+    const update = (
+      next: (batches: readonly ArrivalBatch[]) => readonly ArrivalBatch[],
+    ) =>
+      setState((prev) => {
+        const batches = next(prev.arrivals.batches);
+        return batches === prev.arrivals.batches
+          ? prev
+          : { ...prev, arrivals: { ...prev.arrivals, batches } };
+      });
     const now = Date.now();
     if (drawBatches(committed, now) !== committed) {
-      setState((prev) => ({
-        ...prev,
-        arrivals: {
-          ...prev.arrivals,
-          batches: drawBatches(prev.arrivals.batches, now),
-        },
-      }));
+      update((batches) => drawBatches(batches, now));
       return;
     }
     const due = nextExpiry(committed);
     if (due === undefined) {
       return;
     }
+    // A timer can fire late (a busy or throttled tab): expire by the clock
+    // then, so whatever fell due meanwhile goes too.
     const timer = setTimeout(
       () =>
-        setState((prev) => ({
-          ...prev,
-          arrivals: {
-            ...prev.arrivals,
-            batches: expireBatches(prev.arrivals.batches, due),
-          },
-        })),
+        update((batches) => expireBatches(batches, Math.max(due, Date.now()))),
       Math.max(0, due - now),
     );
     return () => clearTimeout(timer);
