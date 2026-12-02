@@ -4,7 +4,7 @@ import {
 } from "@chicmoz-pkg/types";
 import { type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const shown = vi.hoisted(() => ({
   epoch: undefined as unknown,
@@ -188,27 +188,39 @@ describe("EpochDetailPage", () => {
       );
     });
 
-    it("says when an epoch in progress closes, and a proof before it as such, with no full proof yet", () => {
-      const { text } = render({
-        ...epoch,
-        slotDuration: 72,
-        endTimestamp: 1795108600000,
+    describe("by the clock", () => {
+      const LATER_CLOSE = { slotDuration: 72, endTimestamp: 1795108600000 };
+      afterEach(() => {
+        vi.useRealTimers();
       });
 
-      expect(text).toContain(
-        "Closes 2026-11-19 17:16:40 UTC First proof to reach the last checkpoint — · 1 listed Proofs",
-      );
-      expect(text).toContain("#12,169,799 1m 16s before close · 1 slot");
+      it("says when an epoch closes while its close is ahead, and a proof before it as such, with no full proof yet", () => {
+        vi.useFakeTimers({ toFake: ["Date"], now: 1795108599000 });
+        const { text } = render({ ...epoch, ...LATER_CLOSE });
+
+        expect(text).toContain(
+          "Closes 2026-11-19 17:16:40 UTC First proof to reach the last checkpoint — · 1 listed Proofs",
+        );
+        expect(text).toContain("#12,169,799 1m 16s before close · 1 slot");
+      });
+
+      it("says it closed once its close has passed, though no block of a later slot is stored yet", () => {
+        vi.useFakeTimers({ toFake: ["Date"], now: 1795108900000 });
+        const { text } = render({ ...epoch, ...LATER_CLOSE });
+
+        expect(text).toContain("Closed 2026-11-19 17:16:40 UTC · 5m 0s ago");
+        expect(text).toContain("· in progress");
+      });
     });
 
-    it("counts listed proofs up to the API's cap", () => {
+    it("counts listed proofs up to the API's cap, and gives no last one's lag past it: the API lists the earliest", () => {
       const proofs = Array.from({ length: 256 }, (_, i) => ({
         ...epoch.proofs[0],
         proverId: `0x${i.toString(16).padStart(40, "0")}`,
       }));
-      expect(render({ ...epoch, ...CLOSE, proofs }).text).toContain(
-        "— · 256+ listed · last one 2m 12s after close",
-      );
+      const { text } = render({ ...epoch, ...CLOSE, proofs });
+      expect(text).toContain("— · 256+ listed Proofs");
+      expect(text).not.toContain("last one");
     });
   });
 

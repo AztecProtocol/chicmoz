@@ -39,7 +39,8 @@ const Time: FC<{ timestamp: number }> = ({ timestamp }) => (
 const NO_CHECKPOINT = "no checkpoint of this epoch is stored";
 
 // "17 listed · last one 22m 4s after close": the listed proofs, partial ones
-// included, and the latest one's lag while it is after the close.
+// included, and the latest one's lag while it is after the close. At the cap
+// the API lists the earliest, so the latest is not among them.
 const listedNote = (
   proofs: ChicmozL2Epoch["proofs"],
   close: EpochClose,
@@ -48,10 +49,10 @@ const listedNote = (
   if (!last) {
     return null;
   }
-  const count =
-    proofs.length >= CHECKPOINT_PROOFS_MAX
-      ? `${fmtNum(CHECKPOINT_PROOFS_MAX)}+`
-      : fmtNum(proofs.length);
+  if (proofs.length >= CHECKPOINT_PROOFS_MAX) {
+    return `${fmtNum(CHECKPOINT_PROOFS_MAX)}+ listed`;
+  }
+  const count = fmtNum(proofs.length);
   const lag = proofLag(last.l1BlockTimestamp, close);
   return lag && lag.ms > 0
     ? `${count} listed · last one ${lag.duration} after close`
@@ -63,10 +64,12 @@ const CloseFields: FC<{ epoch: ChicmozL2Epoch; close: EpochClose }> = ({
   close,
 }) => {
   const note = listedNote(epoch.proofs, close);
+  // By the clock: a block of a later slot can be stored well after the close.
+  const closed = close.endTimestamp <= Date.now();
   return (
     <>
-      <DetailField label={epoch.ended ? "Closed" : "Closes"} width="wide">
-        {epoch.ended ? (
+      <DetailField label={closed ? "Closed" : "Closes"} width="wide">
+        {closed ? (
           <Time timestamp={close.endTimestamp} />
         ) : (
           toIsoUtc(close.endTimestamp)
