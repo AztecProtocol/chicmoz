@@ -688,7 +688,8 @@ a.block-tx-row:focus-visible {
 .epochs-cols {
   grid-template-columns: 90px minmax(0, 1fr) 90px 70px 70px 112px 70px;
 }
-.epochs-cols.with-lag {
+/* No more specific than .epochs-cols, so its narrow-screen columns still win. */
+.epochs-cols:where(.with-lag) {
   grid-template-columns: 90px minmax(0, 1fr) 90px 70px 70px 112px 70px 210px;
 }
 .epoch-checkpoint-cols {
