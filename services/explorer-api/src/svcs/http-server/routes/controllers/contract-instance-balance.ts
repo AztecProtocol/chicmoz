@@ -63,7 +63,7 @@ export const openapi_GET_L2_CONTRACT_INSTANCE_BALANCE_HISTORY: OpenAPIObject["pa
         summary:
           "Get contract instance balance history by address (limited to 1000 most recent entries)",
         description:
-          "Returns the balance history for a contract instance, ordered chronologically by timestamp. Results are limited to the 1000 most recent entries for performance optimization.",
+          "Returns the balance history for a contract instance: its 1000 most recent entries, ordered chronologically by timestamp (oldest first, so the last entry is the latest).",
         parameters: [
           {
             name: "address",

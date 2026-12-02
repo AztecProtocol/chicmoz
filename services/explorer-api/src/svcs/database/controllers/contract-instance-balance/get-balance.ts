@@ -73,6 +73,9 @@ export const getCotractInstacesWithBalance = async (): Promise<
   return result.map((row) => chicmozContractInstanceBalanceSchema.parse(row));
 };
 
+const BALANCE_HISTORY_LIMIT = 1000;
+
+/** The newest snapshots, up to the limit, oldest first. */
 export const getContractInstanceBalanceHistory = async (
   contractAddress: HexString,
 ): Promise<ChicmozContractInstanceBalance[]> => {
@@ -85,10 +88,10 @@ export const getContractInstanceBalanceHistory = async (
         gt(contractInstanceBalance.balance, "0"),
       ),
     )
-    .orderBy(contractInstanceBalance.timestamp)
-    .limit(1000);
+    .orderBy(desc(contractInstanceBalance.timestamp))
+    .limit(BALANCE_HISTORY_LIMIT);
 
-  return result.map((row) =>
+  return result.reverse().map((row) =>
     chicmozContractInstanceBalanceSchema.parse({
       ...row,
       sourceTxHash: row.sourceTxHash ?? undefined,
