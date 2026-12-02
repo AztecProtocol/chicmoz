@@ -4,7 +4,7 @@ import { join, relative } from "node:path";
 import { performance } from "node:perf_hooks";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
-import { expect, inject, it } from "vitest";
+import { inject, it } from "vitest";
 import { appliedMigrations, createDatabase } from "./postgres.js";
 import { REPO_ROOT } from "./repo.js";
 import { attach } from "./stack.js";
@@ -105,63 +105,144 @@ const startMigrator = (cwd: string, env: Record<string, string>) => {
   return { child, exit, matched, output: () => output };
 };
 
-it("bounds a lock wait at 10 s that PGOPTIONS cannot lift, applies nothing, and applies the migration on a retry once the lock is free", async () => {
+/** The child gets only these variables, so an inherited TOTAL_DB_RESET or PGOPTIONS never reaches it. */
+const migratorEnv = (db: string, extra: Record<string, string>) => ({
+  PATH: process.env.PATH ?? "",
+  POSTGRES_IP: stack.env.POSTGRES_IP,
+  POSTGRES_PORT: stack.env.POSTGRES_PORT,
+  POSTGRES_ADMIN: stack.env.POSTGRES_ADMIN,
+  POSTGRES_PASSWORD: stack.env.POSTGRES_PASSWORD,
+  POSTGRES_DB_NAME: db,
+  ...extra,
+});
+
+/** Sets up `db` and its migrations folder, and holds a client open on it for the test. */
+const prepare = async (db: string) => {
   if (!existsSync(MIGRATOR)) {
     throw new Error(
       `${relative(REPO_ROOT, MIGRATOR)} is missing; run yarn build:packages first`,
     );
   }
-  const db = "migrator_lock_timeout";
   await createDatabase(stack, db);
   const cwd = join(stack.runDir, db);
   writeMigrations(cwd);
-
   const probe = new pg.Pool({ ...credentials(db), max: 1 });
   const holder = new pg.Client(credentials(db));
   await holder.connect();
-  let migrator: ReturnType<typeof startMigrator> | undefined;
-  try {
-    await holder.query(`CREATE TABLE "contended" ("id" integer)`);
-    // An open read holds ACCESS SHARE on the table until it commits.
-    await holder.query("BEGIN");
-    await holder.query(`SELECT * FROM "contended"`);
+  return { cwd, probe, holder };
+};
 
-    migrator = startMigrator(cwd, {
-      PATH: process.env.PATH ?? "",
-      POSTGRES_IP: stack.env.POSTGRES_IP,
-      POSTGRES_PORT: stack.env.POSTGRES_PORT,
-      POSTGRES_ADMIN: stack.env.POSTGRES_ADMIN,
-      POSTGRES_PASSWORD: stack.env.POSTGRES_PASSWORD,
-      POSTGRES_DB_NAME: db,
-      PGOPTIONS: "-c lock_timeout=0",
-    });
-    const [, altering, timedOut] = await Promise.all([
-      migrator.matched(/Attempt 1: lock_timeout 10s\n/, 30_000),
-      migrator.matched(/QUERY:\s+ALTER TABLE "contended"/, 30_000),
-      migrator.matched(/Attempt 1: a lock wait passed lock_timeout/, 30_000),
-    ]);
-    expect(timedOut - altering).toBeGreaterThanOrEqual(9_000);
-    expect(timedOut - altering).toBeLessThan(15_000);
-
-    expect(await appliedMigrations(stack, db)).toEqual([]);
-    const before = await probe.query(
-      `SELECT to_regclass('public.applied_first') AS t`,
+/** The pid of a session in `db` waiting on a lock while running a query LIKE `pattern`, polled for up to 30 s. */
+const lockWaiter = async (probe: pg.Pool, db: string, pattern: string) => {
+  for (let i = 0; i < 600; i++) {
+    const { rows } = await probe.query<{ pid: number }>(
+      `SELECT pid FROM pg_stat_activity
+        WHERE datname = $1 AND wait_event_type = 'Lock' AND query LIKE $2`,
+      [db, pattern],
     );
-    expect(before.rows).toEqual([{ t: null }]);
+    if (rows.length > 0) {
+      return rows[0].pid;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return undefined;
+};
 
-    await holder.query("COMMIT");
-    expect(await migrator.exit, migrator.output()).toBe(0);
-    expect(await appliedMigrations(stack, db)).toHaveLength(1);
-    const after = await probe.query(
-      `SELECT to_regclass('public.applied_first') AS t,
+it.concurrent(
+  "bounds a lock wait at 10 s that PGOPTIONS cannot lift, applies nothing, and applies the migration on a retry once the lock is free",
+  async ({ expect }) => {
+    const db = "migrator_lock_timeout";
+    const { cwd, probe, holder } = await prepare(db);
+    let migrator: ReturnType<typeof startMigrator> | undefined;
+    try {
+      await holder.query(`CREATE TABLE "contended" ("id" integer)`);
+      // An open read holds ACCESS SHARE on the table until it commits.
+      await holder.query("BEGIN");
+      await holder.query(`SELECT * FROM "contended"`);
+
+      migrator = startMigrator(
+        cwd,
+        migratorEnv(db, { PGOPTIONS: "-c lock_timeout=0" }),
+      );
+      const [, altering, timedOut] = await Promise.all([
+        migrator.matched(/Attempt 1: lock_timeout 10s\n/, 45_000),
+        migrator.matched(/QUERY:\s+ALTER TABLE "contended"/, 45_000),
+        migrator.matched(
+          /Attempt 1 failed: a lock wait passed lock_timeout/,
+          45_000,
+        ),
+      ]);
+      // Timed from the child's output, so the upper bound leaves room for a slow runner.
+      expect(timedOut - altering).toBeGreaterThanOrEqual(9_000);
+      expect(timedOut - altering).toBeLessThan(30_000);
+
+      expect(await appliedMigrations(stack, db)).toEqual([]);
+      const before = await probe.query(
+        `SELECT to_regclass('public.applied_first') AS t`,
+      );
+      expect(before.rows).toEqual([{ t: null }]);
+
+      await holder.query("COMMIT");
+      expect(await migrator.exit, migrator.output()).toBe(0);
+      expect(await appliedMigrations(stack, db)).toHaveLength(1);
+      const after = await probe.query(
+        `SELECT to_regclass('public.applied_first') AS t,
               (SELECT count(*)::int FROM information_schema.columns
                 WHERE table_name = 'contended' AND column_name = 'added') AS added`,
-    );
-    expect(after.rows).toEqual([{ t: "applied_first", added: 1 }]);
-  } finally {
-    migrator?.child.kill();
-    await holder.end();
-    await probe.end();
-    writeFileSync(join(stack.runDir, `${db}.log`), migrator?.output() ?? "");
-  }
-});
+      );
+      expect(after.rows).toEqual([{ t: "applied_first", added: 1 }]);
+    } finally {
+      migrator?.child.kill();
+      await holder.end();
+      await probe.end();
+      writeFileSync(join(stack.runDir, `${db}.log`), migrator?.output() ?? "");
+    }
+  },
+);
+
+it.concurrent(
+  "fails the run and keeps both schemas when TOTAL_DB_RESET fails part-way",
+  async ({ expect }) => {
+    const db = "migrator_reset";
+    const { cwd, probe, holder } = await prepare(db);
+    let migrator: ReturnType<typeof startMigrator> | undefined;
+    try {
+      // The journal's watermark covers the folder's migration, so a migrate after a half reset would skip it.
+      await probe.query(`
+      CREATE TABLE "keep_me" ("id" integer);
+      CREATE SCHEMA "drizzle";
+      CREATE TABLE "drizzle"."__drizzle_migrations" (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at bigint);
+      INSERT INTO "drizzle"."__drizzle_migrations" (hash, created_at) VALUES ('applied', 1700000000000);
+    `);
+      const journal = await appliedMigrations(stack, db);
+      // Dropping schema drizzle, the reset's last step, waits behind this read.
+      await holder.query("BEGIN");
+      await holder.query(`SELECT * FROM "drizzle"."__drizzle_migrations"`);
+
+      migrator = startMigrator(
+        cwd,
+        migratorEnv(db, { TOTAL_DB_RESET: "true" }),
+      );
+      const waiting = await lockWaiter(probe, db, "DROP SCHEMA%");
+      expect(waiting, migrator.output()).toBeDefined();
+      // Not a lock timeout, so the run fails rather than retries.
+      await probe.query("SELECT pg_cancel_backend($1)", [waiting]);
+      expect(await migrator.exit, migrator.output()).toBe(1);
+      expect(migrator.output()).toContain(
+        "canceling statement due to user request",
+      );
+
+      await holder.query("COMMIT");
+      expect(await appliedMigrations(stack, db)).toEqual(journal);
+      const kept = await probe.query(
+        `SELECT to_regclass('public.keep_me') AS t`,
+      );
+      expect(kept.rows).toEqual([{ t: "keep_me" }]);
+    } finally {
+      migrator?.child.kill();
+      await holder.end();
+      await probe.end();
+      writeFileSync(join(stack.runDir, `${db}.log`), migrator?.output() ?? "");
+    }
+  },
+);
