@@ -218,6 +218,27 @@ describe("EpochsPage", () => {
     expect(page.text).toContain("# 7 28 – 31 1 1 0 proposed 2");
   });
 
+  it("adds a proof lag column, each epoch's first full proof after its close, once the API gives the close", () => {
+    const [inProgress, ended] = rows(8, 7);
+    const close = { slotDuration: 72, endTimestamp: 1795108392000 };
+    const lists = {
+      newest: answered([
+        { ...inProgress, ...close, endTimestamp: 1795108680000 },
+        { ...ended, ...close, fullProofTimestamp: 1795108524000 },
+      ]),
+    };
+    const page = render(lists);
+
+    expect(page.text).toContain("Provers Proof lag");
+    expect(page.text).toContain("# 8 32 – 35 1 1 0 proposed 0 — # 7");
+    expect(page.text).toContain(
+      "# 7 28 – 31 1 1 0 proposed 0 2m 12s after close · 1 slot",
+    );
+    expect(render({ newest: answered(rows(8, 7)) }).text).not.toContain(
+      "Proof lag",
+    );
+  });
+
   it("shows a failed load with a retry", () => {
     expect(
       render({ newest: { isPending: false, isError: true } }).text,

@@ -137,6 +137,8 @@ describe("CheckpointDetailPage", () => {
     expect(text).toContain("Blocks #46,972 – #46,977 · 6 blocks");
     // The status chip says finalized, so no finality row repeats it.
     expect(text).toContain(`${PROPOSAL}L1 block #12,169,706 L1 block hash`);
+    // No lag column: a checkpoint's proofs are not measured from a close.
+    expect(text).toContain("End checkpoint L1 block Age");
     expect(text).toContain(
       "0xa0a0a0a0…a0a0a0a0 0x87878787…87878787 #33,608 #12,169,799",
     );

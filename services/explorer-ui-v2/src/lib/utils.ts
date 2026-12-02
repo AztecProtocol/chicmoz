@@ -41,6 +41,23 @@ const INTERVALS = [
   { label: "s", seconds: 1 },
 ];
 
+/** Whole seconds `s` in their two largest units: "45s", "12m 4s", "3h 2m", "2d 5h". */
+export const durationStr = (s: number): string => {
+  if (s < 60) {
+    return `${s}s`;
+  }
+  const m = Math.floor(s / 60);
+  if (m < 60) {
+    return `${m}m ${s % 60}s`;
+  }
+  const h = Math.floor(m / 60);
+  if (h < 24) {
+    return `${h}h ${m % 60}m`;
+  }
+  const d = Math.floor(h / 24);
+  return `${d}d ${h % 24}h`;
+};
+
 /** Human age string matching the design ("12m 4s ago", "just now"). */
 export const ageStr = (ts: number | Date | null | undefined): string => {
   if (ts === null || ts === undefined) {
@@ -54,19 +71,7 @@ export const ageStr = (ts: number | Date | null | undefined): string => {
   if (s < 1) {
     return "just now";
   }
-  if (s < 60) {
-    return `${s}s ago`;
-  }
-  const m = Math.floor(s / 60);
-  if (m < 60) {
-    return `${m}m ${s % 60}s ago`;
-  }
-  const h = Math.floor(m / 60);
-  if (h < 24) {
-    return `${h}h ${m % 60}m ago`;
-  }
-  const d = Math.floor(h / 24);
-  return `${d}d ${h % 24}h ago`;
+  return `${durationStr(s)} ago`;
 };
 
 export const formatDuration = (durationMs: number): string => {

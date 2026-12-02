@@ -666,6 +666,9 @@ a.block-tx-row:focus-visible {
 .checkpoint-proof-cols {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 120px 110px 90px;
 }
+.checkpoint-proof-cols.with-lag {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 120px 110px 210px 90px;
+}
 /* A link cell narrower than its text ends in an ellipsis, past the icon. */
 .checkpoint-proof-cols > .etherscan-link,
 .checkpoint-proposal-cols > .etherscan-link {
@@ -684,6 +687,9 @@ a.block-tx-row:focus-visible {
 }
 .epochs-cols {
   grid-template-columns: 90px minmax(0, 1fr) 90px 70px 70px 112px 70px;
+}
+.epochs-cols.with-lag {
+  grid-template-columns: 90px minmax(0, 1fr) 90px 70px 70px 112px 70px 210px;
 }
 .epoch-checkpoint-cols {
   grid-template-columns: 110px minmax(0, 1fr) 50px 80px 112px 110px;
@@ -2105,7 +2111,13 @@ a.block-tx-row:focus-visible {
     > :is(:nth-child(3), :nth-child(4), :nth-child(5), :nth-child(7)),
   .epoch-checkpoint-cols > :is(:nth-child(3), :nth-child(4), :nth-child(6)),
   .epochs-cols
-    > :is(:nth-child(3), :nth-child(4), :nth-child(5), :nth-child(7)) {
+    > :is(
+      :nth-child(3),
+      :nth-child(4),
+      :nth-child(5),
+      :nth-child(7),
+      :nth-child(8)
+    ) {
     display: none;
   }
   /* A checkpoint's blocks: height, hash and place in the checkpoint. */
@@ -2120,6 +2132,16 @@ a.block-tx-row:focus-visible {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 110px;
   }
   .checkpoint-proof-cols > :is(:nth-child(3), :nth-child(5)) {
+    display: none;
+  }
+  /* With an epoch's close: prover, proof tx and lag. */
+  .checkpoint-proof-cols.with-lag {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 150px;
+  }
+  .checkpoint-proof-cols.with-lag > :nth-child(5) {
+    display: block;
+  }
+  .checkpoint-proof-cols.with-lag > :is(:nth-child(4), :nth-child(6)) {
     display: none;
   }
   .detail-header.with-nav {
