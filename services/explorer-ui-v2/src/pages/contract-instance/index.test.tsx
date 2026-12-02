@@ -67,6 +67,10 @@ vi.stubEnv("VITE_API_KEY", "dev-api-key");
 
 const { ContractInstancePage } = await import("./index");
 
+/** Rendered markup as its text, each tag a space. */
+const textOf = (html: string) =>
+  html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+
 /** The page's notice on an orphaned deployment, as text. */
 const orphanNoticeOf = (isOrphaned: boolean) => {
   found.instance = {
@@ -77,12 +81,11 @@ const orphanNoticeOf = (isOrphaned: boolean) => {
     isOrphaned,
   };
   const html = renderToStaticMarkup(<ContractInstancePage />);
+  const notice = /<section class="retired-notice danger"[^>]*>(.*?)<\/section>/.exec(
+    html,
+  )?.[1];
   return {
-    notice: /<section class="retired-notice danger"[^>]*>(.*?)<\/section>/
-      .exec(html)?.[1]
-      .replace(/<[^>]+>/g, " ")
-      .replace(/\s+/g, " ")
-      .trim(),
+    notice: notice === undefined ? undefined : textOf(notice),
     statusRow: html.includes('<span class="k">Status</span>'),
   };
 };
@@ -104,7 +107,7 @@ const deploymentBlockOf = (instance: Record<string, unknown>) => {
     )?.[1] ?? "";
   return {
     to: /href="([^"]*)"/.exec(value)?.[1],
-    text: value.replace(/<[^>]+>/g, ""),
+    text: textOf(value),
   };
 };
 
@@ -129,10 +132,7 @@ const balanceChangeOf = (history: ReturnType<typeof snapshot>[]) => {
   };
   found.history = history;
   found.balance = history[history.length - 1];
-  const text = renderToStaticMarkup(<ContractInstancePage />).replace(
-    /<[^>]+>/g,
-    "",
-  );
+  const text = textOf(renderToStaticMarkup(<ContractInstancePage />));
   return /fee balance [^·]*· [^·]*ago · (.*?· (?:24h|since [^·]*? ago))/.exec(
     text,
   )?.[1];
