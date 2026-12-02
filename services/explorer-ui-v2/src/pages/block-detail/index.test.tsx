@@ -508,8 +508,15 @@ describe("BlockDetailPage breadcrumb before the block loads", () => {
     },
   );
 
-  it("names a block asked for by height by its height", () => {
-    shown.param = "7";
+  it.each([
+    ["a height by its height", "7", "#7"],
+    [
+      "anything else as typed, shortened, without #",
+      "latest-block-of-the-chain",
+      "latest-b…-chain",
+    ],
+  ])("names a block asked for by %s", (_, param, crumb) => {
+    shown.param = param;
     shown.blockQuery = { data: undefined };
     onTestFinished(() => {
       shown.param = undefined;
@@ -517,7 +524,7 @@ describe("BlockDetailPage breadcrumb before the block loads", () => {
     });
 
     expect(renderToStaticMarkup(<BlockDetailPage />)).toContain(
-      "<nav>aztec-scan › blocks › #7</nav>",
+      `<nav>aztec-scan › blocks › ${crumb}</nav>`,
     );
   });
 });

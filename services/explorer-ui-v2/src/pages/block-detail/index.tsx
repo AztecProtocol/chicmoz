@@ -64,9 +64,9 @@ const CheckpointPosition: FC<{
   );
 };
 
-/** The route's block parameter as a crumb: a hash shortened, a height as `#n`. */
+/** The route's block parameter as a crumb: a height as `#n`, anything else as typed, shortened when long. */
 const blockParamLabel = (param: string): string =>
-  param.startsWith("0x") ? truncateHashString(param, 8, 6) : `#${param}`;
+  /^\d+$/.test(param) ? `#${param}` : truncateHashString(param, 8, 6);
 
 export const BlockDetailPage: FC = () => {
   const { blockNumber = "" } = useParams({ strict: false });
