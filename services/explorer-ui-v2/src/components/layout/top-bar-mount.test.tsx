@@ -19,10 +19,14 @@ const unlisten = (_type: string, listener: () => void) => {
 };
 const assign = vi.fn();
 const doc = new FakeDocument();
-// react-dom reads `window` for the current event and the focused element.
+// react-dom reads `window` for the current event and the focused element,
+// and maps composition events only where it finds a document and
+// CompositionEvent when it loads.
 vi.stubGlobal("window", {
   event: undefined,
   HTMLIFrameElement: class {},
+  document: doc,
+  CompositionEvent: class {},
   location: { assign },
   get innerWidth() {
     return viewport.width;
@@ -70,15 +74,16 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
-/** Fires a bubbling `submit` at `form`, through the capture and bubble listeners as `click` does. */
-const submit = (form: FakeElement) => {
+/** Fires a bubbling `type` event at `target`, through the capture and bubble listeners as `click` does. */
+const fire = (target: FakeElement, type: string, data = "") => {
   const path: FakeNode[] = [];
-  for (let node: FakeNode | null = form; node; node = node.parentNode) {
+  for (let node: FakeNode | null = target; node; node = node.parentNode) {
     path.push(node);
   }
   const event = {
-    type: "submit",
-    target: form,
+    type,
+    target,
+    data,
     bubbles: true,
     cancelable: true,
     defaultPrevented: false,
@@ -118,7 +123,13 @@ const mount = () => {
       }
       return element;
     },
-    input: () => one((element) => element.tagName === "INPUT"),
+    input: () => {
+      const element = one((candidate) => candidate.tagName === "INPUT");
+      if (!element) {
+        throw new Error("no input in the bar");
+      }
+      return element;
+    },
     /** The bar's own children, by their first class. */
     order: () =>
       (container.firstChild?.childNodes ?? []).map(
@@ -151,7 +162,7 @@ describe("TopBar, mounted", () => {
         panelId !== null &&
         the("more-btn").getAttribute("aria-controls") === panelId,
     };
-    act(() => submit(the("search")));
+    act(() => fire(the("search"), "submit"));
     unmount();
 
     expect({ closed, open }).toEqual({
@@ -180,6 +191,25 @@ describe("TopBar, mounted", () => {
       wideOrder: ["brand", "chainpill", "search", "topnav", "more-menu"],
       narrowOrder: ["brand", "chainpill", "more-menu", "search"],
       kept: [true, true],
+    });
+  });
+
+  it("leaves the search in place while an input method composes in it, and moves it once the composition ends", () => {
+    const { input, order, resize, unmount } = mount();
+    resize(721);
+    const field = input();
+    act(() => fire(field, "compositionstart"));
+    resize(720);
+    const composing = order();
+    act(() => fire(field, "compositionend", "ab"));
+    const done = order();
+    const kept = input() === field;
+    unmount();
+
+    expect({ composing, done, kept }).toEqual({
+      composing: ["brand", "chainpill", "search", "topnav", "more-menu"],
+      done: ["brand", "chainpill", "topnav", "more-menu", "search"],
+      kept: true,
     });
   });
 });

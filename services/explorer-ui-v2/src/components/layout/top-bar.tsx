@@ -195,6 +195,10 @@ export const TopBar: FC<Props> = ({ active }) => {
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   const searchOnOwnRow = useMediaQuery(SEARCH_ROW_QUERY);
+  // Moving the input blurs it for a moment, which ends an input method's
+  // composition, so the search stays where a composition found it.
+  const [heldSearchLast, setHeldSearchLast] = useState<boolean>();
+  const searchLast = heldSearchLast ?? searchOnOwnRow;
   const pillHidden = useMediaQuery(PILL_HIDDEN_QUERY);
   const { label: statusLabel, dotClass, reason: statusReason } = useChainHealth();
   const { theme, setTheme } = useTheme();
@@ -330,6 +334,8 @@ export const TopBar: FC<Props> = ({ active }) => {
         spellCheck={false}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
+        onCompositionStart={() => setHeldSearchLast(searchLast)}
+        onCompositionEnd={() => setHeldSearchLast(undefined)}
       />
       <span className="hint">/</span>
     </form>
@@ -365,7 +371,7 @@ export const TopBar: FC<Props> = ({ active }) => {
         <span>{statusLabel}</span>
       </Link>
 
-      {!searchOnOwnRow && search}
+      {!searchLast && search}
 
       {primaryVisible.length > 0 && (
         <nav className="topnav">
@@ -468,7 +474,7 @@ export const TopBar: FC<Props> = ({ active }) => {
         )}
       </div>
 
-      {searchOnOwnRow && search}
+      {searchLast && search}
     </div>
   );
 };
