@@ -179,8 +179,6 @@ export const TxsPage: FC = () => {
                   </span>
                   <span className="num">
                     {formatFees(row.transactionFee, feeJuiceDecimals, 5)}
-                    {/* The row is a link, so its unit is plain text. */}
-                    <span className="u">{feeJuiceSymbol}</span>
                   </span>
                   <span className="status-cell">
                     <StatusPill status="mined" />

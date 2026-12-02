@@ -149,11 +149,6 @@ export const FeeRecipientsPage: FC = () => {
                 <span className="num">{fmtNum(r.nbrOfBlocks)}</span>
                 <span className="num">
                   {formatFees(r.feesReceived, decimals)}
-                  <TokenEtherscanLink
-                    symbol={symbol}
-                    address={feeJuiceAddress}
-                    className="u"
-                  />
                 </span>
                 <span className="num share-cell">
                   <span className="share-bar">

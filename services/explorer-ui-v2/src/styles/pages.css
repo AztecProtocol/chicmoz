@@ -734,7 +734,6 @@ a.block-tx-row:focus-visible {
 .meta-strip .mc .val .u {
   color: var(--ink-3);
   font-size: 11px;
-  margin-left: 4px;
 }
 .meta-strip .mc .sub {
   font-family: var(--mono);

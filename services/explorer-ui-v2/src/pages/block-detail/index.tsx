@@ -504,8 +504,6 @@ export const BlockDetailPage: FC = () => {
                     {fee === undefined
                       ? "—"
                       : formatFees(fee, feeJuiceDecimals)}
-                    {/* The row is a link, so its unit is plain text. */}
-                    <span className="u">{feeJuiceSymbol}</span>
                   </span>
                 </Link>
               );

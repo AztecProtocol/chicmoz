@@ -612,6 +612,12 @@
   color: var(--ink-4);
 }
 
+/* ===== unit after a number =====
+   The gap lives here, so a call site puts no space of its own before `.u`. */
+.u {
+  margin-left: 0.35em;
+}
+
 /* ===== stats strip =====
    `auto-fit` + `minmax(0, 1fr)` makes the grid spread the children evenly
    regardless of how many `.sc` cells the page renders (4 on landing, 5
@@ -652,7 +658,6 @@
   display: inline-flex;
   color: var(--ink-3);
   font-size: 12px;
-  margin-left: 4px;
   letter-spacing: 0.04em;
 }
 .stats-strip .sc .val a {

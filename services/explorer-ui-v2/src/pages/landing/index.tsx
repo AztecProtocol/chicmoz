@@ -108,7 +108,6 @@ export const Landing: FC = () => {
         txs={txRows}
         feeJuiceDecimals={feeJuiceDecimals}
         feeJuiceSymbol={feeJuiceSymbol}
-        feeJuiceAddress={feeJuiceAddress}
         isLoadingBlocks={blocksLoading}
         isLoadingTxs={txsLoading}
       />

@@ -331,7 +331,7 @@ export const AddressDetailsPage: FC = () => {
                         )}
                       </span>
                       <span className="num" style={{ textAlign: "left" }}>
-                        {formatFees(bal, feeJuiceDecimals)}{" "}
+                        {formatFees(bal, feeJuiceDecimals)}
                         <TokenEtherscanLink
                           symbol={feeJuiceSymbol}
                           address={feeJuiceAddress}
@@ -430,7 +430,7 @@ export const AddressDetailsPage: FC = () => {
                       </Link>
                     </span>
                     <span className="num" style={{ textAlign: "left" }}>
-                      {formatFees(BigInt(entry.transactionFee), feeJuiceDecimals)}{" "}
+                      {formatFees(BigInt(entry.transactionFee), feeJuiceDecimals)}
                       <TokenEtherscanLink
                         symbol={feeJuiceSymbol}
                         address={feeJuiceAddress}

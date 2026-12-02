@@ -5,7 +5,6 @@ import {
   CopyableAddress,
   EtherscanAddressLink,
   L2AddressLink,
-  TokenEtherscanLink,
 } from "~/components/common";
 import { ConsoleHead, Shell } from "~/components/layout";
 import { useChainHealth } from "~/hooks/use-chain-health";
@@ -483,11 +482,6 @@ export const NetworkHealthPage: FC = () => {
               <span className="num">{fmtNum(r.nbrOfBlocks)}</span>
               <span className="num">
                 {formatFees(r.feesReceived, feeJuiceDecimals)}
-                <TokenEtherscanLink
-                  symbol={feeJuiceSymbol}
-                  address={feeJuiceAddress}
-                  className="u"
-                />
               </span>
             </div>
           ))}
