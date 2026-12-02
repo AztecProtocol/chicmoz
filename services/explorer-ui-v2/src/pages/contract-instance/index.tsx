@@ -67,7 +67,8 @@ export const ContractInstancePage: FC = () => {
     refetch,
   } = useContractInstance(address);
   const { data: balance } = useContractInstanceBalance(address);
-  const { data: history } = useContractInstanceBalanceHistory(address);
+  const { data: history, isError: historyFailed } =
+    useContractInstanceBalanceHistory(address);
   const { data: fpcRelationships } = useContractInstanceFpcRelationships(address);
   const { data: fpcTx } = useContractInstanceFpcTransactions(address);
   const { data: chainInfo } = useChainInfo();
@@ -162,6 +163,17 @@ export const ContractInstancePage: FC = () => {
       : undefined;
   const balanceChangeText =
     balanceChange && describeBalanceChange(balanceChange, feeJuiceDecimals);
+
+  // Only the balance answer may say nothing is recorded: the history can be
+  // pending, failed, or a cached answer older than the first snapshot.
+  let emptyHistoryText = "no snapshots in the balance history";
+  if (history === undefined) {
+    emptyHistoryText = historyFailed
+      ? "couldn't load the balance history"
+      : "loading balance history…";
+  } else if (balance === null) {
+    emptyHistoryText = "no fee juice balance recorded for this address";
+  }
 
   return (
     <Shell active="contracts">
@@ -442,7 +454,9 @@ export const ContractInstancePage: FC = () => {
                   {[
                     `last recorded ${ageStr(balance.timestamp)}`,
                     balanceChangeText,
-                    history && describeSnapshotCount(history.length),
+                    history && history.length > 0
+                      ? describeSnapshotCount(history.length)
+                      : undefined,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -577,9 +591,7 @@ export const ContractInstancePage: FC = () => {
               );
             })}
             {timeline.length === 0 && !(fpcTx && fpcTx.asSponsored.length > 0) && (
-              <div className="empty-state">
-                no fee juice balance recorded for this address
-              </div>
+              <div className="empty-state">{emptyHistoryText}</div>
             )}
             {timeline.length === 0 && fpcTx && fpcTx.asSponsored.length > 0 && (
               <>

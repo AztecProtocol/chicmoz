@@ -1,4 +1,4 @@
-import { type ReactNode } from "react";
+import { type ReactNode, type useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -7,7 +7,19 @@ const found = vi.hoisted(() => ({
   instance: undefined as unknown,
   balance: undefined as unknown,
   history: undefined as unknown,
+  historyFailed: false,
+  tab: "balance",
 }));
+
+// A static render cannot click a tab, so the page opens on `found.tab`.
+vi.mock("react", async (importOriginal) => {
+  const react = await importOriginal<{ useState: typeof useState }>();
+  const openOnTab = ((initial: unknown) =>
+    react.useState(
+      initial === "balance" ? found.tab : initial,
+    )) as typeof useState;
+  return { ...react, useState: openOnTab };
+});
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({
@@ -35,7 +47,10 @@ vi.mock("~/hooks/api", () => {
       refetch: () => Promise.resolve(),
     }),
     useContractInstanceBalance: () => ({ data: found.balance }),
-    useContractInstanceBalanceHistory: () => ({ data: found.history }),
+    useContractInstanceBalanceHistory: () => ({
+      data: found.history,
+      isError: found.historyFailed,
+    }),
     useContractInstanceFpcRelationships: none,
     useContractInstanceFpcTransactions: none,
     useChainInfo: none,
@@ -123,10 +138,41 @@ const balanceChangeOf = (history: ReturnType<typeof snapshot>[]) => {
   )?.[1];
 };
 
+/**
+ * What a tab says about the balance history: the History tab's empty
+ * sentence, or the Balance tab's line under the amount.
+ */
+const historyNoteOf = (
+  tab: "balance" | "history",
+  answers: { balance: unknown; history: unknown; historyFailed?: boolean },
+) => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  found.instance = {
+    address: ADDRESS,
+    blockHash: BLOCK_HASH,
+    contractClassId: `0x${"12".repeat(32)}`,
+    version: 1,
+    isOrphaned: false,
+  };
+  found.tab = tab;
+  found.balance = answers.balance;
+  found.history = answers.history;
+  found.historyFailed = answers.historyFailed ?? false;
+  const html = renderToStaticMarkup(<ContractInstancePage />);
+  const note = tab === "history" ? "empty-state" : "balance-sub";
+  return new RegExp(`<div class="${note}">(.*?)</div>`)
+    .exec(html)?.[1]
+    .replace(/&#x27;/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+};
+
 afterEach(() => {
   vi.useRealTimers();
   found.balance = undefined;
   found.history = undefined;
+  found.historyFailed = false;
+  found.tab = "balance";
 });
 
 describe("ContractInstancePage", () => {
@@ -161,6 +207,28 @@ describe("ContractInstancePage", () => {
     expect([balanceChangeOf(busyDay), balanceChangeOf(youngHistory)]).toEqual([
       "▼ 59.00 · 24h",
       "▲ 5.000 · since 1h 30m ago",
+    ]);
+  });
+
+  it("says no balance is recorded only when the balance answer says so, and counts no snapshots from an empty history", () => {
+    const recorded = snapshot(1, 5n);
+
+    expect([
+      historyNoteOf("history", { balance: recorded, history: undefined }),
+      historyNoteOf("history", {
+        balance: recorded,
+        history: undefined,
+        historyFailed: true,
+      }),
+      historyNoteOf("history", { balance: recorded, history: [] }),
+      historyNoteOf("history", { balance: null, history: [] }),
+      historyNoteOf("balance", { balance: recorded, history: [] }),
+    ]).toEqual([
+      "loading balance history…",
+      "couldn't load the balance history",
+      "no snapshots in the balance history",
+      "no fee juice balance recorded for this address",
+      "last recorded 1h 0m ago",
     ]);
   });
 
