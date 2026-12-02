@@ -46,9 +46,18 @@ const latestHeight = async () =>
 // will be redelivered (packages/message-bus/src/class.ts).
 const HANDLER_FAILURE = /Provided callback for topic (\S+) failed/;
 
-// The ethereum-listener's line for each range of L1 blocks its live loop
-// delivered events of, with a count per event name.
-const LIVE_RANGE = /L1 live events of blocks (\d+) to (\d+): ([^'"\]]*)/;
+// The explorer-api's line for an L1 proposal it consumed; 💤 marks a frame not
+// yet finalized, which only the ethereum-listener's live loop publishes.
+const liveProposalLine = ({
+  l1BlockNumber,
+  checkpointNumber,
+  archive,
+}: {
+  l1BlockNumber: bigint;
+  checkpointNumber: number;
+  archive: string;
+}) =>
+  `🎓 l1BlockNumber: ${l1BlockNumber} 💤 L1L2BlockProposed checkpointNumber: ${checkpointNumber} archive: ${archive}`.toLowerCase();
 
 describe("explorer pipeline on a local Aztec network", () => {
   let ws: WsClient;
@@ -170,29 +179,28 @@ describe("explorer pipeline on a local Aztec network", () => {
   });
 
   it("delivers the transaction's L1 proposal through the live L1 loop", async () => {
-    const { proposal } = ownBlock();
+    // The block's own CheckpointProposed log carries its archive.
+    const { archive, checkpointNumber, proposal } = ownBlock();
     if (!proposal) {
       throw new Error(
         `the oracle has no proposal for block ${sent.blockNumber}`,
       );
     }
-    const covering = () =>
-      readFileSync(join(endpoints.logDir, "ethereum-listener.log"), "utf8")
-        .split("\n")
-        .map((line) => LIVE_RANGE.exec(line))
-        .filter(
-          (match): match is RegExpExecArray =>
-            match !== null &&
-            BigInt(match[1]) <= proposal.l1BlockNumber &&
-            proposal.l1BlockNumber <= BigInt(match[2]),
-        )
-        .map((match) => match[0]);
+    const line = liveProposalLine({
+      l1BlockNumber: proposal.l1BlockNumber,
+      checkpointNumber,
+      archive,
+    });
     await vi.waitFor(
       () => {
+        const consumed = readFileSync(
+          join(endpoints.logDir, "explorer-api.log"),
+          "utf8",
+        ).toLowerCase();
         expect(
-          covering(),
-          `live ranges covering L1 block ${proposal.l1BlockNumber}`,
-        ).toEqual([expect.stringContaining("CheckpointProposed")]);
+          consumed.includes(line),
+          `the explorer-api logged "${line}"`,
+        ).toBe(true);
       },
       { timeout: 60_000, interval: 1_000 },
     );
