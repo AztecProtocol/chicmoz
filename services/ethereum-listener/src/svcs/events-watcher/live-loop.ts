@@ -305,6 +305,11 @@ export const createLiveLoop = ({
         await read(deadlineAt, "eth_getBlockByNumber", ["finalized", false]),
         "the finalized block",
       );
+      if (finalized > head) {
+        throw new InvalidAnswerError(
+          `the finalized block ${finalized} is above the head ${head}`,
+        );
+      }
       if (cursor === undefined || finalized > cursor) {
         cursor = finalized;
       }

@@ -818,6 +818,25 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
   });
 
   describe("answers", () => {
+    // Catches a finalized block beyond the head taken as the cursor, which
+    // would hold back every event until the head passed it.
+    it("a finalized block above the head fails the poll and leaves the loop where it was", async () => {
+      const { node } = await load();
+      const F = node.chain.finalized;
+      node.chain.finalized = 1_000_000n;
+      node.chain.logs = [logAt("rollup.CheckpointProposed", F + 1n, 7)];
+
+      expect(await startLoop()).toBe(12_000);
+      expect(status().cursor).toBeUndefined();
+      expect(linesOf("error")).toEqual([
+        expect.stringMatching(/^L1 live event poll failed \(invalid answer: /),
+      ]);
+
+      node.chain.finalized = F;
+      await nextPoll();
+      expect(delivered()).toEqual([`L1_L2_BLOCK_PROPOSED_EVENT ${F + 1n}:-`]);
+    });
+
     // Catches a broken or hostile endpoint's answer acted on in part.
     it.each([
       {
