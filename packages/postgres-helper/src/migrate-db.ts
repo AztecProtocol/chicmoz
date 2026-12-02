@@ -29,6 +29,11 @@ async function printTableList(client: PoolClient, ID: string): Promise<void> {
 
 async function tryMigrate(pool: pg.Pool, attempt: number) {
   const client = await pool.connect();
+  // The pool's listener covers idle clients only; unheard, a dropped session's `error` ends the process.
+  const onError = (e: Error) => {
+    console.error(`🐘 Migrator connection failed: ${e.message}`);
+  };
+  client.on("error", onError);
   try {
     const { rows } = await client.query<{ lock_timeout: string; pid: number }>(
       "SELECT current_setting('lock_timeout') AS lock_timeout, pg_backend_pid() AS pid"
@@ -47,6 +52,7 @@ async function tryMigrate(pool: pg.Pool, attempt: number) {
     });
   } catch (e) {
     // A failed attempt's session may be dead or mid-transaction: close it rather than pool it.
+    client.removeListener("error", onError);
     client.release(true);
     throw e;
   }
@@ -56,6 +62,7 @@ async function tryMigrate(pool: pg.Pool, attempt: number) {
   } catch (e) {
     console.log(`🤷 Could not list tables after migrating: ${String(e)}`);
   }
+  client.removeListener("error", onError);
   client.release();
   console.log("👌 Client released");
 }
@@ -67,6 +74,8 @@ async function run(dbCredentials: pg.PoolConfig, pool: pg.Pool) {
   );
   let attempt = 0;
   await backOff(() => tryMigrate(pool, (attempt += 1)), {
+    // 5 s, then 10 s: traffic queued behind a timed-out lock wait drains before the next one.
+    startingDelay: 5000,
     maxDelay: 10000,
     numOfAttempts: retries,
     retry: migrationRetry(retries),
@@ -84,23 +93,38 @@ async function dropAllTables(client: PoolClient) {
   console.log("💣 Recreated schema public, dropped schema drizzle");
 }
 
+/**
+ * Never rejects: any failure, closing the pool included, exits 1, since the
+ * callers' `.catch(console.error)` would exit 0.
+ */
 export async function runMigrations() {
-  const pool = new pg.Pool({
-    ...dbCredentials,
-    options: migratorOptions(process.env.PGOPTIONS),
-  });
-  // Without a listener, an idle client's connection error ends the process.
-  pool.on("error", (e) => {
-    console.error(`🐘 Idle migrator connection failed: ${e.message}`);
-  });
+  let pool: pg.Pool | undefined;
+  let failed = false;
   try {
+    pool = new pg.Pool({
+      ...dbCredentials,
+      options: migratorOptions(process.env.PGOPTIONS),
+    });
+    // Without a listener, an idle client's connection error ends the process.
+    pool.on("error", (e) => {
+      console.error(`🐘 Idle migrator connection failed: ${e.message}`);
+    });
     await run(dbCredentials, pool);
-    await pool.end();
-    console.log("👋 Pool closed!");
   } catch (e) {
     console.error(e);
-    await pool.end();
-    console.log("👋👋 Pool closed!");
+    failed = true;
+  }
+  // Ended once: a second end() rejects.
+  try {
+    await pool?.end();
+  } catch (e) {
+    if (!failed) {
+      console.error(e);
+    }
+    failed = true;
+  }
+  if (failed) {
     process.exit(1);
   }
+  console.log("👋 Pool closed!");
 }

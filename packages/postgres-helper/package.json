@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "prebuild": "rm -rf build; mkdir build",
-    "build": "yarn tsc",
+    "build": "yarn tsc -p tsconfig.build.json",
     "postbuild": "ln -s ../public build/public",
     "predev": "yarn build",
     "dev": "yarn node build/index.js",
