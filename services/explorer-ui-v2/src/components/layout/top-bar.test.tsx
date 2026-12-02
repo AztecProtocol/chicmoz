@@ -46,11 +46,12 @@ vi.mock("~/api", () => ({ searchL2Api: {} }));
 vi.mock("./network-selector", () => ({ NetworkSelector: () => null }));
 vi.mock("./version-selector", () => ({ VersionSelector: () => null }));
 
-// How many primary links the viewport leaves visible, and whether it is narrow
-// enough for the stylesheet to hide the chain pill and wrap the bar.
-const viewport = vi.hoisted(() => ({ visible: Infinity, narrow: false }));
+// How many primary links the viewport leaves visible, and its width, which
+// answers each of the stylesheet's max-width queries on its own.
+const viewport = vi.hoisted(() => ({ visible: Infinity, width: 1280 }));
 vi.mock("~/hooks/use-media-query", () => ({
-  useMediaQuery: () => viewport.narrow,
+  useMediaQuery: (query: string) =>
+    viewport.width <= Number(/max-width: (\d+)px/.exec(query)?.[1]),
 }));
 vi.mock("~/hooks/use-responsive-nav-items", () => ({
   useResponsiveNavItems: <T,>(items: T[]) => ({
@@ -112,24 +113,30 @@ describe("TopBar", () => {
     expect(html).toContain('class="more-btn active on"');
   });
 
-  it("marks the chain pill on a health page, or the menu's Health entry while the bar is narrow", () => {
+  it("on a health page marks the chain pill, adds a marked Health entry to the menu from 900 px down, and puts the search after the menu from 720 px down", () => {
     viewport.visible = Infinity;
-    const wide = renderToStaticMarkup(<TopBar active="health" />);
-    expect(wide).toMatch(/<a href="\/health" class="chainpill +active"/);
-    expect(menuLinksOf(wide)).not.toContain("/health *");
-    expect(wide).toContain('class="more-btn on"');
+    const at = (width: number) => {
+      viewport.width = width;
+      const html = renderToStaticMarkup(<TopBar active="health" />);
+      return {
+        pill: /<a href="\/health" class="chainpill +active"/.test(html),
+        entry: menuLinksOf(html).includes("/health *"),
+        moreMarked: html.includes('class="more-btn active on"'),
+        // Drawn on a row of its own below, so it follows the menu for focus too.
+        searchAfterMenu:
+          html.indexOf('class="search"') > html.indexOf('class="more-menu"'),
+      };
+    };
+    const seen = [901, 900, 721, 720].map(at);
+    viewport.width = 1280;
 
-    viewport.narrow = true;
-    const narrow = renderToStaticMarkup(<TopBar active="health" />);
-    viewport.narrow = false;
-    expect(menuLinksOf(narrow)).toContain("/health *");
-    expect(narrow).toContain('class="more-btn active on"');
-    // Drawn on a row of its own below, so it follows the menu for focus too.
-    expect(narrow.indexOf('class="search"')).toBeGreaterThan(
-      narrow.indexOf('class="more-menu"'),
-    );
-    expect(wide.indexOf('class="search"')).toBeLessThan(
-      wide.indexOf('class="more-menu"'),
-    );
+    const pillOnly = { pill: true, entry: false, moreMarked: false };
+    const withEntry = { pill: true, entry: true, moreMarked: true };
+    expect(seen).toEqual([
+      { ...pillOnly, searchAfterMenu: false },
+      { ...withEntry, searchAfterMenu: false },
+      { ...withEntry, searchAfterMenu: false },
+      { ...withEntry, searchAfterMenu: true },
+    ]);
   });
 });
