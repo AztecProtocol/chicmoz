@@ -1,0 +1,435 @@
+{
+  "about": "Raw eth_getLogs answers, one per live route, in block then log-index order, for the L1 contracts below. blockTimestamps and transactionSenders answer the block and transaction reads their handlers make.",
+  "chainId": 11155111,
+  "contracts": {
+    "rollupAddress": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+    "registryAddress": "0xa0bfb1b494fb49041e5c6e8c2c1be09cd171c6ba",
+    "inboxAddress": "0x7cdc32dd7d008870a95f1837ffd7229ef676ef8a",
+    "outboxAddress": "0xa5a0f7a7bdaf280964a1922a68c83462e5f6e15b",
+    "feeJuiceAddress": "0x762c132040fda6183066fa3b14d985ee55aa3c18",
+    "feeJuicePortalAddress": "0xe59acba462a0324b1d619a7a1b219419f156f505",
+    "coinIssuerAddress": "0xe05d0a62045b4237556c1ec423e59eea9a24eaee",
+    "rewardDistributorAddress": "0x83b2a93ef343cab7be9d8bba7317f314975e5cb0",
+    "governanceProposerAddress": "0x01c7d4ca153748d2377968fef22894cb162e9480",
+    "governanceAddress": "0xcaf7447721447b22cd0076ac7c63877c3afd329f",
+    "stakingAssetAddress": "0x5595cb9ed193cac2c0bc5393313bc6115817954b"
+  },
+  "logs": [
+    {
+      "route": "governance.Proposed",
+      "source": "Recorded: eth_getLogs on chain 11155111, block 11969282, log 36, as the test-harness fixture governance-proposed keeps it: without the node's blockTimestamp, so its handler reads the block's",
+      "log": {
+        "address": "0xcaf7447721447b22cd0076ac7c63877c3afd329f",
+        "topics": [
+          "0xaa9a4d6243341331785569c732ffe9c81a3e9c2aafa58faab1afe4797668433f",
+          "0x0000000000000000000000000000000000000000000000000000000000000008",
+          "0x0000000000000000000000005e9d4e98a9258951fcbbe644d6cbf122845f93be"
+        ],
+        "data": "0x",
+        "blockNumber": "0xb6a302",
+        "blockHash": "0x8e2c427852a488f2f9eede1a5a42804a4bc46f7c3405ea14965012a9e13213d3",
+        "transactionHash": "0x9201b09b633dc5db0146a7ce1f9c519c1dea52347e20c3a257d18e6e7e9f45e4",
+        "transactionIndex": "0x19",
+        "logIndex": "0x24",
+        "removed": false
+      }
+    },
+    {
+      "route": "governance.VoteCast",
+      "source": "Recorded: eth_getLogs on chain 11155111, block 11969294, log 442, as the test-harness fixture governance-vote-cast keeps it: without the node's blockTimestamp, so its handler reads the block's",
+      "log": {
+        "address": "0xcaf7447721447b22cd0076ac7c63877c3afd329f",
+        "topics": [
+          "0xcbdf6214089cba887ecbf35a0b6a734589959c9763342c756bb2a80ca2bc9f6e",
+          "0x0000000000000000000000000000000000000000000000000000000000000008",
+          "0x0000000000000000000000003b218d0f26d15b36c715cb06c949210a0d630637"
+        ],
+        "data": "0x0000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000002348cff22d55785ba800000",
+        "blockNumber": "0xb6a30e",
+        "blockHash": "0x0c8ad57386c987a297c3dab1252f538a7e7b4224ded7472d67cd9844f91ba26c",
+        "transactionHash": "0x486a5d3f73c20f666dc60644103c42a59e14398f13756fe9f4b7d126a0bfd5d9",
+        "transactionIndex": "0x84",
+        "logIndex": "0x1ba",
+        "removed": false
+      }
+    },
+    {
+      "route": "registry.CanonicalRollupUpdated",
+      "source": "Recorded: eth_getLogs on chain 11155111, block 11969334, log 83",
+      "log": {
+        "address": "0xa0bfb1b494fb49041e5c6e8c2c1be09cd171c6ba",
+        "topics": [
+          "0x951289a79f98b55e6ccfa01a51f56b8a69c666094f84f69ba036b53af644d848",
+          "0x0000000000000000000000001f435a7f2da358caf887a470faeee7d5d5f4efba",
+          "0x00000000000000000000000000000000000000000000000000000000287cb646"
+        ],
+        "data": "0x",
+        "blockNumber": "0xb6a336",
+        "transactionHash": "0x1623677fb691097c6ae6f99d1de68056753a33a1d148c660a3c459fa7cced381",
+        "transactionIndex": "0x39",
+        "blockHash": "0x3f0033239281b4ad5a369e75394f7aa2ee7bfe14e5050df40734d2c87f809de2",
+        "logIndex": "0x53",
+        "blockTimestamp": "0x6ad9f784",
+        "removed": false
+      }
+    },
+    {
+      "route": "governance.ProposalExecuted",
+      "source": "Recorded: eth_getLogs on chain 11155111, block 11969334, log 84",
+      "log": {
+        "address": "0xcaf7447721447b22cd0076ac7c63877c3afd329f",
+        "topics": [
+          "0x712ae1383f79ac853f8d882153778e0260ef8f03b504e2866e0593e04d2b291f",
+          "0x0000000000000000000000000000000000000000000000000000000000000008"
+        ],
+        "data": "0x",
+        "blockNumber": "0xb6a336",
+        "transactionHash": "0x1623677fb691097c6ae6f99d1de68056753a33a1d148c660a3c459fa7cced381",
+        "transactionIndex": "0x39",
+        "blockHash": "0x3f0033239281b4ad5a369e75394f7aa2ee7bfe14e5050df40734d2c87f809de2",
+        "logIndex": "0x54",
+        "blockTimestamp": "0x6ad9f784",
+        "removed": false
+      }
+    },
+    {
+      "route": "rollup.PrunedPending",
+      "source": "Recorded: eth_getLogs on chain 11155111, block 11992935, log 102",
+      "log": {
+        "address": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+        "topics": [
+          "0xc78a70f3b27748d5fa327f6a3c1104b9b007d6a80d20c41f7c0dc4543fbdbdcd"
+        ],
+        "data": "0x0000000000000000000000000000000000000000000000000000000000000eee0000000000000000000000000000000000000000000000000000000000000f2e",
+        "blockNumber": "0xb6ff67",
+        "transactionHash": "0xf752316b70da0f5feda773b589919b08aa1bd809ec2e4152da6aaab35914cdd4",
+        "transactionIndex": "0x33",
+        "blockHash": "0x3c8e89f114867ac67a3b448e038dbbd7406f3a42532428b5ea5652544c4c1614",
+        "logIndex": "0x66",
+        "blockTimestamp": "0x6ade5834",
+        "removed": false
+      }
+    },
+    {
+      "route": "rollup.WithdrawInitiated",
+      "source": "Recorded: eth_getLogs on chain 11155111, block 12048442, log 130",
+      "log": {
+        "address": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+        "topics": [
+          "0x1577e4658cc494bc5768745d541f9bcc8be48a5a33a380b62ee4e89730d2bb62",
+          "0x0000000000000000000000005b95a88eee8fc506bcbc13c819e7816be3b202fc",
+          "0x00000000000000000000000086af665d9039ea73c3f81ad2978572cf20e46531"
+        ],
+        "data": "0x00000000000000000000000000000000000000000000152d02c7e14af6800000",
+        "blockNumber": "0xb7d83a",
+        "transactionHash": "0x3d774f8fa968293df120dc667eea82253329e844c22bdbbfcbc662e1ff09ce62",
+        "transactionIndex": "0x36",
+        "blockHash": "0xf1f808b971575d919c358e52d1250154181e77ed85714547f1fcc88d80398694",
+        "logIndex": "0x82",
+        "blockTimestamp": "0x6ae88fd4",
+        "removed": false
+      }
+    },
+    {
+      "route": "rollup.WithdrawFinalized",
+      "source": "Recorded: eth_getLogs on chain 11155111, block 12049326, log 172",
+      "log": {
+        "address": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+        "topics": [
+          "0x72454d8aaed6ae02f8c53e38ea0eb6b262eae6125e7dafbd4ab27103101f2122",
+          "0x0000000000000000000000005b95a88eee8fc506bcbc13c819e7816be3b202fc",
+          "0x00000000000000000000000086af665d9039ea73c3f81ad2978572cf20e46531"
+        ],
+        "data": "0x00000000000000000000000000000000000000000000152d02c7e14af6800000",
+        "blockNumber": "0xb7dbae",
+        "transactionHash": "0x077ceffc0b7a517f3158fce478da5b0e24ec770e0c435647d857e5f30ac5b2aa",
+        "transactionIndex": "0x58",
+        "blockHash": "0x24af892d38b0c45eb49732ffefb6c580a78a577fd002c6448da62ac0a7054ca3",
+        "logIndex": "0xac",
+        "blockTimestamp": "0x6ae8b98c",
+        "removed": false
+      }
+    },
+    {
+      "route": "rollup.ValidatorQueued",
+      "source": "Recorded: eth_getLogs on chain 11155111, block 12109851, log 307, as the test-harness fixture rollup-validator-queued keeps it: without the node's blockTimestamp, so its handler reads the block's",
+      "log": {
+        "address": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+        "topics": [
+          "0x676247b4195b3fe545499177befc02b4b4bebd3805a2283b30defcae63d54661",
+          "0x0000000000000000000000004b7ea307821bba59614f143693445725f7d906a6",
+          "0x0000000000000000000000007bf737252da367d925256382ae01990c0232b872"
+        ],
+        "data": "0x",
+        "blockNumber": "0xb8c81b",
+        "blockHash": "0x03b6cd1ddab16fc775c3c5e0ce81b529c0445d6f6f10c0e139faddc890451f15",
+        "transactionHash": "0x6e768262410c6c1979d0840d426c8615b6d40f34a0be3338cc88177e0238baca",
+        "transactionIndex": "0x74",
+        "logIndex": "0x133",
+        "removed": false
+      }
+    },
+    {
+      "route": "rollup.Deposit",
+      "source": "Recorded: eth_getLogs on chain 11155111, block 12124383, log 16",
+      "log": {
+        "address": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+        "topics": [
+          "0x21d790cf15da7e78046dbc1cf401d93aff7e1df9c8ab8905c9db0c7a3ed569e3",
+          "0x0000000000000000000000003235c77abe65450fcbb521c8505391a3e5c8da85",
+          "0x000000000000000000000000b2b1ac036a9c88ffc245389a4982223a8b839072"
+        ],
+        "data": "0x2e79ac676ef45cb0f5acdcd0a709d00f3bde9b5186af15d580952b5f4d276da91a1fac347363588523b8cebdf8144b792eb24babf600389ef45eef197f2fe8d70e7456b87ee137f8777e83187de46dbc3695a3b6bbaf6f2da32de5f2dbca8cd907fd9c1a23a30ace7f6b84d99f325fdfa8ef0be2f31496bd9a938986a189ed091c095903dce6daf9f952310307c958bff516dec26185219996ce786bad1b4d971ed41b740b93020451682fec0bbfffd7789cbaf82f931ee182fe5f6a066ee41228938acefe0d8ea36ccb5fad68be7a06aa6baa924cba54f4666e3899a45285370e1e49d461dc001e7226878ba566c0f584785338c7b0452a4c81a7f2034fcb3f000000000000000000000000000000000000000000002a5a058fc295ed000000",
+        "blockNumber": "0xb900df",
+        "transactionHash": "0x40006ce49d70de8ac3ba843b7e1a905ee7e38165aec37a8f65e22e166aec5387",
+        "transactionIndex": "0x6",
+        "blockHash": "0x841af40e648fefebd61ca70a082ecd75f27fbf53c35a1573d106c8f12eefff1c",
+        "logIndex": "0x10",
+        "blockTimestamp": "0x6af6b7b0",
+        "removed": false
+      }
+    },
+    {
+      "route": "rollup.Slashed",
+      "source": "Recorded: eth_getLogs on chain 11155111, block 12130024, log 30",
+      "log": {
+        "address": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+        "topics": [
+          "0x4ed05e9673c26d2ed44f7ef6a7f2942df0ee3b5e1e17db4b99f9dcd261a339cd",
+          "0x0000000000000000000000004b7ea307821bba59614f143693445725f7d906a6"
+        ],
+        "data": "0x00000000000000000000000000000000000000000000152d02c7e14af6800000",
+        "blockNumber": "0xb916e8",
+        "transactionHash": "0xace7294ead6106db06d5c09520130ba583bd1a682c3854bf1e3e3d493f77dc23",
+        "transactionIndex": "0x13",
+        "blockHash": "0x87f752742f3e9c2323f62c012f02031b56dfc922cf2ba967096e66d04acae2be",
+        "logIndex": "0x1e",
+        "blockTimestamp": "0x6af7c25c",
+        "removed": false
+      }
+    },
+    {
+      "route": "feeJuicePortal.DepositToAztecPublic",
+      "source": "Recorded: eth_getLogs on chain 11155111, block 12168183, log 174, as the test-harness fixture deposit-to-aztec-public keeps it: without the node's blockTimestamp, so its handler reads the block's",
+      "log": {
+        "address": "0xe59acba462a0324b1d619a7a1b219419f156f505",
+        "topics": [
+          "0xcb43dda0de11e57048e9d074ae7474446335afc906a0e5789d624fa5422629e3",
+          "0x2cbf857a43f5e01983c3ec6da10e7e3c4cd215fca8e43a45e11c8f7fb49b51d5"
+        ],
+        "data": "0x00000000000000000000000000000000000000000000003635c9adc5dea00000125d729e69fd88cd8923813073df8317962b1e41ca9f0f158840c7f1d59cd9dd008b75ab3e522b2d8a62948f09db17c0f4ba3b3f4b9e6b342bf5723a3fa5eff00000000000000000000000000000000000000000000000000000000000000d9f",
+        "blockNumber": "0xb9abf7",
+        "blockHash": "0xd373900cc034f5a6eac9d6bc2194ec2c7e557e9df9c879197d32cdded3dcc11d",
+        "transactionHash": "0x2050c37e80d667366d9f2768c8c5514be5f328a9a6f8ee88472498019dfc2e7e",
+        "transactionIndex": "0x5a",
+        "logIndex": "0xae",
+        "removed": false
+      }
+    },
+    {
+      "route": "feeJuicePortal.FeesDistributed",
+      "source": "Recorded: eth_getLogs on chain 11155111, block 12257553, log 32",
+      "log": {
+        "address": "0xe59acba462a0324b1d619a7a1b219419f156f505",
+        "topics": [
+          "0x63be20cc905d5ba0cf65db405c4999f99f2575e521875f13a8009d6eed7a09d9",
+          "0x0000000000000000000000001f435a7f2da358caf887a470faeee7d5d5f4efba"
+        ],
+        "data": "0x00000000000000000000000000000000000000000000009f2cc37972cda21c20",
+        "blockHash": "0x522732fe01a3eea930900ea4636983426dac8e43a3023edb99b5166916c18743",
+        "blockNumber": "0xbb0911",
+        "blockTimestamp": "0x6b103b58",
+        "transactionHash": "0x66b51409be49d5a6e50c79c142c51a29e55a7ec4ee188c198c340304c0f05a26",
+        "transactionIndex": "0x16",
+        "logIndex": "0x20",
+        "removed": false
+      }
+    },
+    {
+      "route": "rollup.CheckpointProposed",
+      "source": "Recorded: eth_getLogs on chain 11155111, block 12257723, log 53",
+      "log": {
+        "address": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+        "topics": [
+          "0x6ff492bf2b4ca1b93a175167d14b3e46085b935cab3f39ca94013000799b93a0",
+          "0x000000000000000000000000000000000000000000000000000000000000bfcc",
+          "0x12645119282c81cfe42f2f955641e03d323e18c5bd9ffcde42271337ee45318b"
+        ],
+        "data": "0x00000000000000000000000000000000000000000000000000000000000000606a332c5d33df6b3cbba2fe7fd88772d96c0a1cb7196a1cea6445b589145fea00d9479250677b099c7377dc0d28b740180abdfd39a5f920ee5246fc55697317860000000000000000000000000000000000000000000000000000000000000001015870e0c6cf65d06a8f659c59e8cfa1599af973a6e7538f5ca21e174bbd2840",
+        "blockHash": "0xf2cd50b197a7a25d3cf84364777955ac5be9a40e4184755ace0a25a1126b6d9e",
+        "blockNumber": "0xbb09bb",
+        "blockTimestamp": "0x6b104434",
+        "transactionHash": "0x8ca959977529444dd2ba2182142aebc2367e505c40f54176fc014d9b978a5afb",
+        "transactionIndex": "0x29",
+        "logIndex": "0x35",
+        "removed": false
+      }
+    },
+    {
+      "route": "rollup.L2ProofVerified",
+      "source": "Recorded: eth_getLogs on chain 11155111, block 12257723, log 207",
+      "log": {
+        "address": "0x1f435a7f2da358caf887a470faeee7d5d5f4efba",
+        "topics": [
+          "0x034dd13d657aeb14f8dec7291c4a8ddb3b20d40cf2412714e72f97f19c735609",
+          "0x000000000000000000000000000000000000000000000000000000000000bfc8",
+          "0x000000000000000000000000a09d54bcfb72099c286c5fbbc044a5d1873e99b2"
+        ],
+        "data": "0x",
+        "blockHash": "0xf2cd50b197a7a25d3cf84364777955ac5be9a40e4184755ace0a25a1126b6d9e",
+        "blockNumber": "0xbb09bb",
+        "blockTimestamp": "0x6b104434",
+        "transactionHash": "0x5993396385dfe4980531c2c8c9cdec79ada534ab138086066ed6b5964fc77167",
+        "transactionIndex": "0x60",
+        "logIndex": "0xcf",
+        "removed": false
+      }
+    },
+    {
+      "route": "governance.ConfigurationUpdated",
+      "source": "Constructed: recorded at this address only at block 11898154, before the configured rollup existed; encoded from the service's ABI, in a made-up block",
+      "log": {
+        "address": "0xcaf7447721447b22cd0076ac7c63877c3afd329f",
+        "topics": [
+          "0x7d096a764e5ea306d0946e3a05ca9ffd9ea0af82aecf12cf8eee26b2485f9a0c",
+          "0x000000000000000000000000000000000000000000000000000000006b1045d8"
+        ],
+        "data": "0x",
+        "blockNumber": "0xbb09de",
+        "blockHash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "blockTimestamp": "0x6b1045d8",
+        "transactionHash": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7",
+        "transactionIndex": "0x0",
+        "logIndex": "0x0",
+        "removed": false
+      }
+    },
+    {
+      "route": "governance.GovernanceProposerUpdated",
+      "source": "Constructed: never emitted at this address; encoded from the service's ABI, in a made-up block",
+      "log": {
+        "address": "0xcaf7447721447b22cd0076ac7c63877c3afd329f",
+        "topics": [
+          "0x58b9023fe926532b1c6a397a00102fcce3ac81725a232d9d235104cd1a28e432",
+          "0x00000000000000000000000001c7d4ca153748d2377968fef22894cb162e9480"
+        ],
+        "data": "0x",
+        "blockNumber": "0xbb09de",
+        "blockHash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "blockTimestamp": "0x6b1045d8",
+        "transactionHash": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7",
+        "transactionIndex": "0x0",
+        "logIndex": "0x1",
+        "removed": false
+      }
+    },
+    {
+      "route": "governance.ProposalDropped",
+      "source": "Constructed: never emitted at this address; encoded from the service's ABI, in a made-up block",
+      "log": {
+        "address": "0xcaf7447721447b22cd0076ac7c63877c3afd329f",
+        "topics": [
+          "0xbe0d6497a32a201ada887344ab9138dacd7d057f44cd070946394838a0960276",
+          "0x0000000000000000000000000000000000000000000000000000000000000009"
+        ],
+        "data": "0x",
+        "blockNumber": "0xbb09de",
+        "blockHash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "blockTimestamp": "0x6b1045d8",
+        "transactionHash": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7",
+        "transactionIndex": "0x0",
+        "logIndex": "0x2",
+        "removed": false
+      }
+    },
+    {
+      "route": "governanceProposer.SignalCast",
+      "source": "Constructed: never emitted at this address; encoded from the service's ABI, in a made-up block",
+      "log": {
+        "address": "0x01c7d4ca153748d2377968fef22894cb162e9480",
+        "topics": [
+          "0x2df1cd192fdb24be652b19858ee33f7fc0aff1a85485e3a44d29d1ef79472f65",
+          "0x0000000000000000000000005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+          "0x000000000000000000000000000000000000000000000000000000000000000c",
+          "0x0000000000000000000000005151515151515151515151515151515151515151"
+        ],
+        "data": "0x",
+        "blockNumber": "0xbb09de",
+        "blockHash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "blockTimestamp": "0x6b1045d8",
+        "transactionHash": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7",
+        "transactionIndex": "0x0",
+        "logIndex": "0x3",
+        "removed": false
+      }
+    },
+    {
+      "route": "governanceProposer.PayloadSubmittable",
+      "source": "Constructed: never emitted at this address; encoded from the service's ABI, in a made-up block",
+      "log": {
+        "address": "0x01c7d4ca153748d2377968fef22894cb162e9480",
+        "topics": [
+          "0x7670d106b4e42706ce2c68f6e6cf69db532abb05014051816a275fa4622ee340",
+          "0x0000000000000000000000005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+          "0x000000000000000000000000000000000000000000000000000000000000000c"
+        ],
+        "data": "0x",
+        "blockNumber": "0xbb09de",
+        "blockHash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "blockTimestamp": "0x6b1045d8",
+        "transactionHash": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7",
+        "transactionIndex": "0x0",
+        "logIndex": "0x4",
+        "removed": false
+      }
+    },
+    {
+      "route": "governanceProposer.PayloadSubmitted",
+      "source": "Constructed: never emitted at this address; encoded from the service's ABI, in a made-up block",
+      "log": {
+        "address": "0x01c7d4ca153748d2377968fef22894cb162e9480",
+        "topics": [
+          "0x524a107cd762fc6fd9e34b29c33d17a2292ae9869be3743c11a155b87664af9c",
+          "0x0000000000000000000000005a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+          "0x000000000000000000000000000000000000000000000000000000000000000c"
+        ],
+        "data": "0x",
+        "blockNumber": "0xbb09de",
+        "blockHash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "blockTimestamp": "0x6b1045d8",
+        "transactionHash": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7",
+        "transactionIndex": "0x0",
+        "logIndex": "0x5",
+        "removed": false
+      }
+    },
+    {
+      "route": "rollup.CheckpointInvalidated",
+      "source": "Constructed: never emitted at this address; encoded from the service's ABI, in a made-up block; its address is checksummed, unlike the lowercase one the rollup is configured with",
+      "log": {
+        "address": "0x1f435a7F2dA358caF887A470FAeEE7d5D5f4eFBA",
+        "topics": [
+          "0x4271377505594adadc599508fc7e64ce82bfc79e5040857399a7cd1159e1353f",
+          "0x000000000000000000000000000000000000000000000000000000000000b799"
+        ],
+        "data": "0x",
+        "blockNumber": "0xbb09de",
+        "blockHash": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "blockTimestamp": "0x6b1045d8",
+        "transactionHash": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7",
+        "transactionIndex": "0x0",
+        "logIndex": "0x6",
+        "removed": false
+      }
+    }
+  ],
+  "blockTimestamps": {
+    "0x8e2c427852a488f2f9eede1a5a42804a4bc46f7c3405ea14965012a9e13213d3": "0x6ad9f508",
+    "0x0c8ad57386c987a297c3dab1252f538a7e7b4224ded7472d67cd9844f91ba26c": "0x6ad9f598",
+    "0x03b6cd1ddab16fc775c3c5e0ce81b529c0445d6f6f10c0e139faddc890451f15": "0x6af40574",
+    "0xd373900cc034f5a6eac9d6bc2194ec2c7e557e9df9c879197d32cdded3dcc11d": "0x6afedff8"
+  },
+  "transactionSenders": {
+    "0x2050c37e80d667366d9f2768c8c5514be5f328a9a6f8ee88472498019dfc2e7e": "0xab9ad51e9838325fd61a76ed9ae5ace3896f232b"
+  }
+}
