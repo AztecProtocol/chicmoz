@@ -46,6 +46,10 @@ const latestHeight = async () =>
 // will be redelivered (packages/message-bus/src/class.ts).
 const HANDLER_FAILURE = /Provided callback for topic (\S+) failed/;
 
+// The ethereum-listener's line for each range of L1 blocks its live loop
+// delivered events of, with a count per event name.
+const LIVE_RANGE = /L1 live events of blocks (\d+) to (\d+): ([^'"\]]*)/;
+
 describe("explorer pipeline on a local Aztec network", () => {
   let ws: WsClient;
   let sent: SentTx;
@@ -162,6 +166,35 @@ describe("explorer pipeline on a local Aztec network", () => {
         expect(mismatches).toEqual([]);
       },
       { timeout: 120_000, interval: 3_000 },
+    );
+  });
+
+  it("delivers the transaction's L1 proposal through the live L1 loop", async () => {
+    const { proposal } = ownBlock();
+    if (!proposal) {
+      throw new Error(
+        `the oracle has no proposal for block ${sent.blockNumber}`,
+      );
+    }
+    const covering = () =>
+      readFileSync(join(endpoints.logDir, "ethereum-listener.log"), "utf8")
+        .split("\n")
+        .map((line) => LIVE_RANGE.exec(line))
+        .filter(
+          (match): match is RegExpExecArray =>
+            match !== null &&
+            BigInt(match[1]) <= proposal.l1BlockNumber &&
+            proposal.l1BlockNumber <= BigInt(match[2]),
+        )
+        .map((match) => match[0]);
+    await vi.waitFor(
+      () => {
+        expect(
+          covering(),
+          `live ranges covering L1 block ${proposal.l1BlockNumber}`,
+        ).toEqual([expect.stringContaining("CheckpointProposed")]);
+      },
+      { timeout: 60_000, interval: 1_000 },
     );
   });
 
