@@ -9,10 +9,14 @@ export class InvalidAnswerError extends Error {
   }
 }
 
-export const quantitySchema = z
+const hexQuantitySchema = z
   .string()
   .regex(/^0x[\da-f]+$/i)
-  .transform((hex) => BigInt(hex));
+  .transform((hex) => hex as Hex);
+
+export const quantitySchema = hexQuantitySchema.transform((hex) =>
+  BigInt(hex),
+);
 
 const bytesSchema = (size: number) =>
   z
@@ -20,6 +24,7 @@ const bytesSchema = (size: number) =>
     .regex(new RegExp(`^0x[\\da-f]{${size * 2}}$`, "i"))
     .transform((hex) => hex as Hex);
 
+// Fields the node sends beyond these are dropped.
 const rawLogSchema = z.object({
   address: bytesSchema(20),
   topics: z.array(bytesSchema(32)).min(1).max(4),
@@ -29,14 +34,16 @@ const rawLogSchema = z.object({
     .transform((hex) => hex as Hex),
   blockNumber: quantitySchema,
   blockHash: bytesSchema(32),
+  // Optional and not trusted: a handler reads the block when it is missing or
+  // implausible.
+  blockTimestamp: hexQuantitySchema.optional().catch(undefined),
+  transactionHash: bytesSchema(32),
+  transactionIndex: quantitySchema,
   logIndex: quantitySchema,
   removed: z.boolean().optional(),
 });
 
-export type CheckedLog = z.infer<typeof rawLogSchema> & {
-  /** The log as the node sent it, every field kept. */
-  raw: Record<string, unknown>;
-};
+export type CheckedLog = z.infer<typeof rawLogSchema>;
 
 /**
  * The logs of an `eth_getLogs` answer for blocks `fromBlock` to `toBlock`.
@@ -52,7 +59,7 @@ export const checkLogsAnswer = (
     throw new InvalidAnswerError("the log read did not answer a list");
   }
   const hashes = new Map<bigint, string>();
-  return answer.map((raw: unknown, i) => {
+  return answer.map((raw: unknown, i): CheckedLog => {
     const parsed = rawLogSchema.safeParse(raw);
     if (!parsed.success) {
       const [issue] = parsed.error.issues;
@@ -76,6 +83,6 @@ export const checkLogsAnswer = (
       }
       hashes.set(log.blockNumber, hash);
     }
-    return { ...log, raw: raw as Record<string, unknown> };
+    return log;
   });
 };

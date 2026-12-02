@@ -850,6 +850,20 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
             blockHash: pad("0xbad"),
           }),
       },
+      {
+        answer: "a log without its transaction hash",
+        extra: (B: bigint) =>
+          logAt("governanceProposer.SignalCast", B, 3, {
+            transactionHash: undefined,
+          }),
+      },
+      {
+        answer: "a log without its transaction index",
+        extra: (B: bigint) =>
+          logAt("governanceProposer.SignalCast", B, 3, {
+            transactionIndex: undefined,
+          }),
+      },
     ])(
       "an answer with $answer fails the poll and publishes nothing",
       async ({ extra }) => {

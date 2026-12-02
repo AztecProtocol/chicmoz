@@ -1,11 +1,4 @@
-import {
-  type AbiEvent,
-  type Hex,
-  type RpcLog,
-  decodeEventLog,
-  formatLog,
-  toEventSelector,
-} from "viem";
+import { type AbiEvent, type Hex, decodeEventLog, toEventSelector } from "viem";
 import {
   configurationUpdatedEventCallbacks,
   depositToAztecPublicEventCallbacks,
@@ -27,6 +20,7 @@ import {
   type AztecContract,
   type AztecContracts,
 } from "../../network-client/contracts/utils.js";
+import { type CheckedLog } from "./raw-logs.js";
 
 type DecodedLog = onLogsLogs[number];
 
@@ -142,23 +136,34 @@ export const buildLiveRoutes = (contracts: AztecContracts): LiveRoutes => {
 };
 
 /**
- * `raw` as viem's log reads hand it to a handler: formatted, with its event's
- * name and arguments. Throws when the log does not match the route's event
- * exactly.
+ * The log as viem's log reads hand it to a handler, built from its checked
+ * fields, with its event's name and arguments. Throws when the log does not
+ * match the route's event exactly.
  */
 export const decodeRoutedLog = (
   route: LiveRoute,
-  raw: Record<string, unknown>,
+  log: CheckedLog,
 ): DecodedLog => {
-  const { data, topics } = raw as { data: Hex; topics: [Hex, ...Hex[]] };
   const { eventName, args } = decodeEventLog({
     abi: [route.abiEvent],
-    data,
-    topics,
+    data: log.data,
+    topics: log.topics as [Hex, ...Hex[]],
     strict: true,
   });
-  return formatLog(raw as Partial<RpcLog>, {
-    args,
+  return {
+    address: log.address,
+    blockHash: log.blockHash,
+    blockNumber: log.blockNumber,
+    ...(log.blockTimestamp === undefined
+      ? {}
+      : { blockTimestamp: log.blockTimestamp }),
+    data: log.data,
+    logIndex: Number(log.logIndex),
+    removed: false,
+    topics: log.topics as [Hex, ...Hex[]],
+    transactionHash: log.transactionHash,
+    transactionIndex: Number(log.transactionIndex),
+    args: args as Record<string, unknown>,
     eventName,
-  }) as DecodedLog;
+  } as DecodedLog;
 };

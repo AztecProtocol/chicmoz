@@ -245,7 +245,7 @@ export const createLiveLoop = ({
     }
     let decoded;
     try {
-      decoded = decodeRoutedLog(log.route, log.raw);
+      decoded = decodeRoutedLog(log.route, log);
     } catch (error) {
       logger.error(
         `L1 live ${where} skipped: it does not decode as its event (${shortSummary(error)})`,
