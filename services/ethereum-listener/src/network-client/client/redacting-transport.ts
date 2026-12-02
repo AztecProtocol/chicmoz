@@ -1,4 +1,4 @@
-import { type Transport } from "viem";
+import { HttpRequestError, type Transport } from "viem";
 import { redactEndpoints } from "../../utils/redact-url.js";
 
 // viem's request errors give the endpoint a line of its own.
@@ -14,10 +14,12 @@ const isPlainObject = (value: object) => {
 };
 
 /**
- * `value` with the L1 endpoint redacted from its strings. An error is redacted
- * in place and returned. A plain object or array, which may belong to the
- * caller (a request's params), is left as it is and replaced by a redacted
- * copy when any string in it changes. Anything else is returned as it is.
+ * `value` with the L1 endpoint and header values redacted from its strings. An
+ * error is redacted in place and returned, an HttpRequestError without its
+ * response headers, which a node can fill with what it was sent. A plain
+ * object or array, which may belong to the caller (a request's params), is
+ * left as it is and replaced by a redacted copy when any string in it changes.
+ * Anything else is returned as it is.
  * `done` maps each object already visited to what replaces it.
  */
 const redacted = (value: unknown, done: WeakMap<object, unknown>): unknown => {
@@ -32,6 +34,9 @@ const redacted = (value: unknown, done: WeakMap<object, unknown>): unknown => {
   }
   done.set(value, value);
   if (value instanceof Error) {
+    if (value instanceof HttpRequestError) {
+      value.headers = undefined;
+    }
     redactErrorInPlace(value, done);
     return value;
   }
@@ -100,7 +105,7 @@ const redactErrorInPlace = (error: Error, done: WeakMap<object, unknown>) => {
 /**
  * `transport` whose requests reject with their error redacted in place, so no
  * error from this client, nor one viem builds on it above the transport, can
- * carry the endpoint to a log, a message or a crash report.
+ * carry the endpoint or a header value to a log, a message or a crash report.
  */
 export const withRedactedErrors =
   (transport: Transport): Transport =>

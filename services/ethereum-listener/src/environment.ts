@@ -1,4 +1,5 @@
 import { type L2NetworkId, l2NetworkIdSchema } from "@chicmoz-pkg/types";
+import { parseRpcHeaders } from "./utils/rpc-headers.js";
 
 export const BLOCK_POLL_INTERVAL_MS =
   Number(process.env.BLOCK_POLL_INTERVAL_MS) || 5000;
@@ -9,6 +10,9 @@ export const ETHEREUM_HTTP_RPC_URL =
   process.env.ETHEREUM_HTTP_RPC_URL ?? "http://anvil-ethereum-node:8545";
 export const ETHEREUM_WS_RPC_URL =
   process.env.ETHEREUM_WS_RPC_URL ?? "ws://anvil-ethereum-node:8545";
+export const ETHEREUM_HTTP_RPC_HEADERS = parseRpcHeaders(
+  process.env.ETHEREUM_HTTP_RPC_HEADERS,
+);
 
 export const ETHEREUM_ALCHEMY_HTTP_URL = process.env.ETHEREUM_ALCHEMY_HTTP_URL;
 

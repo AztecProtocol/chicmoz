@@ -354,14 +354,33 @@ The architecture follows an event-driven pattern:
 
 ### ethereum-listener Configuration
 
-| Environment Variable     | Description                                 | Default Value                     |
-| ------------------------ | ------------------------------------------- | --------------------------------- |
-| `ETHEREUM_HTTP_RPC_URL`  | HTTP URL of the Ethereum node               | `http://anvil-ethereum-node:8545` |
-| `ETHEREUM_WS_RPC_URL`    | WebSocket URL of the Ethereum node          | `ws://anvil-ethereum-node:8545`   |
-| `BLOCK_POLL_INTERVAL_MS` | Polling interval for blocks in milliseconds | `500`                             |
-| `LISTEN_FOR_BLOCKS`      | Whether to listen for blocks                | `true`                            |
-| `LISTENER_DISABLED`      | Disable the listener entirely               | `false`                           |
-| `L2_NETWORK_ID`          | Identifier for the L2 network               | Required                          |
+| Environment Variable        | Description                                 | Default Value                     |
+| --------------------------- | ------------------------------------------- | --------------------------------- |
+| `ETHEREUM_HTTP_RPC_URL`     | HTTP URL of the Ethereum node               | `http://anvil-ethereum-node:8545` |
+| `ETHEREUM_HTTP_RPC_HEADERS` | Optional headers for the HTTP URL (below)   | Not set                           |
+| `ETHEREUM_WS_RPC_URL`       | WebSocket URL of the Ethereum node          | `ws://anvil-ethereum-node:8545`   |
+| `BLOCK_POLL_INTERVAL_MS`    | Polling interval for blocks in milliseconds | `500`                             |
+| `LISTEN_FOR_BLOCKS`         | Whether to listen for blocks                | `true`                            |
+| `LISTENER_DISABLED`         | Disable the listener entirely               | `false`                           |
+| `L2_NETWORK_ID`             | Identifier for the L2 network               | Required                          |
+
+`ETHEREUM_HTTP_RPC_HEADERS` maps up to 8 header names to values, for example
+`{"x-api-key":"<key>"}`; `{}` is the same as not setting it. Names must be
+HTTP tokens, may not be one that Node's fetch or the client controls (`Host`,
+`Content-Type`, `Content-Length`, `Connection`, `Transfer-Encoding`, `Expect`,
+`Upgrade`, `Keep-Alive`, `Sec-Fetch-Mode`, `__proto__`), nor repeat another
+name in a different case. Values must be non-empty printable ASCII, with no
+leading or trailing whitespace. The service refuses to start on an invalid
+value, without printing it. The headers go to `ETHEREUM_HTTP_RPC_URL` only,
+never to the backup endpoint `ETHEREUM_ALCHEMY_HTTP_URL`; a redirect from that
+endpoint fails the request instead of being followed; with an `http://` URL the
+service warns at start that the headers travel unencrypted. A value of 9 or
+more characters is redacted from log lines and errors whole (as written,
+JSON-escaped or URL-encoded), and each of its space-separated parts of 9 or
+more characters is redacted as written only. A shorter value is sent but not
+redacted (the start warning counts them), and a shorter part of a longer value,
+such as a 6-character token after `Bearer `, is redacted only as part of the
+whole value.
 
 ### explorer-api Configuration
 

@@ -21,13 +21,18 @@ import { z } from "zod";
 import { foundry, mainnet, sepolia } from "viem/chains";
 import {
   ETHEREUM_ALCHEMY_HTTP_URL,
+  ETHEREUM_HTTP_RPC_HEADERS,
   ETHEREUM_HTTP_RPC_URL,
   ETHEREUM_WS_RPC_URL,
   L2_NETWORK_ID,
 } from "../../environment.js";
 import { logger } from "../../logger.js";
 import { summarizeError } from "../../utils/describe-error.js";
-import { setRedactedEndpoints } from "../../utils/redact-url.js";
+import {
+  isRedactable,
+  setRedactedEndpoints,
+  setRedactedSecrets,
+} from "../../utils/redact-url.js";
 import { getL1Contracts } from "../contracts/index.js";
 import { getCachedBlockTimestamp } from "./cached-block-timestamps.js";
 import { withRedactedErrors } from "./redacting-transport.js";
@@ -60,6 +65,23 @@ export const initClient = () => {
     ETHEREUM_WS_RPC_URL,
     ETHEREUM_ALCHEMY_HTTP_URL,
   ]);
+  const headerValues = Object.values(ETHEREUM_HTTP_RPC_HEADERS ?? {});
+  setRedactedSecrets(headerValues);
+  // A count only: a header name is not redacted and may hold a value.
+  const unredacted = headerValues.filter((value) => !isRedactable(value));
+  if (unredacted.length > 0) {
+    logger.warn(
+      `ETHEREUM_HTTP_RPC_HEADERS: ${unredacted.length === 1 ? "1 header value is" : `${unredacted.length} header values are`} under 9 characters and not redacted from logs`,
+    );
+  }
+  if (
+    ETHEREUM_HTTP_RPC_HEADERS &&
+    !ETHEREUM_HTTP_RPC_URL.toLowerCase().startsWith("https://")
+  ) {
+    logger.warn(
+      "ETHEREUM_HTTP_RPC_HEADERS are sent unencrypted: ETHEREUM_HTTP_RPC_URL is not an https URL",
+    );
+  }
   let chainConf;
   switch (getL1NetworkId(L2_NETWORK_ID)) {
     case "ETH_MAINNET":
@@ -86,7 +108,15 @@ export const initClient = () => {
   }).client;
   publicHttpClient = createPublicClient({
     chain,
-    transport: withRedactedErrors(http()),
+    transport: withRedactedErrors(
+      http(undefined, {
+        // A followed redirect would carry the headers to the origin it names.
+        fetchOptions: ETHEREUM_HTTP_RPC_HEADERS && {
+          headers: ETHEREUM_HTTP_RPC_HEADERS,
+          redirect: "error",
+        },
+      }),
+    ),
   });
   if (ETHEREUM_ALCHEMY_HTTP_URL) {
     publicHttpBackupClient = createPublicClient({

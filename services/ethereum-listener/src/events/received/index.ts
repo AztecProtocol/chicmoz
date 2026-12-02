@@ -108,7 +108,7 @@ const getEpochDuration = async (
     );
   } catch (error) {
     logger.error(
-      `Failed to read the epoch duration of rollup ${rollupAddress}: ${(error as Error).stack}`,
+      `Failed to read the epoch duration of rollup ${rollupAddress}: ${describeError(error)}`,
     );
     return undefined;
   }
