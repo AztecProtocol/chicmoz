@@ -14,7 +14,9 @@ import { searchL2Api } from "~/api";
 import { ExternalAnchor } from "~/components/common/external-anchor";
 import { useChainHealth } from "~/hooks/use-chain-health";
 import { useMediaQuery } from "~/hooks/use-media-query";
+import { usePlaceholderFits } from "~/hooks/use-placeholder-fits";
 import {
+  type FoldableItem,
   type ResponsiveBreakpoint,
   useResponsiveNavItems,
 } from "~/hooks/use-responsive-nav-items";
@@ -57,18 +59,40 @@ interface NavItem {
 
 const DOCS_URL = "https://docs.aztecscan.xyz/";
 
-/** The chain from block to contract; the logo links home. */
-const PRIMARY_NAV_ITEMS: NavItem[] = [
-  { key: "blocks", label: "Blocks", to: "/blocks", group: "main" },
+/**
+ * The chain from block to contract; the logo links home. As the bar narrows
+ * the least used links fold first: Epochs, Checkpoints, Contracts, then Txs.
+ */
+const PRIMARY_NAV_ITEMS: (NavItem & FoldableItem)[] = [
+  {
+    key: "blocks",
+    label: "Blocks",
+    to: "/blocks",
+    group: "main",
+    foldOrder: 5,
+  },
   {
     key: "checkpoints",
     label: "Checkpoints",
     to: "/checkpoints",
     group: "main",
+    foldOrder: 2,
   },
-  { key: "epochs", label: "Epochs", to: "/epochs", group: "main" },
-  { key: "txs", label: "Txs", to: "/tx-effects", group: "main" },
-  { key: "contracts", label: "Contracts", to: "/contracts", group: "main" },
+  {
+    key: "epochs",
+    label: "Epochs",
+    to: "/epochs",
+    group: "main",
+    foldOrder: 1,
+  },
+  { key: "txs", label: "Txs", to: "/tx-effects", group: "main", foldOrder: 4 },
+  {
+    key: "contracts",
+    label: "Contracts",
+    to: "/contracts",
+    group: "main",
+    foldOrder: 3,
+  },
 ];
 
 const MORE_NAV_ITEMS: NavItem[] = [
@@ -109,25 +133,28 @@ const MORE_NAV_ITEMS: NavItem[] = [
 ];
 
 /**
- * Primary nav collapses right-to-left into the More menu as the viewport
- * shrinks. Measured with both pickers as menus and the longest chain label,
- * plus about 10 px of slack: a one-row bar keeps the search at least 220 px
- * wide, and no link comes back as the viewport narrows. Above 720 px the
- * search joins the row and above 900 px the chain pill shows; each takes the
- * room a second link had, so one link holds from 415 to 943 px.
+ * Primary nav folds into the More menu as the viewport shrinks, each link at
+ * its `foldOrder`. Measured with both pickers as menus and the longest chain
+ * label, plus about 10 px of slack: a one-row bar keeps the search at least
+ * 220 px wide, and no link comes back as the viewport narrows. Above 720 px
+ * the search joins the row and above 900 px the chain pill shows; each takes
+ * the room a third link had, so two links hold from 456 to 973 px.
  */
 const BREAKPOINTS: ResponsiveBreakpoint[] = [
   { maxWidth: 414, visible: 0 },
-  { maxWidth: 943, visible: 1 },
-  { maxWidth: 1015, visible: 2 },
-  { maxWidth: 1061, visible: 3 },
-  { maxWidth: 1179, visible: 4 },
+  { maxWidth: 455, visible: 1 },
+  { maxWidth: 973, visible: 2 },
+  { maxWidth: 1084, visible: 3 },
+  { maxWidth: 1178, visible: 4 },
 ];
 
 /** The stylesheet's query under which the bar wraps and the search takes a row of its own below. */
 const SEARCH_ROW_QUERY = "(max-width: 720px)";
 /** The stylesheet's query under which the chain pill is hidden. */
 const PILL_HIDDEN_QUERY = "(max-width: 900px)";
+
+/** The search's placeholder; a box too narrow for it reads "search…". */
+const SEARCH_HINT = "search number, hash or address…";
 
 const SunIcon: FC = () => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden>
@@ -191,6 +218,7 @@ export const TopBar: FC<Props> = ({ active }) => {
   const [query, setQuery] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchHintFits = usePlaceholderFits(searchInputRef, SEARCH_HINT);
   const menuRef = useRef<HTMLDivElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
@@ -329,7 +357,7 @@ export const TopBar: FC<Props> = ({ active }) => {
       <span className="prompt">{"›"}</span>
       <input
         ref={searchInputRef}
-        placeholder="search number, hash or address…"
+        placeholder={searchHintFits ? SEARCH_HINT : "search…"}
         aria-label="Search by number, hash or address"
         spellCheck={false}
         value={query}
