@@ -1,6 +1,10 @@
 import { getDb as db } from "@chicmoz-pkg/postgres-helper";
 import { type ChicmozL1GenericContractEvent } from "@chicmoz-pkg/types";
+import { sql } from "drizzle-orm";
 import { l1GenericContractEventTable } from "../../../schema/l1/generic-contract-event.js";
+import { excluded } from "../once-per-log.js";
+
+const { eventArgs } = l1GenericContractEventTable;
 
 export const store = async (contractEvent: ChicmozL1GenericContractEvent) => {
   if (!contractEvent.l1BlockTimestamp) {
@@ -23,12 +27,16 @@ export const store = async (contractEvent: ChicmozL1GenericContractEvent) => {
       eventName: contractEvent.eventName,
       eventArgs: contractEvent.eventArgs,
     })
-    .onConflictDoNothing({
+    // Copies of one log differ only in their arguments; the latest delivered
+    // copy's win.
+    .onConflictDoUpdate({
       target: [
         l1GenericContractEventTable.l1TransactionHash,
         l1GenericContractEventTable.l1LogIndex,
         l1GenericContractEventTable.l1ContractAddress,
         l1GenericContractEventTable.isFinalized,
       ],
+      set: { eventArgs: excluded(eventArgs) },
+      setWhere: sql`${eventArgs} IS DISTINCT FROM ${excluded(eventArgs)}`,
     });
 };
