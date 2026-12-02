@@ -32,6 +32,8 @@ const LAG = 1n;
 const MAX_RANGE = 100n;
 /** Further behind than this, the finalized block is read again, and skipped to. */
 const FAR_BEHIND = 32n;
+/** Polls in a row with the head more than FAR_BEHIND below the cursor before it is reset. */
+const FAR_BELOW_POLLS = 3;
 const CATCH_UP_DELAY_MS = 1_000;
 const BACKOFF_MS = [12_000, 24_000, 48_000, 60_000];
 /** Shared by the requests of one poll; handlers' own reads are not bound by it. */
@@ -159,6 +161,7 @@ export const createLiveLoop = ({
   let stopped = false;
   let chainChecked = chainId === undefined;
   let failedPolls = 0;
+  let farBelowPolls = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let nextPollAt: number | undefined;
   let polling: Promise<void> | undefined;
@@ -305,20 +308,19 @@ export const createLiveLoop = ({
       await read(deadlineAt, "eth_blockNumber", []),
       "eth_blockNumber",
     );
-    // An earlier answer from a node far ahead, or on another chain, would
-    // otherwise hold the loop until this head passed it.
+    // Poll after poll, a head far below the cursor means an earlier answer
+    // came from a node far ahead or on another chain; once, it may be a
+    // lagging node behind a balancer.
     if (cursor !== undefined && cursor - head > FAR_BEHIND) {
-      logger.error(
-        `L1 live events: the head ${head} is ${cursor - head} blocks below block ${cursor}, the last handled; starting again after the finalized block`,
-      );
-      cursor = undefined;
+      farBelowPolls++;
+    } else {
+      farBelowPolls = 0;
     }
+    const restart = farBelowPolls >= FAR_BELOW_POLLS;
     const target = head - LAG;
-    if (
-      cursor === undefined ||
-      failedPolls > 0 ||
-      target - cursor > FAR_BEHIND
-    ) {
+    // The cursor takes this only once the finalized block passes its check.
+    let from = restart ? undefined : cursor;
+    if (from === undefined || failedPolls > 0 || target - from > FAR_BEHIND) {
       const { number: finalized } = answerOf(
         finalizedBlockSchema,
         await read(deadlineAt, "eth_getBlockByNumber", ["finalized", false]),
@@ -329,10 +331,17 @@ export const createLiveLoop = ({
           `the finalized block ${finalized} is above the head ${head}`,
         );
       }
-      if (cursor === undefined || finalized > cursor) {
-        cursor = finalized;
+      if (from === undefined || finalized > from) {
+        from = finalized;
       }
     }
+    if (restart) {
+      logger.error(
+        `L1 live events: the head has been more than ${FAR_BEHIND} blocks below block ${cursor}, the last handled, for ${FAR_BELOW_POLLS} polls, and is ${head}; starting again after the finalized block`,
+      );
+      farBelowPolls = 0;
+    }
+    cursor = from;
     if (target <= cursor) {
       return "caught up";
     }

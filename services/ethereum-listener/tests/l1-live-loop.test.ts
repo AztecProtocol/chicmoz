@@ -574,27 +574,94 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
     ]);
   });
 
-  // Catches one answer from a node far ahead, or on another chain, stopping
-  // live delivery without a word.
-  it("a head far below the last block handled starts the loop again after the finalized block, with one line", async () => {
-    const { node } = await load();
-    const { head, finalized } = node.chain;
-    node.chain.head = 25_000_000n;
-    node.chain.finalized = 24_999_900n;
-    await startLoop();
-    expect(status().cursor).toBe(24_999_999n);
+  describe("a head below the last block handled", () => {
+    // Catches one answer from a node far ahead, or on another chain, stopping
+    // live delivery without a word.
+    it("more than 32 blocks below for 3 polls in a row, it starts the loop again after the finalized block, with one line", async () => {
+      const { node } = await load();
+      const { head, finalized } = node.chain;
+      node.chain.head = 25_000_000n;
+      node.chain.finalized = 24_999_900n;
+      await startLoop();
+      expect(status().cursor).toBe(24_999_999n);
 
-    node.chain.head = head;
-    node.chain.finalized = finalized;
-    node.chain.logs = [logAt("rollup.CheckpointProposed", finalized + 1n, 7)];
-    await nextPoll();
-    await nextPoll();
-    expect(delivered()).toEqual([
-      `L1_L2_BLOCK_PROPOSED_EVENT ${finalized + 1n}:-`,
-    ]);
-    expect(linesOf("error")).toEqual([
-      `L1 live events: the head ${head} is ${24_999_999n - head} blocks below block 24999999, the last handled; starting again after the finalized block`,
-    ]);
+      node.chain.head = head;
+      node.chain.finalized = finalized;
+      node.chain.logs = [logAt("rollup.CheckpointProposed", finalized + 1n, 7)];
+      node.requests.splice(0);
+      await nextPoll();
+      await nextPoll();
+      expect(status().cursor).toBe(24_999_999n);
+      expect(rangesRead(node)).toEqual([]);
+      await nextPoll();
+      await nextPoll();
+      expect(rangesRead(node)).toEqual([[finalized + 1n, head - 1n]]);
+      expect(delivered()).toEqual([
+        `L1_L2_BLOCK_PROPOSED_EVENT ${finalized + 1n}:-`,
+      ]);
+      expect(linesOf("error")).toEqual([
+        `L1 live events: the head has been more than 32 blocks below block 24999999, the last handled, for 3 polls, and is ${head}; starting again after the finalized block`,
+      ]);
+    });
+
+    // Catches a reset on one lagging node's head, which republishes the
+    // unfinalized blocks each time a balancer turns to it.
+    it("40 blocks below every other poll, as from a balancer over two nodes, it republishes nothing and starts nothing again", async () => {
+      const { node } = await load();
+      const { head, finalized } = node.chain;
+      node.chain.logs = [logAt("rollup.CheckpointProposed", finalized + 1n, 7)];
+      await startLoop();
+      for (let poll = 0; poll < 8; poll++) {
+        node.chain.head = poll % 2 === 0 ? head - 40n : head;
+        await nextPoll();
+      }
+
+      expect(rangesRead(node)).toEqual([[finalized + 1n, head - 1n]]);
+      expect(delivered()).toHaveLength(1);
+      expect(status().cursor).toBe(head - 1n);
+      expect(linesOf("error")).toEqual([]);
+    });
+
+    // Catches a node a few blocks behind the others treated as one far ahead.
+    it("1 to 32 blocks below, it keeps the loop where it was however long it lasts", async () => {
+      const { node } = await load();
+      const { head, finalized } = node.chain;
+      await startLoop();
+      for (const below of [1n, 16n, 32n]) {
+        node.chain.head = head - 1n - below;
+        for (let poll = 0; poll < 3; poll++) {
+          await nextPoll();
+        }
+      }
+      expect(status().cursor).toBe(head - 1n);
+
+      node.chain.head = head + 1n;
+      await nextPoll();
+      expect(rangesRead(node)).toEqual([
+        [finalized + 1n, head - 1n],
+        [head, head],
+      ]);
+      expect(linesOf("error")).toEqual([]);
+    });
+
+    // Catches a cursor moved before the finalized block it moves to passed
+    // its check.
+    it("a start again whose finalized block fails its check leaves the cursor where it was", async () => {
+      const { node } = await load();
+      const { head } = node.chain;
+      await startLoop();
+      node.chain.head = head - 100n;
+      // Above that head.
+      node.chain.finalized = head - 50n;
+      for (let poll = 0; poll < 3; poll++) {
+        await nextPoll();
+      }
+
+      expect(status().cursor).toBe(head - 1n);
+      expect(linesOf("error")).toEqual([
+        expect.stringMatching(/^L1 live event poll failed \(invalid answer: /),
+      ]);
+    });
   });
 
   describe("failures", () => {
