@@ -36,7 +36,8 @@ export const oncePerL1Log = <K extends string>(
   );
 };
 
-const excluded = (column: PgColumn): SQL =>
+/** In an upsert, the value the conflicting insert proposed for `column`. */
+export const excluded = (column: PgColumn): SQL =>
   sql`excluded.${sql.identifier(column.name)}`;
 
 /**

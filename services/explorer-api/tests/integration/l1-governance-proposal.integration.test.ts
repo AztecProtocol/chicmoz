@@ -17,16 +17,40 @@ const PROPOSED = producerFrameData(
   "L1_GOVERNANCE_PROPOSED_EVENT",
   "ethereum-listener",
 ) as Copy;
-// Constructed: the live copy of the log from a block that was reorged out,
-// read before any vote.
-const REORGED_OUT_LIVE: Copy = {
-  ...PROPOSED,
+const inBlock = (offset: bigint, hashByte: string): Copy => ({
   isFinalized: false,
-  l1BlockNumber: String(BigInt(String(PROPOSED.l1BlockNumber)) - 1n),
-  l1BlockHash: `0x${"ab".repeat(32)}`,
-  l1BlockTimestamp: Number(PROPOSED.l1BlockTimestamp) - 12_000,
+  l1BlockNumber: String(BigInt(String(PROPOSED.l1BlockNumber)) + offset),
+  l1BlockHash: `0x${hashByte.repeat(32)}`,
+  l1BlockTimestamp: Number(PROPOSED.l1BlockTimestamp) + Number(offset) * 12_000,
+});
+// Constructed: live copies of the transaction's log from reorged-out blocks
+// below and above the finalized one; the lower one read before any vote.
+const LOWER_REORGED_LIVE: Copy = {
+  ...PROPOSED,
+  ...inBlock(-1n, "ab"),
   state: "Pending",
   summedYea: "0",
+};
+const HIGHER_REORGED_LIVE: Copy = { ...PROPOSED, ...inBlock(1n, "cd") };
+// Constructed: the finalized copy read before the snapshot power could be,
+// and without a URI.
+const FINALIZED_WITHOUT_POWER_OR_URI: Copy = {
+  ...PROPOSED,
+  snapshotTotalPower: null,
+  votesNeeded: null,
+  uri: null,
+};
+// Constructed: a live copy of the finalized log published after votes.
+const NEWER_SNAPSHOT = {
+  state: "Queued",
+  cachedState: "Active",
+  summedYea: "700000000000000000000000000",
+  summedNay: "1",
+};
+const NEWER_SNAPSHOT_LIVE: Copy = {
+  ...PROPOSED,
+  ...NEWER_SNAPSHOT,
+  isFinalized: false,
 };
 // Every field the producer reads from contracts rather than from the log.
 const SNAPSHOT_FIELDS = new Set([
@@ -51,6 +75,7 @@ describe("the governance proposal row across copies of its Proposed log", () => 
   let send: (copy: Copy) => Promise<void>;
   let row: () => Promise<Copy>;
   let clear: () => Promise<void>;
+  let alone: (copy: Copy) => Promise<Copy>;
 
   beforeAll(async () => {
     api = await startExplorerApiForTest();
@@ -71,6 +96,13 @@ describe("the governance proposal row across copies of its Proposed log", () => 
     clear = async () => {
       await getDb().delete(l1GovernanceProposalsTable);
     };
+    alone = async (copy) => {
+      await clear();
+      await send(copy);
+      const stored = await row();
+      await clear();
+      return stored;
+    };
   });
 
   beforeEach(async () => {
@@ -81,58 +113,48 @@ describe("the governance proposal row across copies of its Proposed log", () => 
     await api?.close();
   });
 
-  // Catches a live copy after the finalized one replacing its finality, block
-  // fields or snapshot, and an earlier live copy's createdAt surviving it.
-  it("is what the finalized copy alone writes, whatever live copies surround it", async () => {
-    await send(PROPOSED);
-    const finalizedAlone = await row();
-    await clear();
+  // Catches a live copy of another log replacing the finalized copy, also one
+  // from a higher L1 block; a lower block's live copy replacing a higher one's;
+  // and a replacing copy keeping the replaced row's power, URI or metadata.
+  it("is the finalized copy once delivered, else the live copy from the highest L1 block, each as stored alone", async () => {
+    const finalizedAlone = await alone(FINALIZED_WITHOUT_POWER_OR_URI);
+    const higherAlone = await alone(HIGHER_REORGED_LIVE);
 
-    await send(REORGED_OUT_LIVE);
-    expect(await row()).toMatchObject({ isFinalized: false, state: "Pending" });
-    await send(PROPOSED);
-    expect(await row()).toEqual(finalizedAlone);
-    const after = [
-      PROPOSED,
-      { ...PROPOSED, isFinalized: false },
-      REORGED_OUT_LIVE,
-    ];
-    for (const copy of after) {
+    for (const copy of [
+      LOWER_REORGED_LIVE,
+      HIGHER_REORGED_LIVE,
+      LOWER_REORGED_LIVE,
+    ]) {
+      await send(copy);
+    }
+    expect(await row()).toEqual(higherAlone);
+    for (const copy of [
+      FINALIZED_WITHOUT_POWER_OR_URI,
+      HIGHER_REORGED_LIVE,
+      LOWER_REORGED_LIVE,
+      FINALIZED_WITHOUT_POWER_OR_URI,
+    ]) {
       await send(copy);
       expect(await row()).toEqual(finalizedAlone);
     }
   });
 
-  // Catches the live copy from a lower L1 block replacing the one from a higher
-  // block, or being kept over it, depending on which is delivered last.
-  it("keeps the live copy from the higher L1 block in either order", async () => {
-    const live = { ...PROPOSED, isFinalized: false };
-    await send(live);
-    const liveAlone = await row();
-    await clear();
+  // Catches a live copy of the finalized log un-finalizing the row or being
+  // dropped with its newer snapshot, and a copy without the snapshot or URI
+  // resetting state and tallies to their defaults, clearing the other snapshot
+  // fields or the URI, or replacing the metadata alone.
+  it("keeps its log's finality and the last copy's snapshot, and what a copy lacks", async () => {
+    await send(PROPOSED);
+    const finalized = await row();
 
-    await send(REORGED_OUT_LIVE);
-    await send(live);
-    expect(await row()).toEqual(liveAlone);
-    await send(REORGED_OUT_LIVE);
-    expect(await row()).toEqual(liveAlone);
-  });
-
-  // Catches a copy without the snapshot resetting state to Pending, the totals
-  // to 0 and the other snapshot fields to null.
-  it("keeps the stored snapshot when a copy carries none, and takes a newer one", async () => {
-    await send({ ...PROPOSED, isFinalized: false });
-    const live = await row();
-
-    await send(omit(PROPOSED, SNAPSHOT_FIELDS));
-    expect(await row()).toEqual({ ...live, isFinalized: true });
-
-    await send({ ...PROPOSED, state: "Queued", summedNay: "1" });
-    expect(await row()).toEqual({
-      ...live,
-      isFinalized: true,
-      state: "Queued",
-      summedNay: "1",
+    await send(NEWER_SNAPSHOT_LIVE);
+    const newer = { ...finalized, ...NEWER_SNAPSHOT };
+    expect(await row()).toEqual(newer);
+    await send({
+      ...omit(PROPOSED, SNAPSHOT_FIELDS),
+      isFinalized: false,
+      uri: null,
     });
+    expect(await row()).toEqual(newer);
   });
 });
