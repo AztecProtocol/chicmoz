@@ -1,7 +1,7 @@
 import { Link, useParams } from "@tanstack/react-router";
 import { type FC, useMemo, useState } from "react";
 import { ConsoleHead, Shell } from "~/components/layout";
-import { PublicCallRequestsTable } from "~/components/data/public-call-requests-table";
+import { PagedPublicCallRequests } from "~/components/data/paged-public-call-requests";
 import {
   EtherscanAddressLink,
   Pagination,
@@ -46,8 +46,6 @@ type TimelineEntry = {
 export const AddressDetailsPage: FC = () => {
   const { address = "" } = useParams({ strict: false });
 
-  const publicCalls = usePublicCallPages("sender", address);
-  const { rows: publicCallRequests, isLoading, error } = publicCalls;
   const { data: balance } = useContractInstanceBalance(address);
   const { data: history } = useContractInstanceBalanceHistory(address);
   const { data: fpcRelationships } = useContractInstanceFpcRelationships(address);
@@ -57,6 +55,9 @@ export const AddressDetailsPage: FC = () => {
 
   const [tab, setTab] = useState<Tab>("calls");
   const [page, setPage] = useState(0);
+  const publicCalls = usePublicCallPages("sender", address, {
+    listed: tab === "calls",
+  });
 
   const feeJuiceDecimals = chainInfo?.feeJuiceDecimals ?? 18;
   const feeJuiceSymbol = getFeeJuiceSymbol(chainInfo?.feeJuiceSymbol);
@@ -128,12 +129,6 @@ export const AddressDetailsPage: FC = () => {
     (page + 1) * PAGE_SIZE,
   );
 
-  const stats = {
-    totalCalls: publicCalls.summary?.total ?? 0,
-    uniqueContracts: publicCalls.summary?.distinctContracts ?? 0,
-    staticCalls: publicCalls.summary?.staticCalls ?? 0,
-  };
-
   const handleTabChange = (next: Tab) => {
     setTab(next);
     setPage(0);
@@ -185,17 +180,23 @@ export const AddressDetailsPage: FC = () => {
         </div>
         <div className="sc">
           <div className="lbl">Total calls</div>
-          <div className="val">{fmtNum(stats.totalCalls)}</div>
+          <div className="val">
+            {publicCalls.figure((s) => s.total, fmtNum)}
+          </div>
           <div className="sub">as msg sender</div>
         </div>
         <div className="sc">
           <div className="lbl">Unique contracts</div>
-          <div className="val">{fmtNum(stats.uniqueContracts)}</div>
+          <div className="val">
+            {publicCalls.figure((s) => s.distinctContracts, fmtNum)}
+          </div>
           <div className="sub">contracts called</div>
         </div>
         <div className="sc">
           <div className="lbl">Static calls</div>
-          <div className="val">{fmtNum(stats.staticCalls)}</div>
+          <div className="val">
+            {publicCalls.figure((s) => s.staticCalls, fmtNum)}
+          </div>
           <div className="sub">read-only</div>
         </div>
       </div>
@@ -207,7 +208,7 @@ export const AddressDetailsPage: FC = () => {
             onClick={() => handleTabChange("calls")}
           >
             Public calls
-            <span className="c">{stats.totalCalls}</span>
+            <span className="c">{publicCalls.figure((s) => s.total)}</span>
           </button>
           <button
             className={tab === "balance" ? "on" : ""}
@@ -227,22 +228,7 @@ export const AddressDetailsPage: FC = () => {
 
         {/* Tab: Public calls */}
         {tab === "calls" && (
-          <>
-            {isLoading ? (
-              <div className="empty-state">loading address activity…</div>
-            ) : error ? (
-              <div className="empty-state" style={{ color: "var(--red)" }}>
-                failed to load: {error.message}
-              </div>
-            ) : (
-              <>
-                <PublicCallRequestsTable data={publicCallRequests} omitSender />
-                {publicCalls.pagination && (
-                  <Pagination {...publicCalls.pagination} />
-                )}
-              </>
-            )}
-          </>
+          <PagedPublicCallRequests calls={publicCalls} omitSender />
         )}
 
         {/* Tab: Fee Juice — balance history */}

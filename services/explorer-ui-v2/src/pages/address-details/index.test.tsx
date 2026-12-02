@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 const ADDRESS = `0x${"ef".repeat(32)}`;
 const shown = vi.hoisted(() => ({
   rows: [] as unknown[],
-  summary: undefined as unknown,
+  summary: {} as { data?: unknown; isError?: boolean },
   requests: [] as string[],
 }));
 
@@ -32,11 +32,14 @@ vi.mock("~/hooks/api", () => {
     usePublicCallRequests: (
       { by, address }: { by: string; address: string },
       { limit, offset }: { limit: number; offset: number },
+      enabled: boolean,
     ) => {
-      shown.requests.push(`${by}/${address}/${limit}/${offset}`);
+      if (enabled) {
+        shown.requests.push(`${by}/${address}/${limit}/${offset}`);
+      }
       return { data: shown.rows, isLoading: false, error: null };
     },
-    usePublicCallRequestsSummary: () => ({ data: shown.summary }),
+    usePublicCallRequestsSummary: () => shown.summary,
     useContractInstanceBalance: none,
     useContractInstanceBalanceHistory: none,
     useContractInstanceFpcRelationships: none,
@@ -53,31 +56,37 @@ vi.stubEnv("VITE_API_KEY", "dev-api-key");
 
 const { AddressDetailsPage } = await import("./index");
 
+// The first page: 20 non-static calls to one contract.
+const firstPage = Array.from(
+  { length: 20 },
+  (_, i): PublicCallRequest => ({
+    msgSender: ADDRESS,
+    contractAddress: `0x${"0c".repeat(32)}`,
+    isStaticCall: false,
+    calldataHash: `0x${i.toString(16).padStart(64, "0")}`,
+    callType: "revertible",
+    timestamp: 1_700_000_000_000 - i,
+  }),
+);
+const pageText = () =>
+  renderToStaticMarkup(<AddressDetailsPage />)
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+
 describe("AddressDetailsPage", () => {
   it("shows the summary's figures over every call, not the first page's, and pages the calls", () => {
-    // The first page: 20 non-static calls to one contract.
-    shown.rows = Array.from(
-      { length: 20 },
-      (_, i): PublicCallRequest => ({
-        msgSender: ADDRESS,
-        contractAddress: `0x${"0c".repeat(32)}`,
-        isStaticCall: false,
-        calldataHash: `0x${i.toString(16).padStart(64, "0")}`,
-        callType: "revertible",
-        timestamp: 1_700_000_000_000 - i,
-      }),
-    );
+    shown.rows = firstPage;
     shown.summary = {
-      total: 21,
-      staticCalls: 1,
-      distinctContracts: 2,
-      distinctSenders: 1,
-    } satisfies PublicCallRequestsSummary;
+      data: {
+        total: 21,
+        staticCalls: 1,
+        distinctContracts: 2,
+        distinctSenders: 1,
+      } satisfies PublicCallRequestsSummary,
+    };
     shown.requests = [];
 
-    const text = renderToStaticMarkup(<AddressDetailsPage />)
-      .replace(/<[^>]+>/g, " ")
-      .replace(/\s+/g, " ");
+    const text = pageText();
 
     expect([...new Set(shown.requests)]).toEqual([`sender/${ADDRESS}/20/0`]);
     expect(text).toContain("Total calls 21 as msg sender");
@@ -85,5 +94,22 @@ describe("AddressDetailsPage", () => {
     expect(text).toContain("Static calls 1 read-only");
     expect(text).toContain("Public calls 21");
     expect(text).toContain("page 1 of 2");
+  });
+
+  it("shows no figure as 0 while the summary loads or after it failed, and still pages a full first page", () => {
+    shown.rows = firstPage;
+
+    shown.summary = {};
+    const loading = pageText();
+    shown.summary = { isError: true };
+    const failed = pageText();
+
+    expect(loading).toContain("Total calls … as msg sender");
+    expect(loading).toContain("Unique contracts … contracts called");
+    expect(loading).toContain("Static calls … read-only");
+    expect(loading).toContain("Public calls …");
+    expect(failed).toContain("Total calls — as msg sender");
+    expect(failed).toContain("Public calls —");
+    expect(failed).toMatch(/page 1 (?!of)/);
   });
 });

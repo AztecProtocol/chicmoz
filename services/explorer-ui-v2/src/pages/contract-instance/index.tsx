@@ -10,13 +10,12 @@ import {
   ExternalAnchor,
   HashCell,
   L2AddressLink,
-  Pagination,
   TokenEtherscanLink,
   TxEtherscanLink,
   VerificationPillLink,
 } from "~/components/common";
 import { L2ToL1MsgsTable } from "~/components/data/l2-to-l1-msgs-table";
-import { PublicCallRequestsTable } from "~/components/data/public-call-requests-table";
+import { PagedPublicCallRequests } from "~/components/data/paged-public-call-requests";
 import { ConsoleHead, Shell } from "~/components/layout";
 import {
   useContractInstance,
@@ -73,11 +72,13 @@ export const ContractInstancePage: FC = () => {
   const { data: fpcRelationships } = useContractInstanceFpcRelationships(address);
   const { data: fpcTx } = useContractInstanceFpcTransactions(address);
   const { data: chainInfo } = useChainInfo();
-  const publicCalls = usePublicCallPages("contract", address);
   const { data: l2ToL1Msgs } = useL2ToL1MsgsByContract(address);
   const { data: deposits } = useL1FeeJuicePortalDepositsByAddress(address);
 
   const [tab, setTab] = useState<Tab>("balance");
+  const publicCalls = usePublicCallPages("contract", address, {
+    listed: tab === "calls",
+  });
 
   const feeJuiceDecimals = chainInfo?.feeJuiceDecimals ?? 18;
   const feeJuiceSymbol = getFeeJuiceSymbol(chainInfo?.feeJuiceSymbol);
@@ -418,7 +419,7 @@ export const ContractInstancePage: FC = () => {
             onClick={() => setTab("calls")}
           >
             Public calls
-            <span className="c">{publicCalls.summary?.total ?? 0}</span>
+            <span className="c">{publicCalls.figure((s) => s.total)}</span>
           </button>
           <button
             className={tab === "l2l1" ? "on" : ""}
@@ -655,14 +656,7 @@ export const ContractInstancePage: FC = () => {
             )}
           </>
         )}
-        {tab === "calls" && (
-          <>
-            <PublicCallRequestsTable data={publicCalls.rows} />
-            {publicCalls.pagination && (
-              <Pagination {...publicCalls.pagination} />
-            )}
-          </>
-        )}
+        {tab === "calls" && <PagedPublicCallRequests calls={publicCalls} />}
         {tab === "l2l1" && (
           <L2ToL1MsgsTable
             data={l2ToL1Msgs}

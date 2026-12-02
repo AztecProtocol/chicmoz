@@ -47,18 +47,21 @@ export const usePublicCallRequestsByTxHash = (
 export const usePublicCallRequests = (
   { by, address }: PublicCallFilter,
   { limit, offset }: { limit: number; offset: number },
-): UseQueryResult<PublicCallRequest[], Error> =>
-  useQuery<PublicCallRequest[], Error>({
+  enabled = true,
+): UseQueryResult<PublicCallRequest[], Error> => {
+  const ofAddress = queryKeyGenerator.publicCallRequestsOf(by, address);
+  return useQuery<PublicCallRequest[], Error>({
     queryKey: queryKeyGenerator.publicCallRequests(by, address, limit, offset),
     queryFn: () =>
       TxAPI.getPublicCallRequests({ by, address }, { limit, offset }),
-    enabled: !!address,
+    enabled: enabled && !!address,
     staleTime: LONG_STALE_TIME,
     placeholderData: (previous, previousQuery) =>
-      previousQuery?.queryKey[1] === by && previousQuery.queryKey[2] === address
+      ofAddress.every((part, i) => previousQuery?.queryKey[i] === part)
         ? previous
         : undefined,
   });
+};
 
 export const usePublicCallRequestsSummary = ({
   by,
