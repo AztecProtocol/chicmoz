@@ -221,6 +221,7 @@ describe("the public call request pages and their summary", () => {
         "/l2/stats/public-call-requests-summary",
       ].flatMap((route) => [
         `${route}?contractAddress=0x01`,
+        `${route}?contractAddress=0X${contractA.slice(2)}`,
         `${route}?${byContract}&senderAddress=${senderS}`,
         route,
         // Repeated or bracketed keys: Express hands over an array or an object.

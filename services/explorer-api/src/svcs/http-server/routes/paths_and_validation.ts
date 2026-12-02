@@ -231,12 +231,13 @@ const queryIntegerSchema = (min: number, max: number) =>
     .pipe(z.number().int().min(min).max(max));
 
 /**
- * One 32-byte address in any letter case, lowercased: addresses are stored
+ * One 32-byte address after a lowercase "0x", as hexStringSchema takes it, its
+ * digits in any letter case and then lowercased: addresses are stored
  * lowercase, and the lookup and the cache key must both see that one form.
  */
 const queryAztecAddressSchema = z
   .string()
-  .regex(/^0x[0-9a-f]{64}$/i)
+  .regex(/^0x[0-9a-fA-F]{64}$/)
   .transform((address) => address.toLowerCase());
 
 const publicCallRequestsFilterSchema = z.object({
