@@ -30,10 +30,12 @@ async function printTableList(client: PoolClient, ID: string): Promise<void> {
 async function tryMigrate(pool: pg.Pool, attempt: number) {
   const client = await pool.connect();
   try {
-    const { rows } = await client.query<{ lock_timeout: string }>(
-      "SHOW lock_timeout"
+    const { rows } = await client.query<{ lock_timeout: string; pid: number }>(
+      "SELECT current_setting('lock_timeout') AS lock_timeout, pg_backend_pid() AS pid"
     );
-    console.log(`🔒 Attempt ${attempt}: lock_timeout ${rows[0].lock_timeout}`);
+    console.log(
+      `🔒 Attempt ${attempt}: lock_timeout ${rows[0].lock_timeout}, backend ${rows[0].pid}`
+    );
     await printTableList(client, "BEFORE MIGRATION");
     if (TOTAL_DB_RESET) {
       await dropAllTables(client);
@@ -43,11 +45,16 @@ async function tryMigrate(pool: pg.Pool, attempt: number) {
     await migrate(drizzle(client, { logger: new MyLogger() }), {
       migrationsFolder: "./migrations",
     });
-    await printTableList(client, "AFTER MIGRATION");
   } catch (e) {
     // A failed attempt's session may be dead or mid-transaction: close it rather than pool it.
     client.release(true);
     throw e;
+  }
+  // Past the migration's commit nothing may fail the attempt: a retry would rerun TOTAL_DB_RESET.
+  try {
+    await printTableList(client, "AFTER MIGRATION");
+  } catch (e) {
+    console.log(`🤷 Could not list tables after migrating: ${String(e)}`);
   }
   client.release();
   console.log("👌 Client released");
