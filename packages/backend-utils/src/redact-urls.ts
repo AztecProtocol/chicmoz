@@ -4,14 +4,15 @@ import { type ChicmozL2RpcNodeError } from "@chicmoz-pkg/types";
 // character class keeps a trailing colon or period out of the match. Node
 // prints an ES module's stack frames as file URLs, which name no node.
 //
-// A URL starts at a letter on a word boundary: one that follows no letter,
-// digit or `_`. A match is tried only where a run of scheme characters
-// starts; `lead` takes the run up to its first such letter, in a lookahead,
-// so no backtracking re-enters it, and the replaced span leaves it out. Each
-// run is then scanned once, where a `\b` start rescans the rest of a run from
-// each boundary inside it: time in the square of the run's length.
+// The part from `://` on is optional so that a run of scheme characters
+// without it still matches, as itself, and the scan resumes after the run: a
+// failed match would resume one character in and rescan the rest of the run
+// from each word boundary inside it, in time quadratic in its length. A match
+// without that part is not a URL.
 const URL_PATTERN =
-  /(?<![a-z0-9+.-])(?=(?<lead>(?:(?<=_)[a-z])?(?:[0-9+.-]|(?<=[a-z0-9])[a-z])*))\k<lead>(?!file:)[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]*[^\s"'<>.,:;)]/gi;
+  /\b(?!file:)[a-z][a-z0-9+.-]*(:\/\/[^\s"'<>]*[^\s"'<>.,:;)])?/gi;
+
+const isUrl = (found: RegExpExecArray) => found[1] !== undefined;
 
 // Below this, a path segment or query value is redacted only as part of its
 // URL, so a segment like `v1` does not blank every line.
@@ -62,11 +63,19 @@ const partsOf = (configured: string) => {
 
 type Span = { start: number; end: number };
 
-const spansOf = (pattern: RegExp, text: string): Span[] =>
-  [...text.matchAll(pattern)].map(({ index, 0: match, groups }) => ({
-    start: index + (groups?.lead.length ?? 0),
-    end: index + match.length,
-  }));
+const spansOf = (
+  pattern: RegExp,
+  text: string,
+  keep: (found: RegExpExecArray) => boolean = () => true,
+): Span[] => {
+  const spans: Span[] = [];
+  for (const found of text.matchAll(pattern)) {
+    if (keep(found)) {
+      spans.push({ start: found.index, end: found.index + found[0].length });
+    }
+  }
+  return spans;
+};
 
 /**
  * Replaces with `<url>` each part of the `configured` URLs, longest first,
@@ -91,7 +100,7 @@ export const urlRedactor = (configured: string[]) => {
   return (text: string) => {
     const found = [
       ...(exact === undefined ? [] : spansOf(exact, text)),
-      ...spansOf(URL_PATTERN, text),
+      ...spansOf(URL_PATTERN, text, isUrl),
     ].sort((a, b) => a.start - b.start);
     const merged: Span[] = [];
     for (const span of found) {
