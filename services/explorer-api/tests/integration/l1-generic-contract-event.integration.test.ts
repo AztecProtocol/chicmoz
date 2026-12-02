@@ -23,16 +23,22 @@ const withAmount = (amount: number | string): Copy => ({
 });
 const AS_NUMBER = withAmount(2 ** 53 + 1);
 const AS_STRING = withAmount((2n ** 53n + 1n).toString());
-// Constructed: pending copies of the log before and after a reorg moved its
-// transaction to the next block, at the same log index.
-const BEFORE_REORG: Copy = { ...AS_STRING, isFinalized: false };
-const AFTER_REORG: Copy = {
-  ...AS_NUMBER,
-  isFinalized: false,
+const PENDING: Copy = { ...AS_STRING, isFinalized: false };
+// Constructed: the next block, where a reorg can move the log's transaction
+// at the same log index.
+const ANOTHER_BLOCK: Copy = {
   l1BlockHash: `0x${"ab".repeat(32)}`,
   l1BlockNumber: Number(EVENT.l1BlockNumber) + 1,
   l1BlockTimestamp: Number(EVENT.l1BlockTimestamp) + 12_000,
 };
+// What a later pending copy changes: each field alone, then the whole block.
+// Constructed: another event name, which no copy of one log carries.
+const CHANGES: Copy[] = [
+  ...Object.entries(ANOTHER_BLOCK).map(([key, value]) => ({ [key]: value })),
+  { eventName: "AnotherEvent" },
+  { eventArgs: AS_NUMBER.eventArgs },
+  ANOTHER_BLOCK,
+];
 // Undefined, as the producer sends it: BSON drops the field.
 const WITHOUT_ARGS: Copy = { ...EVENT, eventArgs: undefined };
 
@@ -97,25 +103,33 @@ describe("a generic L1 contract event across copies of its log", () => {
     }
   });
 
-  it("holds every field of a copy from another block, in the row the first copy made", async () => {
-    await send(AFTER_REORG);
-    const afterReorgAlone = await row();
-    await clear();
-    await send(BEFORE_REORG);
-    const { id } = await row();
-    await send(AFTER_REORG);
-    expect(await row()).toEqual({ ...afterReorgAlone, id });
+  // One field at a time: a column left out of the update or of the comparison
+  // fails its own case.
+  it("holds every field a later copy changes, in the row the first copy made", async () => {
+    for (const change of CHANGES) {
+      const copy = { ...PENDING, ...change };
+      await clear();
+      await send(copy);
+      const alone = await row();
+      await clear();
+      await send(PENDING);
+      const { id } = await row();
+      await send(copy);
+      expect(await row(), JSON.stringify(change)).toEqual({ ...alone, id });
+    }
   });
 
-  // Catches NULL arguments compared with `<>`, which no copy would replace.
-  it("reads a copy without arguments, is not rewritten by it again, and takes a copy's arguments", async () => {
+  // Catches stored arguments kept for a copy without them, and NULL compared
+  // with `<>`, which no copy would replace.
+  it("takes a later copy without arguments and reads it, is not rewritten by it again, and takes arguments again", async () => {
+    await send(AS_STRING);
     await send(WITHOUT_ARGS);
-    const written = await version();
-    await send(WITHOUT_ARGS);
-    expect(await version()).toBe(written);
     const events = await read();
     expect(events).toHaveLength(1);
     expect(events[0]).not.toHaveProperty("eventArgs");
+    const written = await version();
+    await send(WITHOUT_ARGS);
+    expect(await version()).toBe(written);
     await send(AS_STRING);
     expect((await row()).eventArgs).toEqual(AS_STRING.eventArgs);
   });
