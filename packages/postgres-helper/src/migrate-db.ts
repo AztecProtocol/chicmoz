@@ -5,6 +5,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { dbCredentials } from "./environment.js";
 import { backOff } from "exponential-backoff";
 import pg, { PoolClient } from "pg";
+import { migrationRetry, migratorOptions } from "./lock-timeout.js";
 
 class MyLogger implements Logger {
   logQuery(query: string): void {
@@ -26,43 +27,58 @@ async function printTableList(client: PoolClient, ID: string): Promise<void> {
   console.log("==============================");
 }
 
-async function tryMigrate(pool: pg.Pool, db: ReturnType<typeof drizzle>) {
+async function tryMigrate(pool: pg.Pool, attempt: number) {
   const client = await pool.connect();
-  await printTableList(client, "BEFORE MIGRATION");
-  if (TOTAL_DB_RESET) {
-    try {
+  // The pool's listener covers idle clients only; unheard, a dropped session's `error` ends the process.
+  const onError = (e: Error) => {
+    console.error(`🐘 Migrator connection failed: ${e.message}`);
+  };
+  client.on("error", onError);
+  try {
+    const { rows } = await client.query<{ lock_timeout: string; pid: number }>(
+      "SELECT current_setting('lock_timeout') AS lock_timeout, pg_backend_pid() AS pid"
+    );
+    console.log(
+      `🔒 Attempt ${attempt}: lock_timeout ${rows[0].lock_timeout}, backend ${rows[0].pid}`
+    );
+    await printTableList(client, "BEFORE MIGRATION");
+    if (TOTAL_DB_RESET) {
       await dropAllTables(client);
-    } catch (e) {
-      console.log("🤷‍♂️ Could not drop tables, perhaps already dropped?");
     }
-  }
 
-  await migrate(db, { migrationsFolder: "./migrations" });
-  await printTableList(client, "AFTER MIGRATION");
+    // Bound to this client, the migration runs in the session read above.
+    await migrate(drizzle(client, { logger: new MyLogger() }), {
+      migrationsFolder: "./migrations",
+    });
+  } catch (e) {
+    // A failed attempt's session may be dead or mid-transaction: close it rather than pool it.
+    client.removeListener("error", onError);
+    client.release(true);
+    throw e;
+  }
+  // Past the migration's commit nothing may fail the attempt: a retry would rerun TOTAL_DB_RESET.
+  try {
+    await printTableList(client, "AFTER MIGRATION");
+  } catch (e) {
+    console.log(`🤷 Could not list tables after migrating: ${String(e)}`);
+  }
+  client.removeListener("error", onError);
   client.release();
   console.log("👌 Client released");
 }
 
-async function run(
-  dbCredentials: pg.PoolConfig,
-  db: ReturnType<typeof drizzle>
-) {
+async function run(dbCredentials: pg.PoolConfig, pool: pg.Pool) {
   console.log("🥸 Running migrations...");
   console.log(
     `host: ${dbCredentials.host} port: ${dbCredentials.port} db: ${dbCredentials.database} user: ${dbCredentials.user}`
   );
-  await backOff(() => tryMigrate(new pg.Pool(dbCredentials), db), {
+  let attempt = 0;
+  await backOff(() => tryMigrate(pool, (attempt += 1)), {
+    // 5 s, then 10 s: traffic queued behind a timed-out lock wait drains before the next one.
+    startingDelay: 5000,
     maxDelay: 10000,
     numOfAttempts: retries,
-    retry: (e, attemptNumber: number) => {
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-      if (e.code === "ECONNREFUSED") {
-        console.log(`Retrying attempt ${attemptNumber} of ${retries}...`);
-        return true;
-      }
-      console.error(e);
-      return false;
-    },
+    retry: migrationRetry(retries),
   });
   console.log("🤩 Migrations complete!");
   if (TOTAL_DB_RESET) {console.log("🔥🔥🔥 Total DB reset!");}
@@ -70,25 +86,45 @@ async function run(
 
 async function dropAllTables(client: PoolClient) {
   console.log("🔥 Dropping all tables...");
-  const res1 = await client.query("DROP SCHEMA public CASCADE");
-  console.log(`💣 ${res1.command} ${res1.rowCount}`);
-  const res2 = await client.query("CREATE SCHEMA public");
-  console.log(`💣 ${res2.command} ${res2.rowCount}`);
-  const res3 = await client.query("DROP SCHEMA drizzle CASCADE");
-  console.log(`💣 ${res3.command} ${res3.rowCount}`);
+  // One simple query is one implicit transaction: a failure part-way rolls all three back.
+  await client.query(
+    "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public; DROP SCHEMA IF EXISTS drizzle CASCADE"
+  );
+  console.log("💣 Recreated schema public, dropped schema drizzle");
 }
 
+/**
+ * Never rejects: any failure, closing the pool included, exits 1, since the
+ * callers' `.catch(console.error)` would exit 0.
+ */
 export async function runMigrations() {
-  const pool = new pg.Pool(dbCredentials);
-  const db = drizzle(pool, { logger: new MyLogger() });
+  let pool: pg.Pool | undefined;
+  let failed = false;
   try {
-    await run(dbCredentials, db);
-    await pool.end();
-    console.log("👋 Pool closed!");
+    pool = new pg.Pool({
+      ...dbCredentials,
+      options: migratorOptions(process.env.PGOPTIONS),
+    });
+    // Without a listener, an idle client's connection error ends the process.
+    pool.on("error", (e) => {
+      console.error(`🐘 Idle migrator connection failed: ${e.message}`);
+    });
+    await run(dbCredentials, pool);
   } catch (e) {
     console.error(e);
-    await pool.end();
-    console.log("👋👋 Pool closed!");
+    failed = true;
+  }
+  // Ended once: a second end() rejects.
+  try {
+    await pool?.end();
+  } catch (e) {
+    if (!failed) {
+      console.error(e);
+    }
+    failed = true;
+  }
+  if (failed) {
     process.exit(1);
   }
+  console.log("👋 Pool closed!");
 }
