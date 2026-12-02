@@ -6,11 +6,11 @@ export * from "./events.js";
 export * from "./general.js";
 export * from "./network-ids.js";
 
+/** A `JSON.stringify` replacer that writes a bigint as its decimal string. */
+export const jsonReplacer = (_key: string, value: unknown): unknown =>
+  typeof value === "bigint" ? value.toString() : value;
+
 // TODO: move this to some appropriate place
 export const jsonStringify = (param: unknown): string => {
-  return JSON.stringify(
-    param,
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-return
-    (_key, value) => (typeof value === "bigint" ? value.toString() : value),
-  );
+  return JSON.stringify(param, jsonReplacer);
 };
