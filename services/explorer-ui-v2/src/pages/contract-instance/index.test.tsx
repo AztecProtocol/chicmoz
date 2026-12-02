@@ -10,7 +10,13 @@ const found = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ children }: { children: ReactNode }) => children,
+  Link: ({
+    children,
+    params,
+  }: {
+    children: ReactNode;
+    params?: Record<string, string>;
+  }) => <a href={Object.values(params ?? {}).join("/")}>{children}</a>,
   useParams: () => ({ address: ADDRESS }),
 }));
 vi.mock("~/components/layout", () => ({
@@ -64,6 +70,27 @@ const statusOf = (isOrphaned: boolean) => {
   )?.[1];
 };
 
+const BLOCK_HASH = `0x${"ab".repeat(32)}`;
+
+/** The Deployment block row: where its link goes, and what it reads. */
+const deploymentBlockOf = (instance: Record<string, unknown>) => {
+  found.instance = {
+    address: ADDRESS,
+    contractClassId: `0x${"12".repeat(32)}`,
+    version: 1,
+    isOrphaned: false,
+    ...instance,
+  };
+  const value =
+    /<span class="k">Deployment block<\/span><span class="v">(.*?)<\/span><\/div>/.exec(
+      renderToStaticMarkup(<ContractInstancePage />),
+    )?.[1] ?? "";
+  return {
+    to: /href="([^"]*)"/.exec(value)?.[1],
+    text: value.replace(/<[^>]+>/g, ""),
+  };
+};
+
 const NOW = Date.UTC(2026, 11, 2, 12);
 const HOUR = 3_600_000;
 const AZTEC = 10n ** 18n;
@@ -99,6 +126,23 @@ afterEach(() => {
 });
 
 describe("ContractInstancePage", () => {
+  it("names the deploying block by number and opens that block, even orphaned; a protocol contract has none", () => {
+    expect([
+      deploymentBlockOf({ blockHash: BLOCK_HASH, blockHeight: 74245n }),
+      deploymentBlockOf({
+        blockHash: BLOCK_HASH,
+        blockHeight: 74245n,
+        isOrphaned: true,
+      }),
+      // As the API answers for a protocol contract.
+      deploymentBlockOf({ blockHash: `0x${"0".repeat(64)}`, blockHeight: 0n }),
+    ]).toEqual([
+      { to: BLOCK_HASH, text: "#74,245" },
+      { to: BLOCK_HASH, text: "#74,245 · no longer on the chain" },
+      { to: undefined, text: "protocol contract · present from genesis" },
+    ]);
+  });
+
   it("measures the fee balance change over the last 24 hours of time, not over a count of snapshots", () => {
     // A day ago the balance was 100; thirty snapshots in the last hour took it to 41.
     const busyDay = [

@@ -3,6 +3,7 @@ import { Link, useParams } from "@tanstack/react-router";
 import { type FC, useMemo, useState } from "react";
 import { isNotFoundError } from "~/api/client";
 import {
+  ContractBlockLink,
   DetailEmptyState,
   DetailField,
   EtherscanAddressLink,
@@ -289,13 +290,12 @@ export const ContractInstancePage: FC = () => {
           <DetailField label="Salt" width="extra-wide">
             {instance.salt}
           </DetailField>
-          <DetailField label="Block hash" width="extra-wide">
-            <Link
-              to="/blocks/$blockNumber"
-              params={{ blockNumber: instance.blockHash }}
-            >
-              <HashCell value={instance.blockHash} />
-            </Link>
+          <DetailField label="Deployment block" width="extra-wide">
+            <ContractBlockLink
+              blockHash={instance.blockHash}
+              blockHeight={instance.blockHeight}
+              orphaned={instance.isOrphaned}
+            />
           </DetailField>
           <DetailField label="Status" width="extra-wide">
             {instance.isOrphaned ? "orphaned" : "active"}
