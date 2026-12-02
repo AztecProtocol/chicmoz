@@ -25,11 +25,15 @@ vi.mock("@tanstack/react-router", async () => {
       params,
       hash,
       children,
+      title,
+      "aria-label": ariaLabel,
     }: {
       to: string;
       params?: Record<string, string>;
       hash?: string;
       children: ReactNode;
+      title?: string;
+      "aria-label"?: string;
     }) =>
       createElement(
         "a",
@@ -37,6 +41,8 @@ vi.mock("@tanstack/react-router", async () => {
           href:
             to.replace(/\$(\w+)/g, (_, name: string) => params?.[name] ?? "") +
             (hash ? `#${hash}` : ""),
+          title,
+          "aria-label": ariaLabel,
         },
         children,
       ),
@@ -429,6 +435,43 @@ describe("BlockDetailPage checkpoint row", () => {
       );
     },
   );
+});
+
+describe("BlockDetailPage on an orphaned block", () => {
+  // Block 7's parent archive row and its previous/next links.
+  const renderNavigation = (orphan: unknown) => {
+    shown.block = blockWith({ orphan });
+    shown.heightRead = [];
+    const html = renderToStaticMarkup(<BlockDetailPage />);
+    return {
+      parent: html.match(
+        /<span class="k">Parent archive<\/span><span class="v">(.*?)<\/span><\/div>/,
+      )?.[1],
+      neighbours: html.match(/<div class="nav-pair">(.*?)<\/div>/)?.[1],
+    };
+  };
+
+  it("shows the parent archive as text when the parent was orphaned too, since its height opens another block", () => {
+    expect(
+      renderNavigation({ ...ORPHAN, hasOrphanedParent: true }).parent,
+    ).toBe(BLOCK);
+  });
+
+  it("links the parent archive by height when the parent is on the chain", () => {
+    expect(renderNavigation(ORPHAN).parent).toBe(
+      `<a href="/blocks/6">${BLOCK}</a>`,
+    );
+  });
+
+  it("names previous and next as the blocks on the chain at those heights", () => {
+    expect(renderNavigation(ORPHAN).neighbours).toBe(
+      '<a href="/blocks/6" title="block #6 on the chain" aria-label="block #6 on the chain">‹ #6</a>' +
+        '<a href="/blocks/8" title="block #8 on the chain" aria-label="block #8 on the chain">#8 ›</a>',
+    );
+    expect(renderNavigation(undefined).neighbours).toBe(
+      '<a href="/blocks/6">‹ #6</a><a href="/blocks/8">#8 ›</a>',
+    );
+  });
 });
 
 describe("BlockDetailPage breadcrumb before the block loads", () => {

@@ -149,6 +149,14 @@ export const BlockDetailPage: FC = () => {
   // mines it again, so an orphaned body keeps only the rest: its positions
   // are not their indexes, and a fee by hash can be the later block's.
   const orphaned = !!block.orphan;
+  // A height opens the block now on the chain at it: the parent, unless the
+  // parent was orphaned too, and never a block of an orphan's own branch.
+  const linkedParentHeight =
+    height !== undefined && height > 0 && !block.orphan?.hasOrphanedParent
+      ? height - 1
+      : undefined;
+  const neighbourName = (n: number) =>
+    orphaned ? `block #${fmtNum(n)} on the chain` : undefined;
   const feeByTxHash = new Map(txs?.map((t) => [t.txHash, t.transactionFee]));
   const l1Anchor = block.proposedOnL1 ?? block.proofVerifiedOnL1;
   const blockRollupVersion = BigInt(block.header.globalVariables.version);
@@ -217,6 +225,8 @@ export const BlockDetailPage: FC = () => {
             <Link
               to="/blocks/$blockNumber"
               params={{ blockNumber: String(height - 1) }}
+              title={neighbourName(height - 1)}
+              aria-label={neighbourName(height - 1)}
             >
               ‹ #{fmtNum(height - 1)}
             </Link>
@@ -225,6 +235,8 @@ export const BlockDetailPage: FC = () => {
             <Link
               to="/blocks/$blockNumber"
               params={{ blockNumber: String(height + 1) }}
+              title={neighbourName(height + 1)}
+              aria-label={neighbourName(height + 1)}
             >
               #{fmtNum(height + 1)} ›
             </Link>
@@ -281,10 +293,10 @@ export const BlockDetailPage: FC = () => {
               {block.hash}
             </DetailField>
             <DetailField label="Parent archive" width="wide">
-              {height && height > 0 ? (
+              {linkedParentHeight !== undefined ? (
                 <Link
                   to="/blocks/$blockNumber"
-                  params={{ blockNumber: String(height - 1) }}
+                  params={{ blockNumber: String(linkedParentHeight) }}
                 >
                   {block.header.lastArchive.root}
                 </Link>
