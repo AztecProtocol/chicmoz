@@ -95,7 +95,6 @@ export const CheckpointDetailPage: FC = () => {
       <DetailEmptyState
         active="checkpoints"
         crumbs={stubCrumbs}
-        comment={`/api/l2/checkpoints/${checkpointNumber}`}
         message="loading checkpoint…"
       />
     );
@@ -139,7 +138,6 @@ export const CheckpointDetailPage: FC = () => {
           { label: "checkpoints", to: "/checkpoints" },
           { label: `#${fmtNum(number)}`, active: true },
         ]}
-        comment={`/api/l2/checkpoints/${number.toString()}`}
       />
 
       <div className="detail-header with-nav">

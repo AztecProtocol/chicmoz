@@ -277,7 +277,6 @@ export const L1EventsPage: FC = () => {
           { label: "l1" },
           { label: "contract-events", active: true },
         ]}
-        comment="events emitted by rollup L1 contracts on Ethereum"
       />
 
       <div className="stats-strip">

@@ -9,7 +9,6 @@ import {
 interface Props {
   active?: TopBarActive;
   crumbs: ConsoleCrumb[];
-  comment?: string;
   message: string;
   onRetry?: () => void;
   retrying?: boolean;
@@ -23,13 +22,12 @@ interface Props {
 export const DetailEmptyState: FC<Props> = ({
   active,
   crumbs,
-  comment,
   message,
   onRetry,
   retrying,
 }) => (
   <Shell active={active}>
-    <ConsoleHead crumbs={crumbs} comment={comment} />
+    <ConsoleHead crumbs={crumbs} />
     <div className="panel">
       <LoadStateMessage
         message={message}

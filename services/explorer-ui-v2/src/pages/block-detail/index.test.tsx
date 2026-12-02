@@ -1,6 +1,14 @@
 import { type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 const BLOCK = `0x${"ab".repeat(32)}`;
 const tx = (byte: string) => `0x${byte.repeat(32)}`;
@@ -9,6 +17,9 @@ const ONE = (10n ** 18n).toString();
 const TWO = (2n * 10n ** 18n).toString();
 const shown = vi.hoisted(() => ({
   block: undefined as unknown,
+  // Replaces the whole block query, for its loading and error states.
+  blockQuery: undefined as unknown,
+  param: undefined as string | undefined,
   heightRead: undefined as unknown,
   checkpoint: undefined as unknown,
   chainInfo: undefined as unknown,
@@ -22,11 +33,15 @@ vi.mock("@tanstack/react-router", async () => {
       params,
       hash,
       children,
+      title,
+      "aria-label": ariaLabel,
     }: {
       to: string;
       params?: Record<string, string>;
       hash?: string;
       children: ReactNode;
+      title?: string;
+      "aria-label"?: string;
     }) =>
       createElement(
         "a",
@@ -34,18 +49,24 @@ vi.mock("@tanstack/react-router", async () => {
           href:
             to.replace(/\$(\w+)/g, (_, name: string) => params?.[name] ?? "") +
             (hash ? `#${hash}` : ""),
+          title,
+          "aria-label": ariaLabel,
         },
         children,
       ),
-    useParams: () => ({ blockNumber: BLOCK }),
+    useParams: () => ({ blockNumber: shown.param ?? BLOCK }),
   };
 });
-vi.mock("~/components/layout", () => ({
-  Shell: ({ children }: { children: ReactNode }) => children,
-  ConsoleHead: () => null,
-}));
+vi.mock("~/components/layout", async () => {
+  const { createElement } = await import("react");
+  return {
+    Shell: ({ children }: { children: ReactNode }) => children,
+    ConsoleHead: ({ crumbs }: { crumbs: { label: string }[] }) =>
+      createElement("nav", null, crumbs.map((c) => c.label).join(" › ")),
+  };
+});
 vi.mock("~/hooks/api", () => ({
-  useGetBlockByIdentifier: () => ({ data: shown.block }),
+  useGetBlockByIdentifier: () => shown.blockQuery ?? { data: shown.block },
   useGetTableTxEffectsByBlockHeight: () => ({ data: shown.heightRead }),
   useChainInfo: () => ({ data: shown.chainInfo }),
   // The page asks for a checkpoint only by number; undefined asks for none.
@@ -86,8 +107,9 @@ const blockWith = (fields: Record<string, unknown>) => ({
   ...fields,
 });
 
-// The tx rows, as [tx hash, index, fee], and whether the page notes where a
-// tx mined again is listed.
+// The tx rows, as [tx hash, index, fee, the fee's unit that only assistive
+// technology reads], and whether the page notes where a tx mined again is
+// listed.
 const render = ({
   body,
   orphaned,
@@ -111,9 +133,9 @@ const render = ({
   return {
     rows: [
       ...html.matchAll(
-        /href="\/tx-effects\/([^"]+)">.*?<span class="idx">(.*?)<\/span><span class="num">(.*?)<span/g,
+        /href="\/tx-effects\/([^"]+)">.*?<span class="idx">(.*?)<\/span><span class="num">([^<]*)(?:<span class="sr-only hidden-unit" data-unit="([^"]*)"><\/span>)?<\/span>/g,
       ),
-    ].map(([, txHash, index, fee]) => [txHash, index, fee]),
+    ].map(([, txHash, index, fee, unit]) => [txHash, index, fee, unit]),
     note: html.includes("a later block also mined"),
   };
 };
@@ -131,8 +153,8 @@ describe("BlockDetailPage", () => {
       }),
     ).toEqual({
       rows: [
-        [TX_A, "—", "—"],
-        [TX_B, "—", "—"],
+        [TX_A, "—", "—", undefined],
+        [TX_B, "—", "—", undefined],
       ],
       note: true,
     });
@@ -150,15 +172,15 @@ describe("BlockDetailPage", () => {
       }),
     ).toEqual({
       rows: [
-        [TX_B, "0", formatFees(ONE)],
-        [TX_C, "1", formatFees(TWO)],
+        [TX_B, "0", formatFees(ONE), "AZTEC"],
+        [TX_C, "1", formatFees(TWO), "AZTEC"],
       ],
       note: false,
     });
   });
 
-  it("nests no link inside a tx row: the fee's unit is plain text there", async () => {
-    // Only a network with an L1 explorer makes the unit a link elsewhere.
+  it("nests no link inside a tx row, though the page links the fee token elsewhere", async () => {
+    // Only a network with an L1 explorer makes the token a link.
     vi.resetModules();
     vi.stubEnv("VITE_L2_NETWORK_ID", "TESTNET");
     onTestFinished(() => {
@@ -240,6 +262,14 @@ const renderCheckpointRows = (
 };
 
 describe("BlockDetailPage checkpoint row", () => {
+  // The blocks below are of the current rollup unless a test says otherwise.
+  beforeEach(() => {
+    shown.chainInfo = { rollupVersion: 1n };
+  });
+  afterEach(() => {
+    shown.chainInfo = undefined;
+  });
+
   it("links the checkpoint with the block's position and count once the checkpoint lists the block", () => {
     expect(
       renderCheckpointRows(IN_CHECKPOINT, listing(BLOCK_SECOND_OF_SIX)),
@@ -324,6 +354,19 @@ describe("BlockDetailPage checkpoint row", () => {
       checkpoint: '<span class="mute">not known</span>',
       proposalTx: "<span>—</span>",
       proofTx: "<span>—</span>",
+    });
+  });
+
+  it("shows the checkpoint number as plain text, and asks for no checkpoint, until the chain info names the current rollup", () => {
+    shown.chainInfo = undefined;
+    expect(
+      renderCheckpointRows(
+        { ...IN_CHECKPOINT, proofVerifiedOnL1: PROOF },
+        { ...listing(BLOCK_SECOND_OF_SIX), proofs: [PROOF, PROOF] },
+      ),
+    ).toMatchObject({
+      checkpoint: "Checkpoint #33,600 · block 2",
+      proofTx: `<span>0x878787878787…878787878787</span><span class="mute"> · earliest finalized proof</span>`,
     });
   });
 
@@ -422,4 +465,102 @@ describe("BlockDetailPage checkpoint row", () => {
       );
     },
   );
+});
+
+describe("BlockDetailPage parent and neighbour links", () => {
+  // Block 7, of rollup version 1: its parent archive row and its previous/next
+  // links, with the chain info naming the current rollup, or missing.
+  const renderNavigation = (
+    orphan: unknown,
+    currentRollupVersion: bigint | undefined,
+  ) => {
+    shown.block = blockWith({ orphan });
+    shown.heightRead = [];
+    shown.chainInfo =
+      currentRollupVersion === undefined
+        ? undefined
+        : { rollupVersion: currentRollupVersion };
+    onTestFinished(() => {
+      shown.chainInfo = undefined;
+    });
+    const html = renderToStaticMarkup(<BlockDetailPage />);
+    return {
+      parent: html.match(
+        /<span class="k">Parent archive<\/span><span class="v">(.*?)<\/span><\/div>/,
+      )?.[1],
+      neighbours: html.match(/<div class="nav-pair">(.*?)<\/div>/)?.[1],
+    };
+  };
+
+  it("links a canonical block's parent archive by height", () => {
+    expect(renderNavigation(undefined, 1n).parent).toBe(
+      `<a href="/blocks/6">${BLOCK}</a>`,
+    );
+  });
+
+  it.each([
+    [
+      "an orphan whose parent was orphaned too",
+      { ...ORPHAN, hasOrphanedParent: true },
+      1n,
+    ],
+    ["an orphan whose parent is not known to be off the chain", ORPHAN, 1n],
+    ["a block of an older rollup", undefined, 2n],
+    ["a block whose rollup is not known yet", undefined, undefined],
+  ])(
+    "shows the parent archive of %s as text, since its height may open another block",
+    (_, orphan, currentRollupVersion) => {
+      expect(renderNavigation(orphan, currentRollupVersion).parent).toBe(BLOCK);
+    },
+  );
+
+  it("names an orphan's previous and next as heights on the chain, not as blocks", () => {
+    expect(renderNavigation(ORPHAN, 1n).neighbours).toBe(
+      '<a href="/blocks/6" title="height #6 on the chain" aria-label="height #6 on the chain">‹ #6</a>' +
+        '<a href="/blocks/8" title="height #8 on the chain" aria-label="height #8 on the chain">#8 ›</a>',
+    );
+    expect(renderNavigation(undefined, 1n).neighbours).toBe(
+      '<a href="/blocks/6">‹ #6</a><a href="/blocks/8">#8 ›</a>',
+    );
+  });
+});
+
+describe("BlockDetailPage breadcrumb before the block loads", () => {
+  it.each([
+    ["loading", { isLoading: true }],
+    ["failed", { isError: true, error: new Error("network") }],
+    ["not found", { data: undefined }],
+  ])(
+    "names a block asked for by hash by its shortened hash, without #, while %s",
+    (_, query) => {
+      shown.blockQuery = query;
+      onTestFinished(() => {
+        shown.blockQuery = undefined;
+      });
+
+      expect(renderToStaticMarkup(<BlockDetailPage />)).toContain(
+        "<nav>aztec-scan › blocks › 0xababab…ababab</nav>",
+      );
+    },
+  );
+
+  it.each([
+    ["a height by its height", "7", "#7"],
+    [
+      "anything else as typed, shortened, without #",
+      "latest-block-of-the-chain",
+      "latest-b…-chain",
+    ],
+  ])("names a block asked for by %s", (_, param, crumb) => {
+    shown.param = param;
+    shown.blockQuery = { data: undefined };
+    onTestFinished(() => {
+      shown.param = undefined;
+      shown.blockQuery = undefined;
+    });
+
+    expect(renderToStaticMarkup(<BlockDetailPage />)).toContain(
+      `<nav>aztec-scan › blocks › ${crumb}</nav>`,
+    );
+  });
 });

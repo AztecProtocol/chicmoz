@@ -1,5 +1,9 @@
 import { type FC, useMemo, useState } from "react";
-import { CopyableAddress, TokenEtherscanLink } from "~/components/common";
+import {
+  CopyableAddress,
+  HiddenUnit,
+  TokenEtherscanLink,
+} from "~/components/common";
 import { ConsoleHead, Shell } from "~/components/layout";
 import { useChainInfo, useFeeRecipients } from "~/hooks/api";
 import { useSortableTable } from "~/hooks/use-sortable-table";
@@ -69,7 +73,6 @@ export const FeeRecipientsPage: FC = () => {
           { label: "aztec-scan", to: "/" },
           { label: "fee-recipients", active: true },
         ]}
-        comment="addresses that receive L2 block fees"
       />
 
       <div className="stats-strip">
@@ -149,11 +152,7 @@ export const FeeRecipientsPage: FC = () => {
                 <span className="num">{fmtNum(r.nbrOfBlocks)}</span>
                 <span className="num">
                   {formatFees(r.feesReceived, decimals)}
-                  <TokenEtherscanLink
-                    symbol={symbol}
-                    address={feeJuiceAddress}
-                    className="u"
-                  />
+                  <HiddenUnit unit={symbol} />
                 </span>
                 <span className="num share-cell">
                   <span className="share-bar">

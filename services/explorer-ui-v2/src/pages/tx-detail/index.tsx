@@ -97,7 +97,6 @@ export const TxDetailPage: FC = () => {
           { label: "tx-effects", to: "/tx-effects" },
           { label: truncateHashString(hash, 12, 10), active: true },
         ]}
-        comment={`/api/l2/tx-effects/${truncateHashString(hash, 8, 6)}`}
       />
 
       <div className="detail-header">
@@ -318,9 +317,6 @@ export const TxDetailPage: FC = () => {
             <div className="panel-head">
               <h3>
                 Pending
-                <span className="tag">
-                  /api/l2/txs/{truncateHashString(hash, 6, 4)}
-                </span>
               </h3>
             </div>
             <div className="kv-grid">
@@ -381,9 +377,6 @@ export const TxDetailPage: FC = () => {
           <div className="panel-head">
             <h3>
               Dropped
-              <span className="tag">
-                /api/l2/dropped-txs/{truncateHashString(hash, 6, 4)}
-              </span>
             </h3>
           </div>
           <div className="kv-grid">

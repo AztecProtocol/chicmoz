@@ -61,7 +61,6 @@ export const CatchupDevPage: FC = () => {
           { label: "aztec-scan", to: "/" },
           { label: "dev catchup", active: true },
         ]}
-        comment="/dev — catchup status (not linked from nav)"
       />
 
       <div className="detail-header">
@@ -222,7 +221,7 @@ export const CatchupDevPage: FC = () => {
       <div className="panel">
         <div className="panel-head">
           <h3>
-            Tip buckets<span className="tag">/api/l2/tips</span>
+            Tip buckets
           </h3>
         </div>
         <div className="kv-grid">

@@ -65,7 +65,7 @@ const evaluate = ({
     (lastError?.date.getTime() ?? 0) < reasonableTimestamp;
   const lastErrorIsMissingChainMetadata =
     lastError?.error.status === 404 &&
-    ["/l2/info", "/l2/rollup-versions"].includes(lastError.path);
+    lastError.path === "/l2/info";
 
   components.push({
     componentId: "API-liveness",

@@ -8,7 +8,6 @@ export const PrivacyPolicyPage: FC = () => (
     slug="privacy"
     title="Privacy notice"
     subtitle="Last updated 25 August 2026"
-    comment="how we collect, use, and share your information"
   >
     <p>
       This privacy notice for the Aztec Foundation (&ldquo;we,&rdquo; &ldquo;us,&rdquo;

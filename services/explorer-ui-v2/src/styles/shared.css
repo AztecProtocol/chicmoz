@@ -302,7 +302,9 @@
   color: var(--ink-1);
   font-family: var(--mono);
   font-size: 12px;
-  padding: 9px 12px 9px 34px;
+  /* The right padding keeps text clear of the absolutely placed `.hint`. */
+  padding: 9px 40px 9px 34px;
+  text-overflow: ellipsis;
   border-radius: 6px;
   outline: none;
 }
@@ -610,6 +612,15 @@
   color: var(--ink-4);
 }
 
+/* ===== unit after a number =====
+   The gap lives here, so a call site puts no space of its own before `.u`. */
+.u {
+  margin-left: 0.35em;
+}
+.hidden-unit::after {
+  content: " " attr(data-unit);
+}
+
 /* ===== stats strip =====
    `auto-fit` + `minmax(0, 1fr)` makes the grid spread the children evenly
    regardless of how many `.sc` cells the page renders (4 on landing, 5
@@ -650,7 +661,6 @@
   display: inline-flex;
   color: var(--ink-3);
   font-size: 12px;
-  margin-left: 4px;
   letter-spacing: 0.04em;
 }
 .stats-strip .sc .val a {
@@ -695,9 +705,11 @@
   border-radius: var(--radius-lg);
   overflow: hidden;
 }
-/* Only stack-spacing for panels directly inside the page shell — NOT inside
- * grid-based split/twin layouts where the gap comes from the grid itself. */
-.shell > .panel + .panel {
+/* A page section after a panel in the shell; a split or twin already leaves
+ * the same space below itself, and panels inside one take its grid gap. */
+.shell > .panel + .panel,
+.shell > .panel + .split,
+.shell > .panel + .twin {
   margin-top: 18px;
 }
 

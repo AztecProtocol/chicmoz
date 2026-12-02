@@ -8,6 +8,7 @@ import {
   DetailField,
   EtherscanResourceLink,
   HashCell,
+  HiddenUnit,
   StatusPill,
   TokenEtherscanLink,
   TxEtherscanLink,
@@ -63,6 +64,10 @@ const CheckpointPosition: FC<{
   );
 };
 
+/** The route's block parameter as a crumb: a height as `#n`, anything else as typed, shortened when long. */
+const blockParamLabel = (param: string): string =>
+  /^\d+$/.test(param) ? `#${param}` : truncateHashString(param, 8, 6);
+
 export const BlockDetailPage: FC = () => {
   const { blockNumber = "" } = useParams({ strict: false });
   const [tab, setTab] = useState<Tab>("txs");
@@ -80,17 +85,22 @@ export const BlockDetailPage: FC = () => {
   const { data: txs } = useGetTableTxEffectsByBlockHeight(
     block?.height !== undefined ? block.height : undefined,
   );
+  // Both stay false until the chain info names the current rollup.
   const isOldRollup =
     block !== undefined &&
     chainInfo?.rollupVersion !== undefined &&
     BigInt(block.header.globalVariables.version) !== chainInfo.rollupVersion;
+  const isCurrentRollup =
+    block !== undefined &&
+    chainInfo?.rollupVersion !== undefined &&
+    BigInt(block.header.globalVariables.version) === chainInfo.rollupVersion;
   // The checkpoint routes serve the current rollup's checkpoints, and an
   // orphaned block's number may now name another branch's checkpoint.
   const linkedCheckpoint =
     block?.checkpointNumber !== null &&
     block?.checkpointNumber !== undefined &&
     !block.orphan &&
-    !isOldRollup
+    isCurrentRollup
       ? block.checkpointNumber
       : undefined;
   // Only the checkpoint's own list says how many blocks it holds and whether
@@ -100,14 +110,13 @@ export const BlockDetailPage: FC = () => {
   const stubCrumbs = [
     { label: "aztec-scan", to: "/" },
     { label: "blocks", to: "/blocks" },
-    { label: `#${blockNumber}`, active: true },
+    { label: blockParamLabel(blockNumber), active: true },
   ];
   if (isLoading) {
     return (
       <DetailEmptyState
         active="blocks"
         crumbs={stubCrumbs}
-        comment={`/api/l2/blocks/${blockNumber}`}
         message="loading block…"
       />
     );
@@ -146,6 +155,15 @@ export const BlockDetailPage: FC = () => {
   // mines it again, so an orphaned body keeps only the rest: its positions
   // are not their indexes, and a fee by hash can be the later block's.
   const orphaned = !!block.orphan;
+  // A height opens whatever the current rollup's chain holds there now: the
+  // parent only of a canonical block of that rollup. An orphan's parent may be
+  // off the chain or never stored, and the page cannot tell which.
+  const linkedParentHeight =
+    height !== undefined && height > 0 && !orphaned && isCurrentRollup
+      ? height - 1
+      : undefined;
+  const neighbourName = (n: number) =>
+    orphaned ? `height #${fmtNum(n)} on the chain` : undefined;
   const feeByTxHash = new Map(txs?.map((t) => [t.txHash, t.transactionFee]));
   const l1Anchor = block.proposedOnL1 ?? block.proofVerifiedOnL1;
   const blockRollupVersion = BigInt(block.header.globalVariables.version);
@@ -184,7 +202,6 @@ export const BlockDetailPage: FC = () => {
           { label: "blocks", to: "/blocks" },
           { label: `#${fmtNum(height)}`, active: true },
         ]}
-        comment={`/api/l2/blocks/${height}`}
       />
 
       <div className="detail-header with-nav">
@@ -215,6 +232,8 @@ export const BlockDetailPage: FC = () => {
             <Link
               to="/blocks/$blockNumber"
               params={{ blockNumber: String(height - 1) }}
+              title={neighbourName(height - 1)}
+              aria-label={neighbourName(height - 1)}
             >
               ‹ #{fmtNum(height - 1)}
             </Link>
@@ -223,6 +242,8 @@ export const BlockDetailPage: FC = () => {
             <Link
               to="/blocks/$blockNumber"
               params={{ blockNumber: String(height + 1) }}
+              title={neighbourName(height + 1)}
+              aria-label={neighbourName(height + 1)}
             >
               #{fmtNum(height + 1)} ›
             </Link>
@@ -279,10 +300,10 @@ export const BlockDetailPage: FC = () => {
               {block.hash}
             </DetailField>
             <DetailField label="Parent archive" width="wide">
-              {height && height > 0 ? (
+              {linkedParentHeight !== undefined ? (
                 <Link
                   to="/blocks/$blockNumber"
-                  params={{ blockNumber: String(height - 1) }}
+                  params={{ blockNumber: String(linkedParentHeight) }}
                 >
                   {block.header.lastArchive.root}
                 </Link>
@@ -501,11 +522,14 @@ export const BlockDetailPage: FC = () => {
                   <HashCell value={txHash} />
                   <span className="idx">{orphaned ? "—" : i}</span>
                   <span className="num">
-                    {fee === undefined
-                      ? "—"
-                      : formatFees(fee, feeJuiceDecimals)}
-                    {/* The row is a link, so its unit is plain text. */}
-                    <span className="u">{feeJuiceSymbol}</span>
+                    {fee === undefined ? (
+                      "—"
+                    ) : (
+                      <>
+                        {formatFees(fee, feeJuiceDecimals)}
+                        <HiddenUnit unit={feeJuiceSymbol} />
+                      </>
+                    )}
                   </span>
                 </Link>
               );

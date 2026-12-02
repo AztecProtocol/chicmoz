@@ -49,7 +49,6 @@ export const EcosystemPage: FC = () => {
           { label: "aztec-scan", to: "/" },
           { label: "ecosystem", active: true },
         ]}
-        comment="curated contracts · verified source · bridges"
       />
 
       <div className="eco-intro">

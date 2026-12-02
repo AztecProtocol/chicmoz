@@ -4,8 +4,8 @@ import {
   AddressEtherscanLink,
   CopyableAddress,
   EtherscanAddressLink,
+  HiddenUnit,
   L2AddressLink,
-  TokenEtherscanLink,
 } from "~/components/common";
 import { ConsoleHead, Shell } from "~/components/layout";
 import { useChainHealth } from "~/hooks/use-chain-health";
@@ -16,7 +16,6 @@ import {
   useL2TipsHealth,
   useRpcNodes,
   useReorgs,
-  useRollupVersions,
 } from "~/hooks/api";
 import {
   ageStr,
@@ -36,7 +35,6 @@ export const NetworkHealthPage: FC = () => {
   const { data: chainInfo } = useChainInfo();
   const { data: chainErrors } = useChainErrors();
   const { data: reorgs } = useReorgs();
-  const { data: rollupVersions } = useRollupVersions();
   const { data: feeRecipients } = useFeeRecipients();
   const { data: rpcNodes } = useRpcNodes();
   const { data: tipsHealth, error: tipsHealthError } = useL2TipsHealth();
@@ -93,7 +91,7 @@ export const NetworkHealthPage: FC = () => {
 
     return (
       <>
-        <CopyableAddress value={address} title={title} />
+        <CopyableAddress value={address} title={title} />{" "}
         <AddressEtherscanLink address={address} content="etherscan" />
       </>
     );
@@ -140,7 +138,6 @@ export const NetworkHealthPage: FC = () => {
           { label: "health", to: "/health" },
           { label: "network", active: true },
         ]}
-        comment="chain-info · rollup versions · reorgs · errors"
       />
 
       <HealthTabs active="network" />
@@ -204,10 +201,10 @@ export const NetworkHealthPage: FC = () => {
           </div>
           <div className="sub">
             {tipsHealth
-              ? `observed ${tipsObservedAge} · /api/l2/tips`
+              ? `observed ${tipsObservedAge}`
               : tipsHealthError
                 ? tipsHealthError.message
-                : "loading /api/l2/tips"}
+                : "loading"}
           </div>
         </div>
         <div className="sc">
@@ -259,7 +256,7 @@ export const NetworkHealthPage: FC = () => {
       <div className="panel">
         <div className="panel-head">
           <h3>
-            Native L2 tips<span className="tag">/api/l2/tips</span>
+            Native L2 tips
           </h3>
         </div>
         <div className="kv-grid">
@@ -312,129 +309,97 @@ export const NetworkHealthPage: FC = () => {
         </div>
       </div>
 
+      <div className="panel">
+        <div className="panel-head">
+          <h3>
+            Chain info
+          </h3>
+        </div>
+        <div className="kv-grid">
+          <div className="kv wide">
+            <span className="k">Network</span>
+            <span className="v">{chainInfo?.l2NetworkId ?? "—"}</span>
+          </div>
+          <div className="kv wide">
+            <span className="k">L1 chain</span>
+            <span className="v">
+              {chainInfo?.l1ChainId !== undefined
+                ? `ethereum · id ${chainInfo.l1ChainId}`
+                : "—"}
+            </span>
+          </div>
+          <div className="kv wide">
+            <span className="k">Rollup contract</span>
+            <span className="v">
+              {renderL1ContractAddress(
+                chainInfo?.l1ContractAddresses?.rollupAddress,
+                "Copy rollup address",
+              )}
+            </span>
+          </div>
+          <div className="kv wide">
+            <span className="k">Registry contract</span>
+            <span className="v">
+              {renderL1ContractAddress(
+                chainInfo?.l1ContractAddresses?.registryAddress,
+                "Copy registry address",
+              )}
+            </span>
+          </div>
+          <div className="kv wide">
+            <span className="k">Inbox</span>
+            <span className="v">
+              {renderL1ContractAddress(
+                chainInfo?.l1ContractAddresses?.inboxAddress,
+                "Copy inbox address",
+              )}
+            </span>
+          </div>
+          <div className="kv wide">
+            <span className="k">Outbox</span>
+            <span className="v">
+              {renderL1ContractAddress(
+                chainInfo?.l1ContractAddresses?.outboxAddress,
+                "Copy outbox address",
+              )}
+            </span>
+          </div>
+          <div className="kv wide">
+            <span className="k">Fee juice</span>
+            <span className="v">
+              {feeJuiceAddress ? (
+                <EtherscanAddressLink
+                  content={feeJuiceAddress}
+                  endpoint={`/token/${feeJuiceAddress}`}
+                  title="View fee juice token on Etherscan"
+                />
+              ) : (
+                "—"
+              )}
+            </span>
+          </div>
+          <div className="kv wide">
+            <span className="k">Staking asset</span>
+            <span className="v">
+              {stakingAssetAddress ? (
+                <EtherscanAddressLink
+                  content={stakingAssetAddress}
+                  endpoint={`/token/${stakingAssetAddress}`}
+                  title="View staking token on Etherscan"
+                />
+              ) : (
+                "—"
+              )}
+            </span>
+          </div>
+        </div>
+      </div>
+
       <div className="split">
         <div className="panel">
           <div className="panel-head">
             <h3>
-              Chain info<span className="tag">/api/l2/info</span>
-            </h3>
-          </div>
-          <div className="kv-grid">
-            <div className="kv wide">
-              <span className="k">Network</span>
-              <span className="v">{chainInfo?.l2NetworkId ?? "—"}</span>
-            </div>
-            <div className="kv wide">
-              <span className="k">L1 chain</span>
-              <span className="v">
-                {chainInfo?.l1ChainId !== undefined
-                  ? `ethereum · id ${chainInfo.l1ChainId}`
-                  : "—"}
-              </span>
-            </div>
-            <div className="kv wide">
-              <span className="k">Rollup contract</span>
-              <span className="v">
-                {renderL1ContractAddress(
-                  chainInfo?.l1ContractAddresses?.rollupAddress,
-                  "Copy rollup address",
-                )}
-              </span>
-            </div>
-            <div className="kv wide">
-              <span className="k">Registry contract</span>
-              <span className="v">
-                {renderL1ContractAddress(
-                  chainInfo?.l1ContractAddresses?.registryAddress,
-                  "Copy registry address",
-                )}
-              </span>
-            </div>
-            <div className="kv wide">
-              <span className="k">Inbox</span>
-              <span className="v">
-                {renderL1ContractAddress(
-                  chainInfo?.l1ContractAddresses?.inboxAddress,
-                  "Copy inbox address",
-                )}
-              </span>
-            </div>
-            <div className="kv wide">
-              <span className="k">Outbox</span>
-              <span className="v">
-                {renderL1ContractAddress(
-                  chainInfo?.l1ContractAddresses?.outboxAddress,
-                  "Copy outbox address",
-                )}
-              </span>
-            </div>
-            <div className="kv wide">
-              <span className="k">Fee juice</span>
-              <span className="v">
-                {feeJuiceAddress ? (
-                  <EtherscanAddressLink
-                    content={feeJuiceAddress}
-                    endpoint={`/token/${feeJuiceAddress}`}
-                    title="View fee juice token on Etherscan"
-                  />
-                ) : (
-                  "—"
-                )}
-              </span>
-            </div>
-            <div className="kv wide">
-              <span className="k">Staking asset</span>
-              <span className="v">
-                {stakingAssetAddress ? (
-                  <EtherscanAddressLink
-                    content={stakingAssetAddress}
-                    endpoint={`/token/${stakingAssetAddress}`}
-                    title="View staking token on Etherscan"
-                  />
-                ) : (
-                  "—"
-                )}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="panel">
-          <div className="panel-head">
-            <h3>
-              Rollup versions
-              <span className="tag">/api/l2/rollup-versions</span>
-            </h3>
-          </div>
-          <div className="events-list">
-            {(rollupVersions ?? []).map((version) => (
-              <div key={version.rollupVersion} className="event">
-                <span className={version.isCurrent ? "type info" : "type"}>
-                  {version.isCurrent ? "current" : "seen"}
-                </span>
-                <span className="body">
-                  v<strong>{version.rollupVersion}</strong>
-                  <br />
-                  <span className="mute">
-                    first seen {version.firstSeenAt.toLocaleString()} · source{" "}
-                    {version.firstSeenSource}
-                  </span>
-                </span>
-                <span className="age">
-                  last {ageStr(version.lastSeenAt.getTime())}
-                </span>
-              </div>
-            ))}
-            {(!rollupVersions || rollupVersions.length === 0) && (
-              <div className="empty-state">no rollup versions observed</div>
-            )}
-          </div>
-        </div>
-
-        <div className="panel">
-          <div className="panel-head">
-            <h3>
-              Reorgs<span className="tag">/api/l2/reorgs</span>
+              Reorgs
             </h3>
           </div>
           <div className="events-list">
@@ -465,7 +430,6 @@ export const NetworkHealthPage: FC = () => {
           <div className="panel-head">
             <h3>
               Top fee recipients
-              <span className="tag">/api/l2/fee-recipients</span>
             </h3>
           </div>
           <div className="fee-head">
@@ -483,11 +447,7 @@ export const NetworkHealthPage: FC = () => {
               <span className="num">{fmtNum(r.nbrOfBlocks)}</span>
               <span className="num">
                 {formatFees(r.feesReceived, feeJuiceDecimals)}
-                <TokenEtherscanLink
-                  symbol={feeJuiceSymbol}
-                  address={feeJuiceAddress}
-                  className="u"
-                />
+                <HiddenUnit unit={feeJuiceSymbol} />
               </span>
             </div>
           ))}
@@ -497,32 +457,30 @@ export const NetworkHealthPage: FC = () => {
         </div>
       </div>
 
-      <div className="split">
-        <div className="panel">
-          <div className="panel-head">
-            <h3>
-              Chain errors<span className="tag">/api/l2/errors</span>
-            </h3>
-          </div>
-          <div className="events-list">
-            {(chainErrors ?? []).slice(0, 10).map((e, i) => (
-              <div key={i} className="event">
-                <span className="type err">err</span>
-                <span className="body">
-                  <span style={{ color: "var(--ink-3)" }}>
-                    [{e.rpcNodeName ?? "rpc"}]
-                  </span>{" "}
-                  {e.name}
-                  <br />
-                  <span className="mute">{e.message}</span>
-                </span>
-                <span className="age">{ageStr(e.lastSeenAt.getTime())}</span>
-              </div>
-            ))}
-            {(!chainErrors || chainErrors.length === 0) && (
-              <div className="empty-state">no chain errors tracked</div>
-            )}
-          </div>
+      <div className="panel">
+        <div className="panel-head">
+          <h3>
+            Chain errors
+          </h3>
+        </div>
+        <div className="events-list">
+          {(chainErrors ?? []).slice(0, 10).map((e, i) => (
+            <div key={i} className="event">
+              <span className="type err">err</span>
+              <span className="body">
+                <span style={{ color: "var(--ink-3)" }}>
+                  [{e.rpcNodeName ?? "rpc"}]
+                </span>{" "}
+                {e.name}
+                <br />
+                <span className="mute">{e.message}</span>
+              </span>
+              <span className="age">{ageStr(e.lastSeenAt.getTime())}</span>
+            </div>
+          ))}
+          {(!chainErrors || chainErrors.length === 0) && (
+            <div className="empty-state">no chain errors tracked</div>
+          )}
         </div>
       </div>
     </Shell>

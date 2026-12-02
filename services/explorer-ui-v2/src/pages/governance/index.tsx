@@ -177,7 +177,6 @@ export const GovernancePage: FC = () => {
           { label: "aztec-scan", to: "/" },
           { label: "governance", active: true },
         ]}
-        comment="on-chain governance · proposals, signals, and configurations"
       />
 
       {/* Stats strip */}

@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { type FC, useMemo, useState } from "react";
 import {
   HashCell,
+  HiddenUnit,
   Pagination,
   StatusPill,
   TokenEtherscanLink,
@@ -72,7 +73,6 @@ export const TxsPage: FC = () => {
           { label: "aztec-scan", to: "/" },
           { label: "tx-effects", active: true },
         ]}
-        comment="/api/l2/tx-effects + /api/l2/txs"
       />
 
       <div className="stats-strip">
@@ -179,8 +179,7 @@ export const TxsPage: FC = () => {
                   </span>
                   <span className="num">
                     {formatFees(row.transactionFee, feeJuiceDecimals, 5)}
-                    {/* The row is a link, so its unit is plain text. */}
-                    <span className="u">{feeJuiceSymbol}</span>
+                    <HiddenUnit unit={feeJuiceSymbol} />
                   </span>
                   <span className="status-cell">
                     <StatusPill status="mined" />

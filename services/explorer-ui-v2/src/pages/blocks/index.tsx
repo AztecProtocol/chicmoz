@@ -106,7 +106,6 @@ export const BlocksPage: FC = () => {
           { label: "aztec-scan", to: "/" },
           { label: "blocks", active: true },
         ]}
-        comment="/api/l2/blocks · live tail + range scan"
       />
 
       <div className="meta-strip">
@@ -217,7 +216,10 @@ export const BlocksPage: FC = () => {
                 key={b.blockHash}
                 className="trow blocks-cols"
                 to="/blocks/$blockNumber"
-                params={{ blockNumber: String(b.height) }}
+                // An orphan's height opens the block now on the chain there.
+                params={{
+                  blockNumber: b.orphan ? b.blockHash : String(b.height),
+                }}
               >
                 <span className="h">
                   <span className="pfx">#</span>

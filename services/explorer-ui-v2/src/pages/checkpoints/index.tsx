@@ -41,7 +41,6 @@ export const CheckpointsPage: FC = () => {
           { label: "aztec-scan", to: "/" },
           { label: "checkpoints", active: true },
         ]}
-        comment="/api/l2/checkpoints · newest first"
       />
 
       <div className="panel">

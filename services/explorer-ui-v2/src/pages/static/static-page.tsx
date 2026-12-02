@@ -8,8 +8,6 @@ interface Props {
   title: string;
   /** Optional one-line subtitle, e.g. "Last updated YYYY-MM-DD". */
   subtitle?: string;
-  /** Trailing comment after the `//` in the breadcrumb. */
-  comment?: ReactNode;
   children: ReactNode;
 }
 
@@ -18,7 +16,6 @@ export const StaticPage: FC<Props> = ({
   slug,
   title,
   subtitle,
-  comment,
   children,
 }) => (
   <Shell>
@@ -27,7 +24,6 @@ export const StaticPage: FC<Props> = ({
         { label: "aztec-scan", to: "/" },
         { label: slug, active: true },
       ]}
-      comment={comment}
     />
     <article className="static-page">
       <header className="static-page-head">

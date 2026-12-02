@@ -2,6 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { type FC, useMemo, useState } from "react";
 import {
   AddressEtherscanLink,
+  HiddenUnit,
   Pagination,
   SkeletonRows,
   StatusPill,
@@ -141,7 +142,6 @@ export const ValidatorsPage: FC = () => {
           { label: "aztec-scan", to: "/" },
           { label: "validators", active: true },
         ]}
-        comment="/api/l1/l2-validators · stake + lifecycle"
       />
 
       <div className="stats-strip">
@@ -340,8 +340,7 @@ export const ValidatorsPage: FC = () => {
                   </span>
                   <span className="v">
                     {formatStake(v.stake, stakingAssetDecimals, 1)}
-                    {/* The row is a link, so its unit is plain text. */}
-                    <span className="u">{stakingAssetSymbol}</span>
+                    <HiddenUnit unit={stakingAssetSymbol} />
                   </span>
                 </span>
                 <span className="status-cell">

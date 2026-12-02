@@ -1,7 +1,12 @@
 import { type UiBlockTable, type UiTxEffectTable } from "@chicmoz-pkg/types";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type FC, type KeyboardEvent, type MouseEvent } from "react";
-import { HashCell, SkeletonRows, StatusPill, TokenEtherscanLink } from "~/components/common";
+import {
+  HashCell,
+  HiddenUnit,
+  SkeletonRows,
+  StatusPill,
+} from "~/components/common";
 import { blockStatusToDisplay } from "~/lib/block-status";
 import { ageStr, fmtNum, formatFees } from "~/lib/utils";
 
@@ -10,7 +15,6 @@ interface Props {
   txs: UiTxEffectTable[];
   feeJuiceDecimals: number;
   feeJuiceSymbol: string;
-  feeJuiceAddress?: string;
   isLoadingBlocks?: boolean;
   isLoadingTxs?: boolean;
 }
@@ -19,7 +23,6 @@ interface LatestTxRowProps {
   tx: UiTxEffectTable;
   feeJuiceDecimals: number;
   feeJuiceSymbol: string;
-  feeJuiceAddress?: string;
 }
 
 const isFromInteractiveElement = (target: EventTarget): boolean =>
@@ -29,7 +32,6 @@ const LatestTxRow: FC<LatestTxRowProps> = ({
   tx,
   feeJuiceDecimals,
   feeJuiceSymbol,
-  feeJuiceAddress,
 }) => {
   const navigate = useNavigate();
   const ts = Number(tx.timestamp);
@@ -70,11 +72,7 @@ const LatestTxRow: FC<LatestTxRowProps> = ({
       <span className="num">#{fmtNum(Number(tx.blockNumber))}</span>
       <span className="num">
         {formatFees(tx.transactionFee, feeJuiceDecimals)}
-        <TokenEtherscanLink
-          symbol={feeJuiceSymbol}
-          address={feeJuiceAddress}
-          className="u"
-        />
+        <HiddenUnit unit={feeJuiceSymbol} />
       </span>
       <span className="age">{ageStr(ts)}</span>
     </div>
@@ -86,7 +84,6 @@ export const LatestLists: FC<Props> = ({
   txs,
   feeJuiceDecimals,
   feeJuiceSymbol,
-  feeJuiceAddress,
   isLoadingBlocks,
   isLoadingTxs,
 }) => (
@@ -165,7 +162,6 @@ export const LatestLists: FC<Props> = ({
             tx={t}
             feeJuiceDecimals={feeJuiceDecimals}
             feeJuiceSymbol={feeJuiceSymbol}
-            feeJuiceAddress={feeJuiceAddress}
           />
         ))}
         {!isLoadingTxs && txs.length === 0 && (

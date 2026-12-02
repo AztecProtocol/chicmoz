@@ -60,7 +60,6 @@ export const ContractsPage: FC = () => {
           { label: "aztec-scan", to: "/" },
           { label: "contracts", active: true },
         ]}
-        comment="classes (code) + instances (deployments)"
       />
 
       <div className="stats-strip">

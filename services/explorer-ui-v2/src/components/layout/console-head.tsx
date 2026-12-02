@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { type FC, type ReactNode } from "react";
+import { type FC } from "react";
 
 export interface ConsoleCrumb {
   label: string;
@@ -9,12 +9,10 @@ export interface ConsoleCrumb {
 
 interface Props {
   crumbs: ConsoleCrumb[];
-  /** Trailing comment shown after `//` — typically the backing API path. */
-  comment?: ReactNode;
 }
 
 /** Terminal-style breadcrumb used across detail and list pages. */
-export const ConsoleHead: FC<Props> = ({ crumbs, comment }) => (
+export const ConsoleHead: FC<Props> = ({ crumbs }) => (
   <div className="console-head">
     <span className="prompt">$</span> {" "}
     {crumbs.map((c, i) => (
@@ -29,11 +27,5 @@ export const ConsoleHead: FC<Props> = ({ crumbs, comment }) => (
         )}
       </span>
     ))}
-    {comment && (
-      <>
-        {"  "}
-        <span className="sep">//</span> {comment}
-      </>
-    )}
   </div>
 );

@@ -67,7 +67,6 @@ export const HeroTip: FC<Props> = ({
   return (
     <div className="tip">
       <div className="tip-cell accent">
-        <span className="rail" />
         <div className="kicker">
           {isArchived ? (
             <>
