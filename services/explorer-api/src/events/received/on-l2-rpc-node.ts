@@ -1,3 +1,4 @@
+import { redactRpcNodeError, urlRedactor } from "@chicmoz-pkg/backend-utils";
 import { EventHandler } from "@chicmoz-pkg/message-bus";
 import {
   ChicmozL2RpcNodeAliveEvent,
@@ -21,9 +22,14 @@ const onL2RpcNodeAlive = async (event: ChicmozL2RpcNodeAliveEvent) => {
   });
 };
 
+// Hardening: aztec-listener already redacts this text; a second pass here
+// covers any other producer.
+const redactUrls = urlRedactor([]);
+
 const onL2RpcNodeError = async (event: ChicmozL2RpcNodeErrorEvent) => {
-  logger.info(`❌ L2RpcNodeError ${JSON.stringify(event)}`);
-  await storeL2RpcNodeError(event.nodeError);
+  const nodeError = redactRpcNodeError(event.nodeError, redactUrls);
+  logger.info(`❌ L2RpcNodeError ${JSON.stringify({ nodeError })}`);
+  await storeL2RpcNodeError(nodeError);
 };
 
 export const l2RpcNodeAliveHandler: EventHandler = {
