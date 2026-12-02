@@ -91,7 +91,7 @@ export const openapi_GET_PUBLIC_CALL_REQUESTS: OpenAPIObject["paths"] = {
       summary:
         "Get one page of the public call requests to a contract (contractAddress) or from a sender (senderAddress)",
       description:
-        "Calls of pending txs come first, then the newest tx first; tx hash and calldata hash break ties, so the order is total. While no matching call is added or removed, consecutive pages neither repeat nor skip a call; one added or removed between two requests shifts the later pages by one place. Without limit and offset this returns the first 20 calls, not all of them. The address matches in any letter case.",
+        "Calls of pending txs come first, then the newest tx first; tx hash and calldata hash break ties, so the order is total. Consecutive pages neither repeat nor skip a call only while the matching calls and their order stay the same between the requests. A call added or removed shifts the later pages by one place, and so does a pending tx's call once the tx is mined, since it moves from the top to its tx's place. Without limit and offset this returns the first 20 calls, not all of them. The hex digits of the address match in any letter case; the prefix is a lowercase 0x.",
       parameters: [
         addressParameter("contractAddress"),
         addressParameter("senderAddress"),
