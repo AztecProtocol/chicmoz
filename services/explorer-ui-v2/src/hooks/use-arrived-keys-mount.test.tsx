@@ -19,10 +19,8 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
-const setHidden = (hidden: boolean) => {
-  doc.hidden = hidden;
+const announceVisibility = () =>
   doc.notify({ type: "visibilitychange" }, false);
-};
 
 let renders = 0;
 const List = ({
@@ -58,11 +56,21 @@ const mount = ({ strict = false } = {}) => {
       act(() => draw(keys, enabled));
       return marked();
     },
-    /** The tab flips, and an answer renders before React has taken the flip, as a query update can. */
-    flipThenAnswer: (hidden: boolean, keys: string[]) => {
+    /**
+     * The tab flips and an answer renders before React has taken the flip,
+     * as a query update can: after the visibility event, or between the
+     * document's change and its event.
+     */
+    flipAround: (hidden: boolean, keys: string[], eventFirst: boolean) => {
       act(() => {
-        setHidden(hidden);
+        doc.hidden = hidden;
+        if (eventFirst) {
+          announceVisibility();
+        }
         flushSync(() => draw(keys));
+        if (!eventFirst) {
+          announceVisibility();
+        }
       });
       return marked();
     },
@@ -115,6 +123,8 @@ describe("useArrivedKeys, mounted", () => {
     const disabled = mount();
     disabled.answer(["c", "b", "a"]);
     const off = disabled.answer(["c", "b", "a"], false);
+    // Counted before time moves, so a leaked timer cannot fire first.
+    const timersOff = vi.getTimerCount();
     const rendersOff = renders;
     const afterOff = disabled.tick(5000);
     const quietOff = renders === rendersOff;
@@ -123,34 +133,43 @@ describe("useArrivedKeys, mounted", () => {
     const unmounted = mount();
     unmounted.answer(["c", "b", "a"]);
     unmounted.unmount();
+    const timersGone = vi.getTimerCount();
     const rendersGone = renders;
     vi.advanceTimersByTime(5000);
 
     expect({
       off,
+      timersOff,
       afterOff,
       quietOff,
+      timersGone,
       quietGone: renders === rendersGone,
-      timers: vi.getTimerCount(),
     }).toEqual({
       off: "",
+      timersOff: 0,
       afterOff: "",
       quietOff: true,
+      timersGone: 0,
       quietGone: true,
-      timers: 0,
     });
   });
 
-  it("is silent for an answer taken just after the tab hides and for the catch-up just after it shows, then marks the next", () => {
-    const { answer, flipThenAnswer, tick, unmount } = mount();
-    const seen = [
-      answer(["c", "b", "a"]),
-      tick(1500),
-      flipThenAnswer(true, ["d", "c", "b", "a"]),
-      flipThenAnswer(false, ["e", "d", "c", "b", "a"]),
-      answer(["f", "e", "d", "c", "b", "a"]),
-    ];
-    unmount();
-    expect(seen).toEqual(["c", "", "", "", "f"]);
-  });
+  it.each([
+    ["the visibility event", true],
+    ["the answer", false],
+  ])(
+    "is silent for an answer taken just after the tab hides and for the catch-up just after it shows, then marks the next (%s first)",
+    (_, eventFirst) => {
+      const { answer, flipAround, tick, unmount } = mount();
+      const seen = [
+        answer(["c", "b", "a"]),
+        tick(1500),
+        flipAround(true, ["d", "c", "b", "a"], eventFirst),
+        flipAround(false, ["e", "d", "c", "b", "a"], eventFirst),
+        answer(["f", "e", "d", "c", "b", "a"]),
+      ];
+      unmount();
+      expect(seen).toEqual(["c", "", "", "", "f"]);
+    },
+  );
 });
