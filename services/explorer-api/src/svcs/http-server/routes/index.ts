@@ -148,6 +148,10 @@ const otherPaths = [
     path: paths.statsContractClassesSummary,
     controller: controller.GET_STATS_CONTRACT_CLASSES_SUMMARY,
   },
+  {
+    path: paths.statsPublicCallRequestsSummary,
+    controller: controller.GET_STATS_PUBLIC_CALL_REQUESTS_SUMMARY,
+  },
 ];
 
 const checkDocsStatus = () => {

@@ -9486,13 +9486,14 @@
     },
     "/l2/public-call-requests": {
       "get": {
+        "description": "Calls of pending txs come first, then the newest tx first; tx hash and calldata hash break ties, so pages neither repeat nor skip a call. Without limit and offset this returns the first 20 calls, not all of them. /l2/stats/public-call-requests-summary counts all of them.",
         "parameters": [
           {
             "in": "query",
             "name": "contractAddress",
             "required": false,
             "schema": {
-              "pattern": "^0x[a-fA-F0-9]+$",
+              "pattern": "^0x[a-fA-F0-9]{64}$",
               "type": "string"
             }
           },
@@ -9501,8 +9502,30 @@
             "name": "senderAddress",
             "required": false,
             "schema": {
-              "pattern": "^0x[a-fA-F0-9]+$",
+              "pattern": "^0x[a-fA-F0-9]{64}$",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 10000000,
+              "minimum": 0,
+              "type": "integer"
             }
           }
         ],
@@ -9559,13 +9582,13 @@
                 }
               }
             },
-            "description": "Public call requests matching the given filter"
+            "description": "One page of the public call requests matching the filter"
           },
           "400": {
-            "description": "Bad request — provide exactly one of contractAddress or senderAddress (not both, not neither)"
+            "description": "Bad request: exactly one of contractAddress or senderAddress, each a 32-byte hex address, and limit and offset as decimal integers within their bounds"
           }
         },
-        "summary": "Get public call requests filtered by contractAddress or senderAddress query param",
+        "summary": "Get one page of the public call requests to a contract (contractAddress) or from a sender (senderAddress)",
         "tags": [
           "L2",
           "public-call-requests"
