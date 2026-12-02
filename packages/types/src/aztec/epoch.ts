@@ -67,7 +67,7 @@ export const chicmozL2EpochSummarySchema = z.object({
   fullProofTimestamp: unixMsSchema
     .optional()
     .describe(
-      "L1 block time, in Unix ms, of the earliest finalized proof whose last checkpoint is `lastCheckpoint`, also when `proofs` is cut before it. Only once the epoch has ended.",
+      "L1 block time, in Unix ms, of the earliest finalized proof whose last checkpoint is `lastCheckpoint`, also when `proofs` is cut before it. Only once `lastCheckpoint` is known to be the epoch's last: the canonical blocks carrying the next checkpoint number are stored, all in later epochs.",
     ),
   proofs: z
     .array(chicmozL2CheckpointProofSchema)
