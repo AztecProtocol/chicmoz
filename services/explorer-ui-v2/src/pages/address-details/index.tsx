@@ -9,7 +9,6 @@ import {
   TxEtherscanLink,
 } from "~/components/common";
 import {
-  usePublicCallRequestsBySender,
   useContractInstanceBalance,
   useContractInstanceBalanceHistory,
   useContractInstanceFpcRelationships,
@@ -17,6 +16,7 @@ import {
   useChainInfo,
   useL1FeeJuicePortalDepositsByAddress,
 } from "~/hooks/api";
+import { usePublicCallPages } from "~/hooks/use-public-call-pages";
 import {
   ageStr,
   fmtNum,
@@ -46,11 +46,8 @@ type TimelineEntry = {
 export const AddressDetailsPage: FC = () => {
   const { address = "" } = useParams({ strict: false });
 
-  const {
-    data: publicCallRequests,
-    isLoading,
-    error,
-  } = usePublicCallRequestsBySender(address);
+  const publicCalls = usePublicCallPages("sender", address);
+  const { rows: publicCallRequests, isLoading, error } = publicCalls;
   const { data: balance } = useContractInstanceBalance(address);
   const { data: history } = useContractInstanceBalanceHistory(address);
   const { data: fpcRelationships } = useContractInstanceFpcRelationships(address);
@@ -131,14 +128,11 @@ export const AddressDetailsPage: FC = () => {
     (page + 1) * PAGE_SIZE,
   );
 
-  const stats = useMemo(() => {
-    const calls = publicCallRequests ?? [];
-    return {
-      totalCalls: calls.length,
-      uniqueContracts: new Set(calls.map((c) => c.contractAddress)).size,
-      staticCalls: calls.filter((c) => c.isStaticCall).length,
-    };
-  }, [publicCallRequests]);
+  const stats = {
+    totalCalls: publicCalls.summary?.total ?? 0,
+    uniqueContracts: publicCalls.summary?.distinctContracts ?? 0,
+    staticCalls: publicCalls.summary?.staticCalls ?? 0,
+  };
 
   const handleTabChange = (next: Tab) => {
     setTab(next);
@@ -241,7 +235,12 @@ export const AddressDetailsPage: FC = () => {
                 failed to load: {error.message}
               </div>
             ) : (
-              <PublicCallRequestsTable data={publicCallRequests} omitSender />
+              <>
+                <PublicCallRequestsTable data={publicCallRequests} omitSender />
+                {publicCalls.pagination && (
+                  <Pagination {...publicCalls.pagination} />
+                )}
+              </>
             )}
           </>
         )}

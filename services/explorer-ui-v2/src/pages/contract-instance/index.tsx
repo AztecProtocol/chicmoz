@@ -10,6 +10,7 @@ import {
   ExternalAnchor,
   HashCell,
   L2AddressLink,
+  Pagination,
   TokenEtherscanLink,
   TxEtherscanLink,
   VerificationPillLink,
@@ -25,9 +26,9 @@ import {
   useContractInstanceFpcTransactions,
   useChainInfo,
   useL2ToL1MsgsByContract,
-  usePublicCallRequestsByContract,
   useL1FeeJuicePortalDepositsByAddress,
 } from "~/hooks/api";
+import { usePublicCallPages } from "~/hooks/use-public-call-pages";
 import {
   ageStr,
   formatFees,
@@ -72,7 +73,7 @@ export const ContractInstancePage: FC = () => {
   const { data: fpcRelationships } = useContractInstanceFpcRelationships(address);
   const { data: fpcTx } = useContractInstanceFpcTransactions(address);
   const { data: chainInfo } = useChainInfo();
-  const { data: publicCalls } = usePublicCallRequestsByContract(address);
+  const publicCalls = usePublicCallPages("contract", address);
   const { data: l2ToL1Msgs } = useL2ToL1MsgsByContract(address);
   const { data: deposits } = useL1FeeJuicePortalDepositsByAddress(address);
 
@@ -417,7 +418,7 @@ export const ContractInstancePage: FC = () => {
             onClick={() => setTab("calls")}
           >
             Public calls
-            <span className="c">{publicCalls?.length ?? 0}</span>
+            <span className="c">{publicCalls.summary?.total ?? 0}</span>
           </button>
           <button
             className={tab === "l2l1" ? "on" : ""}
@@ -654,7 +655,14 @@ export const ContractInstancePage: FC = () => {
             )}
           </>
         )}
-        {tab === "calls" && <PublicCallRequestsTable data={publicCalls} />}
+        {tab === "calls" && (
+          <>
+            <PublicCallRequestsTable data={publicCalls.rows} />
+            {publicCalls.pagination && (
+              <Pagination {...publicCalls.pagination} />
+            )}
+          </>
+        )}
         {tab === "l2l1" && (
           <L2ToL1MsgsTable
             data={l2ToL1Msgs}

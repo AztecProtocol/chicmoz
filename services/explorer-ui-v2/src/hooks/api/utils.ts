@@ -66,14 +66,16 @@ export const queryKeyGenerator = {
     "tx",
     hash,
   ],
-  publicCallRequestsByContract: (address: string) => [
-    "publicCallRequests",
-    "contract",
-    address,
-  ],
-  publicCallRequestsBySender: (address: string) => [
-    "publicCallRequests",
-    "sender",
+  publicCallRequests: (
+    by: string,
+    address: string,
+    limit: number,
+    offset: number,
+  ) => ["publicCallRequests", by, address, limit, offset],
+  publicCallRequestsSummary: (by: string, address: string) => [
+    statsKey,
+    "publicCallRequestsSummary",
+    by,
     address,
   ],
 
@@ -215,12 +217,14 @@ export const queryKeyGenerator = {
     offset?: number;
     limit?: number;
   }) => ["governance", "signals", params],
-  governanceConfigurations: (params?: {
-    offset?: number;
-    limit?: number;
-  }) => ["governance", "configurations", params],
-  governanceProposerHistory: (params?: {
-    offset?: number;
-    limit?: number;
-  }) => ["governance", "proposerHistory", params],
+  governanceConfigurations: (params?: { offset?: number; limit?: number }) => [
+    "governance",
+    "configurations",
+    params,
+  ],
+  governanceProposerHistory: (params?: { offset?: number; limit?: number }) => [
+    "governance",
+    "proposerHistory",
+    params,
+  ],
 };

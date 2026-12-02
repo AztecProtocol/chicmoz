@@ -2,13 +2,21 @@ import {
   type ChicmozL2PendingL2ToL1Msg,
   type ChicmozL2PendingTx,
   type PublicCallRequest,
+  type PublicCallRequestsSummary,
   chicmozL2PendingTxSchema,
   pendingL2ToL1MsgSchema,
   publicCallRequestSchema,
+  publicCallRequestsSummarySchema,
 } from "@chicmoz-pkg/types";
 import { z } from "zod";
 import { aztecExplorer } from "~/service/constants";
 import client, { isNotFoundError, validateResponse } from "./client";
+
+/** The public calls to one contract, or the ones one sender made. */
+export type PublicCallFilter = { by: "contract" | "sender"; address: string };
+
+const addressParam = ({ by, address }: PublicCallFilter) =>
+  by === "contract" ? { contractAddress: address } : { senderAddress: address };
 
 export const TxAPI = {
   getPendingTxs: async (): Promise<ChicmozL2PendingTx[]> => {
@@ -40,21 +48,25 @@ export const TxAPI = {
     );
     return validateResponse(z.array(publicCallRequestSchema), response.data);
   },
-  getPublicCallRequestsByContract: async (
-    address: string,
+  /** Calls of pending txs first, then the newest tx first. */
+  getPublicCallRequests: async (
+    filter: PublicCallFilter,
+    page: { limit: number; offset: number },
   ): Promise<PublicCallRequest[]> => {
-    const response = await client.get(
-      aztecExplorer.getL2PublicCallRequestsByContract(address),
-    );
+    const response = await client.get(aztecExplorer.getL2PublicCallRequests, {
+      params: { ...addressParam(filter), ...page },
+    });
     return validateResponse(z.array(publicCallRequestSchema), response.data);
   },
-  getPublicCallRequestsBySender: async (
-    address: string,
-  ): Promise<PublicCallRequest[]> => {
+  /** Figures over all of the filter's calls, not one page. */
+  getPublicCallRequestsSummary: async (
+    filter: PublicCallFilter,
+  ): Promise<PublicCallRequestsSummary> => {
     const response = await client.get(
-      aztecExplorer.getL2PublicCallRequestsBySender(address),
+      aztecExplorer.getL2PublicCallRequestsSummary,
+      { params: addressParam(filter) },
     );
-    return validateResponse(z.array(publicCallRequestSchema), response.data);
+    return validateResponse(publicCallRequestsSummarySchema, response.data);
   },
 
   getL2ToL1MsgsByContract: async (
