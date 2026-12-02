@@ -649,8 +649,9 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
       expect(loopReads(node)).toContain("eth_getLogs");
     });
 
-    // Catches a poll interval that NaN or a tiny value would turn into a spin,
-    // and an endpoint, which may hold a key, echoed by the refusal.
+    // Catches a poll interval that NaN, a tiny value or one past a timer's
+    // limit would turn into a spin, and an endpoint, which may hold a key,
+    // echoed by the refusal.
     it.each([
       [
         "L1_LIVE_POLL_INTERVAL_MS",
@@ -660,6 +661,16 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
       [
         "L1_LIVE_POLL_INTERVAL_MS",
         "500",
+        /L1_LIVE_POLL_INTERVAL_MS is refused/,
+      ],
+      [
+        "L1_LIVE_POLL_INTERVAL_MS",
+        "600001",
+        /L1_LIVE_POLL_INTERVAL_MS is refused/,
+      ],
+      [
+        "L1_LIVE_POLL_INTERVAL_MS",
+        "2147483648",
         /L1_LIVE_POLL_INTERVAL_MS is refused/,
       ],
       [

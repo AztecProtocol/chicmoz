@@ -36,17 +36,21 @@ export const ETHEREUM_HTTP_RPC_HEADERS = parseRpcHeaders(
 );
 
 const MIN_L1_LIVE_POLL_INTERVAL_MS = 1_000;
+// Well inside a timer's limit: Node runs a longer timeout after 1 ms.
+const MAX_L1_LIVE_POLL_INTERVAL_MS = 600_000;
 
 const pollIntervalMs = (raw: string | undefined) => {
   if (raw === undefined || raw === "") {
     return 12_000;
   }
   const ms = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
-  return Number.isSafeInteger(ms) && ms >= MIN_L1_LIVE_POLL_INTERVAL_MS
+  return Number.isSafeInteger(ms) &&
+    ms >= MIN_L1_LIVE_POLL_INTERVAL_MS &&
+    ms <= MAX_L1_LIVE_POLL_INTERVAL_MS
     ? ms
     : refuse(
         "L1_LIVE_POLL_INTERVAL_MS",
-        `not an integer number of milliseconds of at least ${MIN_L1_LIVE_POLL_INTERVAL_MS}`,
+        `not an integer number of milliseconds from ${MIN_L1_LIVE_POLL_INTERVAL_MS} to ${MAX_L1_LIVE_POLL_INTERVAL_MS}`,
       );
 };
 
