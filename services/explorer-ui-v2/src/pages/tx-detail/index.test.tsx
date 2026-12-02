@@ -54,7 +54,7 @@ vi.stubEnv("VITE_API_KEY", "dev-api-key");
 
 const { TxDetailPage } = await import("./index");
 
-// Each panel by the API path its head names.
+// Each panel by its title.
 const PANELS = { pending: "<h3>Pending</h3>", dropped: "<h3>Dropped</h3>" };
 
 // What the lookups hold for the tx: its effect (in a block on the chain, or
@@ -103,7 +103,7 @@ const render = ({
     ),
     droppedAt: html.includes("dropped at "),
     panels: Object.entries(PANELS)
-      .filter(([, path]) => html.includes(path))
+      .filter(([, title]) => html.includes(title))
       .map(([panel]) => panel),
     notFound: html.includes("tx not found"),
   };
