@@ -14,7 +14,6 @@ import {
   TimeoutError,
   createPublicClient,
   defineChain,
-  http,
   maxInt256,
 } from "viem";
 import { z } from "zod";
@@ -35,6 +34,7 @@ import {
 } from "../../utils/redact-url.js";
 import { getL1Contracts } from "../contracts/index.js";
 import { getCachedBlockTimestamp } from "./cached-block-timestamps.js";
+import { httpWithDeadline } from "./deadline-transport.js";
 import { withRedactedErrors } from "./redacting-transport.js";
 
 let publicHttpClient: PublicClient | undefined = undefined;
@@ -98,20 +98,23 @@ export const initClient = () => {
     // such a fetch outside the transport's timeout.
     ccipRead: false,
     transport: withRedactedErrors(
-      http(undefined, {
+      httpWithDeadline(
+        ETHEREUM_HTTP_RPC_URL,
         // A followed redirect would carry the headers to the origin it names.
-        fetchOptions: ETHEREUM_HTTP_RPC_HEADERS && {
+        ETHEREUM_HTTP_RPC_HEADERS && {
           headers: ETHEREUM_HTTP_RPC_HEADERS,
           redirect: "error",
         },
-      }),
+      ),
     ),
   });
   if (ETHEREUM_ALCHEMY_HTTP_URL) {
     publicHttpBackupClient = createPublicClient({
       chain,
       ccipRead: false,
-      transport: withRedactedErrors(http(ETHEREUM_ALCHEMY_HTTP_URL)),
+      transport: withRedactedErrors(
+        httpWithDeadline(ETHEREUM_ALCHEMY_HTTP_URL),
+      ),
     });
   }
 };
@@ -195,8 +198,8 @@ const isRetriedBlockReadError = (error: unknown) => {
 };
 
 // The only retry layer: viem's is off for the read. At most 4 requests, 1, 2
-// and 4 s apart, and none starts more than 20 s after the first; with viem's
-// 10 s HTTP timeout a read gives up within 30 s.
+// and 4 s apart, and none starts more than 20 s after the first; with each
+// request's 10 s deadline a read gives up within 30 s.
 const LOGGED_BLOCK_READ_ATTEMPTS = 4;
 const LOGGED_BLOCK_FIRST_RETRY_DELAY_MS = 1_000;
 const LOGGED_BLOCK_READ_BUDGET_MS = 20_000;

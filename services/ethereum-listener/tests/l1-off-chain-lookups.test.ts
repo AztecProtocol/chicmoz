@@ -5,7 +5,6 @@ import {
   createPublicClient,
   encodeErrorResult,
   getAddress,
-  http,
   parseAbi,
 } from "viem";
 import {
@@ -17,6 +16,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { httpWithDeadline } from "../src/network-client/client/deadline-transport.js";
 import { withRedactedErrors } from "../src/network-client/client/redacting-transport.js";
 
 const seam = vi.hoisted(() => {
@@ -134,7 +134,9 @@ describe("off-chain lookups", () => {
   // reads below pass with lookups on.
   it("the same read on a client built like the backup, with lookups left on, fetches the gateway", async () => {
     await readUri(
-      createPublicClient({ transport: withRedactedErrors(http(seam.nodeUrl)) }),
+      createPublicClient({
+        transport: withRedactedErrors(httpWithDeadline(seam.nodeUrl)),
+      }),
     );
 
     expect(fetched).toEqual([seam.nodeUrl, gatewayUrl]);

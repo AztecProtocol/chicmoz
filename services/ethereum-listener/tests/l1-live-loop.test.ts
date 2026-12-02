@@ -9,6 +9,7 @@ import { type AddressInfo, createServer as createTcpServer } from "node:net";
 import { GovernanceAbi, RegistryAbi } from "@aztec-foundation/l1-artifacts";
 import {
   type Hex,
+  HttpRequestError,
   encodeFunctionResult,
   getAddress,
   pad,
@@ -123,14 +124,22 @@ const logAt = (
   };
 };
 
-type Reply = { status?: number; body: Record<string, unknown> } | "hang";
+type Reply =
+  | {
+      status?: number;
+      headers?: Record<string, string>;
+      body: Record<string, unknown>;
+    }
+  | "hang"
+  | "hold";
 type Request = { method: string; params: unknown[] };
 
 /**
  * An L1 node over HTTP JSON-RPC. eth_getLogs answers every log of `logs` in
  * the range asked, in the order given and whatever the filter, as a node that
  * cannot be trusted might. `script` may answer any request first; "hang"
- * sends the headers and never the body.
+ * sends the headers and never the body, and "hold" sends nothing until the
+ * test calls the request's entry in `held`.
  */
 const startNode = async () => {
   const chain = {
@@ -141,6 +150,9 @@ const startNode = async () => {
   };
   const requests: Request[] = [];
   const hanging: ServerResponse[] = [];
+  const held: (() => void)[] = [];
+  /** Responses the client closed before the node ended them. */
+  let cut = 0;
   let script: (request: Request) => Reply | undefined = () => undefined;
   const call = (to: string, data: string): Reply => {
     const result =
@@ -163,11 +175,9 @@ const startNode = async () => {
       ? { body: { error: { code: 3, message: "execution reverted" } } }
       : { body: { result } };
   };
-  const answer = (request: Request): Reply => {
-    const scripted = script(request);
-    if (scripted !== undefined) {
-      return scripted;
-    }
+  const answer = (request: Request): Reply =>
+    script(request) ?? standardAnswer(request);
+  const standardAnswer = (request: Request): Reply => {
     const [first] = request.params as [Record<string, string>];
     switch (request.method) {
       case "eth_chainId":
@@ -227,16 +237,27 @@ const startNode = async () => {
         id: number;
       };
       requests.push({ method, params });
-      const reply = answer({ method, params });
-      if (reply === "hang") {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.flushHeaders();
-        hanging.push(res);
-        return;
-      }
-      res.statusCode = reply.status ?? 200;
-      res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ jsonrpc: "2.0", id, ...reply.body }));
+      res.on("close", () => {
+        if (!res.writableEnded) {
+          cut++;
+        }
+      });
+      const send = (reply: Reply) => {
+        if (reply === "hang") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.flushHeaders();
+          hanging.push(res);
+        } else if (reply === "hold") {
+          held.push(() => send(standardAnswer({ method, params })));
+        } else {
+          res.writeHead(reply.status ?? 200, {
+            ...reply.headers,
+            "content-type": "application/json",
+          });
+          res.end(JSON.stringify({ jsonrpc: "2.0", id, ...reply.body }));
+        }
+      };
+      send(answer({ method, params }));
     });
   });
   server.listen(0, "127.0.0.1");
@@ -246,6 +267,8 @@ const startNode = async () => {
     chain,
     requests,
     hanging,
+    held,
+    cut: () => cut,
     script: (next: typeof script) => {
       script = next;
     },
@@ -298,6 +321,21 @@ const until = async (done: () => boolean, what: string) => {
     if (performance.now() - start > UNTIL_MS) {
       throw new Error(`gave up waiting for ${what}`);
     }
+    await new Promise((resolve) => realSetTimeout(resolve, 5));
+  }
+};
+/**
+ * Moves the fake clock 100 ms at a time, `maxMs` at most, until `done`, so a
+ * request in flight meanwhile stays far from its 10 s deadline.
+ */
+const stepUntil = async (done: () => boolean, what: string, maxMs: number) => {
+  const start = performance.now();
+  const startAt = Date.now();
+  while (!done()) {
+    if (performance.now() - start > UNTIL_MS || Date.now() - startAt >= maxMs) {
+      throw new Error(`gave up waiting for ${what}`);
+    }
+    await vi.advanceTimersByTimeAsync(100);
     await new Promise((resolve) => realSetTimeout(resolve, 5));
   }
 };
@@ -371,6 +409,7 @@ afterEach(async () => {
   service = undefined;
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   node?.hanging.forEach((res) => res.destroy());
   await node?.close();
   node = undefined;
@@ -634,6 +673,72 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
       ]);
       expect(status().cursor).toBe(B + 4n);
     });
+
+    // Catches a read whose body stalls after its headers holding the loop
+    // without end: viem's own timeout stops at the headers.
+    it("a handler read whose body stalls after its headers is cut at 10 s, and the log is skipped at its third poll before the next log is delivered", async () => {
+      process.on("unhandledRejection", onUnhandled);
+      const { node } = await load();
+      const B = node.chain.finalized + 1n;
+      node.chain.head = B + 2n;
+      node.chain.logs = [
+        // Without its block's time, so its handler reads the block.
+        logAt("rollup.CheckpointProposed", B, 7, { blockTimestamp: undefined }),
+        logAt("governanceProposer.SignalCast", B + 1n, 3),
+      ];
+      node.script(({ method }) =>
+        method === "eth_getBlockByHash" ? "hang" : undefined,
+      );
+      let fetches = 0;
+      let blockReadHeaders = 0;
+      const realFetch = globalThis.fetch;
+      vi.stubGlobal("fetch", (...args: Parameters<typeof fetch>) => {
+        fetches++;
+        const response = realFetch(...args);
+        if (String(args[1]?.body).includes("eth_getBlockByHash")) {
+          void response.then(
+            () => blockReadHeaders++,
+            () => undefined,
+          );
+        }
+        return response;
+      });
+      let stalls = 0;
+      // Once the client has the headers, only a deadline on the body ends it.
+      const stalled = async () => {
+        stalls++;
+        await until(
+          () => blockReadHeaders === stalls,
+          `the headers of stalled read ${stalls}`,
+        );
+        await vi.advanceTimersByTimeAsync(10_000);
+      };
+
+      await service!.ensureStarted();
+      await vi.advanceTimersByTimeAsync(0);
+      for (let poll = 1; poll <= 3; poll++) {
+        // The block read tries twice, 1 s apart, within its 20 s budget.
+        await stalled();
+        const issued = fetches;
+        await stepUntil(() => fetches > issued, "the second block read", 2_000);
+        await stalled();
+        const delayMs = await pollEnded();
+        if (poll < 3) {
+          await vi.advanceTimersByTimeAsync(delayMs);
+        }
+      }
+
+      expect(delivered()).toEqual([
+        `L1_GOVERNANCE_SIGNAL_CAST_EVENT ${B + 1n}:3`,
+      ]);
+      expect(linesOf("error", /skipped/)).toEqual([
+        expect.stringContaining(
+          `rollup CheckpointProposed in L1 block ${B}, log 7 skipped after 3 failed polls`,
+        ),
+      ]);
+      await until(() => node.cut() === 6, "every stalled read to be closed");
+      expect(unhandled).toEqual([]);
+    });
   });
 
   describe("start", () => {
@@ -773,23 +878,27 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
       expect(node.requests).toHaveLength(requests);
     });
 
-    // Catches a poll pinned by an answer that never completes, and the
-    // abandoned request's rejection ending the process (it runs with
-    // --unhandled-rejections=strict).
-    it("a log read whose answer never completes fails the poll at 30 s, and its later rejection is handled", async () => {
+    // Catches a poll bound only by each read's own deadline, a read it gives
+    // up on left open, and that read's rejection ending the process (it runs
+    // with --unhandled-rejections=strict).
+    it("reads that each answer within their own 10 s still end the poll at 30 s, and the read it gives up on is closed at its own deadline", async () => {
       process.on("unhandledRejection", onUnhandled);
       const { node } = await load();
       node.chain.head = node.chain.finalized + 2n;
-      node.script(({ method }) =>
-        method === "eth_getLogs" ? "hang" : undefined,
-      );
       await service!.ensureStarted();
+      node.script(({ method }) =>
+        LOOP_METHODS.has(method) ? "hold" : undefined,
+      );
       await vi.advanceTimersByTimeAsync(0);
-      await until(() => node.hanging.length === 1, "the log read");
-      // viem's own 10 s timeout ends once the headers are in.
-      await new Promise((resolve) => realSetTimeout(resolve, 200));
+      // The chain id, the head and the finalized block, 9.5 s each.
+      for (let answered = 0; answered < 3; answered++) {
+        await until(() => node.held.length === 1, `read ${answered + 1}`);
+        await vi.advanceTimersByTimeAsync(9_500);
+        node.held.shift()?.();
+      }
+      await until(() => node.held.length === 1, "the log read");
 
-      await vi.advanceTimersByTimeAsync(29_999);
+      await vi.advanceTimersByTimeAsync(1_499);
       expect(waiting()).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
       expect(await pollEnded()).toBe(12_000);
@@ -797,9 +906,39 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
         expect.stringMatching(/^L1 live event poll failed \(timeout: /),
       ]);
 
-      node.hanging.forEach((res) => res.destroy());
-      await new Promise((resolve) => realSetTimeout(resolve, 200));
+      expect(node.cut()).toBe(0);
+      await vi.advanceTimersByTimeAsync(8_500);
+      await until(() => node.cut() === 1, "the log read to be closed");
       expect(unhandled).toEqual([]);
+    });
+
+    // Catches a node's Retry-After stretching viem's pauses between retries,
+    // which would leave a handler's read without a bound.
+    it("a read answered 429 with an hour's Retry-After is tried 4 times within 2 s, then fails", async () => {
+      const { node } = await load();
+      node.script(({ method }) =>
+        method === "eth_getTransactionByHash"
+          ? { status: 429, headers: { "retry-after": "3600" }, body: {} }
+          : undefined,
+      );
+      const { getPublicHttpClient } = await import(
+        "../src/network-client/client/index.js"
+      );
+      let failure: unknown;
+      void getPublicHttpClient()
+        .getTransaction({ hash: pad("0x1") })
+        .catch((error: unknown) => {
+          failure = error;
+        });
+
+      // Pauses of 150, 300 and 600 ms.
+      await stepUntil(() => failure !== undefined, "the read to fail", 2_000);
+      expect(failure).toBeInstanceOf(HttpRequestError);
+      expect(
+        node.requests.filter(
+          ({ method }) => method === "eth_getTransactionByHash",
+        ),
+      ).toHaveLength(4);
     });
 
     // Catches a poll that hangs without a word.
