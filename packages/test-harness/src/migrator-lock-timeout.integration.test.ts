@@ -166,6 +166,12 @@ it.concurrent(
         cwd,
         migratorEnv(db, { PGOPTIONS: "-c lock_timeout=0" }),
       );
+      const retrying = migrator.matched(
+        /Attempt 2: lock_timeout 10s, backend (\d+)\n/,
+        60_000,
+      );
+      // Also awaited below; handled here so a test that fails first leaves no unhandled rejection.
+      retrying.catch(() => undefined);
       const [first, timedOut] = await Promise.all([
         migrator.matched(
           /Attempt 1: lock_timeout 10s, backend (\d+)\n/,
@@ -187,13 +193,12 @@ it.concurrent(
       expect(before.rows).toEqual([{ t: null }]);
 
       await holder.query("COMMIT");
-      expect(await migrator.exit, migrator.output()).toBe(0);
+      const retry = await retrying;
+      // The retry waits 5 s after the 10 s lock wait, so queued traffic drains first.
+      expect(retry.at - started).toBeGreaterThanOrEqual(14_000);
       // A failed attempt's session is closed, so the retry runs on a new one.
-      const retry = await migrator.matched(
-        /Attempt 2: lock_timeout 10s, backend (\d+)\n/,
-        0,
-      );
       expect(retry.match[1]).not.toBe(first.match[1]);
+      expect(await migrator.exit, migrator.output()).toBe(0);
       expect(await appliedMigrations(stack, db)).toHaveLength(1);
       const after = await probe.query(
         `SELECT to_regclass('public.applied_first') AS t,
@@ -248,6 +253,34 @@ it.concurrent(
         `SELECT to_regclass('public.keep_me') AS t`,
       );
       expect(kept.rows).toEqual([{ t: "keep_me" }]);
+    } finally {
+      migrator?.child.kill();
+      await holder.end();
+      await probe.end();
+      writeFileSync(join(stack.runDir, `${db}.log`), migrator?.output() ?? "");
+    }
+  },
+);
+
+it.concurrent(
+  "fails the run, rather than crashing, when the server ends its session mid-attempt",
+  async ({ expect }) => {
+    const db = "migrator_terminated";
+    const { cwd, probe, holder } = await prepare(db);
+    let migrator: ReturnType<typeof startMigrator> | undefined;
+    try {
+      await holder.query(`CREATE TABLE "contended" ("id" integer)`);
+      await holder.query("BEGIN");
+      await holder.query(`SELECT * FROM "contended"`);
+
+      migrator = startMigrator(cwd, migratorEnv(db, {}));
+      const waiting = await lockWaiter(probe, db, "%ALTER TABLE%");
+      expect(waiting, migrator.output()).toBeDefined();
+      await probe.query("SELECT pg_terminate_backend($1)", [waiting]);
+
+      expect(await migrator.exit, migrator.output()).toBe(1);
+      expect(migrator.output()).toContain("🐘 Migrator connection failed");
+      expect(migrator.output()).not.toContain("Unhandled 'error' event");
     } finally {
       migrator?.child.kill();
       await holder.end();
