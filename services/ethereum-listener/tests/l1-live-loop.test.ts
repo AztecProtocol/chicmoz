@@ -663,6 +663,37 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
       ]);
     });
 
+    // Catches a start again that keeps the failures of the logs it reads
+    // again, so a log that had failed is skipped at its first failure after it.
+    it("after a start again, a log that had failed twice is skipped only at its third failure after it", async () => {
+      const { node } = await load();
+      const { head, finalized } = node.chain;
+      const B = finalized + 1n;
+      node.chain.head = B + 2n;
+      // Its proposal read reverts.
+      node.chain.logs = [logAt("governance.VoteCast", B, 1)];
+      await startLoop();
+      await nextPoll();
+      expect(status().failingLogs).toBe(1);
+
+      node.chain.head = B - 100n;
+      node.chain.finalized = B - 110n;
+      for (let poll = 0; poll < 3; poll++) {
+        await nextPoll();
+      }
+      expect(linesOf("error", /starting again/)).toHaveLength(1);
+      expect(status().failingLogs).toBe(0);
+
+      node.chain.head = head;
+      node.chain.finalized = finalized;
+      await nextPoll();
+      await nextPoll();
+      expect(status().cursor).toBe(finalized);
+      expect(linesOf("error", /skipped/)).toEqual([]);
+      await nextPoll();
+      expect(linesOf("error", /skipped/)).toHaveLength(1);
+    });
+
     // Catches far-below polls apart from each other counted as in a row, which
     // republishes the unfinalized blocks on lagging answers alone.
     it.each([
@@ -795,6 +826,26 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
         ),
       ]);
       expect(status().cursor).toBe(B + 4n);
+    });
+
+    // Catches failures kept for logs the loop has moved past, which grow
+    // without end while handlers fail in blocks that finality then passes.
+    it("a log whose handler fails is forgotten once the finalized block passes it", async () => {
+      const { node } = await load();
+      const B = node.chain.finalized + 1n;
+      node.chain.head = B + 10n;
+      // Each one's proposal read reverts.
+      node.chain.logs = [0n, 1n, 2n, 3n, 4n].map((k) =>
+        logAt("governance.VoteCast", B + k, 1),
+      );
+
+      await startLoop();
+      for (const k of [0n, 1n, 2n, 3n]) {
+        node.chain.finalized = B + k;
+        await nextPoll();
+      }
+      expect(status().cursor).toBe(B + 3n);
+      expect(status().failingLogs).toBe(1);
     });
 
     // Catches a read whose body stalls after its headers holding the loop

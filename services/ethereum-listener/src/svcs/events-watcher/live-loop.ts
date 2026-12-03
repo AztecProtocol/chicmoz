@@ -168,9 +168,18 @@ export const createLiveLoop = ({
   let polling: Promise<void> | undefined;
   let watchdog: ReturnType<typeof setInterval> | undefined;
   let stage: Stage = { name: "reading" };
-  /** Failed deliveries of each log, until the cursor passes its block. */
+  /** Failed deliveries of each log in a block after the cursor. */
   const strikes = new Map<string, { blockNumber: bigint; count: number }>();
   const outage = createOutageReport({ subject: "L1 live event poll" });
+
+  const moveCursor = (to: bigint) => {
+    cursor = to;
+    for (const [key, { blockNumber }] of strikes) {
+      if (blockNumber <= to) {
+        strikes.delete(key);
+      }
+    }
+  };
 
   const read = async (
     deadlineAt: number,
@@ -287,7 +296,7 @@ export const createLiveLoop = ({
       }
       // Every log of the earlier blocks was handled.
       if (cursor === undefined || log.blockNumber - 1n > cursor) {
-        cursor = log.blockNumber - 1n;
+        moveCursor(log.blockNumber - 1n);
       }
       throw new PollHold(
         error instanceof PublishError ? "publish" : "handler",
@@ -341,13 +350,14 @@ export const createLiveLoop = ({
         `L1 live events: the head has been more than ${FAR_BEHIND} blocks below block ${cursor}, the last handled, for ${FAR_BELOW_POLLS} polls, and is ${head}; starting again after the finalized block`,
       );
       farBelowPolls = 0;
+      strikes.clear();
     }
-    cursor = from;
-    if (target <= cursor) {
+    moveCursor(from);
+    if (target <= from) {
       return "caught up";
     }
-    const fromBlock = cursor + 1n;
-    const toBlock = target - cursor > MAX_RANGE ? cursor + MAX_RANGE : target;
+    const fromBlock = from + 1n;
+    const toBlock = target - from > MAX_RANGE ? from + MAX_RANGE : target;
     const answer = await read(deadlineAt, "eth_getLogs", [
       {
         fromBlock: toHex(fromBlock),
@@ -371,12 +381,7 @@ export const createLiveLoop = ({
         delivered.set(eventName, (delivered.get(eventName) ?? 0) + 1);
       }
     }
-    cursor = toBlock;
-    for (const [key, { blockNumber }] of strikes) {
-      if (blockNumber <= toBlock) {
-        strikes.delete(key);
-      }
-    }
+    moveCursor(toBlock);
     if (delivered.size > 0) {
       logger.info(
         `L1 live events of blocks ${fromBlock} to ${toBlock}: ${[...delivered].map(([eventName, count]) => `${eventName} ${count}`).join(", ")}`,
@@ -471,7 +476,7 @@ export const createLiveLoop = ({
       // A poll stuck past the wait would otherwise go on reporting.
       clearInterval(watchdog);
     },
-    status: () => ({ cursor, nextPollAt, stopped }),
+    status: () => ({ cursor, nextPollAt, stopped, failingLogs: strikes.size }),
   };
 };
 
