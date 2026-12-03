@@ -137,7 +137,11 @@ export const startServices = (
         INSTANCE_NAME: "smoke-ethereum-listener",
         LISTEN_FOR_BLOCKS: "true",
         ETHEREUM_HTTP_RPC_URL: anvilUrl,
-        ETHEREUM_WS_RPC_URL: anvilUrl.replace(/^http/, "ws"),
+        // Polls as often as allowed: with the default 12 s, the live loop can
+        // fall more than 32 blocks behind this anvil and skip to its finalized
+        // block, two behind the head, leaving the blocks between to the
+        // finalized poller.
+        L1_LIVE_POLL_INTERVAL_MS: "1000",
       };
     },
     "aztec-listener": () => ({

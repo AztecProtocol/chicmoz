@@ -150,6 +150,23 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 });
 
+/**
+ * The client module imported afresh with ETHEREUM_HTTP_RPC_HEADERS set to
+ * `headers`, or unset, and initialized; the next import reads the usual ones.
+ */
+const freshClient = async (headers: string | undefined) => {
+  vi.stubEnv("ETHEREUM_HTTP_RPC_HEADERS", headers);
+  vi.resetModules();
+  try {
+    const fresh = await import("../src/network-client/client/index.js");
+    fresh.initClient();
+    return fresh;
+  } finally {
+    vi.stubEnv("ETHEREUM_HTTP_RPC_HEADERS", JSON.stringify(HEADERS));
+    vi.resetModules();
+  }
+};
+
 const sentHeaders = (server: Server) =>
   server.requests.map((headers) => [
     headers["x-api-key"],
@@ -173,17 +190,38 @@ describe("ETHEREUM_HTTP_RPC_HEADERS", () => {
     expect(sentHeaders(backup)).toEqual([[undefined, undefined, undefined]]);
   });
 
-  // Catches a redirect followed with the headers to wherever it points.
-  it("a redirect to another origin fails the request, and that origin gets no request", async () => {
-    const error: unknown = await client
-      .getPublicHttpClient()
-      .request({ method: "test_redirect" } as never, { retryCount: 0 })
-      .catch((e: unknown) => e);
+  // Catches a redirect followed, with the headers when there are any, to
+  // wherever it points.
+  it.each([
+    {
+      name: "shared client, with the headers",
+      origin: () => node,
+      get: () => Promise.resolve(client.getPublicHttpClient()),
+    },
+    {
+      name: "shared client, without headers",
+      origin: () => node,
+      get: async () => (await freshClient(undefined)).getPublicHttpClient(),
+    },
+    {
+      name: "backup client",
+      origin: () => backup,
+      get: () => Promise.resolve(client.getPublicHttpBackupClient()!),
+    },
+  ])(
+    "a redirect to another origin fails a request of the $name, and that origin gets no request",
+    async ({ origin, get }) => {
+      const error: unknown = await (
+        await get()
+      )
+        .request({ method: "test_redirect" } as never, { retryCount: 0 })
+        .catch((e: unknown) => e);
 
-    expect(error).toBeInstanceOf(HttpRequestError);
-    expect(node.requests).toHaveLength(1);
-    expect(elsewhere.requests).toEqual([]);
-  });
+      expect(error).toBeInstanceOf(HttpRequestError);
+      expect(origin().requests).toHaveLength(1);
+      expect(elsewhere.requests).toEqual([]);
+    },
+  );
 
   // Catches a key echoed by the node reaching a log through the error.
   it("a failed request's error keeps no response headers and no header value", async () => {
@@ -248,17 +286,8 @@ describe("ETHEREUM_HTTP_RPC_HEADERS", () => {
       "X-tenant-1234": "1",
       "X-Region": "eu",
     };
-    vi.stubEnv("ETHEREUM_HTTP_RPC_HEADERS", JSON.stringify(collision));
-    vi.resetModules();
     seam.warnings.splice(0);
-    try {
-      // A fresh module graph reads the environment again.
-      const fresh = await import("../src/network-client/client/index.js");
-      fresh.initClient();
-    } finally {
-      vi.stubEnv("ETHEREUM_HTTP_RPC_HEADERS", JSON.stringify(HEADERS));
-      vi.resetModules();
-    }
+    await freshClient(JSON.stringify(collision));
 
     const warnings = shortValueWarnings(seam.warnings);
     expect(warnings).toEqual([

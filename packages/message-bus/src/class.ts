@@ -33,6 +33,17 @@ export type Heartbeat = EachMessagePayload["heartbeat"];
 
 type TopicCallback = (event: object, heartbeat: Heartbeat) => Promise<void>;
 
+/**
+ * A publish whose message BSON cannot serialize. Unlike every other publish
+ * failure it does not depend on the broker: the same message fails again.
+ */
+export class MessageSerializationError extends Error {
+  constructor(topic: string, options: { cause: unknown }) {
+    super(`a message for topic ${topic} cannot be serialized`, options);
+    this.name = "MessageSerializationError";
+  }
+}
+
 export type MBConsumer = {
   consumer: Consumer;
   topicCallbacks: Record<string, TopicCallback>;
@@ -183,10 +194,15 @@ export class MessageBus {
     // `disconnect()` may have started while the connect was in flight.
     this.throwIfShutdown();
 
-    const kafkaMessages: Message[] = messages.map((m) => ({
-      key,
-      value: Buffer.from(BSON.serialize({ data: m })),
-    }));
+    let kafkaMessages: Message[];
+    try {
+      kafkaMessages = messages.map((m) => ({
+        key,
+        value: Buffer.from(BSON.serialize({ data: m })),
+      }));
+    } catch (error) {
+      throw new MessageSerializationError(topic, { cause: error });
+    }
 
     await this.#producer!.send({ topic, messages: kafkaMessages });
   }

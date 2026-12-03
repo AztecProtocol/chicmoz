@@ -2,7 +2,11 @@ import { type Logger } from "@chicmoz-pkg/logger-server";
 import { BSON } from "bson";
 import { type Consumer, type ConsumerConfig, type Producer } from "kafkajs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { type Heartbeat, MessageBus } from "./class.js";
+import {
+  type Heartbeat,
+  MessageBus,
+  MessageSerializationError,
+} from "./class.js";
 
 const { producer, consumer, newProducer, newConsumer } = vi.hoisted(() => {
   const producer = {
@@ -85,6 +89,22 @@ describe("MessageBus", () => {
     expect(newProducer).toHaveBeenCalledTimes(1);
     expect(producer.connect).toHaveBeenCalledTimes(2);
     expect(producer.send).toHaveBeenCalledTimes(1);
+  });
+
+  // Catches a serialization failure that a caller cannot tell from a broker
+  // failure, which a later attempt may clear.
+  it("rejects a message BSON cannot serialize with a MessageSerializationError and sends nothing", async () => {
+    const mb = newMessageBus();
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+
+    const error: unknown = await mb
+      .publish("topic", circular)
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(MessageSerializationError);
+    expect((error as Error).cause).toBeInstanceOf(Error);
+    expect(producer.send).not.toHaveBeenCalled();
   });
 
   it("sends nothing once disconnect starts during the producer's connect", async () => {

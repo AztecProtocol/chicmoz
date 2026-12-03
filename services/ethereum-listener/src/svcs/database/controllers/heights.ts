@@ -9,20 +9,19 @@ export type PartialDbError = {
   detail: string;
 };
 
+/** The finalized poller's height of one event stream, stored when a batch ends. */
 export const inMemoryHeightTracker = async ({
   contractAddress,
   contractName,
   eventName,
-  isFinalized,
   latestHeight,
 }: {
   contractAddress: string;
   contractName: string;
   eventName: string;
-  isFinalized: boolean;
   latestHeight: bigint;
 }) => {
-  const { latestPendingHeight, latestFinalizedHeight } = await getHeights({
+  const { latestFinalizedHeight: lastProcessedHeight } = await getHeights({
     contractName,
     contractAddress,
     eventName,
@@ -33,18 +32,13 @@ export const inMemoryHeightTracker = async ({
     overrideStoreHeight = height;
   };
 
-  const lastProcessedHeight = isFinalized
-    ? latestFinalizedHeight
-    : latestPendingHeight;
-
   const genesisBlock = await getEarliestRollupBlockNumber();
   let memoryHeight =
     lastProcessedHeight < genesisBlock ? genesisBlock : lastProcessedHeight;
   const lastProcessedHeightClamped =
     lastProcessedHeight < genesisBlock ? genesisBlock : lastProcessedHeight;
-  const finalizedString = isFinalized ? "✅" : "💤";
   logger.info(
-    `START ${lastProcessedHeightClamped} ${finalizedString} ${contractName} ${eventName}`,
+    `START ${lastProcessedHeightClamped} ✅ ${contractName} ${eventName}`,
   );
   const updateMemory = (newHeight: bigint) => {
     if (newHeight > memoryHeight) {
@@ -54,15 +48,12 @@ export const inMemoryHeightTracker = async ({
   const getMemoryHeight = () => memoryHeight;
 
   const updateDb = async () => {
-    logger.info(
-      `END   ${memoryHeight} ${finalizedString} ${contractName} ${eventName}`,
-    );
+    logger.info(`END   ${memoryHeight} ✅ ${contractName} ${eventName}`);
     await setHeight({
       contractName,
       contractAddress,
       eventName,
       height: overrideStoreHeight ?? memoryHeight,
-      isFinalized,
     });
   };
   const resumeFrom =
@@ -72,13 +63,7 @@ export const inMemoryHeightTracker = async ({
   return {
     updateHeight: updateMemory,
     storeHeight: updateDb,
-    // Blocks up to latestHeight, the finalized block, are the finalized
-    // poller's: a live watcher's first eth_getLogs spans from its start to the
-    // tip, which endpoints that cap the range refuse on every poll.
-    fromBlock:
-      !isFinalized && resumeFrom <= latestHeight
-        ? latestHeight + 1n
-        : resumeFrom,
+    fromBlock: resumeFrom,
     getMemoryHeight,
     setOverrideStoreHeight,
   };
@@ -89,41 +74,21 @@ export const setHeight = async ({
   contractAddress,
   eventName,
   height,
-  isFinalized,
 }: {
   contractName: string;
   contractAddress: string;
   eventName: string;
   height: bigint;
-  isFinalized: boolean;
 }) => {
   const now = new Date();
-  const insertValues = isFinalized
-    ? {
-        latestFinalizedHeight: height,
-        finalizedHeightLastUpdated: now,
-      }
-    : {
-        latestPendingHeight: height,
-        pendingHeightLastUpdated: now,
-      };
-  const updateValues = isFinalized
-    ? {
-        latestFinalizedHeight: sql<bigint>`greatest(${heightsTable.latestFinalizedHeight}, ${height})`,
-        finalizedHeightLastUpdated: now,
-      }
-    : {
-        latestPendingHeight: sql<bigint>`greatest(${heightsTable.latestPendingHeight}, ${height})`,
-        pendingHeightLastUpdated: now,
-      };
-
   await db()
     .insert(heightsTable)
     .values({
       contractName,
       contractAddress,
       eventName,
-      ...insertValues,
+      latestFinalizedHeight: height,
+      finalizedHeightLastUpdated: now,
     })
     .onConflictDoUpdate({
       target: [
@@ -131,7 +96,10 @@ export const setHeight = async ({
         heightsTable.contractAddress,
         heightsTable.eventName,
       ],
-      set: updateValues,
+      set: {
+        latestFinalizedHeight: sql<bigint>`greatest(${heightsTable.latestFinalizedHeight}, ${height})`,
+        finalizedHeightLastUpdated: now,
+      },
     });
 };
 

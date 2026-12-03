@@ -70,5 +70,3 @@ export type AztecContract =
   | FeeJuicePortalContract
   | GovernanceContract
   | GovernanceProposerContract;
-
-export type UnwatchCallback = () => void;

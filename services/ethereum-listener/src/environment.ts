@@ -6,15 +6,62 @@ export const BLOCK_POLL_INTERVAL_MS =
 export const LISTEN_FOR_BLOCKS = process.env.LISTEN_FOR_BLOCKS === "true";
 export const LISTENER_DISABLED = process.env.LISTENER_DISABLED === "true";
 
-export const ETHEREUM_HTTP_RPC_URL =
-  process.env.ETHEREUM_HTTP_RPC_URL ?? "http://anvil-ethereum-node:8545";
-export const ETHEREUM_WS_RPC_URL =
-  process.env.ETHEREUM_WS_RPC_URL ?? "ws://anvil-ethereum-node:8545";
+// The message names the variable and the rule only: a URL may carry a key.
+const refuse = (variable: string, rule: string): never => {
+  throw new Error(`${variable} is refused: ${rule}`);
+};
+
+const httpUrl = (variable: string, raw: string) => {
+  let protocol: string | undefined;
+  try {
+    protocol = new URL(raw).protocol;
+  } catch {
+    protocol = undefined;
+  }
+  return protocol === "http:" || protocol === "https:"
+    ? raw
+    : refuse(variable, "not an http or https URL");
+};
+
+export const ETHEREUM_HTTP_RPC_URL = httpUrl(
+  "ETHEREUM_HTTP_RPC_URL",
+  process.env.ETHEREUM_HTTP_RPC_URL ?? "http://anvil-ethereum-node:8545",
+);
+/** Set for a WebSocket client this service no longer has; it is not read. */
+export const ETHEREUM_WS_RPC_URL_IS_SET = Boolean(
+  process.env.ETHEREUM_WS_RPC_URL,
+);
 export const ETHEREUM_HTTP_RPC_HEADERS = parseRpcHeaders(
   process.env.ETHEREUM_HTTP_RPC_HEADERS,
 );
 
-export const ETHEREUM_ALCHEMY_HTTP_URL = process.env.ETHEREUM_ALCHEMY_HTTP_URL;
+const MIN_L1_LIVE_POLL_INTERVAL_MS = 1_000;
+// Well inside a timer's limit: Node runs a longer timeout after 1 ms.
+const MAX_L1_LIVE_POLL_INTERVAL_MS = 600_000;
+
+const pollIntervalMs = (raw: string | undefined) => {
+  if (raw === undefined || raw === "") {
+    return 12_000;
+  }
+  const ms = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  return Number.isSafeInteger(ms) &&
+    ms >= MIN_L1_LIVE_POLL_INTERVAL_MS &&
+    ms <= MAX_L1_LIVE_POLL_INTERVAL_MS
+    ? ms
+    : refuse(
+        "L1_LIVE_POLL_INTERVAL_MS",
+        `not an integer number of milliseconds from ${MIN_L1_LIVE_POLL_INTERVAL_MS} to ${MAX_L1_LIVE_POLL_INTERVAL_MS}`,
+      );
+};
+
+/** Time between two polls of the live L1 event loop once it has caught up. */
+export const L1_LIVE_POLL_INTERVAL_MS = pollIntervalMs(
+  process.env.L1_LIVE_POLL_INTERVAL_MS,
+);
+
+export const ETHEREUM_ALCHEMY_HTTP_URL = process.env.ETHEREUM_ALCHEMY_HTTP_URL
+  ? httpUrl("ETHEREUM_ALCHEMY_HTTP_URL", process.env.ETHEREUM_ALCHEMY_HTTP_URL)
+  : undefined;
 
 export const L2_NETWORK_ID: L2NetworkId = l2NetworkIdSchema.parse(
   process.env.L2_NETWORK_ID,

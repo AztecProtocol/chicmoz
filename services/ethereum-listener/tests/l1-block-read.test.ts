@@ -270,7 +270,6 @@ describe("L1 event block timestamp", () => {
       );
       const { onLogs, onError } = callbacks.l2BlockProposedEventCallbacks(live);
 
-      // As the watcher wires its callbacks (watch-events.ts).
       await onLogs([
         proposalAt(first, 33600n),
         proposalAt(second, 33601n),

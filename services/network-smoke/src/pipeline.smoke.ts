@@ -46,6 +46,19 @@ const latestHeight = async () =>
 // will be redelivered (packages/message-bus/src/class.ts).
 const HANDLER_FAILURE = /Provided callback for topic (\S+) failed/;
 
+// The explorer-api's line for an L1 proposal it consumed; 💤 marks a frame not
+// yet finalized, which only the ethereum-listener's live loop publishes.
+const liveProposalLine = ({
+  l1BlockNumber,
+  checkpointNumber,
+  archive,
+}: {
+  l1BlockNumber: bigint;
+  checkpointNumber: number;
+  archive: string;
+}) =>
+  `🎓 l1BlockNumber: ${l1BlockNumber} 💤 L1L2BlockProposed checkpointNumber: ${checkpointNumber} archive: ${archive}`.toLowerCase();
+
 describe("explorer pipeline on a local Aztec network", () => {
   let ws: WsClient;
   let sent: SentTx;
@@ -162,6 +175,34 @@ describe("explorer pipeline on a local Aztec network", () => {
         expect(mismatches).toEqual([]);
       },
       { timeout: 120_000, interval: 3_000 },
+    );
+  });
+
+  it("delivers the transaction's L1 proposal through the live L1 loop", async () => {
+    // The block's own CheckpointProposed log carries its archive.
+    const { archive, checkpointNumber, proposal } = ownBlock();
+    if (!proposal) {
+      throw new Error(
+        `the oracle has no proposal for block ${sent.blockNumber}`,
+      );
+    }
+    const line = liveProposalLine({
+      l1BlockNumber: proposal.l1BlockNumber,
+      checkpointNumber,
+      archive,
+    });
+    await vi.waitFor(
+      () => {
+        const consumed = readFileSync(
+          join(endpoints.logDir, "explorer-api.log"),
+          "utf8",
+        ).toLowerCase();
+        expect(
+          consumed.includes(line),
+          `the explorer-api logged "${line}"`,
+        ).toBe(true);
+      },
+      { timeout: 60_000, interval: 1_000 },
     );
   });
 

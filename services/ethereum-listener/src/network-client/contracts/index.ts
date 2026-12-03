@@ -11,27 +11,14 @@ import { controllers as dbControllers } from "../../svcs/database/index.js";
 import {
   getLatestFinalizedHeight,
   getPublicHttpClient,
-  getPublicWsClient,
 } from "../client/index.js";
 import { getAllContractsEvents } from "./get-events.js";
-import {
-  type AztecContracts,
-  type UnwatchCallback,
-  getTypedContract,
-} from "./utils.js";
-import { watchAllContractsEvents } from "./watch-events.js";
+import { type AztecContracts, getTypedContract } from "./utils.js";
 import { queryStakingStateAndEmitUpdates } from "../client/get-attester-view.js";
 
-type L1ContractsTransport = "http" | "ws";
-
-export const getL1Contracts = async ({
-  transport = "http",
-}: {
-  transport?: L1ContractsTransport;
-} = {}): Promise<AztecContracts> => {
+export const getL1Contracts = async (): Promise<AztecContracts> => {
   const dbContracts = await dbControllers.getL1Contracts();
-  const publicClient =
-    transport === "ws" ? getPublicWsClient() : getPublicHttpClient();
+  const publicClient = getPublicHttpClient();
 
   // Resolve governance address from registry, then governanceProposer from governance
   const rollupContract = getTypedContract(
@@ -83,12 +70,6 @@ export const getL1Contracts = async ({
     governance: governanceContract,
     governanceProposer: governanceProposerContract,
   };
-};
-
-export const startContractWatchers = async (): Promise<UnwatchCallback> => {
-  const contracts = await getL1Contracts({ transport: "ws" });
-  const latestHeight = await getLatestFinalizedHeight();
-  return watchAllContractsEvents({ contracts, latestHeight });
 };
 
 export const getFinalizedContractEvents = async () => {

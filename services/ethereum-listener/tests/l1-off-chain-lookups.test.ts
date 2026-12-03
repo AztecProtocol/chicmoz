@@ -5,7 +5,6 @@ import {
   createPublicClient,
   encodeErrorResult,
   getAddress,
-  http,
   parseAbi,
 } from "viem";
 import {
@@ -17,6 +16,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { httpWithDeadline } from "../src/network-client/client/deadline-transport.js";
 import { withRedactedErrors } from "../src/network-client/client/redacting-transport.js";
 
 const seam = vi.hoisted(() => {
@@ -27,21 +27,9 @@ const seam = vi.hoisted(() => {
   vi.stubEnv("ETHEREUM_HTTP_RPC_URL", nodeUrl);
   vi.stubEnv("ETHEREUM_ALCHEMY_HTTP_URL", backupUrl);
   vi.stubEnv("ETHEREUM_HTTP_RPC_HEADERS", undefined);
-  return {
-    nodeUrl,
-    backupUrl,
-    /** The client each WebSocket watcher polls with. */
-    watcherClients: [] as { ccipRead?: unknown }[],
-  };
+  return { nodeUrl, backupUrl };
 });
 
-vi.mock("viem/actions", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  watchContractEvent: (watcherClient: { ccipRead?: unknown }) => {
-    seam.watcherClients.push(watcherClient);
-    return () => undefined;
-  },
-}));
 vi.mock("@chicmoz-pkg/message-bus", () => ({
   publishMessage: () => Promise.resolve(),
   generateSvc: () => ({}),
@@ -146,7 +134,9 @@ describe("off-chain lookups", () => {
   // reads below pass with lookups on.
   it("the same read on a client built like the backup, with lookups left on, fetches the gateway", async () => {
     await readUri(
-      createPublicClient({ transport: withRedactedErrors(http(seam.nodeUrl)) }),
+      createPublicClient({
+        transport: withRedactedErrors(httpWithDeadline(seam.nodeUrl)),
+      }),
     );
 
     expect(fetched).toEqual([seam.nodeUrl, gatewayUrl]);
@@ -172,27 +162,11 @@ describe("off-chain lookups", () => {
     },
   );
 
-  // Catches a client, or the copy of the WebSocket client its watchers poll
-  // with, that drops the setting.
-  it("every client, and the client WebSocket watchers poll with, has them turned off", () => {
-    const webSocket = client.getPublicWsClient();
-    const unwatch = webSocket.watchContractEvent({
-      address: contract,
-      abi: parseAbi(["event Foo()"]),
-      onLogs: () => undefined,
-    });
-    unwatch();
-
+  // Catches a client that drops the setting.
+  it("every client has them turned off", () => {
     expect({
-      webSocket: webSocket.ccipRead,
-      webSocketWatchers: seam.watcherClients.map(({ ccipRead }) => ccipRead),
       http: client.getPublicHttpClient().ccipRead,
       backupHttp: client.getPublicHttpBackupClient()?.ccipRead,
-    }).toEqual({
-      webSocket: false,
-      webSocketWatchers: [false],
-      http: false,
-      backupHttp: false,
-    });
+    }).toEqual({ http: false, backupHttp: false });
   });
 });
