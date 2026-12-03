@@ -57,8 +57,9 @@ export const blockHashOf = (blockNumber: bigint) =>
  * answers the logs of `logs` that a node's filter keeps (any of the
  * addresses, any of the first topics, the block range), in the order given;
  * `eth_getBlockByHash` answers a time from a block hash made by `blockHashOf`;
- * `eth_call` asks `call`. `script` may answer any call first. Every call is
- * recorded in `calls`.
+ * `eth_getBlockByNumber` answers `finalized` for any tag; `eth_call` asks
+ * `call`. `script` may answer any call first. Every call is recorded in
+ * `calls`.
  */
 export const createFakeL1Node = ({
   url,
@@ -70,6 +71,7 @@ export const createFakeL1Node = ({
   const logs: RawLog[] = [];
   const calls: RpcCall[] = [];
   let script: (call: RpcCall) => Reply | undefined = () => undefined;
+  let finalized = 0n;
 
   const getLogs = (filter: LogFilter): RawLog[] => {
     const addresses = asList(filter.address)?.map((a) => a.toLowerCase());
@@ -100,6 +102,14 @@ export const createFakeL1Node = ({
             timestamp: toHex(
               BLOCK_ZERO_SECONDS + hexToBigInt(params[0] as Hex) * 12n,
             ),
+          },
+        };
+      case "eth_getBlockByNumber":
+        return {
+          result: {
+            number: toHex(finalized),
+            hash: blockHashOf(finalized),
+            timestamp: toHex(BLOCK_ZERO_SECONDS + finalized * 12n),
           },
         };
       case "eth_call": {
@@ -145,6 +155,9 @@ export const createFakeL1Node = ({
     fetch: fetchStub,
     setScript: (next: (call: RpcCall) => Reply | undefined) => {
       script = next;
+    },
+    setFinalized: (blockNumber: bigint) => {
+      finalized = blockNumber;
     },
     callsOf: (method: string) => calls.filter((c) => c.method === method),
   };

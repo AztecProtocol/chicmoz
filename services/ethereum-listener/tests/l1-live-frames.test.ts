@@ -209,7 +209,7 @@ const callKey = (address: string, data: string, block: unknown) =>
   `${address.toLowerCase()} ${data} ${String(block)}`;
 const read = (
   address: string,
-  block: bigint | "latest" | "finalized",
+  block: bigint | "latest",
   signature: string,
   args: bigint[],
   result: Hex,
@@ -251,10 +251,9 @@ const proposals = [
 // By address, calldata and block tag: a read with other arguments or at
 // another block is unexpected.
 const CALLS = new Map<string, Hex>([
-  // The governance addresses are kept, so they are read where no reorg reaches.
   read(
     registryAddress,
-    "finalized",
+    "latest",
     "getGovernance()",
     [],
     encodeFunctionResult({
@@ -263,19 +262,16 @@ const CALLS = new Map<string, Hex>([
       result: governance,
     }),
   ),
-  ...(["finalized", "latest"] as const).map((block) =>
-    // At latest too: the Proposed handler reads it itself.
-    read(
-      governance,
-      block,
-      "governanceProposer()",
-      [],
-      encodeFunctionResult({
-        abi: GovernanceAbi,
-        functionName: "governanceProposer",
-        result: governanceProposer,
-      }),
-    ),
+  read(
+    governance,
+    "latest",
+    "governanceProposer()",
+    [],
+    encodeFunctionResult({
+      abi: GovernanceAbi,
+      functionName: "governanceProposer",
+      result: governanceProposer,
+    }),
   ),
   ...proposals.flatMap(({ id, state, totalPower, ...proposal }) => [
     read(

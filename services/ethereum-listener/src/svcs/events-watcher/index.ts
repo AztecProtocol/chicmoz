@@ -3,7 +3,7 @@ import { getL1NetworkId } from "@chicmoz-pkg/types";
 import { L1_LIVE_POLL_INTERVAL_MS, L2_NETWORK_ID } from "../../environment.js";
 import { logger } from "../../logger.js";
 import { getPublicHttpClient } from "../../network-client/client/index.js";
-import { getL1Contracts } from "../../network-client/contracts/index.js";
+import { getLiveL1Contracts } from "../../network-client/contracts/index.js";
 import { refusePublishes } from "../message-bus/index.js";
 import { type LiveLoop, type RawRequest, createLiveLoop } from "./live-loop.js";
 import { buildLiveRoutes } from "./routes.js";
@@ -16,7 +16,7 @@ const start = async () => {
   if (shuttingDown) {
     return;
   }
-  const routes = buildLiveRoutes(await getL1Contracts());
+  const routes = buildLiveRoutes(await getLiveL1Contracts());
   if (shuttingDown) {
     return;
   }

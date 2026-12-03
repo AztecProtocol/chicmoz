@@ -67,7 +67,7 @@ const deliver = async (
     own.length > 0 &&
     GOVERNANCE_ADDRESS_EVENTS.has(`${route.contractName} ${route.eventName}`)
   ) {
-    forgetGovernanceAddresses();
+    forgetGovernanceAddresses(toBlock);
   }
   return own.length;
 };

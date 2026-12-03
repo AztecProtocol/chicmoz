@@ -319,7 +319,7 @@ describe("node limits on a log query", () => {
     "query returned more than 10000 results",
     "Requested range exceeds maximum RPC range limit",
     "block range is too wide",
-    "eth_getLogs is limited to a 10,000 range",
+    "eth_getLogs is limited to a 10,000 blocks range",
   ])(
     "a query refused for its size (%s) is read again as halves, in order",
     async (message) => {
@@ -367,14 +367,14 @@ describe("node limits on a log query", () => {
       4,
     ],
     [
-      "a JSON-RPC rate limit that names a maximum",
-      {
-        error: {
-          code: 429,
-          message: "exceeded the maximum number of requests per second",
-        },
-      },
+      "a JSON-RPC 429 whose text reads as a size refusal",
+      { error: { code: 429, message: "block range limit exceeded" } },
       1,
+    ],
+    [
+      "a quota that names a maximum",
+      { error: { code: -32005, message: "Exceeded the maximum daily quota" } },
+      4,
     ],
     [
       "a range past the node's head",

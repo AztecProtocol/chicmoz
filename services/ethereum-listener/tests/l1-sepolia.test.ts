@@ -107,7 +107,7 @@ describe.skipIf(seam.url === undefined)(
           fromBlock,
           toBlock,
         });
-        expect(reads.logsOfRoute(route, fromBlock, logs)).toStrictEqual(own);
+        expect(reads.logsOfRoute(route, logs)).toStrictEqual(own);
       }
     });
 

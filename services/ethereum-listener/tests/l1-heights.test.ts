@@ -8,6 +8,7 @@ import {
   getAddress,
   hexToBigInt,
   toEventSelector,
+  toHex,
 } from "viem";
 import {
   afterAll,
@@ -196,6 +197,7 @@ beforeAll(async () => {
   pass = await import("../src/svcs/poller-finalized-events/finalized-pass.js");
   routesModule = await import("../src/svcs/events-watcher/routes.js");
   initClient();
+  node.setFinalized(TIP);
   seam.rows.set("l1ContractAddresses|TESTNET", { addresses: ADDRESSES });
   contracts = await contractsModule.getL1Contracts();
 });
@@ -569,7 +571,7 @@ describe("governance addresses", () => {
       ).length;
 
   beforeEach(() => {
-    contractsModule.forgetGovernanceAddresses();
+    contractsModule.forgetGovernanceAddresses(0n);
   });
 
   // Catches the two reads every caller of getL1Contracts made, on every pass
@@ -616,13 +618,31 @@ describe("governance addresses", () => {
     expect(governanceReads()).toBe(2);
   });
 
+  const governanceReadBlocks = () =>
+    node.callsOf("eth_call").map(({ params }) => params[1]);
+
   // Catches an address read at the head, which a reorg can take back while
-  // the cache keeps it.
+  // the cache keeps it, or the two read at different blocks.
   it("are read at the finalized block", async () => {
     await contractsModule.getL1Contracts();
-    expect(node.callsOf("eth_call").map(({ params }) => params[1])).toEqual([
-      "finalized",
-      "finalized",
+    expect(governanceReadBlocks()).toEqual([toHex(TIP), toHex(TIP)]);
+  });
+
+  // Catches a node whose finalized block lags answering the address a change
+  // already handled replaced, which the cache would then keep.
+  it("are read no lower than the block of a change already handled", async () => {
+    node.logs.push(GOVERNANCE_FAMILY.logAt(B1));
+    await poll();
+    node.calls.splice(0);
+    node.setFinalized(H0);
+    try {
+      await contractsModule.getL1Contracts();
+    } finally {
+      node.setFinalized(TIP);
+    }
+    expect(governanceReadBlocks()).toEqual([
+      toHex(CHUNK_END),
+      toHex(CHUNK_END),
     ]);
   });
 

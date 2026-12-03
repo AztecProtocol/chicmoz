@@ -262,7 +262,7 @@ export const getBlockTimestamp = async (log: {
   );
 };
 
-/** The L1 block the rollup at `rollupAddress` was deployed in, found once per rollup. */
+/** The L1 block a replay of the rollup at `rollupAddress` starts from, found once per rollup. */
 export const getEarliestRollupBlockNumber = (
   rollupAddress: `0x${string}`,
 ): Promise<bigint> => {

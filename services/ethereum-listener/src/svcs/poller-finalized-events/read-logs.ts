@@ -4,6 +4,7 @@ import {
   type Hex,
   HttpRequestError,
   type Log,
+  RpcRequestError,
   parseEventLogs,
   toHex,
 } from "viem";
@@ -28,12 +29,12 @@ export type LogFilter = { addresses: Address[]; topics: Hex[] };
 const LOGS_LIMIT_PATTERNS = [
   /more than [\d,]+ (results|logs)/i,
   /response size/i,
-  /exceed(s|ed)? (the )?max(imum)?\b/i,
+  /exceed(s|ed)? (the )?max(imum)? (\w+ )?(block|range|result|log|response)/i,
   /max(imum)? (rpc |block )?range/i,
   /block range limit/i,
   /range (is )?too (large|wide|big)/i,
   /too many (results|logs)/i,
-  /limited to (a )?[\d,]+ (block )?range/i,
+  /limited to (a )?[\d,]+ (blocks? )?range/i,
 ];
 
 // How nodes refuse a query for its rate, whatever else the text names.
@@ -45,6 +46,7 @@ const textOf = (cause: unknown) =>
 
 const isRateLimit = (cause: unknown) =>
   (cause instanceof HttpRequestError && cause.status === 429) ||
+  (cause instanceof RpcRequestError && cause.code === 429) ||
   RATE_LIMIT_PATTERN.test(textOf(cause));
 
 /**
