@@ -1,5 +1,5 @@
 import { getDb as db } from "@chicmoz-pkg/postgres-helper";
-import { and, eq, getTableColumns, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, max, sql } from "drizzle-orm";
 import { heightsTable } from "../schema.js";
 
 export type PartialDbError = {
@@ -55,6 +55,14 @@ export const setHeight = async ({
         finalizedHeightLastUpdated: now,
       },
     });
+};
+
+/** The highest finalized block any stream has stored, or 0 with none. */
+export const getMaxFinalizedHeight = async (): Promise<bigint> => {
+  const [row] = await db()
+    .select({ height: max(heightsTable.latestFinalizedHeight) })
+    .from(heightsTable);
+  return row?.height ?? 0n;
 };
 
 /** The stream's stored row, or undefined when it has none. */

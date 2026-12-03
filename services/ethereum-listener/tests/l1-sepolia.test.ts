@@ -37,6 +37,9 @@ vi.mock("@chicmoz-pkg/postgres-helper", async () => {
     getDb: () => ({
       select: () => ({
         from: () => ({
+          // Awaited without a WHERE: no finalized height stored.
+          then: (resolve: (rows: { height: null }[]) => unknown) =>
+            resolve([{ height: null }]),
           where: () => ({
             limit: () => Promise.resolve([{ addresses: l1ContractAddresses }]),
           }),
@@ -118,7 +121,7 @@ describe.skipIf(seam.url === undefined)(
       );
       const blockNumber = await client.getLatestFinalizedHeight();
       await queryStakingStateAndEmitUpdates({
-        contracts,
+        rollupAddress: contracts.rollup.address,
         latestHeight: blockNumber,
       });
       const [published] = seam.published;

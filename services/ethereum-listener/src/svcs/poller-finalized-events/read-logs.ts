@@ -35,6 +35,7 @@ const LOGS_LIMIT_PATTERNS = [
   /range (is )?too (large|wide|big)/i,
   /too many (results|logs)/i,
   /limited to (a )?[\d,]+ (blocks? )?range/i,
+  /up to (a )?[\d,]+k? blocks? range/i,
 ];
 
 // How nodes refuse a query for its rate, whatever else the text names.

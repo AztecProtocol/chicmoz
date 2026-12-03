@@ -11,7 +11,6 @@ import {
 import { emit } from "../../events/index.js";
 import { logger } from "../../logger.js";
 import { summarizeError } from "../../utils/describe-error.js";
-import { type AztecContracts } from "../contracts/utils.js";
 import { getPublicHttpBackupClient, getPublicHttpClient } from "./index.js";
 import {
   ATTESTER_BATCH_DELAY_MS,
@@ -47,10 +46,10 @@ let multicall3Found = false;
  * nothing is read through Multicall3, and the empty set is published.
  */
 export const queryStakingStateAndEmitUpdates = async ({
-  contracts,
+  rollupAddress,
   latestHeight,
 }: {
-  contracts: AztecContracts;
+  rollupAddress: Address;
   latestHeight: bigint;
 }): Promise<void> => {
   if (latestHeight <= latestPublishedHeight) {
@@ -58,7 +57,6 @@ export const queryStakingStateAndEmitUpdates = async ({
     return;
   }
 
-  const rollupAddress = contracts.rollup.address;
   const attesterCount = await getAttesterCount(rollupAddress, latestHeight);
   logger.info(`Found ${attesterCount} active attesters`);
 

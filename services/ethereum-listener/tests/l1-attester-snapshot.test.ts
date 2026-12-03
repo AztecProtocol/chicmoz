@@ -42,12 +42,27 @@ vi.mock("@chicmoz-pkg/message-bus", () => ({
   generateSvc: () => ({}),
   startSubscribe: () => Promise.resolve(),
 }));
-vi.mock("@chicmoz-pkg/postgres-helper", () => ({
-  generateSvc: () => ({}),
-  getDb: () => {
-    throw new Error("no database in this test");
-  },
-}));
+// The stored L1 contract addresses are the testnet's, whose rollup is ROLLUP.
+vi.mock("@chicmoz-pkg/postgres-helper", async () => {
+  const harness = await import("@chicmoz/test-harness");
+  const { l1ContractAddresses } = harness.loadFixture(
+    "testnet",
+    "node-info",
+    "node-info",
+  ).data.result;
+  return {
+    generateSvc: () => ({}),
+    getDb: () => ({
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: () => Promise.resolve([{ addresses: l1ContractAddresses }]),
+          }),
+        }),
+      }),
+    }),
+  };
+});
 vi.mock("../src/logger.js", () => ({
   logger: {
     debug: () => undefined,
@@ -176,34 +191,23 @@ const load = async () => {
   vi.resetModules();
   const client = await import("../src/network-client/client/index.js");
   client.initClient();
-  const { getTypedContract } = await import(
-    "../src/network-client/contracts/utils.js"
-  );
   const { queryStakingStateAndEmitUpdates } = await import(
     "../src/network-client/client/get-attester-view.js"
   );
-  const rollup = getTypedContract(
-    RollupAbi,
-    ROLLUP,
-    client.getPublicHttpClient(),
-  );
   return () =>
     queryStakingStateAndEmitUpdates({
-      // Only the rollup is read.
-      contracts: { rollup } as Parameters<
-        typeof queryStakingStateAndEmitUpdates
-      >[0]["contracts"],
+      rollupAddress: ROLLUP,
       latestHeight: HEIGHT,
     });
 };
 
 /** What the per-attester reads published for attesters 0 to N - 1. */
-const expectedValidators = () =>
+const expectedValidators = (rollupAddress: string = ROLLUP) =>
   Array.from({ length: N }, (_, i) => {
     const { config, effectiveBalance, status } = view(i);
     return {
       ...chicmozL1L2ValidatorSchema.parse({
-        rollupAddress: ROLLUP,
+        rollupAddress,
         attester: attester(i),
         stake: effectiveBalance,
         withdrawer: config.withdrawer,
@@ -283,6 +287,24 @@ describe("attester snapshot", () => {
     expect(seam.published).toStrictEqual([expectedValidators()]);
     // The second batch is read twice: its addresses and its views again.
     expect(multicalls).toHaveLength(8);
+  });
+
+  // Catches the sweep depending on the governance addresses, whose reads can
+  // fail where the rollup's succeed.
+  it("the sweep reads the stored rollup at the finalized block and nothing of governance", async () => {
+    vi.resetModules();
+    const client = await import("../src/network-client/client/index.js");
+    client.initClient();
+    const { getAttestersView } = await import(
+      "../src/network-client/contracts/index.js"
+    );
+    node.setFinalized(HEIGHT);
+    // The fake node reverts every read of any contract but the rollup.
+    await getAttestersView();
+    // The rollup's address as stored, as the sweep has always published it.
+    expect(seam.published).toStrictEqual([
+      expectedValidators(ROLLUP.toLowerCase()),
+    ]);
   });
 
   // Catches a chain without Multicall3 publishing an empty or partial set, or

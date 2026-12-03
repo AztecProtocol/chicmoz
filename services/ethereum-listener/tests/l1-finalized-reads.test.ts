@@ -320,6 +320,7 @@ describe("node limits on a log query", () => {
     "Requested range exceeds maximum RPC range limit",
     "block range is too wide",
     "eth_getLogs is limited to a 10,000 blocks range",
+    "You can make eth_getLogs requests with up to a 10 block range.",
   ])(
     "a query refused for its size (%s) is read again as halves, in order",
     async (message) => {

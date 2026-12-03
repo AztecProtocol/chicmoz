@@ -67,7 +67,8 @@ const deliver = async (
     own.length > 0 &&
     GOVERNANCE_ADDRESS_EVENTS.has(`${route.contractName} ${route.eventName}`)
   ) {
-    forgetGovernanceAddresses(toBlock);
+    // Its height is stored, so the next read is at that block or later.
+    forgetGovernanceAddresses();
   }
   return own.length;
 };

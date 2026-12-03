@@ -82,6 +82,20 @@ vi.mock("@chicmoz-pkg/postgres-helper", async () => {
     getDb: () => ({
       select: () => ({
         from: (table: Table) => ({
+          // Awaited without a WHERE: the highest stored finalized height.
+          then: (resolve: (rows: { height: bigint | null }[]) => unknown) =>
+            resolve([
+              {
+                height: [...seam.rows]
+                  .filter(([rowKey]) => rowKey.startsWith("heights|"))
+                  .map(([, row]) => (row as Row).latestFinalizedHeight)
+                  .reduce<bigint | null>(
+                    (highest, height) =>
+                      highest === null || height > highest ? height : highest,
+                    null,
+                  ),
+              },
+            ]),
           where: (where: Parameters<typeof dialect.sqlToQuery>[0]) => ({
             limit: () => {
               const rowKey = key(table, dialect.sqlToQuery(where).params);
@@ -571,7 +585,7 @@ describe("governance addresses", () => {
       ).length;
 
   beforeEach(() => {
-    contractsModule.forgetGovernanceAddresses(0n);
+    contractsModule.forgetGovernanceAddresses();
   });
 
   // Catches the two reads every caller of getL1Contracts made, on every pass
@@ -628,12 +642,11 @@ describe("governance addresses", () => {
     expect(governanceReadBlocks()).toEqual([toHex(TIP), toHex(TIP)]);
   });
 
-  // Catches a node whose finalized block lags answering the address a change
-  // already handled replaced, which the cache would then keep.
-  it("are read no lower than the block of a change already handled", async () => {
-    node.logs.push(GOVERNANCE_FAMILY.logAt(B1));
-    await poll();
-    node.calls.splice(0);
+  // Catches a node whose finalized block lags, before or after a restart,
+  // answering an address that a change the poller already stored replaced;
+  // the cache would keep it, and no later pass would read that change again.
+  it("are read no lower than the highest block the poller has stored", async () => {
+    storeAll(CHUNK_END);
     node.setFinalized(H0);
     try {
       await contractsModule.getL1Contracts();

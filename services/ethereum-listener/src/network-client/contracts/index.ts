@@ -35,9 +35,6 @@ let governanceAddresses:
     }
   | undefined;
 
-/** The block the finalized poller last handled an address change in. */
-let changedAt = 0n;
-
 const readGovernanceAddresses = async (
   registry: Address,
   at: { blockNumber: bigint } | { blockTag: "latest" },
@@ -58,13 +55,17 @@ const readGovernanceAddresses = async (
 
 /**
  * Both reads at the node's finalized block, as the cache outlives them and
- * must not keep an address a reorg takes back; never below a change already
- * handled, which a node whose finalized block lags would answer from before.
+ * must not keep an address a reorg takes back; never below a block the
+ * poller has stored, which a node whose finalized block lags, before or after
+ * a restart, would answer with an address replaced since.
  */
 const readFinalizedGovernanceAddresses = async (registry: Address) => {
-  const finalized = await getLatestFinalizedHeight();
+  const [finalized, stored] = await Promise.all([
+    getLatestFinalizedHeight(),
+    dbControllers.getMaxFinalizedHeight(),
+  ]);
   return readGovernanceAddresses(registry, {
-    blockNumber: finalized > changedAt ? finalized : changedAt,
+    blockNumber: finalized > stored ? finalized : stored,
   });
 };
 
@@ -95,14 +96,8 @@ const getGovernanceAddresses = (registry: Address) => {
   return governanceAddresses.addresses;
 };
 
-/**
- * The next `getL1Contracts` reads the governance addresses again, at
- * `atBlock` or later: a finalized block that holds the change.
- */
-export const forgetGovernanceAddresses = (atBlock: bigint) => {
-  if (atBlock > changedAt) {
-    changedAt = atBlock;
-  }
+/** The next `getL1Contracts` reads the governance addresses again. */
+export const forgetGovernanceAddresses = () => {
   governanceAddresses = undefined;
 };
 
@@ -173,11 +168,12 @@ export const getLiveL1Contracts = async (): Promise<AztecContracts> => {
   );
 };
 
+/** The attester snapshot at the finalized block, of the stored rollup alone. */
 export const getAttestersView = async () => {
-  const contracts = await getL1Contracts();
+  const { rollupAddress } = await dbControllers.getL1Contracts();
   const latestHeight = await getLatestFinalizedHeight();
   return queryStakingStateAndEmitUpdates({
-    contracts,
+    rollupAddress: rollupAddress as Address,
     latestHeight,
   });
 };
