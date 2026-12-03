@@ -134,7 +134,7 @@ describe.skipIf(seam.url === undefined)(
       );
       expect(published).toHaveLength(count);
       const sample = [0, 1, 2, count - 2, count - 1].filter(
-        (i, at, all) => i >= 0 && all.indexOf(i) === at,
+        (i, at, all) => i >= 0 && i < count && all.indexOf(i) === at,
       );
       for (const i of sample) {
         const attester: Address = await read.readContract({

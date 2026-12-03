@@ -100,7 +100,7 @@ const honestRollup = (data: Hex): Hex | undefined => {
         result: attester(Number(args[0])),
       });
     case "getAttesterView": {
-      const i = Number(BigInt(args[0] ) - 0xb000n);
+      const i = Number(BigInt(args[0]) - 0xb000n);
       return encodeFunctionResult({
         abi: RollupAbi,
         functionName,
@@ -157,9 +157,19 @@ const node = createFakeL1Node({
 });
 
 let multicall3Code: Hex = "0x6080";
-node.setScript(({ method }) =>
-  method === "eth_getCode" ? { result: multicall3Code } : undefined,
-);
+const answerCode: Parameters<typeof node.setScript>[0] = ({ method }) =>
+  method === "eth_getCode" ? { result: multicall3Code } : undefined;
+node.setScript(answerCode);
+
+/** A backup node that answers only Multicall3's code. */
+const BACKUP_URL = "http://l1-backup.test/";
+const backup = createFakeL1Node({ url: BACKUP_URL });
+backup.setScript(answerCode);
+const fetchEither = (...args: Parameters<typeof fetch>) => {
+  const [input] = args;
+  const target = input instanceof Request ? input.url : String(input);
+  return (target === BACKUP_URL ? backup : node).fetch(...args);
+};
 
 /** A fresh snapshot module, its own state unset. */
 const load = async () => {
@@ -205,12 +215,13 @@ const expectedValidators = () =>
   });
 
 beforeEach(() => {
-  vi.stubGlobal("fetch", node.fetch);
+  vi.stubGlobal("fetch", fetchEither);
   vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 0, 1) });
   rollupRead = honestRollup;
   multicall3Code = "0x6080";
   multicalls.splice(0);
   node.calls.splice(0);
+  backup.calls.splice(0);
   seam.published.splice(0);
 });
 afterEach(() => {
@@ -274,12 +285,39 @@ describe("attester snapshot", () => {
     expect(multicalls).toHaveLength(8);
   });
 
-  // Catches a chain without Multicall3 publishing an empty or partial set.
-  it("without Multicall3 at the snapshot's block, fails naming it and publishes nothing", async () => {
-    const snapshot = await load();
-    multicall3Code = "0x";
-    await expect(snapshot()).rejects.toThrow(/Multicall3 has no code/);
-    expect(seam.published).toEqual([]);
-    expect(multicalls).toEqual([]);
+  // Catches a chain without Multicall3 publishing an empty or partial set, or
+  // its absence remembered past the sweep that found it.
+  it.each<Hex>(["0x", "0x0"])(
+    "without Multicall3 at the snapshot's block (code %s), fails naming it, publishes nothing, and asks again next sweep",
+    async (code) => {
+      const snapshot = await load();
+      multicall3Code = code;
+      await expect(snapshot()).rejects.toThrow(/Multicall3 has no code/);
+      expect(seam.published).toEqual([]);
+      expect(multicalls).toEqual([]);
+      multicall3Code = "0x6080";
+      await snapshot();
+      expect(seam.published).toStrictEqual([expectedValidators()]);
+    },
+  );
+
+  // Catches the Multicall3 probe failing the sweep on the L1 client alone,
+  // when every other attester read falls back to the backup client.
+  it("asks the backup client for Multicall3's code when the L1 client fails to answer", async () => {
+    vi.stubEnv("ETHEREUM_ALCHEMY_HTTP_URL", BACKUP_URL);
+    try {
+      const snapshot = await load();
+      node.setScript(({ method }) =>
+        method === "eth_getCode"
+          ? { error: { code: -32601, message: "no eth_getCode here" } }
+          : undefined,
+      );
+      await snapshot();
+      expect(seam.published).toStrictEqual([expectedValidators()]);
+      expect(backup.callsOf("eth_getCode")).toHaveLength(1);
+    } finally {
+      vi.stubEnv("ETHEREUM_ALCHEMY_HTTP_URL", undefined);
+      node.setScript(answerCode);
+    }
   });
 });

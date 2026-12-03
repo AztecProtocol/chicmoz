@@ -43,7 +43,8 @@ let multicall3Found = false;
 /**
  * Publishes every active attester of the rollup at `latestHeight`, in index
  * order, once per height. Each batch of BATCH_SIZE attesters is two Multicall3
- * reads at that block: their addresses, then their views.
+ * reads at that block: their addresses, then their views. With no attesters
+ * nothing is read through Multicall3, and the empty set is published.
  */
 export const queryStakingStateAndEmitUpdates = async ({
   contracts,
@@ -90,11 +91,11 @@ const requireMulticall3 = async (blockNumber: bigint) => {
   if (multicall3Found) {
     return;
   }
-  const code = await getPublicHttpClient().getCode({
-    address: MULTICALL3_ADDRESS,
-    blockNumber,
-  });
-  if (code === undefined) {
+  const code = await onEitherClient((client) =>
+    client.getCode({ address: MULTICALL3_ADDRESS, blockNumber }),
+  );
+  // viem reads "0x" as no code; some nodes answer "0x0".
+  if (code === undefined || /^0x0*$/.test(code)) {
     throw new Error(
       `Multicall3 has no code at ${MULTICALL3_ADDRESS} in L1 block ${blockNumber}: the attester snapshot reads through it`,
     );
