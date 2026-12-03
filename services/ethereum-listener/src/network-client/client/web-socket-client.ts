@@ -236,6 +236,7 @@ export const createWebSocketClient = ({
 
   const base = createPublicClient({
     chain,
+    ccipRead: false,
     transport: withRedactedErrors(transport),
   });
 
