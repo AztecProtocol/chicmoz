@@ -1262,6 +1262,34 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
       expect(handed(raw).blockTimestamp).toBe(BLOCK_SECONDS);
     });
 
+    // Catches a log the node spells in capitals skipped as one that does not
+    // decode, and its fields published other than as the node sent them.
+    it("a log whose hex the node spells in capitals is delivered decoded, its fields as the node sent them", async () => {
+      const { node } = await load();
+      const B = node.chain.finalized + 1n;
+      node.chain.head = B + 1n;
+      const log = logAt("rollup.CheckpointProposed", B, 7);
+      const upper = (hex: Hex): Hex => `0x${hex.slice(2).toUpperCase()}`;
+      const sent = {
+        ...log,
+        address: upper(log.address),
+        topics: log.topics.map(upper),
+        data: upper(log.data),
+        blockHash: upper(log.blockHash),
+        transactionHash: upper(log.transactionHash),
+      };
+      node.chain.logs = [sent];
+      await startLoop();
+
+      expect(delivered()).toEqual([`L1_L2_BLOCK_PROPOSED_EVENT ${B}:-`]);
+      const [{ payload }] = seam.published;
+      expect([
+        payload.l1ContractAddress,
+        payload.l1BlockHash,
+        payload.l1TransactionHash,
+      ]).toEqual([sent.address, sent.blockHash, sent.transactionHash]);
+    });
+
     // Catches the node's answer overriding the event's decoding.
     it("a log answered with its own event name and arguments is published as its ABI decodes it", async () => {
       const { node } = await load();

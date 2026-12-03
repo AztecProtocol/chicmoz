@@ -150,7 +150,9 @@ export const decodeRoutedLog = (
   const { eventName, args } = decodeEventLog({
     abi: [route.abiEvent],
     data: log.data,
-    topics: log.topics as [Hex, ...Hex[]],
+    // viem matches the selector in lowercase only; the node may answer in
+    // either case.
+    topics: log.topics.map((topic) => topic.toLowerCase()) as [Hex, ...Hex[]],
     strict: true,
   });
   return {
