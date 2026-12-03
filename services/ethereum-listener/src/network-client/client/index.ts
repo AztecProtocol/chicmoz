@@ -108,6 +108,9 @@ export const initClient = () => {
   }).client;
   publicHttpClient = createPublicClient({
     chain,
+    // No off-chain lookups: this service resolves no names, and viem makes
+    // such a fetch outside the transport's timeout.
+    ccipRead: false,
     transport: withRedactedErrors(
       http(undefined, {
         // A followed redirect would carry the headers to the origin it names.
@@ -121,6 +124,7 @@ export const initClient = () => {
   if (ETHEREUM_ALCHEMY_HTTP_URL) {
     publicHttpBackupClient = createPublicClient({
       chain,
+      ccipRead: false,
       transport: withRedactedErrors(http(ETHEREUM_ALCHEMY_HTTP_URL)),
     });
   }
