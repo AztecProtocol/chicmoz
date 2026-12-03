@@ -1,6 +1,5 @@
 import { getDb as db } from "@chicmoz-pkg/postgres-helper";
 import { and, eq, getTableColumns, sql } from "drizzle-orm";
-import { logger } from "../../../logger.js";
 import { getEarliestRollupBlockNumber } from "../../../network-client/client/index.js";
 import { heightsTable } from "../schema.js";
 
@@ -9,64 +8,24 @@ export type PartialDbError = {
   detail: string;
 };
 
-/** The finalized poller's height of one event stream, stored when a batch ends. */
-export const inMemoryHeightTracker = async ({
-  contractAddress,
-  contractName,
-  eventName,
-  latestHeight,
-}: {
-  contractAddress: string;
+/** One event stream's row in `heights`. */
+export type HeightKey = {
   contractName: string;
+  contractAddress: string;
   eventName: string;
-  latestHeight: bigint;
-}) => {
-  const { latestFinalizedHeight: lastProcessedHeight } = await getHeights({
-    contractName,
-    contractAddress,
-    eventName,
-    latestHeight,
-  });
-  let overrideStoreHeight: bigint | undefined;
-  const setOverrideStoreHeight = (height: bigint) => {
-    overrideStoreHeight = height;
-  };
+};
 
+/**
+ * The first block the finalized poller has yet to read for one stream: the
+ * block after its stored height, or the rollup's genesis when the stored
+ * height is below it (a stream reset to 0 replays from there).
+ */
+export const getFinalizedResumeBlock = async (key: HeightKey) => {
+  const { latestFinalizedHeight } = await getHeights(key);
   const genesisBlock = await getEarliestRollupBlockNumber();
-  let memoryHeight =
-    lastProcessedHeight < genesisBlock ? genesisBlock : lastProcessedHeight;
-  const lastProcessedHeightClamped =
-    lastProcessedHeight < genesisBlock ? genesisBlock : lastProcessedHeight;
-  logger.info(
-    `START ${lastProcessedHeightClamped} ✅ ${contractName} ${eventName}`,
-  );
-  const updateMemory = (newHeight: bigint) => {
-    if (newHeight > memoryHeight) {
-      memoryHeight = newHeight;
-    }
-  };
-  const getMemoryHeight = () => memoryHeight;
-
-  const updateDb = async () => {
-    logger.info(`END   ${memoryHeight} ✅ ${contractName} ${eventName}`);
-    await setHeight({
-      contractName,
-      contractAddress,
-      eventName,
-      height: overrideStoreHeight ?? memoryHeight,
-    });
-  };
-  const resumeFrom =
-    lastProcessedHeight < genesisBlock
-      ? genesisBlock
-      : lastProcessedHeight + 1n;
-  return {
-    updateHeight: updateMemory,
-    storeHeight: updateDb,
-    fromBlock: resumeFrom,
-    getMemoryHeight,
-    setOverrideStoreHeight,
-  };
+  return latestFinalizedHeight < genesisBlock
+    ? genesisBlock
+    : latestFinalizedHeight + 1n;
 };
 
 export const setHeight = async ({
@@ -74,12 +33,7 @@ export const setHeight = async ({
   contractAddress,
   eventName,
   height,
-}: {
-  contractName: string;
-  contractAddress: string;
-  eventName: string;
-  height: bigint;
-}) => {
+}: HeightKey & { height: bigint }) => {
   const now = new Date();
   await db()
     .insert(heightsTable)
@@ -107,13 +61,7 @@ export const getHeights = async ({
   contractName,
   contractAddress,
   eventName,
-  latestHeight: _latestHeight,
-}: {
-  contractName: string;
-  contractAddress: string;
-  eventName: string;
-  latestHeight: bigint;
-}) => {
+}: HeightKey) => {
   const res = await db()
     .select(getTableColumns(heightsTable))
     .from(heightsTable)

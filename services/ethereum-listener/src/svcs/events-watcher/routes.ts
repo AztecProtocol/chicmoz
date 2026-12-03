@@ -1,26 +1,13 @@
-import { type AbiEvent, type Hex, decodeEventLog, toEventSelector } from "viem";
+import { type AbiEvent, type Hex, decodeEventLog } from "viem";
+import { type onLogsLogs } from "../../network-client/contracts/callbacks/index.js";
 import {
-  configurationUpdatedEventCallbacks,
-  depositToAztecPublicEventCallbacks,
-  genericOnLogs,
-  governanceProposerUpdatedEventCallbacks,
-  l2BlockProposedEventCallbacks,
-  l2ProofVerifiedEventCallbacks,
-  type onLogsLogs,
-  payloadSubmittableEventCallbacks,
-  payloadSubmittedEventCallbacks,
-  proposalDroppedEventCallbacks,
-  proposalExecutedEventCallbacks,
-  proposedEventCallbacks,
-  signalCastEventCallbacks,
-  voteCastEventCallbacks,
-} from "../../network-client/contracts/callbacks/index.js";
-import { getGenericEventNames } from "../../network-client/contracts/event-allowlist.js";
-import {
-  type AztecContract,
-  type AztecContracts,
-} from "../../network-client/contracts/utils.js";
+  buildEventRoutes,
+  routeKey,
+} from "../../network-client/contracts/event-routes.js";
+import { type AztecContracts } from "../../network-client/contracts/utils.js";
 import { type CheckedLog } from "./raw-logs.js";
+
+export { routeKey };
 
 type DecodedLog = onLogsLogs[number] & {
   /** The block's time in seconds, when the node sent it. */
@@ -52,83 +39,18 @@ const LIVE = {
   storeHeight: () => Promise.resolve(),
 };
 
-type CallbacksFactory = (args: typeof LIVE) => {
-  onLogs: (logs: never) => Promise<void>;
-};
-
-// A function, not a constant: the callbacks modules import each other, so
-// their bindings may be unset while this module loads.
-const structured = (): [keyof AztecContracts, string, CallbacksFactory][] => [
-  ["rollup", "CheckpointProposed", l2BlockProposedEventCallbacks],
-  ["rollup", "L2ProofVerified", l2ProofVerifiedEventCallbacks],
-  [
-    "feeJuicePortal",
-    "DepositToAztecPublic",
-    depositToAztecPublicEventCallbacks,
-  ],
-  ["governance", "Proposed", proposedEventCallbacks],
-  ["governance", "VoteCast", voteCastEventCallbacks],
-  ["governance", "ProposalExecuted", proposalExecutedEventCallbacks],
-  ["governance", "ProposalDropped", proposalDroppedEventCallbacks],
-  ["governance", "ConfigurationUpdated", configurationUpdatedEventCallbacks],
-  [
-    "governance",
-    "GovernanceProposerUpdated",
-    governanceProposerUpdatedEventCallbacks,
-  ],
-  ["governanceProposer", "SignalCast", signalCastEventCallbacks],
-  [
-    "governanceProposer",
-    "PayloadSubmittable",
-    payloadSubmittableEventCallbacks,
-  ],
-  ["governanceProposer", "PayloadSubmitted", payloadSubmittedEventCallbacks],
-];
-
-export const routeKey = (address: string, topic0: string) =>
-  `${address.toLowerCase()} ${topic0.toLowerCase()}`;
-
-/**
- * One handler per (contract address, event) of the structured events and of
- * each contract's generic events. Throws when two would share a key: each log
- * must reach exactly one handler.
- */
+/** One handler per (contract address, event), from `buildEventRoutes`. */
 export const buildLiveRoutes = (contracts: AztecContracts): LiveRoutes => {
   const byKey = new Map<string, LiveRoute>();
-  const add = (
-    contractName: keyof AztecContracts,
-    eventName: string,
-    generic: boolean,
-    handle: LiveRoute["handle"],
-  ) => {
-    const contract: AztecContract = contracts[contractName];
-    const abiEvent = (
-      contract.abi as readonly { type: string; name?: string }[]
-    ).find((item) => item.type === "event" && item.name === eventName) as
-      | AbiEvent
-      | undefined;
-    if (abiEvent === undefined) {
-      throw new Error(`the ${contractName} ABI has no event ${eventName}`);
-    }
-    const key = routeKey(contract.address, toEventSelector(abiEvent));
-    if (byKey.has(key)) {
-      throw new Error(`two live routes for ${contractName} ${eventName}`);
-    }
-    byKey.set(key, { contractName, eventName, generic, abiEvent, handle });
-  };
-  for (const [contractName, eventName, callbacks] of structured()) {
-    const { onLogs } = callbacks(LIVE);
-    add(contractName, eventName, false, (log) => onLogs([log] as never));
-  }
-  for (const [contractName, contract] of Object.entries(contracts) as [
-    keyof AztecContracts,
-    AztecContract,
-  ][]) {
-    for (const eventName of getGenericEventNames(contractName, contract)) {
-      add(contractName, eventName, true, (log) =>
-        genericOnLogs({ ...LIVE, logs: [log] }),
-      );
-    }
+  for (const route of buildEventRoutes(contracts)) {
+    const { contractName, eventName, generic, abiEvent, deliver } = route;
+    byKey.set(routeKey(route.address, route.topic0), {
+      contractName,
+      eventName,
+      generic,
+      abiEvent,
+      handle: (log) => deliver([log], LIVE),
+    });
   }
   const keys = [...byKey.keys()].map((key) => key.split(" ") as [Hex, Hex]);
   return {
