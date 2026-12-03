@@ -13,6 +13,7 @@ import {
   buildBlock,
   freshTxHash,
   orderedEvent,
+  withPlacement,
 } from "./support/blocks.js";
 import {
   type ExplorerApiForTest,
@@ -580,6 +581,210 @@ describe("the epoch routes", () => {
     expect(await execute(sql`SHOW statement_timeout`)).toMatchObject({
       rows: [{ statement_timeout: "0" }],
     });
+  });
+
+  it("the first finalized proof to reach an ended epoch's last checkpoint gives its L1 time, also behind 256 earlier listed proofs", async () => {
+    await checkpoint({
+      height: 87000n,
+      checkpointNumber: 4850000,
+      slotNumber: first(48500) + 1,
+      l1Block: 4850,
+    });
+    await checkpoint({
+      height: 87010n,
+      checkpointNumber: 4850001,
+      slotNumber: first(48500) + 2,
+      l1Block: 4851,
+    });
+    // 256 proofs ending at the first checkpoint, at L1 blocks 9001 to 9256,
+    // then two ending at the last, at 9300 and 9400; each at its block × 1000 ms.
+    const insertProofs = (end: number, l1Blocks: SQL, prover: SQL) =>
+      execute(sql`INSERT INTO "l1_l2_proof_verified" ("l1_contract_address", "l2_block_number", "l1_block_number", "l1_block_hash", "l1_transaction_hash", "l1_block_timestamp", "is_finalized", "prover_id")
+        SELECT ${ROLLUP}, ${end}, b, ${`0x${"59".repeat(32)}`}, ${`0x${"87".repeat(32)}`}, b * 1000, true, ${prover}
+        FROM ${l1Blocks}`);
+    await insertProofs(
+      4850000,
+      sql`generate_series(9001, 9256) AS g(b)`,
+      sql`'0x' || lpad(to_hex(b), 40, '0')`,
+    );
+    await insertProofs(
+      4850001,
+      sql`(VALUES (9400), (9300)) AS g(b)`,
+      sql`'0x' || lpad(to_hex(b), 40, '0')`,
+    );
+    await bumpChainRevision();
+    const fullProofOf = async () => {
+      const epoch = await detail(48500);
+      const [summary] = await page("from=48500&limit=1");
+      return {
+        ended: epoch.ended,
+        listed: epoch.proofs.length,
+        lastListedEnd: epoch.proofs[255]?.lastCheckpointNumber,
+        detail: epoch.fullProofTimestamp,
+        list: summary?.fullProofTimestamp,
+      };
+    };
+
+    expect(await fullProofOf()).toEqual({
+      ended: false,
+      listed: 256,
+      lastListedEnd: "4850000",
+      detail: undefined,
+      list: undefined,
+    });
+    // The next checkpoint, proposed on L1 in the next epoch: 4850001 was
+    // this epoch's last.
+    await checkpoint({
+      height: 87020n,
+      checkpointNumber: 4850002,
+      slotNumber: first(48501),
+      l1Block: 4852,
+    });
+    expect(await fullProofOf()).toEqual({
+      ended: true,
+      listed: 256,
+      lastListedEnd: "4850000",
+      detail: 9_300_000,
+      list: 9_300_000,
+    });
+  });
+
+  it("an ended epoch gives no full proof's time while the checkpoint after its last listed one is not stored in a later epoch", async () => {
+    await checkpoint({
+      height: 87100n,
+      checkpointNumber: 4860000,
+      slotNumber: first(48600) + 1,
+      l1Block: 4860,
+    });
+    await checkpoint({
+      height: 87110n,
+      checkpointNumber: 4860001,
+      slotNumber: first(48600) + 2,
+      l1Block: 4861,
+    });
+    // Checkpoint 4860002, the epoch's last, is not stored; the next epoch's
+    // first is. So the proof below may end short of the epoch.
+    await checkpoint({
+      height: 87130n,
+      checkpointNumber: 4860003,
+      slotNumber: first(48601),
+    });
+    await prove(4860001, prover(0xb1), 4900);
+
+    const epoch = await detail(48600);
+    const [summary] = await page("from=48600&limit=1");
+    expect({
+      ended: epoch.ended,
+      proofs: proofsOf(epoch),
+      detail: epoch.fullProofTimestamp,
+      list: summary?.fullProofTimestamp,
+    }).toEqual({
+      ended: true,
+      proofs: [[prover(0xb1), "4860001"]],
+      detail: undefined,
+      list: undefined,
+    });
+  });
+
+  it("an ended epoch gives no full proof's time while the next number is carried in a later epoch only by a block no L1 proposal of it matches", async () => {
+    await checkpoint({
+      height: 87200n,
+      checkpointNumber: 4870000,
+      slotNumber: first(48700) + 30,
+      l1Block: 4870,
+    });
+    // The real 4870001, in the epoch's last slot and proposed on L1, is
+    // stored without its number; a block of the next epoch carries it.
+    const real = await buildBlock(87210n, [freshTxHash()], {
+      version: VERSION,
+      slotNumber: first(48700) + 31,
+    });
+    await store(withPlacement(real, 4870001, 2 ** 31));
+    await propose(4870001, real.archive.root.toString(), 4871);
+    await checkpoint({
+      height: 87220n,
+      checkpointNumber: 4870001,
+      slotNumber: first(48701),
+    });
+    await prove(4870000, prover(0xc1), 4950);
+
+    const epoch = await detail(48700);
+    const [summary] = await page("from=48700&limit=1");
+    expect({
+      ended: epoch.ended,
+      lastCheckpoint: epoch.lastCheckpoint,
+      proofs: proofsOf(epoch),
+      detail: epoch.fullProofTimestamp,
+      list: summary?.fullProofTimestamp,
+    }).toEqual({
+      ended: true,
+      lastCheckpoint: "4870000",
+      proofs: [[prover(0xc1), "4870000"]],
+      detail: undefined,
+      list: undefined,
+    });
+  });
+
+  it("once the rollup's slot timing is stored for the version read, an epoch and the list give when it closes, also after cached reads", async () => {
+    const storeTiming = (fields: Message) =>
+      deliver(stakingAssetInfoHandler, {
+        chainInfo: {
+          ...chainInfoEvent.chainInfo,
+          rollupVersion: BigInt(VERSION),
+          l1ContractAddresses: {
+            ...chainInfoEvent.chainInfo.l1ContractAddresses,
+            rollupAddress: ROLLUP,
+          },
+          epochDuration: EPOCH_DURATION,
+          ...fields,
+        },
+      });
+    const changeStored = async (set: SQL) => {
+      await execute(sql`UPDATE "l2_chain_info" SET ${set}`);
+      await bumpChainRevision();
+    };
+    const closeOf = async () => {
+      const { slotDuration, endTimestamp } = await detail(1058);
+      const [summary] = await page("from=1058&limit=1");
+      return [
+        [slotDuration, endTimestamp],
+        [summary?.slotDuration, summary?.endTimestamp],
+      ];
+    };
+    const ABSENT = [
+      [undefined, undefined],
+      [undefined, undefined],
+    ];
+
+    expect(await closeOf()).toEqual(ABSENT);
+    await storeTiming({ slotDuration: 36, genesisTime: 1_700_000_000 });
+    // (1_700_000_000 + (1058 + 1) × 32 × 36) × 1000
+    const CLOSE = [36, 1_701_219_968_000];
+    expect(await closeOf()).toEqual([CLOSE, CLOSE]);
+
+    // A new version's block can arrive before its chain info.
+    await changeStored(sql`"rollup_version" = "rollup_version" + 1`);
+    expect(await closeOf()).toEqual(ABSENT);
+    await changeStored(sql`"rollup_version" = "rollup_version" - 1`);
+    expect(await closeOf()).toEqual([CLOSE, CLOSE]);
+
+    // Chain info of another rollup at the same version, without its timing,
+    // clears the stored timing.
+    await storeTiming({
+      l1ContractAddresses: {
+        ...chainInfoEvent.chainInfo.l1ContractAddresses,
+        rollupAddress: `0x${"0e".repeat(20)}`,
+      },
+    });
+    expect(await closeOf()).toEqual(ABSENT);
+    await storeTiming({ slotDuration: 36, genesisTime: 1_700_000_000 });
+    expect(await closeOf()).toEqual([CLOSE, CLOSE]);
+
+    await changeStored(sql`"genesis_time" = NULL`);
+    expect(await closeOf()).toEqual(ABSENT);
+    // Past what a date holds.
+    await storeTiming({ slotDuration: 36, genesisTime: Number.MAX_SAFE_INTEGER });
+    expect(await closeOf()).toEqual(ABSENT);
   });
 
   it("the list pages the epochs highest first from `from`, inclusive, each the detail without its checkpoints, and caps the limit at 12", async () => {

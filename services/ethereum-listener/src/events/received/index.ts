@@ -87,28 +87,50 @@ const getTokenMetadata = async ({
   }
 };
 
-// Its own failure is logged and leaves the epoch duration out, so the token
-// metadata is still sent.
-const getEpochDuration = async (
+// The bounds are those of the chain info fields, checked on the contract's
+// uint256 before it becomes a number.
+const ROLLUP_READS = {
+  getEpochDuration: { name: "epoch duration", min: 1n, max: 2n ** 31n - 1n },
+  getSlotDuration: { name: "slot duration", min: 1n, max: 2n ** 31n - 1n },
+  getGenesisTime: {
+    name: "genesis time",
+    min: 0n,
+    max: BigInt(Number.MAX_SAFE_INTEGER),
+  },
+} as const;
+
+/**
+ * One of the rollup's constants. A failed read, or a value out of its bounds,
+ * is logged and leaves only that value out, so the token metadata is still
+ * sent.
+ */
+const getRollupValue = async (
   rollupAddress: string,
+  functionName: keyof typeof ROLLUP_READS,
 ): Promise<number | undefined> => {
+  const { name, min, max } = ROLLUP_READS[functionName];
   if (!isAddress(rollupAddress)) {
     logger.warn(
-      `Skipping the epoch duration read due to invalid rollup address: ${rollupAddress}`,
+      `Skipping the ${name} read due to invalid rollup address: ${rollupAddress}`,
     );
     return undefined;
   }
   try {
-    return Number(
-      await getPublicHttpClient().readContract({
-        address: rollupAddress,
-        abi: RollupAbi,
-        functionName: "getEpochDuration",
-      }),
-    );
+    const value = await getPublicHttpClient().readContract({
+      address: rollupAddress,
+      abi: RollupAbi,
+      functionName,
+    });
+    if (value < min || value > max) {
+      logger.warn(
+        `Leaving out the ${name} of rollup ${rollupAddress}: ${value} is out of range`,
+      );
+      return undefined;
+    }
+    return Number(value);
   } catch (error) {
     logger.error(
-      `Failed to read the epoch duration of rollup ${rollupAddress}: ${describeError(error)}`,
+      `Failed to read the ${name} of rollup ${rollupAddress}: ${describeError(error)}`,
     );
     return undefined;
   }
@@ -120,18 +142,25 @@ const publishChainInfoTokenMetadata = async (
   const { stakingAssetAddress, feeJuiceAddress, rollupAddress } =
     chainInfo.l1ContractAddresses;
 
-  const [stakingAssetMetadata, feeJuiceMetadata, epochDuration] =
-    await Promise.all([
-      getTokenMetadata({
-        address: stakingAssetAddress,
-        tokenName: "staking asset",
-      }),
-      getTokenMetadata({
-        address: feeJuiceAddress,
-        tokenName: "fee juice",
-      }),
-      getEpochDuration(rollupAddress),
-    ]);
+  const [
+    stakingAssetMetadata,
+    feeJuiceMetadata,
+    epochDuration,
+    slotDuration,
+    genesisTime,
+  ] = await Promise.all([
+    getTokenMetadata({
+      address: stakingAssetAddress,
+      tokenName: "staking asset",
+    }),
+    getTokenMetadata({
+      address: feeJuiceAddress,
+      tokenName: "fee juice",
+    }),
+    getRollupValue(rollupAddress, "getEpochDuration"),
+    getRollupValue(rollupAddress, "getSlotDuration"),
+    getRollupValue(rollupAddress, "getGenesisTime"),
+  ]);
 
   await emit.stakingAssetInfo({
     chainInfo: {
@@ -141,6 +170,8 @@ const publishChainInfoTokenMetadata = async (
       feeJuiceSymbol: feeJuiceMetadata.symbol,
       feeJuiceDecimals: feeJuiceMetadata.decimals,
       epochDuration,
+      slotDuration,
+      genesisTime,
     },
   });
 };

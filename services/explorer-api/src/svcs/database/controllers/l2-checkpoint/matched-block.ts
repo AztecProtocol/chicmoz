@@ -31,10 +31,11 @@ export type DbReader = {
 };
 
 /**
- * The current rollup in `l2_chain_info`: its `address`, lower-cased, and its
- * `epoch_duration`. No row while there is no chain info.
+ * The current rollup in `l2_chain_info`: its `address`, lower-cased, its
+ * `epoch_duration` and `rollup_version`, and its `slot_duration` and
+ * `genesis_time`. No row while there is no chain info.
  */
-export const currentRollup: SQL = sql`(SELECT lower(ci.l1_contract_addresses ->> 'rollupAddress') AS address, ci.epoch_duration FROM ${l2ChainInfoTable} ci WHERE ci.l2_network_id = ${L2_NETWORK_ID})`;
+export const currentRollup: SQL = sql`(SELECT lower(${l2ChainInfoTable.l1ContractAddresses} ->> 'rollupAddress') AS address, ${l2ChainInfoTable.epochDuration}, ${l2ChainInfoTable.rollupVersion}, ${l2ChainInfoTable.slotDuration}, ${l2ChainInfoTable.genesisTime} FROM ${l2ChainInfoTable} WHERE ${l2ChainInfoTable.l2NetworkId} = ${L2_NETWORK_ID})`;
 
 /** The current rollup's address, lower-cased; NULL while there is no chain info. */
 export const currentRollupAddress: SQL = sql`(SELECT r.address FROM ${currentRollup} r)`;

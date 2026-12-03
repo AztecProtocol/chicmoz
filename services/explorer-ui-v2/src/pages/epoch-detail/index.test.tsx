@@ -4,7 +4,7 @@ import {
 } from "@chicmoz-pkg/types";
 import { type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const shown = vi.hoisted(() => ({
   epoch: undefined as unknown,
@@ -165,6 +165,75 @@ describe("EpochDetailPage", () => {
     ]);
     // In progress: no block is in a later slot, so no next epoch exists yet.
     expect(epochLinks(links)).toEqual(["/epochs/1057"]);
+  });
+
+  describe("with the close the API gives", () => {
+    // 132 s before the listed proof's L1 block, in 72 s slots.
+    const CLOSE = { slotDuration: 72, endTimestamp: 1795108392000 };
+
+    it("shows when an ended epoch closed, how long after it the first proof reached its last checkpoint, and each proof's lag", () => {
+      const { text } = render({
+        ...epoch,
+        ...CLOSE,
+        ended: true,
+        fullProofTimestamp: 1795108524000,
+      });
+
+      expect(text).toContain("Closed 2026-11-19 17:13:12 UTC ·");
+      expect(text).toContain(
+        "First proof to reach the last checkpoint 2m 12s after close · 1 slot · 1 listed · last one 2m 12s after close",
+      );
+      expect(text).toContain(
+        "L1 block Lag Age 0xa0a0a0a0…a0a0a0a0 0x87878787…87878787 #33,608 #12,169,799 2m 12s after close · 1 slot",
+      );
+    });
+
+    describe("by the clock", () => {
+      const LATER_CLOSE = { slotDuration: 72, endTimestamp: 1795108600000 };
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it("says when an epoch closes while its close is ahead, and a proof before it as such, with no full proof yet", () => {
+        vi.useFakeTimers({ toFake: ["Date"], now: 1795108599000 });
+        const { text } = render({ ...epoch, ...LATER_CLOSE });
+
+        expect(text).toContain("· 32 slots · in progress Status");
+        expect(text).toContain(
+          "Closes 2026-11-19 17:16:40 UTC First proof to reach the last checkpoint — · 1 listed Proofs",
+        );
+        expect(text).toContain("#12,169,799 1m 16s before close · 1 slot");
+      });
+
+      it("says it ended and closed once its close has passed, though no block of a later slot is stored yet", () => {
+        vi.useFakeTimers({ toFake: ["Date"], now: 1795108900000 });
+        const { text } = render({ ...epoch, ...LATER_CLOSE });
+
+        expect(text).toContain("· 32 slots · ended Status");
+        expect(text).toContain("Closed 2026-11-19 17:16:40 UTC · 5m 0s ago");
+        expect(text).not.toContain("in progress");
+      });
+    });
+
+    it("counts listed proofs up to the API's cap, and gives no last one's lag past it: the API lists the earliest", () => {
+      const proofs = Array.from({ length: 256 }, (_, i) => ({
+        ...epoch.proofs[0],
+        proverId: `0x${i.toString(16).padStart(40, "0")}`,
+      }));
+      const { text } = render({ ...epoch, ...CLOSE, proofs });
+      expect(text).toContain("— · 256+ listed Proofs");
+      expect(text).not.toContain("last one");
+    });
+  });
+
+  it("shows no close, first proof or lag while the API gives no close", () => {
+    const { text } = render({
+      ...epoch,
+      ended: true,
+      fullProofTimestamp: 1795108524000,
+    });
+
+    expect(text).not.toMatch(/Closed|Closes|First proof|Lag|close/);
   });
 
   it("says an epoch has ended once a later slot has a block, and links the next epoch", () => {

@@ -35,7 +35,7 @@ Each run gets an id (`ns` + 10 hex) used as its Kafka namespace, its own compose
 3. The websocket publisher streams that block with the node's hash.
 4. Every height up to that block has the node's hash, checkpoint number and index, and its `proposedOnL1` matches the rollup's `CheckpointProposed` log on anvil (archive, L1 block number, L1 transaction hash).
 5. The checkpoint of that block, read from `/l2/checkpoints/:number` and as the first row of `/l2/checkpoints?from=:number`, has the node's first and last block and block count, its last block's archive root, and the L1 block number and transaction hash of its `CheckpointProposed` log; the detail lists the node's blocks of the checkpoint with their hashes and indexes.
-6. The epoch of that block's slot, by the rollup's epoch duration, read from `/l2/epochs/:number`, has the rollup's slot range and the node's checkpoints of the epoch up to that block's; its checkpoints equal the rows `/l2/checkpoints` lists for it, and the first row of `/l2/epochs?from=:number` is the detail without its checkpoints.
+6. The epoch of that block's slot, by the rollup's epoch duration, read from `/l2/epochs/:number`, has the rollup's slot range, the rollup's `getSlotDuration()` as `slotDuration`, 1000 × `getTimestampForEpoch(epoch + 1)` as `endTimestamp` with its last block's time before it, and the node's checkpoints of the epoch up to that block's; its checkpoints equal the rows `/l2/checkpoints` lists for it, and the first row of `/l2/epochs?from=:number` is the detail without its checkpoints.
 7. `/l2/tips` is not degraded, and its proposed tip has reached that block.
 8. No consumer logs three or more handler failures on one topic. One or two can be at-least-once delivery recovering, and the run prints them.
 

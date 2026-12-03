@@ -22,7 +22,7 @@ const NUMBER_PARAMETER = {
 } as const;
 
 const EPOCH_TEXT =
-  "An epoch is `epochDuration` consecutive slots of the current rollup; epoch e starts at slot e × `epochDuration`. It is listed while a stored canonical block of the current rollup version in its slots carries a checkpoint number. Its checkpoints, at most 32, are those whose own response gives it as `epoch`; its block and transaction counts and its first and last block cover their blocks as the checkpoint responses list them. `proofs` are those its lowest checkpoint with an L1 proposal lists: a proof covers its epoch from the first checkpoint up to its end. `status` is the native status of its last block, from the current L2 tips. No epoch is listed while the rollup's epoch length is not stored.";
+  "An epoch is `epochDuration` consecutive slots of the current rollup; epoch e starts at slot e × `epochDuration`. It is listed while a stored canonical block of the current rollup version in its slots carries a checkpoint number. Its checkpoints, at most 32, are those whose own response gives it as `epoch`; its block and transaction counts and its first and last block cover their blocks as the checkpoint responses list them. `proofs` are those its lowest checkpoint with an L1 proposal lists: a proof covers its epoch from the first checkpoint up to its end. `status` is the native status of its last block, from the current L2 tips. A proof landed `l1BlockTimestamp` − `endTimestamp` ms after the epoch closed, negative when before; `fullProofTimestamp` − `endTimestamp` is that of the first proof to reach its last checkpoint. No epoch is listed while the rollup's epoch length is not stored.";
 
 export const openapi_GET_L2_EPOCHS: OpenAPIObject["paths"] = {
   "/l2/epochs": {

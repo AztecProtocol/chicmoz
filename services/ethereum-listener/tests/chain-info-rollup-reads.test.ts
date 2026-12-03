@@ -77,7 +77,19 @@ const publishedChainInfo = async () => {
   return (infos[0].payload as ChicmozChainInfoEvent).chainInfo;
 };
 
-describe("the rollup's epoch duration on the token metadata message", () => {
+const ROLLUP_READS = {
+  getEpochDuration: ["epochDuration", 32n, "epoch duration"],
+  getSlotDuration: ["slotDuration", 72n, "slot duration"],
+  getGenesisTime: ["genesisTime", 1_795_000_000n, "genesis time"],
+} as const;
+type RollupRead = keyof typeof ROLLUP_READS;
+const SENT = {
+  epochDuration: 32,
+  slotDuration: 72,
+  genesisTime: 1_795_000_000,
+};
+
+describe("the rollup's epoch duration and slot timing on the token metadata message", () => {
   beforeEach(() => {
     initClient();
     seam.published.length = 0;
@@ -85,28 +97,58 @@ describe("the rollup's epoch duration on the token metadata message", () => {
     seam.reads.clear();
     seam.reads.set("symbol", () => Promise.resolve("STK"));
     seam.reads.set("decimals", () => Promise.resolve(18));
+    for (const [functionName, [, value]] of Object.entries(ROLLUP_READS)) {
+      seam.reads.set(functionName, () => Promise.resolve(value));
+    }
   });
 
-  it("is sent with the token metadata", async () => {
-    seam.reads.set("getEpochDuration", () => Promise.resolve(32n));
+  it("are sent with the token metadata", async () => {
     expect(await publishedChainInfo()).toMatchObject({
       stakingAssetSymbol: "STK",
-      epochDuration: 32,
+      ...SENT,
     });
   });
 
-  it("is left out when its read fails, and the token metadata is still sent", async () => {
-    seam.reads.set("getEpochDuration", () =>
-      Promise.reject(new Error("execution reverted")),
-    );
-    const chainInfo = await publishedChainInfo();
-    expect(chainInfo).toMatchObject({
-      stakingAssetSymbol: "STK",
-      feeJuiceDecimals: 18,
-    });
-    expect(chainInfo.epochDuration).toBeUndefined();
-    expect(seam.errors).toEqual([
-      expect.stringContaining("Failed to read the epoch duration"),
-    ]);
-  });
+  it.each(Object.keys(ROLLUP_READS) as RollupRead[])(
+    "a failing %s leaves out only its value, and the token metadata is still sent",
+    async (functionName) => {
+      const [field, , name] = ROLLUP_READS[functionName];
+      seam.reads.set(functionName, () =>
+        Promise.reject(new Error("execution reverted")),
+      );
+      const chainInfo = await publishedChainInfo();
+      expect(chainInfo).toMatchObject({
+        stakingAssetSymbol: "STK",
+        feeJuiceDecimals: 18,
+        ...Object.fromEntries(
+          Object.entries(SENT).filter(([key]) => key !== field),
+        ),
+      });
+      expect(chainInfo[field]).toBeUndefined();
+      expect(seam.errors).toEqual([
+        expect.stringContaining(`Failed to read the ${name}`),
+      ]);
+    },
+  );
+
+  it.each([
+    ["getEpochDuration", 0n],
+    ["getEpochDuration", 2n ** 31n],
+    ["getSlotDuration", 0n],
+    ["getSlotDuration", 2n ** 31n],
+    ["getGenesisTime", 2n ** 53n],
+  ] as const)(
+    "a %s of %s, past what its field holds, is left out",
+    async (functionName, value) => {
+      const [field] = ROLLUP_READS[functionName];
+      seam.reads.set(functionName, () => Promise.resolve(value));
+      const chainInfo = await publishedChainInfo();
+      expect(chainInfo[field]).toBeUndefined();
+      expect(chainInfo).toMatchObject(
+        Object.fromEntries(
+          Object.entries(SENT).filter(([key]) => key !== field),
+        ),
+      );
+    },
+  );
 });

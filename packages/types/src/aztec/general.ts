@@ -40,6 +40,20 @@ export const chicmozChainInfoSchema = z.object({
     .positive()
     .max(2 ** 31 - 1)
     .optional(),
+  /** Seconds per slot of that rollup. */
+  slotDuration: z
+    .number()
+    .int()
+    .positive()
+    .max(2 ** 31 - 1)
+    .optional(),
+  /** Unix seconds at which slot 0 of that rollup starts. */
+  genesisTime: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(Number.MAX_SAFE_INTEGER)
+    .optional(),
   createdAt: z.coerce.date().optional(),
   latestUpdateAt: z.coerce.date().optional(),
 });

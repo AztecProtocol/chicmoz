@@ -71,6 +71,35 @@ export const expectedBlocks = async (
   return expected;
 };
 
+/**
+ * The rollup's slot length in seconds, and when epoch `epochNumber` closes
+ * in Unix ms: the start of the next epoch, as the rollup on anvil gives them.
+ */
+export const rollupEpochClose = async (
+  node: AztecNode,
+  anvilUrl: string,
+  epochNumber: number,
+): Promise<{ slotDuration: number; endTimestamp: number }> => {
+  const { address, l1 } = await rollupOnAnvil(node, anvilUrl);
+  const [slotDuration, nextEpochStart] = await Promise.all([
+    l1.readContract({
+      address,
+      abi: RollupAbi,
+      functionName: "getSlotDuration",
+    }),
+    l1.readContract({
+      address,
+      abi: RollupAbi,
+      functionName: "getTimestampForEpoch",
+      args: [BigInt(epochNumber + 1)],
+    }),
+  ]);
+  return {
+    slotDuration: Number(slotDuration),
+    endTimestamp: Number(nextEpochStart * 1000n),
+  };
+};
+
 /** The rollup's slots per epoch, as the rollup on anvil gives it. */
 export const rollupEpochDuration = async (
   node: AztecNode,

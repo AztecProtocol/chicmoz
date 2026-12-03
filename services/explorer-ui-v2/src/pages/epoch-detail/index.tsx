@@ -1,4 +1,8 @@
-import { isEpochNumberString } from "@chicmoz-pkg/types";
+import {
+  CHECKPOINT_PROOFS_MAX,
+  type ChicmozL2Epoch,
+  isEpochNumberString,
+} from "@chicmoz-pkg/types";
 import { Link, useParams } from "@tanstack/react-router";
 import { type FC } from "react";
 import {
@@ -11,6 +15,12 @@ import { ConsoleHead, Shell } from "~/components/layout";
 import { useGetEpoch } from "~/hooks/api";
 import { blockStatusToDisplay } from "~/lib/block-status";
 import { unlistedProofNote } from "~/lib/checkpoint";
+import {
+  type EpochClose,
+  epochCloseOf,
+  proofLag,
+  proofLagText,
+} from "~/lib/proof-lag";
 import { ageStr, fmtNum, toIsoUtc } from "~/lib/utils";
 import {
   CheckpointSummaryHead,
@@ -27,6 +37,53 @@ const Time: FC<{ timestamp: number }> = ({ timestamp }) => (
 );
 
 const NO_CHECKPOINT = "no checkpoint of this epoch is stored";
+
+// "17 listed · last one 22m 4s after close": the listed proofs, partial ones
+// included, and the latest one's lag while it is after the close. At the cap
+// the API lists the earliest, so the latest is not among them.
+const listedNote = (
+  proofs: ChicmozL2Epoch["proofs"],
+  close: EpochClose,
+): string | null => {
+  const last = proofs[proofs.length - 1];
+  if (!last) {
+    return null;
+  }
+  if (proofs.length >= CHECKPOINT_PROOFS_MAX) {
+    return `${fmtNum(CHECKPOINT_PROOFS_MAX)}+ listed`;
+  }
+  const count = fmtNum(proofs.length);
+  const lag = proofLag(last.l1BlockTimestamp, close);
+  return lag && lag.ms > 0
+    ? `${count} listed · last one ${lag.duration} after close`
+    : `${count} listed`;
+};
+
+const CloseFields: FC<{
+  epoch: ChicmozL2Epoch;
+  close: EpochClose;
+  closed: boolean;
+}> = ({ epoch, close, closed }) => {
+  const note = listedNote(epoch.proofs, close);
+  return (
+    <>
+      <DetailField label={closed ? "Closed" : "Closes"} width="wide">
+        {closed ? (
+          <Time timestamp={close.endTimestamp} />
+        ) : (
+          toIsoUtc(close.endTimestamp)
+        )}
+      </DetailField>
+      <DetailField
+        label="First proof to reach the last checkpoint"
+        width="wide"
+      >
+        {proofLagText(epoch.fullProofTimestamp, close)}
+        {note && <span className="mute"> · {note}</span>}
+      </DetailField>
+    </>
+  );
+};
 
 export const EpochDetailPage: FC = () => {
   const { epochNumber = "" } = useParams({ strict: false });
@@ -81,6 +138,10 @@ export const EpochDetailPage: FC = () => {
   const status = blockStatusToDisplay(epoch.status);
   const checkpointsLabel = plural(epoch.checkpointCount, "checkpoint");
   const blocksLabel = plural(epoch.blockCount, "block");
+  const close = epochCloseOf(epoch);
+  // By the clock once the close is known: a block of a later slot can be
+  // stored well after it. `ended` still decides whether a next epoch exists.
+  const closed = close ? close.endTimestamp <= Date.now() : epoch.ended;
 
   return (
     <Shell active="epochs">
@@ -141,7 +202,7 @@ export const EpochDetailPage: FC = () => {
             <span className="mute">
               {" "}
               · {plural(epoch.epochDuration, "slot")} ·{" "}
-              {epoch.ended ? "ended" : "in progress"}
+              {closed ? "ended" : "in progress"}
             </span>
           </DetailField>
           <DetailField label="Status" width="wide">
@@ -188,6 +249,7 @@ export const EpochDetailPage: FC = () => {
           <DetailField label="Last block" width="wide">
             <Time timestamp={epoch.lastBlockTimestamp} />
           </DetailField>
+          {close && <CloseFields epoch={epoch} close={close} closed={closed} />}
         </div>
       </div>
 
@@ -198,7 +260,7 @@ export const EpochDetailPage: FC = () => {
           </h3>
         </div>
         {epoch.proofs.length > 0 ? (
-          <ProofsTable proofs={epoch.proofs} />
+          <ProofsTable proofs={epoch.proofs} close={close} />
         ) : (
           <div className="empty-state">
             {unlistedProofNote(status, "epoch") ?? "—"}
