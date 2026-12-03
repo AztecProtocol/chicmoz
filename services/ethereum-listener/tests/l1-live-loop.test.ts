@@ -384,6 +384,25 @@ const load = async (
   return { node, service };
 };
 
+/** What the route of `raw`, answered for block `block`, hands its handler. */
+const handedLog = async (raw: Record<string, unknown>, block: bigint) => {
+  const { checkLogsAnswer } = await import(
+    "../src/svcs/events-watcher/raw-logs.js"
+  );
+  const { buildLiveRoutes, decodeRoutedLog, routeKey } = await import(
+    "../src/svcs/events-watcher/routes.js"
+  );
+  const { getL1Contracts } = await import(
+    "../src/network-client/contracts/index.js"
+  );
+  const routes = buildLiveRoutes((await getL1Contracts())!);
+  const [log] = checkLogsAnswer([raw], { fromBlock: block, toBlock: block });
+  return decodeRoutedLog(
+    routes.byKey.get(routeKey(log.address, log.topics[0]))!,
+    log,
+  );
+};
+
 const status = () => {
   const current = service?.getLiveLoopStatus();
   if (!current) {
@@ -725,7 +744,9 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
         await nextPoll();
         expect(status().cursor).toBe(head - 1n);
         expect(linesOf("error")).toEqual([
-          expect.stringMatching(/^L1 live event poll failed \(HTTP status 503: /),
+          expect.stringMatching(
+            /^L1 live event poll failed \(HTTP status 503: /,
+          ),
         ]);
 
         await nextPoll();
@@ -1306,24 +1327,6 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
     // type, between the node's answer and a handler.
     it("a handler gets a log's checked fields only, typed as viem's log reads give them", async () => {
       await load();
-      const { checkLogsAnswer } = await import(
-        "../src/svcs/events-watcher/raw-logs.js"
-      );
-      const { buildLiveRoutes, decodeRoutedLog, routeKey } = await import(
-        "../src/svcs/events-watcher/routes.js"
-      );
-      const { getL1Contracts } = await import(
-        "../src/network-client/contracts/index.js"
-      );
-      const routes = buildLiveRoutes((await getL1Contracts())!);
-      const handed = (raw: Record<string, unknown>) => {
-        const [log] = checkLogsAnswer([raw], {
-          fromBlock: 901n,
-          toBlock: 901n,
-        });
-        const route = routes.byKey.get(routeKey(log.address, log.topics[0]));
-        return decodeRoutedLog(route!, log);
-      };
       // Without `removed`, which some nodes leave out.
       const raw: Partial<RawLog> = logAt("rollup.CheckpointProposed", 901n, 7, {
         transactionIndex: "0x2a",
@@ -1331,7 +1334,10 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
       delete raw.removed;
 
       expect(
-        handed({ ...raw, blockTimestamp: "noon", extra: "from the node" }),
+        await handedLog(
+          { ...raw, blockTimestamp: "noon", extra: "from the node" },
+          901n,
+        ),
       ).toStrictEqual({
         address: raw.address,
         blockHash: raw.blockHash,
@@ -1345,7 +1351,7 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
         args: expect.any(Object) as unknown,
         eventName: "CheckpointProposed",
       });
-      expect(handed(raw).blockTimestamp).toBe(BLOCK_SECONDS);
+      expect((await handedLog(raw, 901n)).blockTimestamp).toBe(BLOCK_SECONDS);
     });
 
     // Catches a log the node spells in capitals skipped as one that does not
@@ -1374,6 +1380,11 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
         payload.l1BlockHash,
         payload.l1TransactionHash,
       ]).toEqual([sent.address, sent.blockHash, sent.transactionHash]);
+      const { topics, data } = await handedLog(sent, B);
+      expect({ topics, data }).toEqual({
+        topics: sent.topics,
+        data: sent.data,
+      });
     });
 
     // Catches the node's answer overriding the event's decoding.
