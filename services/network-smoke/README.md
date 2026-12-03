@@ -21,6 +21,7 @@ Needs Linux (`/proc`), Docker with the compose plugin, Node 24 with npm, and fou
 | `NETWORK_SMOKE_TOOLCHAIN_DIR` | `$XDG_CACHE_HOME/chicmoz-network-smoke` (`~/.cache/...`)            | one installed toolchain per lock hash; delete old `aztec-*` dirs at will       |
 | `NETWORK_SMOKE_PORTS`         | free ports below the ephemeral range, unlisted in the host registry | `anvil,aztec,aztecAdmin,aztecP2p,explorerApi,ws,wsHealth`; `wsHealth = ws + 1` |
 | `FOUNDRY_BIN_DIR`             | `PATH`                                                              | directory holding `anvil` and `forge`                                          |
+| `NETWORK_SMOKE_HOLD_S`        | `0`                                                                 | seconds the services run on after the tests pass, for the L1 request count     |
 
 Each run gets an id (`ns` + 10 hex) used as its Kafka namespace, its own compose project and databases, and its own process groups, so parallel runs on one host do not collide. Its ports are claimed in the host's port registry, `~/.agents/ports.md`, which other tools on the host read and write under the same lock (`src/port-registry.ts`); the claim lasts while the runner lives. Teardown stops only the run's own groups and project and releases its ports, on success, failure, Ctrl-C or SIGTERM. A group that survives SIGKILL keeps the ports claimed and fails the run, as does a release that fails. A run binds every port it claims, `NETWORK_SMOKE_PORTS` too, so it never claims one that a survivor still holds. A known limit: a SIGKILL of the runner ends its claims with its PID while its children run on, so another run can claim a port that a child has not bound yet; closing that gap would take the children's process groups in the registry.
 
@@ -39,6 +40,8 @@ Each run gets an id (`ns` + 10 hex) used as its Kafka namespace, its own compose
 7. The epoch of that block's slot, by the rollup's epoch duration, read from `/l2/epochs/:number`, has the rollup's slot range, the rollup's `getSlotDuration()` as `slotDuration`, 1000 × `getTimestampForEpoch(epoch + 1)` as `endTimestamp` with its last block's time before it, and the node's checkpoints of the epoch up to that block's; its checkpoints equal the rows `/l2/checkpoints` lists for it, and the first row of `/l2/epochs?from=:number` is the detail without its checkpoints.
 8. `/l2/tips` is not degraded, and its proposed tip has reached that block.
 9. No consumer logs three or more handler failures on one topic. One or two can be at-least-once delivery recovering, and the run prints them.
+
+The `ethereum-listener` reads anvil through a second tap, `src/rpc-tap.ts` on an ephemeral port, which records every JSON-RPC call it makes in `logs/l1-requests.jsonl`. Once the tests exit, the run prints their count, rate and breakdown by method, each `eth_call` by the function it calls (`ethereum-listener L1 requests: ...`). This is informational, never a check; `yarn smoke:prune` prints it too.
 
 ## Scripted mode
 

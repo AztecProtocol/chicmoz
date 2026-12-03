@@ -25,6 +25,12 @@ import {
 } from "./endpoints.js";
 import { createTopic } from "./kafka.js";
 import {
+  formatL1RequestSummary,
+  l1RequestsOf,
+  readL1Requests,
+  summarizeL1Requests,
+} from "./l1-requests.js";
+import {
   L1_CHAIN_ID,
   UNSEEN_BLOCK_WAIT_MS,
   startAnvil,
@@ -34,7 +40,7 @@ import {
 import { releasePorts } from "./port-registry.js";
 import { claimRunPorts } from "./ports.js";
 import { createProcessGroups, startTimeOf } from "./processes.js";
-import { type RpcTap, startRpcTap } from "./rpc-tap.js";
+import { type RpcTap, startRpcTap, tipReadsOf } from "./rpc-tap.js";
 import { type ServiceControl, startServiceControl } from "./service-control.js";
 import {
   LISTENER_POLL_MS,
@@ -196,6 +202,7 @@ export const run = async (mode: Mode): Promise<number> => {
   let stack: Stack | undefined;
   let stackRemoved = false;
   let tap: RpcTap | undefined;
+  let l1Tap: RpcTap | undefined;
   let serviceControl: ServiceControl | undefined;
 
   process.on("exit", () => {
@@ -265,6 +272,7 @@ export const run = async (mode: Mode): Promise<number> => {
         removeTmpDir(tmp.node);
         removeTmpDir(tmp.wallet);
         await tap?.close();
+        await l1Tap?.close();
         await serviceControl?.close();
         // Only once every group stopped: a survivor may still bind a port.
         if (stuck.length === 0) {
@@ -423,13 +431,24 @@ export const run = async (mode: Mode): Promise<number> => {
         port: ports.aztecAdmin,
         upstream: aztecNodeUrl,
         file: rpcTapFile,
+        recordsOf: tipReadsOf,
+      });
+    }
+    const l1RequestsFile = join(logDir, "l1-requests.jsonl");
+    if (node !== "scripted") {
+      // On an ephemeral port, which no registry claim can hold.
+      l1Tap = await startRpcTap({
+        port: 0,
+        upstream: anvilUrl,
+        file: l1RequestsFile,
+        recordsOf: l1RequestsOf,
       });
     }
     const startService = startServices(groups, services, {
       stack: infraStack,
       ports,
       runId,
-      anvilUrl: node === "scripted" ? undefined : anvilUrl,
+      anvilUrl: l1Tap?.url,
       extraEnv,
       aztecNodeUrl: tap?.url ?? aztecNodeUrl,
     });
@@ -551,6 +570,17 @@ export const run = async (mode: Mode): Promise<number> => {
     });
     clearTimeout(timer);
     mark(`tests exited ${code}`);
+    if (code === 0 && config.holdSeconds > 0) {
+      mark(`holding the services ${config.holdSeconds} s`);
+      await new Promise((resolve) =>
+        setTimeout(resolve, config.holdSeconds * 1000),
+      );
+    }
+    if (l1Tap) {
+      process.stdout.write(
+        `network-smoke: ethereum-listener L1 requests: ${formatL1RequestSummary(summarizeL1Requests(readL1Requests(l1RequestsFile)))}\n`,
+      );
+    }
     for (const death of groups.deaths) {
       const name = death.split(/[ :]/)[0];
       process.stderr.write(

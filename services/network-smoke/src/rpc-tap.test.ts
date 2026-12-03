@@ -14,6 +14,7 @@ import {
   readTipReads,
   startRpcTap,
   tipGapBound,
+  tipReadsOf,
 } from "./rpc-tap.js";
 
 const HASH = `0x${"ab".repeat(32)}`;
@@ -79,6 +80,7 @@ describe("rpc tap", () => {
       port: 0,
       upstream: `http://127.0.0.1:${port}`,
       file: join(dir, "tap.jsonl"),
+      recordsOf: tipReadsOf,
     });
   });
 
