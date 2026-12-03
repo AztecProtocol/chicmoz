@@ -161,6 +161,7 @@ export const createLiveLoop = ({
   let stopped = false;
   let chainChecked = chainId === undefined;
   let failedPolls = 0;
+  /** Polls in a row, none failed, that read a head far below the cursor. */
   let farBelowPolls = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let nextPollAt: number | undefined;
@@ -430,6 +431,7 @@ export const createLiveLoop = ({
         return;
       }
       failedPolls++;
+      farBelowPolls = 0;
       delayMs = BACKOFF_MS[Math.min(failedPolls, BACKOFF_MS.length) - 1];
       outage.failed(reasonOf(error), `next poll in ${seconds(delayMs)}`);
     } finally {

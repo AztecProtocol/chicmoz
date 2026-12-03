@@ -662,6 +662,37 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
         expect.stringMatching(/^L1 live event poll failed \(invalid answer: /),
       ]);
     });
+
+    // Catches far-below polls apart from each other counted as in a row, which
+    // republishes the unfinalized blocks on lagging answers alone.
+    it.each([
+      { read: "head", method: "eth_blockNumber" },
+      { read: "finalized block", method: "eth_getBlockByNumber" },
+    ])(
+      "after a third poll whose $read read fails, it starts again only at the third far-below poll after it",
+      async ({ method }) => {
+        const { node } = await load();
+        const { head } = node.chain;
+        await startLoop();
+        node.chain.head = head - 100n;
+        await nextPoll();
+        await nextPoll();
+        node.script((request) =>
+          request.method === method ? { status: 503, body: {} } : undefined,
+        );
+        await nextPoll();
+        node.script(() => undefined);
+        await nextPoll();
+        await nextPoll();
+        expect(status().cursor).toBe(head - 1n);
+        expect(linesOf("error")).toEqual([
+          expect.stringMatching(/^L1 live event poll failed \(HTTP status 503: /),
+        ]);
+
+        await nextPoll();
+        expect(linesOf("error", /starting again/)).toHaveLength(1);
+      },
+    );
   });
 
   describe("failures", () => {
