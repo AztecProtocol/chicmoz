@@ -10,6 +10,7 @@ import { GovernanceAbi, RegistryAbi } from "@aztec-foundation/l1-artifacts";
 import {
   type Hex,
   HttpRequestError,
+  TimeoutError,
   encodeErrorResult,
   encodeFunctionResult,
   getAddress,
@@ -349,8 +350,15 @@ const onUnhandled = (reason: unknown) => {
   unhandled.push(reason);
 };
 
-/** A fresh service on a fresh node, its environment read at import. */
-const load = async (env: Record<string, string> = {}) => {
+/**
+ * A fresh service on a fresh node, its environment, or the environment `env`
+ * gives for the node's URL, read at import.
+ */
+const load = async (
+  env:
+    | Record<string, string>
+    | ((nodeUrl: string) => Record<string, string>) = {},
+) => {
   vi.resetModules();
   node = await startNode();
   vi.useFakeTimers({
@@ -366,7 +374,9 @@ const load = async (env: Record<string, string> = {}) => {
   vi.stubEnv("L2_NETWORK_ID", "TESTNET");
   vi.stubEnv("KAFKA_NAMESPACE", undefined);
   vi.stubEnv("ETHEREUM_HTTP_RPC_URL", node.url);
-  for (const [name, value] of Object.entries(env)) {
+  for (const [name, value] of Object.entries(
+    typeof env === "function" ? env(node.url) : env,
+  )) {
     vi.stubEnv(name, value);
   }
   seam.addresses = contracts;
@@ -1093,6 +1103,51 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
       await until(() => node.cut() === 1, "the log read to be closed");
       expect(unhandled).toEqual([]);
     });
+
+    // Catches a client whose read waits on a stalled body without end: viem's
+    // own timeout stops at the headers.
+    it.each(["shared", "backup"] as const)(
+      "a read of the %s client whose body stalls after its headers fails at 10 s, and is closed",
+      async (which) => {
+        process.on("unhandledRejection", onUnhandled);
+        const { node } = await load((url) => ({
+          ETHEREUM_ALCHEMY_HTTP_URL: url,
+        }));
+        node.script(({ method }) =>
+          method === "eth_blockNumber" ? "hang" : undefined,
+        );
+        let headers = 0;
+        const realFetch = globalThis.fetch;
+        vi.stubGlobal("fetch", (...args: Parameters<typeof fetch>) => {
+          const response = realFetch(...args);
+          void response.then(
+            () => headers++,
+            () => undefined,
+          );
+          return response;
+        });
+        const clients = await import("../src/network-client/client/index.js");
+        const client =
+          which === "shared"
+            ? clients.getPublicHttpClient()
+            : clients.getPublicHttpBackupClient()!;
+        let failure: unknown;
+        void client
+          .request({ method: "eth_blockNumber" }, { retryCount: 0 })
+          .catch((error: unknown) => {
+            failure = error;
+          });
+
+        await until(() => headers === 1, "the headers");
+        await vi.advanceTimersByTimeAsync(9_999);
+        expect(failure).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(1);
+        await until(() => failure !== undefined, "the read to fail");
+        expect(failure).toBeInstanceOf(TimeoutError);
+        await until(() => node.cut() === 1, "the read to be closed");
+        expect(unhandled).toEqual([]);
+      },
+    );
 
     // Catches a stopped loop that goes on reading the node.
     it("shutdown during a read lets the poll start no other read", async () => {
