@@ -121,7 +121,7 @@ The `ethereum-listener` service monitors the Ethereum blockchain for events rela
 
 **Key Features:**
 
-- Connects to an Ethereum node via HTTP and WebSocket RPC
+- Connects to an Ethereum node over HTTP JSON-RPC
 - Watches for Aztec-related contract events on Ethereum
 - Monitors L1 contract events that affect L2 state
 - Maintains a record of processed L1 block heights
@@ -354,15 +354,15 @@ The architecture follows an event-driven pattern:
 
 ### ethereum-listener Configuration
 
-| Environment Variable        | Description                                 | Default Value                     |
-| --------------------------- | ------------------------------------------- | --------------------------------- |
-| `ETHEREUM_HTTP_RPC_URL`     | HTTP URL of the Ethereum node               | `http://anvil-ethereum-node:8545` |
-| `ETHEREUM_HTTP_RPC_HEADERS` | Optional headers for the HTTP URL (below)   | Not set                           |
-| `ETHEREUM_WS_RPC_URL`       | WebSocket URL of the Ethereum node          | `ws://anvil-ethereum-node:8545`   |
-| `BLOCK_POLL_INTERVAL_MS`    | Polling interval for blocks in milliseconds | `500`                             |
-| `LISTEN_FOR_BLOCKS`         | Whether to listen for blocks                | `true`                            |
-| `LISTENER_DISABLED`         | Disable the listener entirely               | `false`                           |
-| `L2_NETWORK_ID`             | Identifier for the L2 network               | Required                          |
+| Environment Variable        | Description                                                                                 | Default Value                     |
+| --------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------- |
+| `ETHEREUM_HTTP_RPC_URL`     | HTTP URL of the Ethereum node                                                               | `http://anvil-ethereum-node:8545` |
+| `ETHEREUM_HTTP_RPC_HEADERS` | Optional headers for the HTTP URL (below)                                                   | Not set                           |
+| `L1_LIVE_POLL_INTERVAL_MS`  | Pause between live L1 polls once caught up, in milliseconds: an integer from 1000 to 600000 | `12000`                           |
+| `BLOCK_POLL_INTERVAL_MS`    | Not used by the listener                                                                    | `5000`                            |
+| `LISTEN_FOR_BLOCKS`         | Not used by the listener                                                                    | `false`                           |
+| `LISTENER_DISABLED`         | Not used by the listener                                                                    | `false`                           |
+| `L2_NETWORK_ID`             | Identifier for the L2 network                                                               | Required                          |
 
 `ETHEREUM_HTTP_RPC_HEADERS` maps up to 8 header names to values, for example
 `{"x-api-key":"<key>"}`; `{}` is the same as not setting it. Names must be
@@ -381,6 +381,10 @@ more characters is redacted as written only. A shorter value is sent but not
 redacted (the start warning counts them), and a shorter part of a longer value,
 such as a 6-character token after `Bearer `, is redacted only as part of the
 whole value.
+
+`ETHEREUM_WS_RPC_URL` is no longer read: live L1 events come over
+`ETHEREUM_HTTP_RPC_URL`. When it has a non-empty value, the service logs one
+warning that names the variable, never its value.
 
 ### explorer-api Configuration
 

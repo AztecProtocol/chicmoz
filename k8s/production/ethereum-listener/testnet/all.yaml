@@ -36,11 +36,6 @@ spec:
                 secretKeyRef:
                   key: TESTNET_AZTEC_L1_HTTP
                   name: ethereum-listener-testnet
-            - name: ETHEREUM_WS_RPC_URL
-              valueFrom:
-                secretKeyRef:
-                  key: TESTNET_AZTEC_L1_WS
-                  name: ethereum-listener-testnet
             - name: ETHEREUM_ALCHEMY_HTTP_URL
               valueFrom:
                 secretKeyRef:
