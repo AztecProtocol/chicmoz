@@ -1,5 +1,6 @@
 import { type Log } from "viem";
 import { logger } from "../../logger.js";
+import { getEarliestRollupBlockNumber } from "../../network-client/client/index.js";
 import {
   type EventRoute,
   buildEventRoutes,
@@ -111,6 +112,33 @@ const readRange = async ({
   return failures;
 };
 
+/** Each stream's next block, and what failed for the streams left out. */
+const readCursors = async (
+  streams: FinalizedStream[],
+  genesisBlock: bigint,
+): Promise<{ cursors: Member[]; failures: string[] }> => {
+  const results = await Promise.allSettled(
+    streams.map(({ key }) =>
+      dbControllers.getFinalizedResumeBlock(key, genesisBlock),
+    ),
+  );
+  const cursors: Member[] = [];
+  const failures: string[] = [];
+  results.forEach((result, i) => {
+    const stream = streams[i];
+    if (result.status === "fulfilled") {
+      cursors.push({ stream, fromBlock: result.value });
+      return;
+    }
+    const reason: unknown = result.reason;
+    logger.error(
+      `${stream.name}: its stored height could not be read: ${describeError(reason)}`,
+    );
+    failures.push(`${stream.name} (${summarizeError(reason)})`);
+  });
+  return { cursors, failures };
+};
+
 /**
  * One pass of the finalized poller: every routed event's stream is read from
  * its stored height up to at most FINALIZED_SPAN blocks further, never past
@@ -126,16 +154,12 @@ export const runFinalizedPass = async ({
   contracts: AztecContracts;
   finalized: bigint;
 }): Promise<{ lag: bigint }> => {
-  const cursors = await Promise.all(
-    buildEventRoutes(contracts)
-      .map(toStream)
-      .map(async (stream) => ({
-        stream,
-        fromBlock: await dbControllers.getFinalizedResumeBlock(stream.key),
-      })),
+  const { cursors, failures } = await readCursors(
+    buildEventRoutes(contracts).map(toStream),
+    await getEarliestRollupBlockNumber(),
   );
   const ranges = planRanges(cursors, finalized, FINALIZED_SPAN);
-  const failures = (await Promise.all(ranges.map(readRange))).flat();
+  failures.push(...(await Promise.all(ranges.map(readRange))).flat());
   // A failed stream kept its stored height, so catch-up must not complete.
   if (failures.length > 0) {
     throw new Error(`finalized event polls failed: ${failures.join("; ")}`);

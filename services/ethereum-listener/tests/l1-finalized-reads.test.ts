@@ -20,6 +20,7 @@ import {
 } from "vitest";
 import {
   type RawLog,
+  type Reply,
   createFakeL1Node,
   encodedLog,
   rawRecordedLog,
@@ -250,6 +251,56 @@ describe("one log query for every finalized stream", () => {
   );
 });
 
+describe("a log as the node answers it", () => {
+  const voteCast = () => {
+    const route = routes.find(
+      ({ contractName, eventName }) =>
+        contractName === "governance" && eventName === "VoteCast",
+    );
+    if (route === undefined) {
+      throw new Error("no governance VoteCast route");
+    }
+    return route;
+  };
+  const handed = async (log: RawLog) => {
+    node.logs.splice(0, node.logs.length, log);
+    const logs = await reads.readLogs(allRoutes(), FROM, TO);
+    return reads.logsOfRoute(voteCast(), FROM, logs);
+  };
+
+  // Catches a log decoded from what the node adds to it, or dropped for the
+  // case of its selector: either publishes other than what the chain logged.
+  it.each<[string, (log: RawLog) => RawLog]>([
+    [
+      "fields of its own",
+      (log) =>
+        ({ ...log, args: { voter: "0xdead" }, eventName: "Forged" }) as RawLog,
+    ],
+    [
+      "an uppercase selector",
+      (log) => ({
+        ...log,
+        topics: log.topics.map((topic, i) =>
+          i === 0 ? (`0x${topic.slice(2).toUpperCase()}` as const) : topic,
+        ),
+      }),
+    ],
+  ])(
+    "is decoded from its own topics and data when it comes with %s",
+    async (_case, alter) => {
+      const log = encodedLog({
+        event: voteCast().abiEvent,
+        address: voteCast().address,
+        blockNumber: FROM + 10n,
+        logIndex: 0,
+      });
+      const honest = await handed(log);
+      expect(honest).toHaveLength(1);
+      expect(await handed(alter(log))).toStrictEqual(honest);
+    },
+  );
+});
+
 describe("node limits on a log query", () => {
   const twoLogs = () => {
     const [route] = routes;
@@ -299,10 +350,23 @@ describe("node limits on a log query", () => {
     ]);
   });
 
-  // Catches a rate limit read as a size refusal, which would multiply the
-  // queries against an endpoint already refusing them.
-  it.each([
-    ["an HTTP 429", { status: 429 }],
+  // Catches a refusal that no narrower query cures read as a size refusal,
+  // which would multiply the queries against an endpoint refusing them.
+  it.each<[string, Reply, number]>([
+    ["an HTTP 429", { status: 429 }, 4],
+    [
+      "an HTTP 429 whose text names the block range",
+      {
+        status: 429,
+        body: {
+          error: {
+            code: 429,
+            message: "rate limit for this block range exceeded",
+          },
+        },
+      },
+      4,
+    ],
     [
       "a JSON-RPC rate limit",
       {
@@ -311,16 +375,27 @@ describe("node limits on a log query", () => {
           message: "daily request count exceeded, request rate limited",
         },
       },
+      4,
+    ],
+    [
+      "a range past the node's head",
+      {
+        error: {
+          code: -32000,
+          message: "block range extends beyond current head block",
+        },
+      },
+      1,
     ],
   ])(
     "%s is retried by the client as before, never split",
-    async (_case, refusal) => {
+    async (_case, refusal, attempts) => {
       node.setScript(({ method }) =>
         method === "eth_getLogs" ? refusal : undefined,
       );
       await expect(reads.readLogs(allRoutes(), FROM, TO)).rejects.toThrow();
-      // One request and the transport's three retries, all over the whole range.
-      expect(queriedRanges()).toEqual(Array(4).fill([FROM, TO]));
+      // The request and the transport's retries, all over the whole range.
+      expect(queriedRanges()).toEqual(Array(attempts).fill([FROM, TO]));
     },
   );
 

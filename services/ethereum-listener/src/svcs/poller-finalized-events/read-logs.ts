@@ -2,9 +2,8 @@ import {
   type Address,
   BaseError,
   type Hex,
+  HttpRequestError,
   type Log,
-  type RpcLog,
-  formatLog,
   parseEventLogs,
   toHex,
 } from "viem";
@@ -16,31 +15,72 @@ import {
   routeKey,
 } from "../../network-client/contracts/event-routes.js";
 import { summarizeError } from "../../utils/describe-error.js";
-import { checkLogsAnswer } from "../events-watcher/raw-logs.js";
+import {
+  type CheckedLog,
+  checkLogsAnswer,
+} from "../events-watcher/raw-logs.js";
 
 /** Logs of any of `addresses` whose first topic is any of `topics`. */
 export type LogFilter = { addresses: Address[]; topics: Hex[] };
 
 // How nodes refuse a log query for its size: too many results, too large an
-// answer, or too wide a block range. A rate limit matches none of these.
+// answer, or too wide a block range.
 const LOGS_LIMIT_PATTERNS = [
   /more than [\d,]+ (results|logs)/i,
   /response size/i,
-  /block range/i,
+  /block range (is )?(too|limit|exceed)/i,
+  /max(imum)? (block )?range/i,
   /range (is )?too (large|wide|big)/i,
-  /exceeds? (the )?max(imum)? (results|range|block range)/i,
+  /exceeds? (the )?max(imum)? results/i,
   /too many (results|logs)/i,
   /limited to (a )?[\d,]+ (block )?range/i,
 ];
 
-/** Whether the node refused the query for its size, so a narrower one may pass. */
+// How nodes refuse a query for its rate, whatever else the text names.
+const RATE_LIMIT_PATTERN = /rate.?limit|too many requests|request count/i;
+
+const textOf = (cause: unknown) =>
+  cause instanceof BaseError ? cause.details : String(cause ?? "");
+
+const isRateLimit = (cause: unknown) =>
+  (cause instanceof HttpRequestError && cause.status === 429) ||
+  RATE_LIMIT_PATTERN.test(textOf(cause));
+
+/**
+ * Whether the node refused the query for its size, so a narrower one may pass.
+ * A rate limit never is: narrower queries would only multiply it.
+ */
 export const isLogsLimitError = (error: unknown) =>
   error instanceof BaseError &&
-  error.walk((cause) => {
-    const text =
-      cause instanceof BaseError ? cause.details : String(cause ?? "");
-    return LOGS_LIMIT_PATTERNS.some((pattern) => pattern.test(text));
-  }) !== null;
+  error.walk(isRateLimit) === null &&
+  error.walk((cause) =>
+    LOGS_LIMIT_PATTERNS.some((pattern) => pattern.test(textOf(cause))),
+  ) !== null;
+
+/** viem's `Log`, and the block time a node may add to it. */
+type FormattedLog = Log & { blockTimestamp?: Hex };
+
+/**
+ * A checked log as viem's `formatLog` gives it, built from its checked fields
+ * alone: a field the node adds, such as `args`, would otherwise override the
+ * decoded one. Topics are lowercased, the only case viem matches a selector in.
+ */
+const toLog = ({
+  blockTimestamp,
+  removed,
+  logIndex,
+  transactionIndex,
+  topics,
+  ...fields
+}: CheckedLog): FormattedLog => ({
+  ...fields,
+  ...(blockTimestamp === undefined ? {} : { blockTimestamp }),
+  removed: removed ?? false,
+  logIndex: Number(logIndex),
+  transactionIndex: Number(transactionIndex),
+  // The answer's check requires one to four topics.
+  topics: topics.map((topic) => topic.toLowerCase() as Hex) as [Hex, ...Hex[]],
+});
 
 /**
  * The logs of `filter` in blocks `fromBlock` to `toBlock`, as viem formats
@@ -54,7 +94,7 @@ export const readLogs = async (
   fromBlock: bigint,
   toBlock: bigint,
 ): Promise<Log[]> => {
-  let answer: RpcLog[];
+  let answer: unknown;
   try {
     answer = await getPublicHttpClient().request({
       method: "eth_getLogs",
@@ -68,7 +108,7 @@ export const readLogs = async (
       ],
     });
   } catch (error) {
-    if (fromBlock === toBlock || !isLogsLimitError(error)) {
+    if (fromBlock >= toBlock || !isLogsLimitError(error)) {
       throw error;
     }
     const middle = fromBlock + (toBlock - fromBlock) / 2n;
@@ -79,8 +119,7 @@ export const readLogs = async (
     return [...first, ...(await readLogs(filter, middle + 1n, toBlock))];
   }
   // Throws unless every log is well formed and inside the range asked.
-  checkLogsAnswer(answer, { fromBlock, toBlock });
-  return answer.map((log) => formatLog(log));
+  return checkLogsAnswer(answer, { fromBlock, toBlock }).map(toLog);
 };
 
 /**

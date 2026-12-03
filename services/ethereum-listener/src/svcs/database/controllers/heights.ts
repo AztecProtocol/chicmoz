@@ -1,6 +1,5 @@
 import { getDb as db } from "@chicmoz-pkg/postgres-helper";
 import { and, eq, getTableColumns, sql } from "drizzle-orm";
-import { getEarliestRollupBlockNumber } from "../../../network-client/client/index.js";
 import { heightsTable } from "../schema.js";
 
 export type PartialDbError = {
@@ -17,15 +16,16 @@ export type HeightKey = {
 
 /**
  * The first block the finalized poller has yet to read for one stream: the
- * block after its stored height, or the rollup's genesis when the stored
- * height is below it (a stream reset to 0 replays from there).
+ * block after its stored height, or the rollup's genesis block when the
+ * stored height is below it (a stream reset to 0 replays from there). A
+ * stream with no row reads as one stored at the genesis block.
  */
-export const getFinalizedResumeBlock = async (key: HeightKey) => {
-  const { latestFinalizedHeight } = await getHeights(key);
-  const genesisBlock = await getEarliestRollupBlockNumber();
-  return latestFinalizedHeight < genesisBlock
-    ? genesisBlock
-    : latestFinalizedHeight + 1n;
+export const getFinalizedResumeBlock = async (
+  key: HeightKey,
+  genesisBlock: bigint,
+) => {
+  const stored = (await getHeights(key))?.latestFinalizedHeight ?? genesisBlock;
+  return stored < genesisBlock ? genesisBlock : stored + 1n;
 };
 
 export const setHeight = async ({
@@ -57,12 +57,13 @@ export const setHeight = async ({
     });
 };
 
+/** The stream's stored row, or undefined when it has none. */
 export const getHeights = async ({
   contractName,
   contractAddress,
   eventName,
-}: HeightKey) => {
-  const res = await db()
+}: HeightKey): Promise<typeof heightsTable.$inferSelect | undefined> => {
+  const [row] = await db()
     .select(getTableColumns(heightsTable))
     .from(heightsTable)
     .where(
@@ -73,14 +74,5 @@ export const getHeights = async ({
       ),
     )
     .limit(1);
-  if (!res.length) {
-    const earliestBlockNumber = await getEarliestRollupBlockNumber();
-    return {
-      // The finalized poller backfills a new event from genesis.
-      latestPendingHeight: earliestBlockNumber,
-      latestFinalizedHeight: earliestBlockNumber,
-    };
-  }
-
-  return res[0];
+  return row;
 };

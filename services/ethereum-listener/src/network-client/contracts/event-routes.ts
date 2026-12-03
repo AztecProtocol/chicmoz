@@ -1,4 +1,10 @@
-import { type AbiEvent, type Address, type Hex, toEventSelector } from "viem";
+import {
+  type Abi,
+  type AbiEvent,
+  type Address,
+  type Hex,
+  toEventSelector,
+} from "viem";
 import {
   configurationUpdatedEventCallbacks,
   depositToAztecPublicEventCallbacks,
@@ -93,23 +99,23 @@ export const buildEventRoutes = (contracts: AztecContracts): EventRoute[] => {
     generic: boolean,
     deliver: EventRoute["deliver"],
   ) => {
-    const contract: AztecContract = contracts[contractName];
-    const abiEvent = (
-      contract.abi as readonly { type: string; name?: string }[]
-    ).find((item) => item.type === "event" && item.name === eventName) as
-      | AbiEvent
-      | undefined;
+    const { abi, address }: { abi: Abi; address: Address } =
+      contracts[contractName];
+    const abiEvent = abi.find(
+      (item): item is AbiEvent =>
+        item.type === "event" && item.name === eventName,
+    );
     if (abiEvent === undefined) {
       throw new Error(`the ${contractName} ABI has no event ${eventName}`);
     }
     const topic0 = toEventSelector(abiEvent);
-    const key = routeKey(contract.address, topic0);
+    const key = routeKey(address, topic0);
     if (routes.has(key)) {
       throw new Error(`two routes for ${contractName} ${eventName}`);
     }
     routes.set(key, {
       contractName,
-      address: contract.address,
+      address,
       eventName,
       generic,
       abiEvent,

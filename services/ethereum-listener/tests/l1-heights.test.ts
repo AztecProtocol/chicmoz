@@ -43,6 +43,8 @@ const seam = vi.hoisted(() => {
     publishedTypes: [] as string[],
     /** Key of every stored row read, in order. */
     rowReads: [] as string[],
+    /** Keys of the rows whose read rejects. */
+    failRowReads: new Set<string>(),
     failPublish: new Set<bigint>(),
     rows: new Map<string, unknown>(),
   };
@@ -83,6 +85,9 @@ vi.mock("@chicmoz-pkg/postgres-helper", async () => {
             limit: () => {
               const rowKey = key(table, dialect.sqlToQuery(where).params);
               seam.rowReads.push(rowKey);
+              if (seam.failRowReads.has(rowKey)) {
+                return Promise.reject(new Error("row read failed"));
+              }
               const row = seam.rows.get(rowKey);
               return Promise.resolve(row ? [row] : []);
             },
@@ -341,6 +346,7 @@ beforeEach(() => {
   seam.published.splice(0);
   seam.publishedTypes.splice(0);
   seam.failPublish.clear();
+  seam.failRowReads.clear();
   storeAll(H0);
 });
 
@@ -420,6 +426,27 @@ describe("finalized poller heights", () => {
     expect(seam.published).toEqual([B1, B3]);
     expect(stored(GENERIC)).toBe(CHUNK_END);
     expect(stored(GOVERNANCE_FAMILY)).toBe(H0);
+  });
+
+  // Catches a stream whose stored height cannot be read keeping every other
+  // stream from being read.
+  it("a stream whose stored height cannot be read does not hold back the others", async () => {
+    seam.failRowReads.add(heightKey(GOVERNANCE_FAMILY));
+    node.logs.push(GOVERNANCE_FAMILY.logAt(B1), GENERIC.logAt(B2));
+    await expect(poll()).rejects.toThrow("row read failed");
+    expect(seam.published).toEqual([B2]);
+    expect(stored(GENERIC)).toBe(CHUNK_END);
+    expect(stored(GOVERNANCE_FAMILY)).toBe(H0);
+  });
+
+  // Catches a pass that queries the node when the finalized block has not
+  // moved since the last one.
+  it("with every stream at the finalized block, a pass queries no logs and reads no contract", async () => {
+    await contractsModule.getL1Contracts();
+    storeAll(TIP);
+    node.calls.splice(0);
+    await poll();
+    expect(node.calls).toEqual([]);
   });
 
   // Catches a pass that reads each stream on its own again: one query per
@@ -542,13 +569,39 @@ describe("governance addresses", () => {
     }
   });
 
-  // Catches a proposer change that the finalized poller would follow only an
-  // hour late, reading the old proposer's address meanwhile.
-  it("are read again after a pass delivers a GovernanceProposerUpdated", async () => {
+  // Catches an address change that the finalized poller would follow only an
+  // hour late, reading the old address meanwhile.
+  it.each([
+    ["governance GovernanceProposerUpdated", GOVERNANCE_FAMILY.logAt],
+    [
+      "registry CanonicalRollupUpdated",
+      (blockNumber: bigint) =>
+        encodedLog({
+          event: eventOf("registry", "CanonicalRollupUpdated"),
+          address: contracts.registry.address,
+          blockNumber,
+          logIndex: nextLogIndex++,
+        }),
+    ],
+  ])("are read again after a pass delivers a %s", async (_event, logAt) => {
     await contractsModule.getL1Contracts();
-    node.logs.push(GOVERNANCE_FAMILY.logAt(B1));
+    node.logs.push(logAt(B1));
     await poll();
+    expect(seam.published).toEqual([B1]);
     await contractsModule.getL1Contracts();
+    expect(governanceReads()).toBe(2);
+  });
+
+  // Catches the addresses of one registry served for another.
+  it("are read again for another registry", async () => {
+    await contractsModule.getL1Contracts();
+    const other = { ...ADDRESSES, registryAddress: GOVERNANCE };
+    seam.rows.set("l1ContractAddresses|TESTNET", { addresses: other });
+    try {
+      await contractsModule.getL1Contracts();
+    } finally {
+      seam.rows.set("l1ContractAddresses|TESTNET", { addresses: ADDRESSES });
+    }
     expect(governanceReads()).toBe(2);
   });
 

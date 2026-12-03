@@ -25,11 +25,11 @@ export type RawLog = {
 
 export type RpcCall = { method: string; params: unknown[] };
 
-/** A JSON-RPC result or error, or an HTTP status with no JSON-RPC body. */
+/** A JSON-RPC result or error, or an HTTP status with any JSON body. */
 export type Reply =
   | { result: unknown }
   | { error: { code: number; message: string } }
-  | { status: number };
+  | { status: number; body?: unknown };
 
 type LogFilter = {
   address?: Hex | Hex[];
@@ -126,7 +126,11 @@ export const createFakeL1Node = ({
     calls.push({ method: body.method, params: body.params });
     const reply = script(body) ?? standardReply(body);
     if ("status" in reply) {
-      return Promise.resolve(new Response("{}", { status: reply.status }));
+      return Promise.resolve(
+        new Response(JSON.stringify(reply.body ?? {}), {
+          status: reply.status,
+        }),
+      );
     }
     return Promise.resolve(
       new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, ...reply }), {
