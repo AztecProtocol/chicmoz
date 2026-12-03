@@ -877,6 +877,42 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
       expect(status().failingLogs).toBe(1);
     });
 
+    // Catches a hold that keeps the failures of the logs before it, which the
+    // loop has already handled.
+    it("a log that fails once and is then delivered is forgotten when a later log holds the loop", async () => {
+      const { node } = await load();
+      const { MessageSerializationError } = await import(
+        "@chicmoz-pkg/message-bus"
+      );
+      const B = node.chain.finalized + 1n;
+      node.chain.head = B + 4n;
+      node.chain.logs = [
+        logAt("rollup.CheckpointProposed", B, 7),
+        logAt("governanceProposer.SignalCast", B + 2n, 3),
+      ];
+      let proposals = 0;
+      // A frame that cannot be serialized counts against its log.
+      seam.publish = (topic) => {
+        const fails = topic.endsWith("L1_L2_BLOCK_PROPOSED_EVENT")
+          ? ++proposals === 1
+          : topic.endsWith("L1_GOVERNANCE_SIGNAL_CAST_EVENT");
+        return fails
+          ? Promise.reject(
+              new MessageSerializationError(topic, {
+                cause: new Error("cannot convert"),
+              }),
+            )
+          : Promise.resolve();
+      };
+
+      await startLoop();
+      expect(status().failingLogs).toBe(1);
+      await nextPoll();
+      expect(delivered()).toEqual([`L1_L2_BLOCK_PROPOSED_EVENT ${B}:-`]);
+      expect(status().cursor).toBe(B + 1n);
+      expect(status().failingLogs).toBe(1);
+    });
+
     // Catches a read whose body stalls after its headers holding the loop
     // without end: viem's own timeout stops at the headers.
     it("a handler read whose body stalls after its headers is cut at 10 s, and the log is skipped at its third poll before the next log is delivered", async () => {
