@@ -373,9 +373,25 @@ describe("node limits on a log query", () => {
       1,
     ],
     [
-      "a quota that names a maximum",
-      { error: { code: -32005, message: "Exceeded the maximum daily quota" } },
+      "a limit that names a maximum, but no size",
+      {
+        error: {
+          code: -32005,
+          message: "Exceeded the maximum number of concurrent requests",
+        },
+      },
       4,
+    ],
+    [
+      "an exhausted quota that also names a block range",
+      {
+        error: {
+          code: -32000,
+          message:
+            "Daily quota exceeded. Free tier supports up to a 10 block range.",
+        },
+      },
+      1,
     ],
     [
       "a range past the node's head",

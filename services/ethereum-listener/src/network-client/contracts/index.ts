@@ -14,7 +14,6 @@ import {
   getPublicHttpClient,
 } from "../client/index.js";
 import { type AztecContracts, getTypedContract } from "./utils.js";
-import { queryStakingStateAndEmitUpdates } from "../client/get-attester-view.js";
 
 type GovernanceAddresses = { governance: Address; governanceProposer: Address };
 
@@ -166,14 +165,4 @@ export const getLiveL1Contracts = async (): Promise<AztecContracts> => {
       blockTag: "latest",
     }),
   );
-};
-
-/** The attester snapshot at the finalized block, of the stored rollup alone. */
-export const getAttestersView = async () => {
-  const { rollupAddress } = await dbControllers.getL1Contracts();
-  const latestHeight = await getLatestFinalizedHeight();
-  return queryStakingStateAndEmitUpdates({
-    rollupAddress: rollupAddress as Address,
-    latestHeight,
-  });
 };

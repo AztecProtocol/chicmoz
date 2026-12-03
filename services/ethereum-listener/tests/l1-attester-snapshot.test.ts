@@ -296,7 +296,7 @@ describe("attester snapshot", () => {
     const client = await import("../src/network-client/client/index.js");
     client.initClient();
     const { getAttestersView } = await import(
-      "../src/network-client/contracts/index.js"
+      "../src/network-client/client/get-attester-view.js"
     );
     node.setFinalized(HEIGHT);
     // The fake node reverts every read of any contract but the rollup.

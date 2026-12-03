@@ -38,9 +38,10 @@ const LOGS_LIMIT_PATTERNS = [
   /up to (a )?[\d,]+k? blocks? range/i,
 ];
 
-// How nodes refuse a query for its rate, whatever else the text names.
+// How nodes refuse a query for its rate or an exhausted quota, whatever else
+// the text names: no narrower query cures either.
 const RATE_LIMIT_PATTERN =
-  /rate.?limit|too many requests|request count|requests? per|compute units|throughput/i;
+  /rate.?limit|too many requests|request count|requests? per|compute units|throughput|quota/i;
 
 const textOf = (cause: unknown) =>
   cause instanceof BaseError ? cause.details : String(cause ?? "");

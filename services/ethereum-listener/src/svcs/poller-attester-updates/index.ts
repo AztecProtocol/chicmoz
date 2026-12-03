@@ -1,7 +1,7 @@
 import { MicroserviceBaseSvc } from "@chicmoz-pkg/microservice-base";
 import { logger } from "../../logger.js";
 import { describeError, summarizeError } from "../../utils/describe-error.js";
-import { getAttestersView } from "../../network-client/contracts/index.js";
+import { getAttestersView } from "../../network-client/client/get-attester-view.js";
 import { ATTESTER_BATCH_DELAY_MS, ATTESTER_POLL_INTERVAL_MS, BATCH_SIZE } from "../../environment.js";
 
 let started = false;

@@ -11,7 +11,12 @@ import {
 import { emit } from "../../events/index.js";
 import { logger } from "../../logger.js";
 import { summarizeError } from "../../utils/describe-error.js";
-import { getPublicHttpBackupClient, getPublicHttpClient } from "./index.js";
+import { controllers as dbControllers } from "../../svcs/database/index.js";
+import {
+  getLatestFinalizedHeight,
+  getPublicHttpBackupClient,
+  getPublicHttpClient,
+} from "./index.js";
 import {
   ATTESTER_BATCH_DELAY_MS,
   BATCH_SIZE,
@@ -66,6 +71,16 @@ export const queryStakingStateAndEmitUpdates = async ({
       : await readValidators(rollupAddress, attesterCount, latestHeight);
   await emit.l1Validator(validators);
   latestPublishedHeight = latestHeight;
+};
+
+/** The attester snapshot at the finalized block, of the stored rollup alone. */
+export const getAttestersView = async () => {
+  const { rollupAddress } = await dbControllers.getL1Contracts();
+  const latestHeight = await getLatestFinalizedHeight();
+  return queryStakingStateAndEmitUpdates({
+    rollupAddress: rollupAddress as Address,
+    latestHeight,
+  });
 };
 
 const getAttesterCount = async (
