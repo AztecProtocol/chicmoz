@@ -19,7 +19,7 @@ import {
   it,
   vi,
 } from "vitest";
-import { createFakeL1Node } from "./fake-l1-node.js";
+import { type Reply, createFakeL1Node } from "./fake-l1-node.js";
 
 const seam = vi.hoisted(() => {
   const nodeUrl = "http://l1-node.test/";
@@ -303,21 +303,28 @@ describe("attester snapshot", () => {
 
   // Catches the Multicall3 probe failing the sweep on the L1 client alone,
   // when every other attester read falls back to the backup client.
-  it("asks the backup client for Multicall3's code when the L1 client fails to answer", async () => {
-    vi.stubEnv("ETHEREUM_ALCHEMY_HTTP_URL", BACKUP_URL);
-    try {
-      const snapshot = await load();
-      node.setScript(({ method }) =>
-        method === "eth_getCode"
-          ? { error: { code: -32601, message: "no eth_getCode here" } }
-          : undefined,
-      );
-      await snapshot();
-      expect(seam.published).toStrictEqual([expectedValidators()]);
-      expect(backup.callsOf("eth_getCode")).toHaveLength(1);
-    } finally {
-      vi.stubEnv("ETHEREUM_ALCHEMY_HTTP_URL", undefined);
-      node.setScript(answerCode);
-    }
-  });
+  it.each<[string, Reply]>([
+    [
+      "fails to answer",
+      { error: { code: -32601, message: "no eth_getCode here" } },
+    ],
+    ["answers no code", { result: "0x" }],
+  ])(
+    "asks the backup client for Multicall3's code when the L1 client %s",
+    async (_case, reply) => {
+      vi.stubEnv("ETHEREUM_ALCHEMY_HTTP_URL", BACKUP_URL);
+      try {
+        const snapshot = await load();
+        node.setScript(({ method }) =>
+          method === "eth_getCode" ? reply : undefined,
+        );
+        await snapshot();
+        expect(seam.published).toStrictEqual([expectedValidators()]);
+        expect(backup.callsOf("eth_getCode")).toHaveLength(1);
+      } finally {
+        vi.stubEnv("ETHEREUM_ALCHEMY_HTTP_URL", undefined);
+        node.setScript(answerCode);
+      }
+    },
+  );
 });

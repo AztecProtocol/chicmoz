@@ -11,15 +11,16 @@ const plan = (nextBlocks: Record<string, bigint>) =>
     })),
     FINALIZED,
     500n,
-  ).map(({ fromBlock, toBlock, members }) => [
+  ).map(({ fromBlock, toBlock, streams }) => [
     fromBlock,
     toBlock,
-    members.map(({ stream }) => stream).join(","),
+    streams.join(","),
   ]);
 
 describe("finalized log ranges", () => {
   // Each case catches a plan that reads a block twice or never for a stream,
-  // past the finalized block, or with more queries than its heights need.
+  // reads past the finalized block, gives a stream another range than it
+  // would read alone, or makes more queries than the streams' heights need.
   it.each([
     [
       "streams at one height share one range",
@@ -27,21 +28,16 @@ describe("finalized log ranges", () => {
       [[100n, 600n, "a,b"]],
     ],
     [
-      "a stream inside the lowest range joins it",
-      { a: 100n, b: 600n },
-      [[100n, 600n, "a,b"]],
-    ],
-    [
-      "a stream past it starts the next",
-      { a: 100n, b: 601n },
+      "a stream at another height reads its own range, lowest first",
+      { b: 600n, a: 100n },
       [
         [100n, 600n, "a"],
-        [601n, 1_101n, "b"],
+        [600n, 1_100n, "b"],
       ],
     ],
     [
-      "a stream far behind gets its own",
-      { reset: 0n, a: 9_900n, b: 9_950n },
+      "a stream far behind gets its own range while the others read to the finalized block",
+      { reset: 0n, a: 9_900n, b: 9_900n },
       [
         [0n, 500n, "reset"],
         [9_900n, FINALIZED, "a,b"],

@@ -24,20 +24,21 @@ import {
 export type LogFilter = { addresses: Address[]; topics: Hex[] };
 
 // How nodes refuse a log query for its size: too many results, too large an
-// answer, or too wide a block range.
+// answer, or too wide a block range. A range past the node's head is none.
 const LOGS_LIMIT_PATTERNS = [
   /more than [\d,]+ (results|logs)/i,
   /response size/i,
-  /block range (is )?(too|limit|exceed)/i,
-  /max(imum)? (block )?range/i,
+  /exceed(s|ed)? (the )?max(imum)?\b/i,
+  /max(imum)? (rpc |block )?range/i,
+  /block range limit/i,
   /range (is )?too (large|wide|big)/i,
-  /exceeds? (the )?max(imum)? results/i,
   /too many (results|logs)/i,
   /limited to (a )?[\d,]+ (block )?range/i,
 ];
 
 // How nodes refuse a query for its rate, whatever else the text names.
-const RATE_LIMIT_PATTERN = /rate.?limit|too many requests|request count/i;
+const RATE_LIMIT_PATTERN =
+  /rate.?limit|too many requests|request count|requests? per|compute units|throughput/i;
 
 const textOf = (cause: unknown) =>
   cause instanceof BaseError ? cause.details : String(cause ?? "");
@@ -123,23 +124,16 @@ export const readLogs = async (
 };
 
 /**
- * The route's logs among `logs`, from `fromBlock` on, decoded as viem's
- * `getContractEvents` decodes one event's logs: not strictly, so a log whose
- * data does not fit the event reaches its handler without arguments.
+ * The route's logs among `logs`, decoded as viem's `getContractEvents`
+ * decodes one event's logs: not strictly, so a log whose data does not fit
+ * the event reaches its handler without arguments.
  */
-export const logsOfRoute = (
-  route: EventRoute,
-  fromBlock: bigint,
-  logs: Log[],
-): onLogsLogs => {
+export const logsOfRoute = (route: EventRoute, logs: Log[]): onLogsLogs => {
   const key = routeKey(route.address, route.topic0);
   return parseEventLogs({
     abi: [route.abiEvent],
     logs: logs.filter(
-      (log) =>
-        log.blockNumber !== null &&
-        log.blockNumber >= fromBlock &&
-        routeKey(log.address, log.topics[0] ?? "") === key,
+      (log) => routeKey(log.address, log.topics[0] ?? "") === key,
     ),
     strict: false,
     // viem types args as a list for events with unnamed inputs; every routed

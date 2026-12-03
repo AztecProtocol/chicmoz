@@ -49,37 +49,82 @@ export type EventRoute = {
   deliver: (logs: onLogsLogs, args: DeliveryArgs) => Promise<void>;
 };
 
-type CallbacksFactory = (args: DeliveryArgs) => {
-  onLogs: (logs: never) => Promise<void>;
+/** The logs the contract's `getEvents[eventName]` resolves to. */
+type EventLogs<C extends keyof AztecContracts, E extends string> =
+  AztecContracts[C]["getEvents"] extends Record<
+    E,
+    (...args: never[]) => Promise<infer Logs>
+  >
+    ? Logs
+    : never;
+
+type StructuredRoute = {
+  contractName: keyof AztecContracts;
+  eventName: string;
+  callbacks: (args: DeliveryArgs) => {
+    onLogs: (logs: never) => Promise<void>;
+  };
 };
+
+/** A structured route; its callbacks must take that event's own logs. */
+const structuredRoute = <
+  C extends keyof AztecContracts,
+  E extends keyof AztecContracts[C]["getEvents"] & string,
+>(
+  contractName: C,
+  eventName: E,
+  callbacks: (args: DeliveryArgs) => {
+    onLogs: (logs: EventLogs<C, E>) => Promise<void>;
+  },
+): StructuredRoute => ({ contractName, eventName, callbacks });
 
 // A function, not a constant: the callbacks modules import each other, so
 // their bindings may be unset while this module loads.
-const structured = (): [keyof AztecContracts, string, CallbacksFactory][] => [
-  ["rollup", "CheckpointProposed", l2BlockProposedEventCallbacks],
-  ["rollup", "L2ProofVerified", l2ProofVerifiedEventCallbacks],
-  [
+const structured = (): StructuredRoute[] => [
+  structuredRoute(
+    "rollup",
+    "CheckpointProposed",
+    l2BlockProposedEventCallbacks,
+  ),
+  structuredRoute("rollup", "L2ProofVerified", l2ProofVerifiedEventCallbacks),
+  structuredRoute(
     "feeJuicePortal",
     "DepositToAztecPublic",
     depositToAztecPublicEventCallbacks,
-  ],
-  ["governance", "Proposed", proposedEventCallbacks],
-  ["governance", "VoteCast", voteCastEventCallbacks],
-  ["governance", "ProposalExecuted", proposalExecutedEventCallbacks],
-  ["governance", "ProposalDropped", proposalDroppedEventCallbacks],
-  ["governance", "ConfigurationUpdated", configurationUpdatedEventCallbacks],
-  [
+  ),
+  structuredRoute("governance", "Proposed", proposedEventCallbacks),
+  structuredRoute("governance", "VoteCast", voteCastEventCallbacks),
+  structuredRoute(
+    "governance",
+    "ProposalExecuted",
+    proposalExecutedEventCallbacks,
+  ),
+  structuredRoute(
+    "governance",
+    "ProposalDropped",
+    proposalDroppedEventCallbacks,
+  ),
+  structuredRoute(
+    "governance",
+    "ConfigurationUpdated",
+    configurationUpdatedEventCallbacks,
+  ),
+  structuredRoute(
     "governance",
     "GovernanceProposerUpdated",
     governanceProposerUpdatedEventCallbacks,
-  ],
-  ["governanceProposer", "SignalCast", signalCastEventCallbacks],
-  [
+  ),
+  structuredRoute("governanceProposer", "SignalCast", signalCastEventCallbacks),
+  structuredRoute(
     "governanceProposer",
     "PayloadSubmittable",
     payloadSubmittableEventCallbacks,
-  ],
-  ["governanceProposer", "PayloadSubmitted", payloadSubmittedEventCallbacks],
+  ),
+  structuredRoute(
+    "governanceProposer",
+    "PayloadSubmitted",
+    payloadSubmittedEventCallbacks,
+  ),
 ];
 
 /** Lower-cased, so the address case a node answers in does not matter. */
@@ -123,8 +168,9 @@ export const buildEventRoutes = (contracts: AztecContracts): EventRoute[] => {
       deliver,
     });
   };
-  for (const [contractName, eventName, callbacks] of structured()) {
-    // The logs are decoded against this route's own event.
+  for (const { contractName, eventName, callbacks } of structured()) {
+    // Decoded against this route's own event, so they are its event's logs,
+    // which `structuredRoute` checked its callbacks take.
     add(contractName, eventName, false, (logs, args) =>
       callbacks(args).onLogs(logs as never),
     );

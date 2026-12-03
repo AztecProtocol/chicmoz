@@ -32,7 +32,6 @@ import {
   setRedactedEndpoints,
   setRedactedSecrets,
 } from "../../utils/redact-url.js";
-import { getL1Contracts } from "../contracts/index.js";
 import { getCachedBlockTimestamp } from "./cached-block-timestamps.js";
 import { httpWithDeadline } from "./deadline-transport.js";
 import { withRedactedErrors } from "./redacting-transport.js";
@@ -263,23 +262,22 @@ export const getBlockTimestamp = async (log: {
   );
 };
 
-export const getEarliestRollupBlockNumber = async () => {
-  const l1Contracts = await getL1Contracts();
-  if (!l1Contracts) {
-    throw new Error("Contracts not initialized");
-  }
-  const cacheKey = `${L2_NETWORK_ID}:${l1Contracts.rollup.address.toLowerCase()}`;
+/** The L1 block the rollup at `rollupAddress` was deployed in, found once per rollup. */
+export const getEarliestRollupBlockNumber = (
+  rollupAddress: `0x${string}`,
+): Promise<bigint> => {
+  const cacheKey = `${L2_NETWORK_ID}:${rollupAddress.toLowerCase()}`;
   const cached = earliestRollupBlockNumberCache.get(cacheKey);
   if (cached !== undefined) {
     return cached;
   }
 
-  const discovered = discoverEarliestRollupBlockNumber(
-    l1Contracts.rollup.address,
-  ).catch((error) => {
-    earliestRollupBlockNumberCache.delete(cacheKey);
-    throw error;
-  });
+  const discovered = discoverEarliestRollupBlockNumber(rollupAddress).catch(
+    (error: unknown) => {
+      earliestRollupBlockNumberCache.delete(cacheKey);
+      throw error;
+    },
+  );
   earliestRollupBlockNumberCache.set(cacheKey, discovered);
   return discovered;
 };
@@ -352,9 +350,7 @@ const hardcodedRollupGenesisBlocks = (
   logger.info(
     `Hardcoded rollup genesis block for ${rollupAddress} on ${networkId}`,
   );
-  if (
-    networkId === "TESTNET"
-  ) {
+  if (networkId === "TESTNET") {
     switch (rollupAddress.toLowerCase()) {
       case "0xebd99ff0ff6677205509ae73f93d0ca52ac85d67":
         return 8125387n;
@@ -367,18 +363,14 @@ const hardcodedRollupGenesisBlocks = (
       default:
         return 8125387n; // NOTE: probably it will never be a lower block than this on sepolia
     }
-  } else if (
-    networkId === "DEVNET"
-  ) {
+  } else if (networkId === "DEVNET") {
     switch (rollupAddress.toLowerCase()) {
       case "0xcd1a7be18501092f3ba8d80ce5629501ba178de0":
         return 10286799n;
       default:
         return 10286799n; // NOTE: probably it will never be a lower block than this on foundry
     }
-  } else if (
-    networkId === "MAINNET"
-  ) {
+  } else if (networkId === "MAINNET") {
     switch (rollupAddress.toLowerCase()) {
       case "0xae2001f7e21d5ecabf6234e9fdd1e76f50f74962":
         return 24586322n;

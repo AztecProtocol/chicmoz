@@ -35,6 +35,10 @@ let governanceAddresses:
     }
   | undefined;
 
+/**
+ * Read at the finalized block: the cache outlives the read, so it must not
+ * keep an address that a reorg can take back.
+ */
 const readGovernanceAddresses = async (
   registry: Address,
 ): Promise<GovernanceAddresses> => {
@@ -43,12 +47,12 @@ const readGovernanceAddresses = async (
     RegistryAbi,
     registry,
     client,
-  ).read.getGovernance();
+  ).read.getGovernance({ blockTag: "finalized" });
   const governanceProposer = await getTypedContract(
     GovernanceAbi,
     governance,
     client,
-  ).read.governanceProposer();
+  ).read.governanceProposer({ blockTag: "finalized" });
   return { governance, governanceProposer };
 };
 

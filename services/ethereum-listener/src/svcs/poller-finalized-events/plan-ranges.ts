@@ -1,48 +1,32 @@
 /** A stream and the first block it has yet to read. */
 export type StreamCursor<S> = { stream: S; fromBlock: bigint };
 
-/**
- * Blocks `fromBlock` to `toBlock`, read with one log query for every member;
- * each member keeps only its logs from its own `fromBlock` on.
- */
-export type LogRange<S> = {
-  fromBlock: bigint;
-  toBlock: bigint;
-  members: StreamCursor<S>[];
-};
+/** Blocks `fromBlock` to `toBlock`, read with one log query for all `streams`. */
+export type LogRange<S> = { fromBlock: bigint; toBlock: bigint; streams: S[] };
 
 /**
- * Groups the streams behind `finalized` into ranges, lowest first. The lowest
- * next block starts a range of at most `span` + 1 blocks, up to `finalized`;
- * every stream whose next block falls inside it joins it, and the next stream
- * above starts the next range. So streams at one height share one query, and
- * a stream far behind gets its own without holding the others back.
+ * Groups the streams behind `finalized` by the block each reads next, lowest
+ * first. A group reads at most `span` + 1 blocks from there, up to
+ * `finalized`: the range each of its streams would read alone. So streams at
+ * one height share one query, and a stream at another height, such as one
+ * reset to replay from genesis, keeps a query and a stride of its own.
  */
 export const planRanges = <S>(
   cursors: StreamCursor<S>[],
   finalized: bigint,
   span: bigint,
 ): LogRange<S>[] => {
-  const behind = cursors
-    .filter(({ fromBlock }) => fromBlock <= finalized)
-    .sort((a, b) =>
-      a.fromBlock === b.fromBlock ? 0 : a.fromBlock < b.fromBlock ? -1 : 1,
-    );
-  const ranges: LogRange<S>[] = [];
-  for (const cursor of behind) {
-    const current = ranges.at(-1);
-    if (current !== undefined && cursor.fromBlock <= current.toBlock) {
-      current.members.push(cursor);
-      continue;
+  const byBlock = new Map<bigint, S[]>();
+  for (const { stream, fromBlock } of cursors) {
+    if (fromBlock <= finalized) {
+      byBlock.set(fromBlock, [...(byBlock.get(fromBlock) ?? []), stream]);
     }
-    ranges.push({
-      fromBlock: cursor.fromBlock,
-      toBlock:
-        finalized - cursor.fromBlock > span
-          ? cursor.fromBlock + span
-          : finalized,
-      members: [cursor],
-    });
   }
-  return ranges;
+  return [...byBlock]
+    .sort(([a], [b]) => (a === b ? 0 : a < b ? -1 : 1))
+    .map(([fromBlock, streams]) => ({
+      fromBlock,
+      toBlock: finalized - fromBlock > span ? fromBlock + span : finalized,
+      streams,
+    }));
 };

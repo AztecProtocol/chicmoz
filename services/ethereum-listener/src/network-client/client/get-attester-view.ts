@@ -84,22 +84,26 @@ const getAttesterCount = async (
 };
 
 /**
- * Resolves once Multicall3 has code at `blockNumber`. Without it the snapshot
- * fails and is not published; the next sweep asks again.
+ * Resolves once Multicall3 has code at `blockNumber`, on either client.
+ * Without it the snapshot fails and is not published; the next sweep asks
+ * again.
  */
 const requireMulticall3 = async (blockNumber: bigint) => {
   if (multicall3Found) {
     return;
   }
-  const code = await onEitherClient((client) =>
-    client.getCode({ address: MULTICALL3_ADDRESS, blockNumber }),
-  );
-  // viem reads "0x" as no code; some nodes answer "0x0".
-  if (code === undefined || /^0x0*$/.test(code)) {
-    throw new Error(
-      `Multicall3 has no code at ${MULTICALL3_ADDRESS} in L1 block ${blockNumber}: the attester snapshot reads through it`,
-    );
-  }
+  await onEitherClient(async (client) => {
+    const code = await client.getCode({
+      address: MULTICALL3_ADDRESS,
+      blockNumber,
+    });
+    // viem reads "0x" as no code; some nodes answer "0x0".
+    if (code === undefined || /^0x0*$/.test(code)) {
+      throw new Error(
+        `Multicall3 has no code at ${MULTICALL3_ADDRESS} in L1 block ${blockNumber}: the attester snapshot reads through it`,
+      );
+    }
+  });
   multicall3Found = true;
 };
 

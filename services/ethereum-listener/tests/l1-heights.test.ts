@@ -496,15 +496,39 @@ describe("finalized poller heights", () => {
     expect(stored(GENERIC)).toBe(CHUNK_END);
   });
 
-  // Catches a stream ahead of the lowest that is handed logs it already
-  // delivered, or that reads past its own range.
-  it("a stream ahead of the lowest joins its query and is handed only its own blocks", async () => {
+  // Catches a pass that takes the genesis of a rollup stored after its routes
+  // were built, so a reset stream skips or re-reads blocks of its own rollup.
+  it("a stream reset to 0 replays from the genesis of the rollup its pass reads, whatever is stored since", async () => {
+    storeHeight(ROLLUP, 0n);
+    const other = { ...ADDRESSES, rollupAddress: GOVERNANCE };
+    seam.rows.set("l1ContractAddresses|TESTNET", { addresses: other });
+    try {
+      await poll();
+    } finally {
+      seam.rows.set("l1ContractAddresses|TESTNET", { addresses: ADDRESSES });
+    }
+    expect(ranges()).toContainEqual({
+      fromBlock: GENESIS,
+      toBlock: GENESIS + 500n,
+    });
+    expect(stored(ROLLUP)).toBe(GENESIS + 500n);
+  });
+
+  // Catches a stream ahead of the others that is handed logs it already
+  // delivered, or that reads and stores another range than it would alone.
+  it("a stream ahead of the others reads the range it would read alone, in a query of its own", async () => {
     storeHeight(GENERIC, B1);
     node.logs.push(GENERIC.logAt(B1 - 50n), GENERIC.logAt(B2));
     await poll();
-    expect(ranges()).toEqual([{ fromBlock: H0 + 1n, toBlock: CHUNK_END }]);
+    expect(
+      ranges().sort((a, b) => (a.fromBlock < b.fromBlock ? -1 : 1)),
+    ).toEqual([
+      { fromBlock: H0 + 1n, toBlock: CHUNK_END },
+      { fromBlock: B1 + 1n, toBlock: B1 + 501n },
+    ]);
     expect(seam.published).toEqual([B2]);
-    expect(stored(GENERIC)).toBe(CHUNK_END);
+    expect(stored(GENERIC)).toBe(B1 + 501n);
+    expect(stored(ROLLUP)).toBe(CHUNK_END);
   });
 });
 
@@ -590,6 +614,16 @@ describe("governance addresses", () => {
     expect(seam.published).toEqual([B1]);
     await contractsModule.getL1Contracts();
     expect(governanceReads()).toBe(2);
+  });
+
+  // Catches an address read at the head, which a reorg can take back while
+  // the cache keeps it.
+  it("are read at the finalized block", async () => {
+    await contractsModule.getL1Contracts();
+    expect(node.callsOf("eth_call").map(({ params }) => params[1])).toEqual([
+      "finalized",
+      "finalized",
+    ]);
   });
 
   // Catches the addresses of one registry served for another.

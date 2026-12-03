@@ -227,28 +227,19 @@ describe("one log query for every finalized stream", () => {
 
   // Catches a stream handed other logs than it was before, in content, order
   // or decoding, which would change what it publishes and stores.
-  it.each([
-    ["its range", FROM],
-    ["its own next block, inside the range", MIDDLE],
-  ])(
-    "hands each stream reading from %s the logs viem's per-stream read gave it",
-    async (_case, fromBlock) => {
-      node.logs.push(...corpus());
-      const logs = await reads.readLogs(allRoutes(), FROM, TO);
-      expect(node.callsOf("eth_getLogs")).toHaveLength(1);
-      let handed = 0;
-      for (const route of routes) {
-        const own = reads.logsOfRoute(route, fromBlock, logs);
-        expect(own).toStrictEqual(await readOnItsOwn(route, fromBlock, TO));
-        handed += own.length;
-      }
-      // Every log but the one under another contract's event is handed once.
-      expect(handed).toBe(
-        logs.filter((log) => log.blockNumber! >= fromBlock).length -
-          (fromBlock === FROM ? 1 : 0),
-      );
-    },
-  );
+  it("hands each stream the logs viem's per-stream read gave it", async () => {
+    node.logs.push(...corpus());
+    const logs = await reads.readLogs(allRoutes(), FROM, TO);
+    expect(node.callsOf("eth_getLogs")).toHaveLength(1);
+    let handed = 0;
+    for (const route of routes) {
+      const own = reads.logsOfRoute(route, logs);
+      expect(own).toStrictEqual(await readOnItsOwn(route, FROM, TO));
+      handed += own.length;
+    }
+    // Every log but the one under another contract's event is handed once.
+    expect(handed).toBe(logs.length - 1);
+  });
 });
 
 describe("a log as the node answers it", () => {
@@ -265,7 +256,7 @@ describe("a log as the node answers it", () => {
   const handed = async (log: RawLog) => {
     node.logs.splice(0, node.logs.length, log);
     const logs = await reads.readLogs(allRoutes(), FROM, TO);
-    return reads.logsOfRoute(voteCast(), FROM, logs);
+    return reads.logsOfRoute(voteCast(), logs);
   };
 
   // Catches a log decoded from what the node adds to it, or dropped for the
@@ -323,47 +314,45 @@ describe("node limits on a log query", () => {
 
   // Catches a range a node refuses for its size failing the pass on every
   // try, which would hold every stream in it back for good.
-  it("a query refused for its size is read again as halves, in order", async () => {
-    node.logs.push(...twoLogs());
-    // Refuses any query over 300 blocks, as a node with a range cap does.
-    node.setScript(({ method, params }) => {
-      const [{ fromBlock, toBlock }] = params as [
-        { fromBlock: string; toBlock: string },
-      ];
-      return method === "eth_getLogs" &&
-        BigInt(toBlock) - BigInt(fromBlock) > 300n
-        ? {
-            error: {
-              code: -32602,
-              message:
-                "Log response size exceeded. You can make eth_getLogs requests with up to a 2K block range",
-            },
-          }
-        : undefined;
-    });
-    const logs = await reads.readLogs(allRoutes(), FROM, TO);
-    expect(logs.map((log) => log.blockNumber)).toEqual([FROM + 1n, TO - 1n]);
-    expect(queriedRanges()).toEqual([
-      [FROM, TO],
-      [FROM, MIDDLE],
-      [MIDDLE + 1n, TO],
-    ]);
-  });
+  it.each([
+    "Log response size exceeded. You can make eth_getLogs requests with up to a 2K block range",
+    "query returned more than 10000 results",
+    "Requested range exceeds maximum RPC range limit",
+    "block range is too wide",
+    "eth_getLogs is limited to a 10,000 range",
+  ])(
+    "a query refused for its size (%s) is read again as halves, in order",
+    async (message) => {
+      node.logs.push(...twoLogs());
+      // Refuses any query over 300 blocks, as a node with a range cap does.
+      node.setScript(({ method, params }) => {
+        const [{ fromBlock, toBlock }] = params as [
+          { fromBlock: string; toBlock: string },
+        ];
+        return method === "eth_getLogs" &&
+          BigInt(toBlock) - BigInt(fromBlock) > 300n
+          ? { error: { code: -32602, message } }
+          : undefined;
+      });
+      const logs = await reads.readLogs(allRoutes(), FROM, TO);
+      expect(logs.map((log) => log.blockNumber)).toEqual([FROM + 1n, TO - 1n]);
+      expect(queriedRanges()).toEqual([
+        [FROM, TO],
+        [FROM, MIDDLE],
+        [MIDDLE + 1n, TO],
+      ]);
+    },
+  );
 
   // Catches a refusal that no narrower query cures read as a size refusal,
   // which would multiply the queries against an endpoint refusing them.
   it.each<[string, Reply, number]>([
     ["an HTTP 429", { status: 429 }, 4],
     [
-      "an HTTP 429 whose text names the block range",
+      "an HTTP 429 whose text reads as a size refusal",
       {
         status: 429,
-        body: {
-          error: {
-            code: 429,
-            message: "rate limit for this block range exceeded",
-          },
-        },
+        body: { error: { code: 429, message: "block range limit exceeded" } },
       },
       4,
     ],
@@ -378,12 +367,29 @@ describe("node limits on a log query", () => {
       4,
     ],
     [
+      "a JSON-RPC rate limit that names a maximum",
+      {
+        error: {
+          code: 429,
+          message: "exceeded the maximum number of requests per second",
+        },
+      },
+      1,
+    ],
+    [
       "a range past the node's head",
       {
         error: {
           code: -32000,
           message: "block range extends beyond current head block",
         },
+      },
+      1,
+    ],
+    [
+      "a range that exceeds the node's head",
+      {
+        error: { code: -32000, message: "block range exceeds current head" },
       },
       1,
     ],
