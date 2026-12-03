@@ -1,0 +1,285 @@
+import { RollupAbi } from "@aztec-foundation/l1-artifacts";
+import { chicmozL1L2ValidatorSchema } from "@chicmoz-pkg/types";
+import {
+  type Address,
+  type Hex,
+  decodeFunctionData,
+  encodeFunctionResult,
+  getAddress,
+  multicall3Abi,
+  pad,
+  toHex,
+} from "viem";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { createFakeL1Node } from "./fake-l1-node.js";
+
+const seam = vi.hoisted(() => {
+  const nodeUrl = "http://l1-node.test/";
+  vi.stubEnv("L2_NETWORK_ID", "TESTNET");
+  vi.stubEnv("KAFKA_NAMESPACE", undefined);
+  vi.stubEnv("ETHEREUM_HTTP_RPC_URL", nodeUrl);
+  vi.stubEnv("ETHEREUM_ALCHEMY_HTTP_URL", undefined);
+  vi.stubEnv("ETHEREUM_HTTP_RPC_HEADERS", undefined);
+  vi.stubEnv("ATTESTER_BATCH_SIZE", "3");
+  vi.stubEnv("ATTESTER_BATCH_DELAY_MS", "0");
+  vi.stubEnv("ATTESTER_INITIAL_BACKOFF_MS", "1");
+  return { nodeUrl, published: [] as unknown[] };
+});
+
+vi.mock("@chicmoz-pkg/message-bus", () => ({
+  publishMessage: (_topic: string, payload: { validators: unknown[] }) => {
+    seam.published.push(payload.validators);
+    return Promise.resolve();
+  },
+  generateSvc: () => ({}),
+  startSubscribe: () => Promise.resolve(),
+}));
+vi.mock("@chicmoz-pkg/postgres-helper", () => ({
+  generateSvc: () => ({}),
+  getDb: () => {
+    throw new Error("no database in this test");
+  },
+}));
+vi.mock("../src/logger.js", () => ({
+  logger: {
+    debug: () => undefined,
+    info: () => undefined,
+    warn: () => undefined,
+    error: () => undefined,
+  },
+}));
+
+const ROLLUP = getAddress("0x1f435a7f2da358caf887a470faeee7d5d5f4efba");
+const MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11";
+const HEIGHT = 12_000_000n;
+const N = 7;
+const BATCH = 3;
+
+const attester = (i: number) =>
+  getAddress(pad(toHex(0xb000 + i), { size: 20 }));
+const view = (i: number) => ({
+  status: i % 4,
+  effectiveBalance: BigInt(i + 1) * 10n ** 18n,
+  exit: {
+    withdrawalId: 0n,
+    amount: 0n,
+    exitableAt: 0n,
+    recipientOrWithdrawer: attester(i),
+    isRecipient: false,
+    exists: false,
+  },
+  config: {
+    publicKey: { x: BigInt(i), y: BigInt(i) },
+    withdrawer: getAddress(pad(toHex(0xc000 + i), { size: 20 })),
+  },
+});
+
+/** What a rollup read answers, or undefined to revert. */
+let rollupRead: (data: Hex) => Hex | undefined;
+const honestRollup = (data: Hex): Hex | undefined => {
+  const { functionName, args } = decodeFunctionData({ abi: RollupAbi, data });
+  switch (functionName) {
+    case "getActiveAttesterCount":
+      return encodeFunctionResult({
+        abi: RollupAbi,
+        functionName,
+        result: BigInt(N),
+      });
+    case "getAttesterAtIndex":
+      return encodeFunctionResult({
+        abi: RollupAbi,
+        functionName,
+        result: attester(Number(args[0])),
+      });
+    case "getAttesterView": {
+      const i = Number(BigInt(args[0] ) - 0xb000n);
+      return encodeFunctionResult({
+        abi: RollupAbi,
+        functionName,
+        result: view(i),
+      });
+    }
+    default:
+      return undefined;
+  }
+};
+
+/** Each aggregate3 call's inner reads, as decoded. */
+const multicalls: { functionName: string; block: unknown }[][] = [];
+
+const node = createFakeL1Node({
+  url: seam.nodeUrl,
+  call: (to, data, block) => {
+    if (to.toLowerCase() === ROLLUP.toLowerCase()) {
+      return rollupRead(data);
+    }
+    if (to.toLowerCase() !== MULTICALL3) {
+      return undefined;
+    }
+    const { args } = decodeFunctionData({ abi: multicall3Abi, data });
+    if (args === undefined) {
+      return undefined;
+    }
+    const calls = args[0] as readonly { target: Address; callData: Hex }[];
+    multicalls.push(
+      calls.map(({ callData }) => ({
+        functionName: decodeFunctionData({ abi: RollupAbi, data: callData })
+          .functionName,
+        block,
+      })),
+    );
+    return encodeFunctionResult({
+      abi: multicall3Abi,
+      functionName: "aggregate3",
+      // Wrapped: viem reads a bare list as one value per output.
+      result: [
+        calls.map(({ target, callData }) => {
+          const returnData =
+            target.toLowerCase() === ROLLUP.toLowerCase()
+              ? rollupRead(callData)
+              : undefined;
+          return {
+            success: returnData !== undefined,
+            returnData: returnData ?? "0x",
+          };
+        }),
+      ] as never,
+    });
+  },
+});
+
+let multicall3Code: Hex = "0x6080";
+node.setScript(({ method }) =>
+  method === "eth_getCode" ? { result: multicall3Code } : undefined,
+);
+
+/** A fresh snapshot module, its own state unset. */
+const load = async () => {
+  vi.resetModules();
+  const client = await import("../src/network-client/client/index.js");
+  client.initClient();
+  const { getTypedContract } = await import(
+    "../src/network-client/contracts/utils.js"
+  );
+  const { queryStakingStateAndEmitUpdates } = await import(
+    "../src/network-client/client/get-attester-view.js"
+  );
+  const rollup = getTypedContract(
+    RollupAbi,
+    ROLLUP,
+    client.getPublicHttpClient(),
+  );
+  return () =>
+    queryStakingStateAndEmitUpdates({
+      // Only the rollup is read.
+      contracts: { rollup } as Parameters<
+        typeof queryStakingStateAndEmitUpdates
+      >[0]["contracts"],
+      latestHeight: HEIGHT,
+    });
+};
+
+/** What the per-attester reads published for attesters 0 to N - 1. */
+const expectedValidators = () =>
+  Array.from({ length: N }, (_, i) => {
+    const { config, effectiveBalance, status } = view(i);
+    return {
+      ...chicmozL1L2ValidatorSchema.parse({
+        rollupAddress: ROLLUP,
+        attester: attester(i),
+        stake: effectiveBalance,
+        withdrawer: config.withdrawer,
+        proposer: config.withdrawer,
+        status,
+      }),
+      stake: effectiveBalance.toString(),
+    };
+  });
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", node.fetch);
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 0, 1) });
+  rollupRead = honestRollup;
+  multicall3Code = "0x6080";
+  multicalls.splice(0);
+  node.calls.splice(0);
+  seam.published.splice(0);
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+afterAll(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+describe("attester snapshot", () => {
+  // Catches a snapshot that differs from the per-attester reads it replaces,
+  // in content or order, or that reads per attester again.
+  it("publishes every attester in index order with two multicalls per batch, all at the snapshot's block", async () => {
+    const snapshot = await load();
+    await snapshot();
+    expect(seam.published).toStrictEqual([expectedValidators()]);
+    const batches = Math.ceil(N / BATCH);
+    expect(node.calls.map(({ method }) => method)).toEqual([
+      "eth_call", // getActiveAttesterCount
+      "eth_getCode",
+      ...Array.from({ length: 2 * batches }, () => "eth_call"),
+    ]);
+    expect(
+      multicalls.map((calls) => [calls[0].functionName, calls.length]),
+    ).toEqual([
+      ["getAttesterAtIndex", 3],
+      ["getAttesterView", 3],
+      ["getAttesterAtIndex", 3],
+      ["getAttesterView", 3],
+      ["getAttesterAtIndex", 1],
+      ["getAttesterView", 1],
+    ]);
+    expect(new Set(multicalls.flat().map(({ block }) => block))).toStrictEqual(
+      new Set([toHex(HEIGHT)]),
+    );
+  });
+
+  // Catches a failed read inside a multicall left out of the snapshot, which
+  // would publish a validator set missing a member.
+  it("a read that fails inside a multicall fails its batch, which is read again before the snapshot is published", async () => {
+    const snapshot = await load();
+    let failures = 1;
+    rollupRead = (data) => {
+      const { functionName, args } = decodeFunctionData({
+        abi: RollupAbi,
+        data,
+      });
+      if (
+        functionName === "getAttesterView" &&
+        args[0] === attester(4) &&
+        failures-- > 0
+      ) {
+        return undefined;
+      }
+      return honestRollup(data);
+    };
+    await snapshot();
+    expect(seam.published).toStrictEqual([expectedValidators()]);
+    // The second batch is read twice: its addresses and its views again.
+    expect(multicalls).toHaveLength(8);
+  });
+
+  // Catches a chain without Multicall3 publishing an empty or partial set.
+  it("without Multicall3 at the snapshot's block, fails naming it and publishes nothing", async () => {
+    const snapshot = await load();
+    multicall3Code = "0x";
+    await expect(snapshot()).rejects.toThrow(/Multicall3 has no code/);
+    expect(seam.published).toEqual([]);
+    expect(multicalls).toEqual([]);
+  });
+});

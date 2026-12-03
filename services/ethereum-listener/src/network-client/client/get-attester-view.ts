@@ -3,6 +3,11 @@ import {
   type ChicmozL1L2Validator,
   chicmozL1L2ValidatorSchema,
 } from "@chicmoz-pkg/types";
+import {
+  type Address,
+  type ContractFunctionReturnType,
+  type PublicClient,
+} from "viem";
 import { emit } from "../../events/index.js";
 import { logger } from "../../logger.js";
 import { summarizeError } from "../../utils/describe-error.js";
@@ -17,38 +22,29 @@ import {
   ATTESTER_MAX_RETRIES,
 } from "../../environment.js";
 
-type AttesterView = {
-  status: number;
-  effectiveBalance: bigint;
-  exit: {
-    withdrawalId: bigint;
-    amount: bigint;
-    exitableAt: bigint;
-    recipientOrWithdrawer: `0x${string}`;
-    isRecipient: boolean;
-    exists: boolean;
-  };
-  config: {
-    publicKey: {
-      x: bigint;
-      y: bigint;
-    };
-    withdrawer: `0x${string}`;
-  };
-};
+/**
+ * One presigned deployment puts Multicall3 at this address on every chain,
+ * and Aztec's L1 deployment deploys it where it is missing.
+ */
+export const MULTICALL3_ADDRESS: Address =
+  "0xcA11bde05977b3631167028862bE2a173976CA11";
 
-type OutOfBoundsDetails = {
-  attemptedIndex: number;
-};
+type AttesterView = ContractFunctionReturnType<
+  typeof RollupAbi,
+  "view",
+  "getAttesterView"
+>;
 
 let latestPublishedHeight = 0n;
 let consecutiveFailures = 0;
 let circuitBreakerOpenUntil = 0;
-const indexOffsetCache = new Map<`0x${string}`, number>();
+let multicall3Found = false;
 
-const isOutOfBoundsError = (error: unknown): boolean =>
-  String(error).includes("GSE__OutOfBounds");
-
+/**
+ * Publishes every active attester of the rollup at `latestHeight`, in index
+ * order, once per height. Each batch of BATCH_SIZE attesters is two Multicall3
+ * reads at that block: their addresses, then their views.
+ */
 export const queryStakingStateAndEmitUpdates = async ({
   contracts,
   latestHeight,
@@ -61,36 +57,20 @@ export const queryStakingStateAndEmitUpdates = async ({
     return;
   }
 
-  const attesterCount = await getAttesterCount(
-    contracts.rollup.address,
-    latestHeight,
-  );
+  const rollupAddress = contracts.rollup.address;
+  const attesterCount = await getAttesterCount(rollupAddress, latestHeight);
   logger.info(`Found ${attesterCount} active attesters`);
 
-  if (attesterCount === 0) {
-    await emit.l1Validator([]);
-    latestPublishedHeight = latestHeight;
-    return;
-  }
-
-  const indexOffset = await determineIndexOffset(
-    contracts.rollup.address,
-    latestHeight,
-    attesterCount,
-  );
-  const attesters = await fetchAllAttesters(
-    contracts.rollup.address,
-    attesterCount,
-    indexOffset,
-    latestHeight,
-  );
-
-  await emit.l1Validator(attesters);
+  const validators =
+    attesterCount === 0
+      ? []
+      : await readValidators(rollupAddress, attesterCount, latestHeight);
+  await emit.l1Validator(validators);
   latestPublishedHeight = latestHeight;
 };
 
 const getAttesterCount = async (
-  rollupAddress: `0x${string}`,
+  rollupAddress: Address,
   blockNumber: bigint,
 ): Promise<number> => {
   const count = await getPublicHttpClient().readContract({
@@ -102,127 +82,139 @@ const getAttesterCount = async (
   return Number(count);
 };
 
-const determineIndexOffset = async (
-  rollupAddress: `0x${string}`,
-  blockNumber: bigint,
-  attesterCount: number,
-): Promise<number> => {
-  const cached = indexOffsetCache.get(rollupAddress);
-  if (cached !== undefined) {
-    return cached;
+/**
+ * Resolves once Multicall3 has code at `blockNumber`. Without it the snapshot
+ * fails and is not published; the next sweep asks again.
+ */
+const requireMulticall3 = async (blockNumber: bigint) => {
+  if (multicall3Found) {
+    return;
   }
-
-  // Try 0-based indexing with public client first
-  try {
-    await getPublicHttpClient().readContract({
-      address: rollupAddress,
-      abi: RollupAbi,
-      functionName: "getAttesterAtIndex",
-      blockNumber,
-      args: [0n],
-    });
-    logger.info("Using 0-based indexing");
-    indexOffsetCache.set(rollupAddress, 0);
-    return 0;
-  } catch (error) {
-    const backup = getPublicHttpBackupClient();
-    if (backup) {
-      try {
-        await backup.readContract({
-          address: rollupAddress,
-          abi: RollupAbi,
-          functionName: "getAttesterAtIndex",
-          blockNumber,
-          args: [0n],
-        });
-        logger.info("Using 0-based indexing");
-        indexOffsetCache.set(rollupAddress, 0);
-        return 0;
-      } catch (backupError) {
-        throw new Error(
-          `Unable to read attester index 0 for ${rollupAddress} with backup client: ${summarizeError(backupError)}`,
-        );
-      }
-    }
+  const code = await getPublicHttpClient().getCode({
+    address: MULTICALL3_ADDRESS,
+    blockNumber,
+  });
+  if (code === undefined) {
     throw new Error(
-      `Unable to read attester index 0 for ${rollupAddress} with ${attesterCount} attesters at block ${blockNumber}: ${summarizeError(error)}`,
+      `Multicall3 has no code at ${MULTICALL3_ADDRESS} in L1 block ${blockNumber}: the attester snapshot reads through it`,
     );
   }
+  multicall3Found = true;
 };
 
-const getETA = (estimatedTotal: number, elapsedTime: number): string => {
-  const estimatedRemainingSeconds = Math.max(0, estimatedTotal - elapsedTime);
-  if (estimatedRemainingSeconds > 60) {
-    return `~${Math.round(estimatedRemainingSeconds / 60)}m`;
-  } else {
-    return `~${Math.round(estimatedRemainingSeconds)}s`;
-  }
-};
-
-const fetchAllAttesters = async (
-  rollupAddress: `0x${string}`,
+const readValidators = async (
+  rollupAddress: Address,
   totalCount: number,
-  indexOffset: number,
   blockNumber: bigint,
 ): Promise<ChicmozL1L2Validator[]> => {
   if (!Number.isInteger(BATCH_SIZE) || BATCH_SIZE <= 0) {
     throw new Error(`ATTESTER_BATCH_SIZE must be positive, got ${BATCH_SIZE}`);
   }
+  await requireMulticall3(blockNumber);
 
-  const attesters: ChicmozL1L2Validator[] = [];
-  const estimatedTotalBatches = Math.ceil(totalCount / BATCH_SIZE);
+  const validators: ChicmozL1L2Validator[] = [];
   const startTime = Date.now();
-
   logger.info(
-    `🔍 Starting: ${totalCount} attesters in ${estimatedTotalBatches} batches (${ATTESTER_BATCH_DELAY_MS}ms delays)`,
+    `🔍 Starting: ${totalCount} attesters in ${Math.ceil(totalCount / BATCH_SIZE)} batches (${ATTESTER_BATCH_DELAY_MS}ms delays)`,
   );
-  for (let counter = 0; counter < totalCount; counter += BATCH_SIZE) {
+  for (let batchStart = 0; batchStart < totalCount; batchStart += BATCH_SIZE) {
     await sleep(ATTESTER_BATCH_DELAY_MS);
-    const batchNumber = Math.floor(counter / BATCH_SIZE) + 1;
-
-    const [batchAttesters, outOfBoundsDetails] = await processBatchWithRetry(
-      rollupAddress,
-      counter,
-      indexOffset,
-      blockNumber,
-      totalCount,
+    const indexes = Array.from(
+      { length: Math.min(BATCH_SIZE, totalCount - batchStart) },
+      (_, i) => BigInt(batchStart + i),
     );
-    attesters.push(...batchAttesters);
-
-    if (outOfBoundsDetails) {
-      throw new Error(
-        `Unexpected out-of-bounds access at index ${outOfBoundsDetails.attemptedIndex} while fetching ${totalCount} attesters`,
-      );
-    }
-
-    // Log progress every 100 batches or on completion
-    if (batchNumber % 100 === 0 || counter + BATCH_SIZE >= totalCount) {
-      const totalProgress = (
-        (batchNumber / estimatedTotalBatches) *
-        100
-      ).toFixed(1);
-      const elapsedTime = (Date.now() - startTime) / 1000;
-      const estimatedTotal =
-        (elapsedTime * estimatedTotalBatches) / batchNumber;
-
-      logger.info(
-        `🔍 Batch ${batchNumber}/${estimatedTotalBatches} (${totalProgress}%) | ` +
-        `Attesters: ${attesters.length}/${totalCount} | ` +
-        `ETA: ${getETA(estimatedTotal, elapsedTime)}`,
-      );
-    }
+    validators.push(
+      ...(await withBatchRetry(batchStart, () =>
+        readBatch(rollupAddress, indexes, blockNumber),
+      )),
+    );
   }
-
-  const totalDuration = (Date.now() - startTime) / 1000;
   logger.info(
-    `🔍 Completed: ${attesters.length}/${totalCount} attesters in ${Math.round(totalDuration)}s`,
+    `🔍 Completed: ${validators.length}/${totalCount} attesters in ${Math.round((Date.now() - startTime) / 1000)}s`,
   );
-
-  return attesters;
+  return validators;
 };
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
+
+/** `read` on the L1 client, then on the backup client when one is set. */
+const onEitherClient = async <T>(
+  read: (client: PublicClient) => Promise<T>,
+): Promise<T> => {
+  try {
+    return await read(getPublicHttpClient());
+  } catch (error) {
+    const backup = getPublicHttpBackupClient();
+    if (!backup) {
+      throw error;
+    }
+    logger.warn(
+      `Attester read failed, retrying with the backup client: ${summarizeError(error)}`,
+    );
+    return read(backup);
+  }
+};
+
+/** Any failed read fails the whole multicall, and so the batch. */
+const readBatch = async (
+  rollupAddress: Address,
+  indexes: bigint[],
+  blockNumber: bigint,
+): Promise<ChicmozL1L2Validator[]> => {
+  const multicallOptions = {
+    allowFailure: false,
+    // One aggregate3 call per batch, whatever its calldata size.
+    batchSize: 0,
+    blockNumber,
+    multicallAddress: MULTICALL3_ADDRESS,
+  } as const;
+  const attesters = await onEitherClient((client) =>
+    client.multicall({
+      ...multicallOptions,
+      contracts: indexes.map(
+        (index) =>
+          ({
+            address: rollupAddress,
+            abi: RollupAbi,
+            functionName: "getAttesterAtIndex",
+            args: [index],
+          }) as const,
+      ),
+    }),
+  );
+  const views = await onEitherClient((client) =>
+    client.multicall({
+      ...multicallOptions,
+      contracts: attesters.map(
+        (attester) =>
+          ({
+            address: rollupAddress,
+            abi: RollupAbi,
+            functionName: "getAttesterView",
+            args: [attester],
+          }) as const,
+      ),
+    }),
+  );
+  return attesters.map((attester, i) =>
+    toValidator(rollupAddress, attester, views[i]),
+  );
+};
+
+const toValidator = (
+  rollupAddress: Address,
+  attester: Address,
+  view: AttesterView,
+): ChicmozL1L2Validator =>
+  chicmozL1L2ValidatorSchema.parse({
+    rollupAddress,
+    attester,
+    stake: view.effectiveBalance,
+    withdrawer: view.config.withdrawer,
+    proposer: view.config.withdrawer,
+    status: view.status,
+  });
 
 const isCircuitBreakerOpen = (): boolean => {
   return Date.now() < circuitBreakerOpenUntil;
@@ -240,13 +232,10 @@ const resetCircuitBreaker = (): void => {
   circuitBreakerOpenUntil = 0;
 };
 
-const processBatchWithRetry = async (
-  rollupAddress: `0x${string}`,
+const withBatchRetry = async <T>(
   batchStart: number,
-  indexOffset: number,
-  blockNumber: bigint,
-  totalCount: number,
-): Promise<[ChicmozL1L2Validator[], OutOfBoundsDetails | null]> => {
+  read: () => Promise<T>,
+): Promise<T> => {
   if (isCircuitBreakerOpen()) {
     throw new Error(
       `Circuit breaker is open, cannot safely publish attester snapshot for batch ${batchStart}`,
@@ -257,13 +246,7 @@ const processBatchWithRetry = async (
 
   for (let attempt = 1; attempt <= ATTESTER_MAX_RETRIES; attempt++) {
     try {
-      const result = await processBatch(
-        rollupAddress,
-        batchStart,
-        indexOffset,
-        blockNumber,
-        totalCount,
-      );
+      const result = await read();
       resetCircuitBreaker();
       return result;
     } catch (error) {
@@ -289,150 +272,4 @@ const processBatchWithRetry = async (
   throw new Error(
     `All ${ATTESTER_MAX_RETRIES} attempts failed for batch ${batchStart}: ${summarizeError(lastError)}`,
   );
-};
-
-const processBatch = async (
-  rollupAddress: `0x${string}`,
-  batchStart: number,
-  indexOffset: number,
-  blockNumber: bigint,
-  totalCount: number,
-): Promise<[ChicmozL1L2Validator[], OutOfBoundsDetails | null]> => {
-  const batchEnd = Math.min(batchStart + BATCH_SIZE, totalCount);
-
-  const [addresses, outOfBoundsDetails] = await fetchAttesterAddresses(
-    rollupAddress,
-    batchStart,
-    batchEnd,
-    indexOffset,
-    blockNumber,
-  );
-  const views = await fetchAttesterViews(rollupAddress, addresses, blockNumber);
-
-  return [
-    createValidatorObjects(rollupAddress, addresses, views),
-    outOfBoundsDetails,
-  ];
-};
-
-const fetchAttesterAddresses = async (
-  rollupAddress: `0x${string}`,
-  start: number,
-  end: number,
-  indexOffset: number,
-  blockNumber: bigint,
-): Promise<[`0x${string}`[], OutOfBoundsDetails | null]> => {
-  const results: (`0x${string}` | null)[] = [];
-  const outOfBoundsDetails: OutOfBoundsDetails | null = null;
-
-  for (let i = start; i < end; i++) {
-    const contractIndex = i + indexOffset;
-    try {
-      const addr = await getPublicHttpClient().readContract({
-        address: rollupAddress,
-        abi: RollupAbi,
-        functionName: "getAttesterAtIndex",
-        blockNumber,
-        args: [BigInt(contractIndex)],
-      });
-      results.push(addr);
-    } catch (error) {
-      const errorString = summarizeError(error);
-      logger.warn(
-        `Failed to get attester at index ${contractIndex} with public client: ${errorString}`,
-      );
-      if (isOutOfBoundsError(error)) {
-        throw new Error(
-          `Unexpected out-of-bounds at attester index ${contractIndex}`,
-        );
-      }
-      const backup = getPublicHttpBackupClient();
-      if (backup) {
-        try {
-          const addr = await backup.readContract({
-            address: rollupAddress,
-            abi: RollupAbi,
-            functionName: "getAttesterAtIndex",
-            blockNumber,
-            args: [BigInt(contractIndex)],
-          });
-          results.push(addr);
-        } catch (backupError) {
-          const backupErrorString = String(backupError);
-          if (isOutOfBoundsError(backupError)) {
-            const match = backupErrorString.match(
-              /GSE__OutOfBounds\((\d+),\s*(\d+)\)/,
-            );
-            if (match) {
-              const attemptedIndex = parseInt(match[1], 10);
-              throw new Error(
-                `Unexpected out-of-bounds at attester index ${attemptedIndex}: ${summarizeError(backupError)}`,
-              );
-            }
-          }
-          throw new Error(
-            `Failed to get attester at index ${contractIndex} with backup client: ${summarizeError(backupError)}`,
-          );
-        }
-      } else {
-        throw new Error(
-          `Failed to get attester at index ${contractIndex}: ${errorString}`,
-        );
-      }
-    }
-  }
-
-  const addresses = results.filter(
-    (addr): addr is `0x${string}` => addr !== null,
-  );
-  return [addresses, outOfBoundsDetails];
-};
-
-const fetchAttesterViews = async (
-  rollupAddress: `0x${string}`,
-  addresses: `0x${string}`[],
-  blockNumber: bigint,
-): Promise<AttesterView[]> => {
-  const promises = addresses.map((address) =>
-    getPublicHttpClient().readContract({
-      address: rollupAddress,
-      abi: RollupAbi,
-      functionName: "getAttesterView",
-      blockNumber,
-      args: [address],
-    }),
-  );
-
-  return Promise.all(promises) as Promise<AttesterView[]>;
-};
-
-const createValidatorObjects = (
-  rollupAddress: `0x${string}`,
-  addresses: `0x${string}`[],
-  views: AttesterView[],
-): ChicmozL1L2Validator[] => {
-  const validators: ChicmozL1L2Validator[] = [];
-
-  for (let i = 0; i < addresses.length; i++) {
-    const address = addresses[i];
-    const view = views[i];
-
-    if (!view) {
-      logger.warn(`No view data for attester ${address}`);
-      continue;
-    }
-
-    validators.push(
-      chicmozL1L2ValidatorSchema.parse({
-        rollupAddress,
-        attester: address,
-        stake: view.effectiveBalance,
-        withdrawer: view.config.withdrawer,
-        proposer: view.config.withdrawer,
-        status: view.status,
-      }),
-    );
-  }
-
-  return validators;
 };

@@ -71,7 +71,11 @@ export const ATTESTER_POLL_INTERVAL_MS = parseInt(
   process.env.ATTESTER_POLL_INTERVAL_MS ?? String(15 * 60 * 1000),
   10,
 );
-export const BATCH_SIZE = parseInt(process.env.ATTESTER_BATCH_SIZE ?? "10", 10);
+/** Attesters per batch: two Multicall3 reads, of their addresses and their views. */
+export const BATCH_SIZE = parseInt(
+  process.env.ATTESTER_BATCH_SIZE ?? "250",
+  10,
+);
 export const ATTESTER_BATCH_DELAY_MS = parseInt(
   process.env.ATTESTER_BATCH_DELAY_MS ?? "300",
   10,
