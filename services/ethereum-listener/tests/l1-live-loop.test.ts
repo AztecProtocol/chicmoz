@@ -929,8 +929,8 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
     });
 
     // Catches a poll interval that NaN, a tiny value or one past a timer's
-    // limit would turn into a spin, and an endpoint, which may hold a key,
-    // echoed by the refusal.
+    // limit would turn into a spin, and an endpoint other than an http URL
+    // accepted, or echoed by the refusal: it may hold a key.
     it.each([
       [
         "L1_LIVE_POLL_INTERVAL_MS",
@@ -956,6 +956,11 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
         "ETHEREUM_HTTP_RPC_URL",
         "wss://user:key-marker-9d1@rpc.example/key-marker-9d1",
         /ETHEREUM_HTTP_RPC_URL is refused/,
+      ],
+      [
+        "ETHEREUM_ALCHEMY_HTTP_URL",
+        "wss://user:key-marker-9d1@rpc.example/key-marker-9d1",
+        /ETHEREUM_ALCHEMY_HTTP_URL is refused/,
       ],
     ])("%s=%s refuses the start", async (name, value, refusal) => {
       vi.resetModules();

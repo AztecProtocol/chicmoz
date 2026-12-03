@@ -59,7 +59,9 @@ export const L1_LIVE_POLL_INTERVAL_MS = pollIntervalMs(
   process.env.L1_LIVE_POLL_INTERVAL_MS,
 );
 
-export const ETHEREUM_ALCHEMY_HTTP_URL = process.env.ETHEREUM_ALCHEMY_HTTP_URL;
+export const ETHEREUM_ALCHEMY_HTTP_URL = process.env.ETHEREUM_ALCHEMY_HTTP_URL
+  ? httpUrl("ETHEREUM_ALCHEMY_HTTP_URL", process.env.ETHEREUM_ALCHEMY_HTTP_URL)
+  : undefined;
 
 export const L2_NETWORK_ID: L2NetworkId = l2NetworkIdSchema.parse(
   process.env.L2_NETWORK_ID,
