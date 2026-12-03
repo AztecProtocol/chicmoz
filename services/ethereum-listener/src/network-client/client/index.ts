@@ -100,11 +100,7 @@ export const initClient = () => {
     transport: withRedactedErrors(
       httpWithDeadline(
         ETHEREUM_HTTP_RPC_URL,
-        // A followed redirect would carry the headers to the origin it names.
-        ETHEREUM_HTTP_RPC_HEADERS && {
-          headers: ETHEREUM_HTTP_RPC_HEADERS,
-          redirect: "error",
-        },
+        ETHEREUM_HTTP_RPC_HEADERS && { headers: ETHEREUM_HTTP_RPC_HEADERS },
       ),
     ),
   });

@@ -23,12 +23,17 @@ type RpcAnswer = {
  * attempt is aborted at L1_REQUEST_DEADLINE_MS, body included (viem's own
  * timeout ends at the response headers), and an HTTP error loses its headers,
  * so a Retry-After cannot stretch viem's pauses between attempts. A call ends
- * within 4 attempts and pauses of 150, 300 and 600 ms.
+ * within 4 attempts and pauses of 150, 300 and 600 ms. A redirect fails the
+ * attempt: followed, it would carry the request and its headers to an origin
+ * other than the URL's.
  */
 export const httpWithDeadline =
   (url: string, fetchOptions?: Omit<RequestInit, "body">): Transport =>
   () => {
-    const rpcClient = getHttpRpcClient(url, { fetchOptions, timeout: 0 });
+    const rpcClient = getHttpRpcClient(url, {
+      fetchOptions: { ...fetchOptions, redirect: "error" },
+      timeout: 0,
+    });
     const request = async ({
       method,
       params,

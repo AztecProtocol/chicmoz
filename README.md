@@ -372,7 +372,7 @@ HTTP tokens, may not be one that Node's fetch or the client controls (`Host`,
 name in a different case. Values must be non-empty printable ASCII, with no
 leading or trailing whitespace. The service refuses to start on an invalid
 value, without printing it. The headers go to `ETHEREUM_HTTP_RPC_URL` only,
-never to the backup endpoint `ETHEREUM_ALCHEMY_HTTP_URL`; a redirect from that
+never to the backup endpoint `ETHEREUM_ALCHEMY_HTTP_URL`; a redirect from either
 endpoint fails the request instead of being followed; with an `http://` URL the
 service warns at start that the headers travel unencrypted. A value of 9 or
 more characters is redacted from log lines and errors whole (as written,
