@@ -62,6 +62,27 @@ describe("parseDownFile", () => {
       `${reversible()}SELECT 1;\n`,
       /statement 7 must be: COMMIT/,
     ],
+    // Each COMMIT below is one the server runs.
+    [
+      "a COMMIT after a carriage return, which ends a comment",
+      reversible(WHEN, "-- note\rCOMMIT;"),
+      /statement 4: COMMIT would split/,
+    ],
+    [
+      "a COMMIT after an escape string continued on the next line",
+      reversible(WHEN, "SELECT E'a'\n'\\''; COMMIT; -- '"),
+      /statement 5: COMMIT would split/,
+    ],
+    [
+      "a COMMIT after a non-ASCII identifier ending in $$",
+      reversible(WHEN, "SELECT 1 AS é$$; COMMIT; SELECT $$x$$;"),
+      /statement 5: COMMIT would split/,
+    ],
+    [
+      "a COMMIT between non-ASCII dollar tags",
+      reversible(WHEN, "SELECT $é$ ' $é$; COMMIT; SELECT $é$ ' $é$;"),
+      /statement 5: COMMIT would split/,
+    ],
     ["a blank reason", "-- irreversible:   \n", /needs a reason/],
     [
       "a statement under the marker",

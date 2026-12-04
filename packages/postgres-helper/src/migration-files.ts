@@ -17,7 +17,12 @@ export type Journal = z.infer<typeof journalSchema>;
 export const parseJournal = (json: string): Journal =>
   journalSchema.parse(JSON.parse(json));
 
-const DOLLAR_TAG = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/;
+// Postgres reads every non-ASCII character as an identifier character.
+const DOLLAR_TAG = /^\$(?:[A-Za-z_\u0080-￿][\w\u0080-￿]*)?\$/;
+const ENDS_IDENTIFIER = /[\w$\u0080-￿]$/;
+const ENDS_E_PREFIX = /(^|[^\w$\u0080-￿])[eE]$/;
+/** Whitespace holding a line break, then a quote: the string goes on, as an escape string if it began as one. */
+const CONTINUATION = /^(?:[ \t\f]|--[^\n\r]*)*[\n\r](?:[ \t\n\r\f\v]|--[^\n\r]*[\n\r])*'/;
 
 /** Index just past the quoted text that opens at `start`; `''` or `""` escapes the quote. */
 const quotedEnd = (text: string, start: number, backslashEscapes: boolean) => {
@@ -59,7 +64,9 @@ const blockCommentEnd = (text: string, start: number) => {
  * Splits SQL at its top-level semicolons, for comparing and classifying
  * statements, not for running them: comments are dropped and every run of
  * whitespace becomes one space. Quoted text, quoted identifiers and
- * dollar-quoted bodies (a `DO` block's own `BEGIN … END;`) stay whole.
+ * dollar-quoted bodies (a `DO` block's own `BEGIN … END;`) stay whole. It
+ * must lex as the server does with standard_conforming_strings on: where the
+ * two disagree, a down file can hide a statement from `parseDownFile`.
  */
 export const splitStatements = (text: string): string[] => {
   const statements: string[] = [];
@@ -69,16 +76,23 @@ export const splitStatements = (text: string): string[] => {
     const c = text[i];
     let next = i + 1;
     if (text.startsWith("--", i)) {
-      const eol = text.indexOf("\n", i);
-      next = eol === -1 ? text.length : eol;
+      // A carriage return ends the comment too.
+      const eol = text.slice(i).search(/[\n\r]/);
+      next = eol === -1 ? text.length : i + eol;
       current += " ";
     } else if (text.startsWith("/*", i)) {
       next = blockCommentEnd(text, i);
       current += " ";
     } else if (c === "'" || c === '"') {
-      next = quotedEnd(text, i, c === "'" && /(^|[^\w$])[eE]$/.test(current));
+      const escapes = c === "'" && ENDS_E_PREFIX.test(current);
+      next = quotedEnd(text, i, escapes);
+      let more = escapes ? CONTINUATION.exec(text.slice(next)) : null;
+      while (more !== null) {
+        next = quotedEnd(text, next + more[0].length - 1, true);
+        more = CONTINUATION.exec(text.slice(next));
+      }
       current += text.slice(i, next);
-    } else if (c === "$" && !/[\w$]$/.test(current)) {
+    } else if (c === "$" && !ENDS_IDENTIFIER.test(current)) {
       const tag = DOLLAR_TAG.exec(text.slice(i))?.[0];
       if (tag !== undefined) {
         const close = text.indexOf(tag, i + tag.length);
@@ -182,7 +196,7 @@ const checkStatements = (text: string, when: number) => {
  * irreversible file is a first line `-- irreversible: <reason>` and comments.
  */
 export const parseDownFile = (text: string, when: number): DownFile => {
-  const [first, ...rest] = text.split("\n");
+  const [first, ...rest] = text.split(/\r\n|\n|\r/);
   const misplaced = rest.findIndex((line) => IRREVERSIBLE.test(line.trim()));
   if (misplaced !== -1) {
     throw new Error(
