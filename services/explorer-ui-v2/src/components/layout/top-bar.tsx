@@ -23,7 +23,6 @@ import {
 import { getSingleSearchDestination } from "~/lib/search-results";
 import { BrandLogo } from "./brand-logo";
 import { NetworkSelector } from "./network-selector";
-import { VersionSelector } from "./version-selector";
 
 /** The nav link a page belongs to, highlighted wherever the link is shown. */
 export type TopBarActive =
@@ -134,18 +133,18 @@ const MORE_NAV_ITEMS: NavItem[] = [
 
 /**
  * Primary nav folds into the More menu as the viewport shrinks, each link at
- * its `foldOrder`. Measured with both pickers as menus and the longest chain
- * label, plus about 10 px of slack: a one-row bar keeps the search at least
- * 220 px wide, and no link comes back as the viewport narrows. Above 720 px
- * the search joins the row and above 900 px the chain pill shows; each takes
- * the room a third link had, so two links hold from 456 to 973 px.
+ * its `foldOrder`. Measured with the network picker as a menu and the longest
+ * chain label, plus about 10 px of slack: a one-row bar keeps the search at
+ * least 220 px wide, and no link comes back as the viewport narrows. Above
+ * 720 px the search joins the row and above 900 px the chain pill shows; each
+ * takes the room a third link had, so two links hold from 407 to 924 px.
  */
 const BREAKPOINTS: ResponsiveBreakpoint[] = [
-  { maxWidth: 414, visible: 0 },
-  { maxWidth: 455, visible: 1 },
-  { maxWidth: 973, visible: 2 },
-  { maxWidth: 1084, visible: 3 },
-  { maxWidth: 1178, visible: 4 },
+  { maxWidth: 365, visible: 0 },
+  { maxWidth: 406, visible: 1 },
+  { maxWidth: 924, visible: 2 },
+  { maxWidth: 1035, visible: 3 },
+  { maxWidth: 1129, visible: 4 },
 ];
 
 /** The stylesheet's query under which the bar wraps and the search takes a row of its own below. */
@@ -380,7 +379,6 @@ export const TopBar: FC<Props> = ({ active }) => {
         </div>
       </Link>
       <NetworkSelector />
-      <VersionSelector />
 
       <Link
         to="/health"

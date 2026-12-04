@@ -45,7 +45,6 @@ vi.mock("~/hooks/use-chain-health", () => ({
 }));
 vi.mock("~/api", () => ({ searchL2Api: {} }));
 vi.mock("./network-selector", () => ({ NetworkSelector: () => null }));
-vi.mock("./version-selector", () => ({ VersionSelector: () => null }));
 
 // The viewport's width, which answers each of the stylesheet's max-width
 // queries on its own and picks the links shown through the bar's breakpoints.
@@ -119,7 +118,7 @@ describe("TopBar", () => {
         moreMarked: html.includes('class="more-btn active on"'),
       };
     };
-    const seen = [1280, 1100, 1024, 768, 455, 414].map(at);
+    const seen = [1280, 1100, 1024, 768, 406, 365].map(at);
     viewport.width = 1280;
 
     expect(seen).toEqual([
@@ -154,6 +153,28 @@ describe("TopBar", () => {
         moreMarked: true,
       },
     ]);
+  });
+
+  it("shows one more link just above each breakpoint than at it", () => {
+    const expected = [
+      [365, 0],
+      [366, 1],
+      [406, 1],
+      [407, 2],
+      [924, 2],
+      [925, 3],
+      [1035, 3],
+      [1036, 4],
+      [1129, 4],
+      [1130, 5],
+    ];
+    const seen = expected.map(([width]) => {
+      viewport.width = width;
+      return [width, navOf(renderToStaticMarkup(<TopBar />)).length];
+    });
+    viewport.width = 1280;
+
+    expect(seen).toEqual(expected);
   });
 
   it("on a health page marks the chain pill, adds a marked Health entry to the menu from 900 px down, and puts the search after the menu from 720 px down", () => {

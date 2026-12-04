@@ -40,9 +40,6 @@
   font-style: normal;
   margin-left: 6px;
 }
-.tip .kicker em.muted {
-  color: var(--ink-3);
-}
 .tip .kicker em.warn {
   color: #c99800;
 }
@@ -2185,9 +2182,8 @@ a.block-tx-row:focus-visible {
   .topbar .more-menu {
     margin-left: auto;
   }
-  /* Their -12 px pull would close this narrower gap; keep the one-row bar's 8 px. */
-  .topbar .network-selector,
-  .topbar .version-selector {
+  /* Its -12 px pull would close this narrower gap; keep the one-row bar's 8 px. */
+  .topbar .network-selector {
     margin-left: -4px;
   }
   .console-head {
@@ -2201,13 +2197,6 @@ a.block-tx-row:focus-visible {
   .stats-strip.inner {
     grid-template-columns: repeat(2, 1fr);
     grid-auto-flow: row;
-  }
-}
-
-/* Both pickers as menus leave no room for the wordmark; the logo keeps the link's name. */
-@media (max-width: 359px) {
-  .topbar .brand-wm {
-    display: none;
   }
 }
 
