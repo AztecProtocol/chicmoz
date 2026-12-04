@@ -198,9 +198,12 @@ it("undoes only the newest migration of the named database, through the built en
     database: db,
   });
   await holder.connect();
+  let late: ReturnType<typeof run> | undefined;
   try {
     await holder.query(MIGRATION_LOCK_SQL);
-    const late = run(db, apply);
+    late = run(db, apply);
+    // Awaited below; handled here so a test that fails first leaves no unhandled rejection.
+    late.catch(() => undefined);
     expect(await waitsForLock(holder, db, "%pg_advisory_lock(%")).toBe(true);
     await holder.query(
       readFileSync(join(svc.migrations, "down", "0001_column.sql"), "utf8"),
@@ -213,7 +216,9 @@ it("undoes only the newest migration of the named database, through the built en
       `Newest applied migration: created_at ${WHEN},`,
     );
   } finally {
+    // Closing the session releases the lock, so the run ends before the test does.
     await holder.end();
+    await late?.catch(() => undefined);
   }
   expect(await dumpSchema(stack, db)).toBe(belowSchema);
   expect(await appliedMigrations(stack, db)).toEqual(belowJournal);

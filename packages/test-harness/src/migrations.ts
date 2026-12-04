@@ -88,8 +88,15 @@ export const readDownFile = (
   { tag, when }: { tag: string; when: number },
 ): DownFile => parseDownFile(readFileSync(downFile(svc, tag), "utf8"), when);
 
-// WITH for data-modifying CTEs. Not TRUNCATE: the row counts the floor reads leave it out.
-const ROW_WRITES = new Set(["INSERT", "UPDATE", "DELETE", "MERGE", "WITH"]);
+// WITH for data-modifying CTEs: a read-only one does nothing in a migration.
+const ROW_WRITES = new Set([
+  "INSERT",
+  "UPDATE",
+  "DELETE",
+  "MERGE",
+  "TRUNCATE",
+  "WITH",
+]);
 
 /** Whether `statement`, a `scanStatements` text, is a row write the floor counts. */
 export const writesRows = (statement: string): boolean =>

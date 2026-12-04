@@ -1,11 +1,13 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { type Logger, is, sql } from "drizzle-orm";
 import { type NodePgDatabase, drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { IndexedColumn, PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import {
+  type Statement,
   parseJournal,
   scanStatements,
 } from "@chicmoz-pkg/postgres-helper/migration-files";
@@ -256,6 +258,25 @@ const TEXT_OUTPUT = [
   .map((setting) => `-c ${setting}`)
   .join(" ");
 
+/** `dumpData` on a connection that has TEXT_OUTPUT, inside its transaction if one is open. */
+const readData = async (
+  db: NodePgDatabase,
+): Promise<Record<string, string[]>> => {
+  const { rows: tables } = await db.execute<{ name: string }>(
+    sql`SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename`,
+  );
+  const data: [string, string[]][] = [];
+  for (const { name } of tables) {
+    // ROW(t.*), not t: a column named t would stand in for the row.
+    const { rows } = await db.execute<{ row: string }>(
+      sql`SELECT ROW(t.*)::text COLLATE "C" AS row FROM "public".${sql.identifier(name)} AS t ORDER BY 1`,
+    );
+    data.push([name, rows.map(({ row }) => row)]);
+  }
+  // Not assignment into {}, where a table named __proto__ would vanish.
+  return Object.fromEntries(data);
+};
+
 /**
  * Every row of every table in `public` in its text form, sorted per table:
  * equal dumps hold equal multisets of rows. Sequence positions are not in it.
@@ -270,53 +291,62 @@ export const dumpData = async (
     options: TEXT_OUTPUT,
   });
   try {
-    const db = drizzle(pool);
-    const { rows: tables } = await db.execute<{ name: string }>(
-      sql`SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename`,
-    );
-    const data: [string, string[]][] = [];
-    for (const { name } of tables) {
-      // ROW(t.*), not t: a column named t would stand in for the row.
-      const { rows } = await db.execute<{ row: string }>(
-        sql`SELECT ROW(t.*)::text COLLATE "C" AS row FROM "public".${sql.identifier(name)} AS t ORDER BY 1`,
-      );
-      data.push([name, rows.map(({ row }) => row)]);
-    }
-    // Not assignment into {}, where a table named __proto__ would vanish.
-    return Object.fromEntries(data);
+    return await readData(drizzle(pool));
   } finally {
     await pool.end();
   }
 };
 
+const BREAKPOINT = "--> statement-breakpoint";
+
 /**
- * The top-level INSERT, UPDATE, DELETE, MERGE and WITH statements of `up`
- * that write no row on `database`, running `up` one statement at a time in a
- * transaction that rolls back. pg_stat_xact_user_tables counts the rows, so
- * a schema change in the same up counts none.
+ * The top-level INSERT, UPDATE, DELETE, MERGE, TRUNCATE and WITH statements
+ * of `up` that change no row in `public` when `up` runs, in one transaction
+ * as Drizzle runs it, on a copy of `database`: a rolled-back transaction
+ * still moves sequences, and the real up must start where the seed left off.
+ * A chunk between Drizzle's breakpoints runs whole unless it holds such a
+ * statement; then it runs a statement at a time, each such one between two
+ * data dumps, so the schema changes before it are already in both.
  */
-export const statementsWritingNoRow = async (
+export const statementsChangingNoRow = async (
   stack: StackInfo,
   database: string,
   up: string,
 ): Promise<string[]> => {
-  const client = new pg.Client(credentials(stack, database));
+  const chunks = up.split(BREAKPOINT).map((chunk) => ({
+    chunk,
+    statements: scanStatements(chunk),
+  }));
+  const writes = ({ statements }: { statements: Statement[] }) =>
+    statements.some(({ text }) => writesRows(text));
+  if (!chunks.some(writes)) {
+    return [];
+  }
+  const copy = `${database}_dry_run`;
+  await createDatabase(stack, copy, { template: database });
+  const client = new pg.Client({
+    ...credentials(stack, copy),
+    options: TEXT_OUTPUT,
+  });
   await client.connect();
   try {
     const db = drizzle(client);
-    const written = async () =>
-      (
-        await db.execute<{ n: string }>(
-          sql`SELECT coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0)::text AS n FROM pg_stat_xact_user_tables`,
-        )
-      ).rows[0].n;
     const idle: string[] = [];
     await db.execute(sql`BEGIN`);
-    for (const { source, text } of scanStatements(up)) {
-      const before = await written();
-      await db.execute(sql.raw(source));
-      if (writesRows(text) && (await written()) === before) {
-        idle.push(text);
+    for (const chunk of chunks) {
+      if (!writes(chunk)) {
+        await db.execute(sql.raw(chunk.chunk));
+        continue;
+      }
+      for (const { source, text } of chunk.statements) {
+        const before = writesRows(text) ? await readData(db) : undefined;
+        await db.execute(sql.raw(source));
+        if (
+          before !== undefined &&
+          isDeepStrictEqual(before, await readData(db))
+        ) {
+          idle.push(text);
+        }
       }
     }
     await db.execute(sql`ROLLBACK`);

@@ -37,7 +37,7 @@ import {
   recordMigration,
   runMigrateEntrypoint,
   runSqlFile,
-  statementsWritingNoRow,
+  statementsChangingNoRow,
 } from "./postgres.js";
 import { REPO_ROOT } from "./repo.js";
 import { attach } from "./stack.js";
@@ -138,7 +138,7 @@ const proveDown = async (p: DownProof) => {
   }
 
   const upText = readFileSync(p.up, "utf8");
-  const idle = p.floor ? await statementsWritingNoRow(stack, db, upText) : [];
+  const idle = p.floor ? await statementsChangingNoRow(stack, db, upText) : [];
   await migrateDir(stack, db, p.target, label);
   const upJournal = await appliedMigrations(stack, db);
   // Proves the up ran: a skipped data-only up would leave the schema as it was.
@@ -164,7 +164,7 @@ const proveDown = async (p: DownProof) => {
     ).toEqual([]);
     expect(
       idle,
-      `${label}: these statements of the up write no row on the seeded database; seed rows for them`,
+      `${label}: these statements of the up change no row on the seeded database; seed rows they change`,
     ).toEqual([]);
     if (applied === belowSchema) {
       expect(
@@ -341,13 +341,13 @@ describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
 const SYNTHETIC_WHEN = 1_700_000_000_001;
 
 /**
- * Two migrations folders under the run dir: `below` creates table "gap" and
- * runs `rows`, `target` adds `0001_change`, which runs `up`.
+ * Two migrations folders under the run dir: `below` creates table "gap",
+ * then runs `belowSql`; `target` adds `0001_change`, which runs `up`.
  */
-const writeSyntheticChain = (name: string, up: string, rows = "") => {
+const writeSyntheticChain = (name: string, up: string, belowSql = "") => {
   const root = join(stack.runDir, "synthetic", name);
   const files: Record<string, string> = {
-    "0000_gap": `CREATE TABLE "gap" ("id" integer PRIMARY KEY, "n" integer NOT NULL DEFAULT 0);${rows}`,
+    "0000_gap": `CREATE TABLE "gap" ("id" integer PRIMARY KEY, "n" integer NOT NULL DEFAULT 0);${belowSql}`,
     "0001_change": up,
   };
   const write = (folder: string, tags: string[]) => {
@@ -385,8 +385,7 @@ const DROP_COLUMN = `ALTER TABLE "gap" DROP COLUMN IF EXISTS "m";`;
 
 type SyntheticCase = {
   name: string;
-  /** Rows the level below holds before the seed. */
-  rows?: string;
+  belowSql?: string;
   up: string;
   reverse: string;
   seed?: string;
@@ -402,8 +401,8 @@ it.for<SyntheticCase>([
     error: /rows after the first run differ in gap/,
   },
   {
-    name: "refuses a seed whose rows the up leaves as they were",
-    up: RESET,
+    name: "refuses a seed whose rows a DO block leaves as they were",
+    up: `DO $$ BEGIN ${RESET} END $$;`,
     reverse: "",
     seed: `INSERT INTO "gap" VALUES (1, 0);`,
     error: /the up changes no schema and no seeded row/,
@@ -415,16 +414,17 @@ it.for<SyntheticCase>([
     error: /the up changes the columns of these tables/,
   },
   {
-    // The added column changes every row's text, so only a count of the update's rows shows it.
-    name: "refuses an update that reaches no seeded row beside a column it adds",
-    up: BACKFILL,
+    // The added column changes every row's text, and the update still writes
+    // a row version: only the rows compared around the update show it.
+    name: "refuses an update that changes no seeded value beside a column it adds",
+    up: `${ADD_COLUMN}\n${RESET}`,
     reverse: DROP_COLUMN,
-    seed: `INSERT INTO "gap" VALUES (1, 7);`,
-    error: /these statements of the up write no row on the seeded database/,
+    seed: `INSERT INTO "gap" VALUES (1, 0);`,
+    error: /these statements of the up change no row on the seeded database/,
   },
   {
     name: "refuses a seed that deletes rows of the level below",
-    rows: `INSERT INTO "gap" VALUES (1, 7);`,
+    belowSql: `INSERT INTO "gap" VALUES (1, 7);`,
     up: RESET,
     reverse: "",
     seed: `DELETE FROM "gap";`,
@@ -436,9 +436,16 @@ it.for<SyntheticCase>([
     reverse: DROP_COLUMN,
     seed: `INSERT INTO "gap" VALUES (1, -7);`,
   },
+  {
+    // The checks run on a copy, so the up's insert takes key 1 here too.
+    name: "accepts a down that deletes the row the up inserted by its generated key",
+    belowSql: `CREATE TABLE "serial" ("id" serial PRIMARY KEY);`,
+    up: `INSERT INTO "serial" DEFAULT VALUES;`,
+    reverse: `DELETE FROM "serial" WHERE "id" = 1;`,
+  },
 ])("the round trip $name", async (c, { expect }) => {
   const name = c.name.replaceAll(/\W+/g, "_").slice(0, 40);
-  const chain = writeSyntheticChain(name, c.up, c.rows);
+  const chain = writeSyntheticChain(name, c.up, c.belowSql);
   const down = join(chain.root, "down.sql");
   writeFileSync(down, reversibleDownFile(SYNTHETIC_WHEN, c.reverse));
   let seed: string | undefined;
