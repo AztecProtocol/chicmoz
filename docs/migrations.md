@@ -76,7 +76,13 @@ migration. To keep a lossy migration undoable, have it keep a before-image
 (a copy of the rows or columns it changes) that the down file restores from.
 
 A down file that re-inserts rows with their keys must also move the
-sequence past them (`setval`), or the next insert reuses a key.
+sequence past them, or the next insert reuses a key. Only ever raise it:
+`setval` is not rolled back, so a value it lowered would outlast a down file
+that failed after it.
+
+```sql
+SELECT setval('"t_id_seq"', GREATEST((SELECT max("id") FROM "t"), (SELECT last_value FROM "t_id_seq")));
+```
 
 ## Seeds and what CI proves
 

@@ -1,6 +1,4 @@
--- Deletes its migration's journal row so the next migrate applies it again, and refuses
--- unless that migration is the newest applied. Migrators built before the migration lock
--- do not wait for it: stop them first.
+-- Migrators built before the migration lock do not wait for it: stop them first.
 -- Stop explorer-api first: each drop takes an ACCESS EXCLUSIVE lock on
 -- tx_public_call_request, which every pending tx store writes.
 BEGIN ISOLATION LEVEL READ COMMITTED;

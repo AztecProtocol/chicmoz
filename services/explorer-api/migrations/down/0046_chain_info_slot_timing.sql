@@ -1,6 +1,4 @@
--- Deletes its migration's journal row so the next migrate applies it again, and refuses
--- unless that migration is the newest applied. Migrators built before the migration lock
--- do not wait for it: stop them first.
+-- Migrators built before the migration lock do not wait for it: stop them first.
 BEGIN ISOLATION LEVEL READ COMMITTED;
 SELECT pg_advisory_xact_lock(1634891045::int4, 0::int4);
 DO $$
