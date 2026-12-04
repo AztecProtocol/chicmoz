@@ -15,6 +15,7 @@ import {
   type Journal,
   parseDownFile,
   parseJournal,
+  splitStatements,
 } from "@chicmoz-pkg/postgres-helper/migration-files";
 import { REPO_ROOT, git } from "./repo.js";
 
@@ -87,6 +88,14 @@ export const readDownFile = (
   svc: MigratingService,
   { tag, when }: { tag: string; when: number },
 ): DownFile => parseDownFile(readFileSync(downFile(svc, tag), "utf8"), when);
+
+const ROW_WRITES = new Set(["INSERT", "UPDATE", "DELETE", "TRUNCATE", "MERGE"]);
+
+/** Whether a top-level statement of `sql` writes rows; statements inside `DO` blocks are not seen. */
+export const writesRows = (sql: string): boolean =>
+  splitStatements(sql).some((statement) =>
+    ROW_WRITES.has(statement.split(" ")[0].toUpperCase()),
+  );
 
 /** Journal entries after `legacyHead`: each must ship a down file. */
 export const entriesAfter = (

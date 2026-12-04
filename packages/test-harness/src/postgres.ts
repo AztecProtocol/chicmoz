@@ -233,6 +233,71 @@ export const runMigrateEntrypoint = async (
   );
 };
 
+/** Settings that decide how values print as text, pinned so that equal rows print alike. */
+const TEXT_OUTPUT = [
+  "DateStyle=ISO,YMD",
+  "TimeZone=UTC",
+  "IntervalStyle=postgres",
+  "bytea_output=hex",
+  "extra_float_digits=1",
+]
+  .map((setting) => `-c ${setting}`)
+  .join(" ");
+
+/**
+ * Every row of every table in `public` in its text form, sorted per table:
+ * equal dumps hold equal multisets of rows. Sequence positions are not in it.
+ */
+export const dumpData = async (
+  stack: StackInfo,
+  database: string,
+): Promise<Record<string, string[]>> => {
+  const pool = new pg.Pool({
+    ...credentials(stack, database),
+    max: 1,
+    options: TEXT_OUTPUT,
+  });
+  try {
+    const db = drizzle(pool);
+    const { rows: tables } = await db.execute<{ name: string }>(
+      sql`SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename`,
+    );
+    const data: Record<string, string[]> = {};
+    for (const { name } of tables) {
+      // ROW(t.*), not t: a column named t would stand in for the row.
+      const { rows } = await db.execute<{ row: string }>(
+        sql`SELECT ROW(t.*)::text COLLATE "C" AS row FROM ${sql.identifier(name)} AS t ORDER BY 1`,
+      );
+      data[name] = rows.map(({ row }) => row);
+    }
+    return data;
+  } finally {
+    await pool.end();
+  }
+};
+
+/** Each table in `public` with its columns' names, types, nullability and defaults, in order. */
+export const dumpColumns = (
+  stack: StackInfo,
+  database: string,
+): Promise<Record<string, string>> =>
+  withDb(stack, database, async (db) => {
+    const { rows } = await db.execute<{ name: string; columns: string }>(
+      sql`SELECT c.relname AS name,
+                 string_agg(format('%I %s%s%s', a.attname, format_type(a.atttypid, a.atttypmod),
+                                   CASE WHEN a.attnotnull THEN ' not null' ELSE '' END,
+                                   coalesce(' default ' || pg_get_expr(d.adbin, d.adrelid), '')),
+                            ', ' ORDER BY a.attnum) AS columns
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+            JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+            LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
+           WHERE c.relkind IN ('r', 'p')
+           GROUP BY c.relname`,
+    );
+    return Object.fromEntries(rows.map(({ name, columns }) => [name, columns]));
+  });
+
 /** `pg_dump --schema-only`, run inside the Postgres container; the fixed restrict key keeps dumps comparable. */
 export const dumpSchema = (
   stack: { exec(service: string, cmd: readonly string[]): Promise<string> },

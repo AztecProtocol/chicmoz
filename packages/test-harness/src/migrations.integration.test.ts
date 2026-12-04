@@ -1,23 +1,38 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
+import { reversibleDownFile } from "@chicmoz-pkg/postgres-helper/migration-files";
 import { describe, expect, inject, it } from "vitest";
 import {
+  LEGACY_HEAD,
   MIGRATING_SERVICES,
   type MigratingService,
   downFile,
+  entriesAfter,
   listDownTags,
   migrationsDir,
   readDownFile,
   readJournal,
   resolveMigrationsBase,
+  seedFile,
   writeMigrationsUpTo,
+  writesRows,
 } from "./migrations.js";
 import {
   appliedMigrations,
   assertDeclaredSchemaExists,
   createDatabase,
+  dumpColumns,
+  dumpData,
   dumpSchema,
   migrateDir,
   recordMigration,
@@ -52,6 +67,120 @@ const loadSchema = (svc: MigratingService) => {
 const stack = attach(inject("harnessStack"));
 const dbName = (prefix: string, svc: MigratingService) =>
   `${prefix}_${svc.replaceAll("-", "_")}`;
+
+type JournalRow = { hash: string; created_at: string };
+
+const byTime = (a: JournalRow, b: JournalRow) =>
+  Number(BigInt(a.created_at) - BigInt(b.created_at)) ||
+  a.hash.localeCompare(b.hash);
+
+const tablesThatDiffer = (
+  a: Record<string, string[]>,
+  b: Record<string, string[]>,
+) =>
+  [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(
+    (table) => !isDeepStrictEqual(a[table] ?? [], b[table] ?? []),
+  );
+
+type DownProof = {
+  label: string;
+  database: string;
+  /** Migrations folders up to the level below the target, and up to the target. */
+  below: string;
+  target: string;
+  /** The target's migration file and journal time. */
+  up: string;
+  when: number;
+  down: string;
+  seed: string | undefined;
+  /** Whether the seed must give the round trip rows that the up changes. */
+  floor: boolean;
+};
+
+/**
+ * Up, down, down again and up again on one database seeded at the level
+ * below. The down must restore the schema, the journal and every row, and
+ * refuse its second run; the floor makes sure the up had seeded rows to change.
+ */
+const proveDown = async (p: DownProof) => {
+  const { label, database: db } = p;
+  await createDatabase(stack, db);
+  await migrateDir(stack, db, p.below, `${label} below`);
+  const belowSchema = await dumpSchema(stack, db);
+  const belowJournal = await appliedMigrations(stack, db);
+  const belowColumns = await dumpColumns(stack, db);
+  if (p.seed !== undefined) {
+    await runSqlFile(stack, db, p.seed);
+    const message = `${label}: a seed may only add rows`;
+    expect(await dumpSchema(stack, db), message).toBe(belowSchema);
+    expect(await appliedMigrations(stack, db), message).toEqual(belowJournal);
+  }
+  const seeded = await dumpData(stack, db);
+
+  const upText = readFileSync(p.up, "utf8");
+  await migrateDir(stack, db, p.target, label);
+  const upJournal = await appliedMigrations(stack, db);
+  // Proves the up ran: a skipped data-only up would leave the schema as it was.
+  expect(upJournal, `${label}: journal after the up`).toEqual(
+    [
+      ...belowJournal,
+      {
+        hash: createHash("sha256").update(upText).digest("hex"),
+        created_at: String(p.when),
+      },
+    ].sort(byTime),
+  );
+  const applied = await dumpSchema(stack, db);
+
+  if (p.floor) {
+    const columns = await dumpColumns(stack, db);
+    expect(
+      Object.keys(belowColumns).filter(
+        (table) =>
+          columns[table] !== belowColumns[table] && seeded[table].length === 0,
+      ),
+      `${label}: the up changes the columns of these tables, or drops them; seed a row in each`,
+    ).toEqual([]);
+    if (applied === belowSchema || writesRows(upText)) {
+      expect(
+        tablesThatDiffer(seeded, await dumpData(stack, db)),
+        `${label}: the up writes rows but changed no seeded one; seed rows that it changes`,
+      ).not.toEqual([]);
+    }
+  }
+
+  for (const run of ["first", "second"]) {
+    const ran = runSqlFile(stack, db, p.down);
+    // A second run, by hand after an uncertain first, must refuse rather than reverse twice.
+    await (run === "first"
+      ? ran
+      : expect(ran, `${label}: second run`).rejects.toThrow(
+          /this migration is not applied/,
+        ));
+    expect(await dumpSchema(stack, db), `${label}: schema after the ${run} run`).toBe(
+      belowSchema,
+    );
+    // A schema dump shows no journal row, and an older row deleted too
+    // would not stop the migration from applying again.
+    expect(
+      await appliedMigrations(stack, db),
+      `${label}: journal after the ${run} run`,
+    ).toEqual(belowJournal);
+    const restored = await dumpData(stack, db);
+    expect(
+      restored,
+      `${label}: rows after the ${run} run differ in ${tablesThatDiffer(seeded, restored).join(", ")}`,
+    ).toEqual(seeded);
+  }
+
+  await migrateDir(stack, db, p.target, `${label} again`);
+  expect(await appliedMigrations(stack, db), `${label}: journal after the second up`).toEqual(
+    upJournal,
+  );
+  expect(await dumpSchema(stack, db), `${label}: schema after the second up`).toBe(
+    applied,
+  );
+};
 
 describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
   it("build the declared schema from empty through the deploy entrypoint, and re-run as a no-op", async () => {
@@ -112,9 +241,7 @@ describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
   // One folder per test: the tests run concurrently and write the same names.
   const upToFolder = (test: string) => join(stack.runDir, "up-to", test);
 
-  // Applied again after its down file, the migration rebuilds its schema
-  // only if the down file also deleted its journal row.
-  it("reverse each migration that has a down file to the schema below it, then apply it again", async ({
+  it("reverse each migration that has a down file to the schema, journal and rows below it, then apply it again", async ({
     skip,
   }) => {
     const targets = downTargets();
@@ -123,42 +250,22 @@ describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
       return;
     }
     const parent = upToFolder("reverse");
-    for (const { tag, at } of targets) {
-      const below = dbName(`below_${at}`, svc);
-      const reversed = dbName(`reversed_${at}`, svc);
-      await Promise.all([
-        createDatabase(stack, below),
-        createDatabase(stack, reversed),
-      ]);
-      const upToTag = writeMigrationsUpTo(svc, at + 1, parent);
-      await migrateDir(
-        stack,
-        below,
-        writeMigrationsUpTo(svc, at, parent),
-        `${svc} below ${tag}`,
-      );
-      await migrateDir(stack, reversed, upToTag, `${svc} up to ${tag}`);
-      const applied = await dumpSchema(stack, reversed);
-
-      const belowSchema = await dumpSchema(stack, below);
-      const belowJournal = await appliedMigrations(stack, below);
-      // A second run, by hand after an uncertain first, must refuse rather than reverse twice.
-      for (const run of ["first", "second"]) {
-        const ran = runSqlFile(stack, reversed, downFile(svc, tag));
-        await (run === "first"
-          ? ran
-          : expect(ran).rejects.toThrow(/this migration is not applied/));
-        expect(await dumpSchema(stack, reversed), `${run} run`).toBe(
-          belowSchema,
-        );
-        // A schema dump shows no journal row, and an older row deleted too
-        // would not stop the migration from applying again.
-        expect(await appliedMigrations(stack, reversed), `${run} run`).toEqual(
-          belowJournal,
-        );
-      }
-      await migrateDir(stack, reversed, upToTag, `${svc} up to ${tag} again`);
-      expect(await dumpSchema(stack, reversed)).toBe(applied);
+    const needingDown = new Set(
+      entriesAfter(readJournal(svc), LEGACY_HEAD[svc]).map(({ tag }) => tag),
+    );
+    for (const { tag, at, entries } of targets) {
+      const seed = seedFile(svc, tag);
+      await proveDown({
+        label: `${svc} ${tag}`,
+        database: dbName(`reversed_${at}`, svc),
+        below: writeMigrationsUpTo(svc, at, parent),
+        target: writeMigrationsUpTo(svc, at + 1, parent),
+        up: join(migrationsDir(svc), `${tag}.sql`),
+        when: entries[at].when,
+        down: downFile(svc, tag),
+        seed: existsSync(seed) ? seed : undefined,
+        floor: needingDown.has(tag),
+      });
     }
   });
 
@@ -201,4 +308,102 @@ describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
       expect(await appliedMigrations(stack, newer)).toEqual(journal);
     }
   });
+});
+
+const SYNTHETIC_WHEN = 1_700_000_000_001;
+
+/**
+ * Two migrations folders under the run dir: `below` creates table "gap",
+ * `target` adds `0001_change`, which runs `up`.
+ */
+const writeSyntheticChain = (name: string, up: string) => {
+  const root = join(stack.runDir, "synthetic", name);
+  const files: Record<string, string> = {
+    "0000_gap": `CREATE TABLE "gap" ("id" integer PRIMARY KEY, "n" integer NOT NULL DEFAULT 0);`,
+    "0001_change": up,
+  };
+  const write = (folder: string, tags: string[]) => {
+    mkdirSync(join(root, folder, "meta"), { recursive: true });
+    writeFileSync(
+      join(root, folder, "meta", "_journal.json"),
+      JSON.stringify({
+        version: "7",
+        dialect: "postgresql",
+        entries: tags.map((tag, idx) => ({
+          idx,
+          version: "7",
+          when: SYNTHETIC_WHEN - 1 + idx,
+          tag,
+          breakpoints: true,
+        })),
+      }),
+    );
+    for (const tag of tags) {
+      writeFileSync(join(root, folder, `${tag}.sql`), files[tag]);
+    }
+    return join(root, folder);
+  };
+  return {
+    root,
+    below: write("below", ["0000_gap"]),
+    target: write("target", ["0000_gap", "0001_change"]),
+  };
+};
+
+const RESET = `UPDATE "gap" SET "n" = 0;`;
+const ADD_COLUMN = `ALTER TABLE "gap" ADD COLUMN "m" integer;`;
+
+it.for([
+  {
+    name: "refuses a down that leaves the rows the up changed",
+    up: RESET,
+    reverse: "",
+    seed: `INSERT INTO "gap" VALUES (1, 7);`,
+    error: /rows after the first run differ in gap/,
+  },
+  {
+    name: "refuses a seed whose rows the up leaves as they were",
+    up: RESET,
+    reverse: "",
+    seed: `INSERT INTO "gap" VALUES (1, 0);`,
+    error: /the up writes rows but changed no seeded one/,
+  },
+  {
+    name: "refuses an up that changes the columns of a table the seed left empty",
+    up: ADD_COLUMN,
+    reverse: `ALTER TABLE "gap" DROP COLUMN IF EXISTS "m";`,
+    seed: undefined,
+    error: /the up changes the columns of these tables/,
+  },
+  {
+    name: "accepts a down that restores every seeded row",
+    up: ADD_COLUMN,
+    reverse: `ALTER TABLE "gap" DROP COLUMN IF EXISTS "m";`,
+    seed: `INSERT INTO "gap" VALUES (1, 7);`,
+    error: undefined,
+  },
+])("the round trip $name", async (c, { expect }) => {
+  const name = c.name.replaceAll(/\W+/g, "_").slice(0, 40);
+  const chain = writeSyntheticChain(name, c.up);
+  const down = join(chain.root, "down.sql");
+  writeFileSync(down, reversibleDownFile(SYNTHETIC_WHEN, c.reverse));
+  let seed: string | undefined;
+  if (c.seed !== undefined) {
+    seed = join(chain.root, "seed.sql");
+    writeFileSync(seed, c.seed);
+  }
+  const proof = proveDown({
+    label: name,
+    database: `synthetic_${name}`.slice(0, 63).toLowerCase(),
+    below: chain.below,
+    target: chain.target,
+    up: join(chain.target, "0001_change.sql"),
+    when: SYNTHETIC_WHEN,
+    down,
+    seed,
+    floor: true,
+  });
+  await (c.error === undefined
+    ? proof
+    : expect(proof).rejects.toThrow(c.error));
 });

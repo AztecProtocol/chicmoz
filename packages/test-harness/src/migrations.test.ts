@@ -9,6 +9,7 @@ import {
   readDownFileViolations,
   readJournal,
   resolveMigrationsBase,
+  writesRows,
 } from "./migrations.js";
 
 describe("migration journal", () => {
@@ -95,6 +96,19 @@ describe("down files", () => {
       expect.stringContaining("down/0003_newest.sql is missing"),
     ]);
   });
+});
+
+it("tells an up that writes rows by its top-level statements", () => {
+  expect(
+    writesRows(
+      `ALTER TABLE "t" ADD COLUMN "c" integer;--> statement-breakpoint\nupdate "t" SET "c" = 1;`,
+    ),
+  ).toBe(true);
+  expect(
+    writesRows(
+      `-- UPDATE in a comment\nCREATE TABLE "c" ("p" integer REFERENCES "p" ON DELETE CASCADE ON UPDATE CASCADE);\nDO $$ BEGIN CREATE TYPE "e" AS ENUM ('a'); EXCEPTION WHEN duplicate_object THEN null; END $$;`,
+    ),
+  ).toBe(false);
 });
 
 describe("applied migrations", () => {
