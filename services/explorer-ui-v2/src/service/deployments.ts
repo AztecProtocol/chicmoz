@@ -7,16 +7,27 @@ export type UiDeployment = {
 /**
  * Parses `VITE_CHICMOZ_ALL_UI_URLS`: comma-separated `Network|URL` entries,
  * e.g. `Mainnet|https://aztecscan.xyz,Testnet|https://testnet.aztecscan.xyz`.
- * Fields after the URL, such as a legacy `|v6|canonical`, are ignored, and a
- * network listed twice keeps its first entry.
+ * A legacy `|version|status` suffix is ignored, except that a network listed
+ * twice links to its first entry whose status is `canonical` or absent, else
+ * to its first entry.
  */
 export const parseUiDeployments = (raw: string | undefined): UiDeployment[] => {
   const byNetwork = new Map<string, UiDeployment>();
+  const canonical = new Set<string>();
   for (const entry of (raw ?? "").split(",")) {
-    const [name = "", url = ""] = entry.split("|").map((part) => part.trim());
+    const [name = "", url = "", , status = ""] = entry
+      .split("|")
+      .map((part) => part.trim());
     const network = name.toUpperCase();
-    if (network && url && !byNetwork.has(network)) {
+    if (!network || !url || canonical.has(network)) {
+      continue;
+    }
+    const isCanonical = status === "" || status.toLowerCase() === "canonical";
+    if (isCanonical || !byNetwork.has(network)) {
       byNetwork.set(network, { network, url });
+    }
+    if (isCanonical) {
+      canonical.add(network);
     }
   }
   return [...byNetwork.values()];

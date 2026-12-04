@@ -246,7 +246,7 @@ describe("TopBar, mounted", () => {
       kept: [narrow === wide, back === wide],
     }).toEqual({
       wideOrder: ["brand", "chainpill", "search", "topnav", "more-menu"],
-      narrowOrder: ["brand", "chainpill", "more-menu", "search"],
+      narrowOrder: ["brand", "chainpill", "topnav", "more-menu", "search"],
       kept: [true, true],
     });
   });

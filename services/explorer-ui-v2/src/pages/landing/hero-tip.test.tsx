@@ -191,4 +191,29 @@ describe("HeroTip's latest-block clock", () => {
       rhythm: undefined,
     });
   });
+
+  it("runs on a build whose version the deployment list marks archived", async () => {
+    vi.resetModules();
+    vi.stubEnv("VITE_NETWORK_VERSION", "v5");
+    vi.stubEnv(
+      "VITE_CHICMOZ_ALL_UI_URLS",
+      "Sandbox|https://v5.sandbox.example.test|v5|archived",
+    );
+    const { HeroTip: ArchivedListedHeroTip } = await import("./hero-tip");
+    kept.next = 0;
+    const html = renderToStaticMarkup(
+      <ArchivedListedHeroTip
+        chainInfo={undefined}
+        rhythm={RHYTHM}
+        observedAt={NOW}
+        finalizedBlock={undefined}
+        latestBlock={block(12)}
+        listedHashes={[block(12).blockHash]}
+        provenBlock={undefined}
+      />,
+    );
+
+    expect(html).toContain("Latest block<em>● live</em>");
+    expect(html).toContain('<div class="block-clock">');
+  });
 });

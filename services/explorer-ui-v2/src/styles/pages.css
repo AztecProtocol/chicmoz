@@ -2200,13 +2200,6 @@ a.block-tx-row:focus-visible {
   }
 }
 
-/* Both pickers as menus leave no room for the wordmark; the logo keeps the link's name. */
-@media (max-width: 359px) {
-  .topbar .brand-wm {
-    display: none;
-  }
-}
-
 /* ===== ecosystem page ===== */
 .eco-intro {
   border: 1px solid var(--line);

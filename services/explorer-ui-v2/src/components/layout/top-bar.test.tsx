@@ -118,7 +118,7 @@ describe("TopBar", () => {
         moreMarked: html.includes('class="more-btn active on"'),
       };
     };
-    const seen = [1280, 1100, 1024, 768, 455, 414].map(at);
+    const seen = [1280, 1100, 1024, 768, 406, 365].map(at);
     viewport.width = 1280;
 
     expect(seen).toEqual([

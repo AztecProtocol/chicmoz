@@ -29,22 +29,39 @@ afterEach(() => {
 });
 
 describe("Shell", () => {
-  it("offers the network picker and no version label, picker or banner, whatever versions the build lists", async () => {
-    vi.stubEnv("VITE_L2_NETWORK_ID", "TESTNET");
-    vi.stubEnv("VITE_NETWORK_VERSION", "v5");
-    vi.stubEnv(
-      "VITE_CHICMOZ_ALL_UI_URLS",
-      [
-        "Mainnet|https://aztecscan.xyz|v6|canonical",
-        "Testnet|https://testnet.aztecscan.xyz|v6|canonical",
-        "Testnet|https://v5.testnet.aztecscan.xyz|v5|live",
-      ].join(","),
-    );
-    const { Shell } = await import("./shell");
-    const html = renderToStaticMarkup(<Shell>page</Shell>);
+  it.each([
+    [
+      "one version per network",
+      "v6",
+      "Mainnet|https://aztecscan.xyz|v6|canonical,Testnet|https://testnet.aztecscan.xyz|v6|canonical",
+    ],
+    [
+      "a previous version of this network",
+      "v5",
+      "Mainnet|https://aztecscan.xyz|v6|canonical,Testnet|https://testnet.aztecscan.xyz|v6|canonical,Testnet|https://v5.testnet.aztecscan.xyz|v5|live",
+    ],
+  ])(
+    "shows the network picker and no version label, picker or banner on a build listing %s",
+    async (_case, version, deployments) => {
+      vi.resetModules();
+      vi.stubEnv("VITE_L2_NETWORK_ID", "TESTNET");
+      vi.stubEnv("VITE_NETWORK_VERSION", version);
+      vi.stubEnv("VITE_CHICMOZ_ALL_UI_URLS", deployments);
+      const { Shell } = await import("./shell");
+      const { TopBar } = await import("./top-bar");
+      const bar = renderToStaticMarkup(<TopBar />);
+      const shell = renderToStaticMarkup(
+        <Shell>
+          <main id="page" />
+        </Shell>,
+      );
 
-    expect(html).toContain('aria-label="Select Aztec network"');
-    expect(html).toContain("<span>TESTNET</span>");
-    expect(html).not.toMatch(/>v\d+<|version-|Aztec version|role="status"/);
-  });
+      expect(bar).toContain(
+        '<button type="button" class="brand-env network-trigger" aria-label="Select Aztec network" aria-haspopup="menu" aria-expanded="false"><span>TESTNET</span>',
+      );
+      expect(bar).not.toMatch(/version|>v\d+</i);
+      // Nothing renders between the top bar and the page.
+      expect(shell).toContain(`<div class="shell">${bar}<main id="page"></main>`);
+    },
+  );
 });

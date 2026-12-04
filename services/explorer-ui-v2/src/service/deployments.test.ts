@@ -13,12 +13,27 @@ describe("parseUiDeployments", () => {
     ]);
   });
 
-  it("reads Name|url entries, skips empty ones and keeps a network's first entry", () => {
+  it("reads Name|url entries and skips empty ones", () => {
     expect(parseUiDeployments(undefined)).toEqual([]);
     expect(
-      parseUiDeployments(
-        ",|,Testnet|, testnet | https://testnet.aztecscan.xyz ,Testnet|https://v5.testnet.aztecscan.xyz|v5|retired",
-      ),
+      parseUiDeployments(",|,Testnet|, testnet | https://testnet.aztecscan.xyz "),
     ).toEqual([{ network: "TESTNET", url: "https://testnet.aztecscan.xyz" }]);
+  });
+
+  it("links a network listed twice to its canonical entry, else its first, in first-seen order", () => {
+    expect(
+      parseUiDeployments(
+        [
+          "Testnet|https://v5.testnet.aztecscan.xyz|v5|archived",
+          "Devnet|https://v5.devnet.aztecscan.xyz|v5|archived",
+          "Testnet|https://testnet.aztecscan.xyz|v6|canonical",
+          "Devnet|https://v4.devnet.aztecscan.xyz|v4|live",
+          "Testnet|https://v7.testnet.aztecscan.xyz|v7|canonical",
+        ].join(","),
+      ),
+    ).toEqual([
+      { network: "TESTNET", url: "https://testnet.aztecscan.xyz" },
+      { network: "DEVNET", url: "https://v5.devnet.aztecscan.xyz" },
+    ]);
   });
 });
