@@ -437,6 +437,15 @@ it.for<SyntheticCase>([
     seed: `INSERT INTO "gap" VALUES (1, -7);`,
   },
   {
+    // The dry run must read temporary tables, and run under the session's own settings.
+    name: "accepts an up that stages rows in a temporary table under the session's settings",
+    up: `CREATE TEMP TABLE "stage" ("id" integer) ON COMMIT DROP;
+INSERT INTO "stage" SELECT "id" FROM "gap" WHERE current_setting('DateStyle') <> 'ISO, YMD';
+UPDATE "gap" SET "n" = 0 FROM "stage" WHERE "gap"."id" = "stage"."id";`,
+    reverse: `UPDATE "gap" SET "n" = 7 WHERE "id" = 1;`,
+    seed: `INSERT INTO "gap" VALUES (1, 7);`,
+  },
+  {
     // The checks run on a copy, so the up's insert takes key 1 here too.
     name: "accepts a down that deletes the row the up inserted by its generated key",
     belowSql: `CREATE TABLE "serial" ("id" serial PRIMARY KEY);`,

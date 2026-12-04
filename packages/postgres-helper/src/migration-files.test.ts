@@ -83,7 +83,7 @@ describe("parseDownFile", () => {
       /statement 5: COMMIT would split/,
     ],
     [
-      "a COMMIT after an escape string continued past a vertical tab",
+      "a COMMIT after an escape string continued past a vertical tab (whitespace from Postgres 16)",
       reversible(WHEN, "SELECT E'a'\v\n'\\''; COMMIT; -- '"),
       /statement 5: COMMIT would split/,
     ],

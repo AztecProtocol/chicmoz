@@ -248,33 +248,75 @@ export const runMigrateEntrypoint = async (
 };
 
 /** Settings that decide how values print as text, pinned so that equal rows print alike. */
-const TEXT_OUTPUT = [
-  "DateStyle=ISO,YMD",
-  "TimeZone=UTC",
-  "IntervalStyle=postgres",
-  "bytea_output=hex",
-  "extra_float_digits=1",
-]
-  .map((setting) => `-c ${setting}`)
-  .join(" ");
+const OUTPUT_SETTINGS: [string, string][] = [
+  ["DateStyle", "ISO,YMD"],
+  ["TimeZone", "UTC"],
+  ["IntervalStyle", "postgres"],
+  ["bytea_output", "hex"],
+  ["extra_float_digits", "1"],
+];
+const TEXT_OUTPUT = OUTPUT_SETTINGS.map(
+  ([name, value]) => `-c ${name}=${value}`,
+).join(" ");
 
-/** `dumpData` on a connection that has TEXT_OUTPUT, inside its transaction if one is open. */
+/**
+ * `dumpData` on a connection that has the output settings, inside its
+ * transaction if one is open; `temp` adds the session's temporary tables.
+ */
 const readData = async (
   db: NodePgDatabase,
+  { temp = false } = {},
 ): Promise<Record<string, string[]>> => {
-  const { rows: tables } = await db.execute<{ name: string }>(
-    sql`SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename`,
+  const { rows: tables } = await db.execute<{ schema: string; name: string }>(
+    sql`SELECT n.nspname AS schema, c.relname AS name
+          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE c.relkind IN ('r', 'p')
+           AND (n.nspname = 'public' OR (${temp} AND n.oid = pg_my_temp_schema()))
+         ORDER BY 1, 2`,
   );
   const data: [string, string[]][] = [];
-  for (const { name } of tables) {
+  for (const { schema, name } of tables) {
     // ROW(t.*), not t: a column named t would stand in for the row.
     const { rows } = await db.execute<{ row: string }>(
-      sql`SELECT ROW(t.*)::text COLLATE "C" AS row FROM "public".${sql.identifier(name)} AS t ORDER BY 1`,
+      sql`SELECT ROW(t.*)::text COLLATE "C" AS row FROM ${sql.identifier(schema)}.${sql.identifier(name)} AS t ORDER BY 1`,
     );
-    data.push([name, rows.map(({ row }) => row)]);
+    data.push([
+      schema === "public" ? name : `${schema}.${name}`,
+      rows.map(({ row }) => row),
+    ]);
   }
   // Not assignment into {}, where a table named __proto__ would vanish.
   return Object.fromEntries(data);
+};
+
+/** Sets the given settings for the rest of the open transaction. */
+const setLocal = (db: NodePgDatabase, settings: [string, string][]) =>
+  db.execute(
+    sql`SELECT ${sql.join(
+      settings.map(([name, value]) => sql`set_config(${name}, ${value}, true)`),
+      sql`, `,
+    )}`,
+  );
+
+/** `readData` under the output settings, which then go back to what the session had. */
+const readDataPinned = async (db: NodePgDatabase) => {
+  const {
+    rows: [had],
+  } = await db.execute<Record<string, string>>(
+    sql`SELECT ${sql.join(
+      OUTPUT_SETTINGS.map(
+        ([name]) => sql`current_setting(${name}) AS ${sql.identifier(name)}`,
+      ),
+      sql`, `,
+    )}`,
+  );
+  await setLocal(db, OUTPUT_SETTINGS);
+  const data = await readData(db, { temp: true });
+  await setLocal(
+    db,
+    OUTPUT_SETTINGS.map(([name]) => [name, had[name]]),
+  );
+  return data;
 };
 
 /**
@@ -301,12 +343,14 @@ const BREAKPOINT = "--> statement-breakpoint";
 
 /**
  * The top-level INSERT, UPDATE, DELETE, MERGE, TRUNCATE and WITH statements
- * of `up` that change no row in `public` when `up` runs, in one transaction
- * as Drizzle runs it, on a copy of `database`: a rolled-back transaction
+ * of `up` that change no row (in `public` or a temporary table) when `up`
+ * runs in one transaction on a copy of `database`: a rolled-back transaction
  * still moves sequences, and the real up must start where the seed left off.
- * A chunk between Drizzle's breakpoints runs whole unless it holds such a
- * statement; then it runs a statement at a time, each such one between two
- * data dumps, so the schema changes before it are already in both.
+ * A chunk between Drizzle's breakpoints runs as one command, as Drizzle sends
+ * it, unless it holds such a statement; then each of its statements is its
+ * own command, which splits a `BEGIN ATOMIC` body and gives each statement
+ * its own `statement_timestamp()`. Rows are read before and after each such
+ * statement, so the schema changes before it are in both reads.
  */
 export const statementsChangingNoRow = async (
   stack: StackInfo,
@@ -322,12 +366,10 @@ export const statementsChangingNoRow = async (
   if (!chunks.some(writes)) {
     return [];
   }
-  const copy = `${database}_dry_run`;
+  const copy = `${database.slice(0, 55)}_dry_run`;
   await createDatabase(stack, copy, { template: database });
-  const client = new pg.Client({
-    ...credentials(stack, copy),
-    options: TEXT_OUTPUT,
-  });
+  // The session settings of the real up; readDataPinned pins output only while it reads.
+  const client = new pg.Client(credentials(stack, copy));
   await client.connect();
   try {
     const db = drizzle(client);
@@ -339,11 +381,11 @@ export const statementsChangingNoRow = async (
         continue;
       }
       for (const { source, text } of chunk.statements) {
-        const before = writesRows(text) ? await readData(db) : undefined;
+        const before = writesRows(text) ? await readDataPinned(db) : undefined;
         await db.execute(sql.raw(source));
         if (
           before !== undefined &&
-          isDeepStrictEqual(before, await readData(db))
+          isDeepStrictEqual(before, await readDataPinned(db))
         ) {
           idle.push(text);
         }
