@@ -1,5 +1,5 @@
 import { type FC, useSyncExternalStore } from "react";
-import { DEPLOYMENT_STATUS, V5_RETIRED_NOTICE } from "~/service/constants";
+import { V5_RETIRED_NOTICE } from "~/service/constants";
 import {
   dismissRetiredNotice,
   isRetiredNoticeDismissed,
@@ -39,9 +39,6 @@ const Notice: FC = () => {
   );
 };
 
-/**
- * Tells visitors that Alpha V5 is no longer supported; a non-canonical build
- * shows the version banner instead and never this notice.
- */
+/** Tells visitors that Alpha V5 is no longer supported. */
 export const RetiredVersionNotice: FC = () =>
-  V5_RETIRED_NOTICE && DEPLOYMENT_STATUS === "canonical" ? <Notice /> : null;
+  V5_RETIRED_NOTICE ? <Notice /> : null;

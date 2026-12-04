@@ -6,10 +6,6 @@ import { useFirstSeenAt } from "~/hooks/use-first-seen-at";
 import { blockStatusToDisplay } from "~/lib/block-status";
 import { type BlockRhythm } from "~/lib/block-time";
 import { ageStr, fmtNum, truncateHashString } from "~/lib/utils";
-import { DEPLOYMENT_STATUS } from "~/service/constants";
-
-// An archived rollup has a final block, not a live tip.
-const isArchived = DEPLOYMENT_STATUS === "archived";
 
 interface Props {
   chainInfo: ChicmozChainInfo | undefined;
@@ -68,15 +64,7 @@ export const HeroTip: FC<Props> = ({
     <div className="tip">
       <div className="tip-cell accent">
         <div className="kicker">
-          {isArchived ? (
-            <>
-              Final block<em className="muted">● archived</em>
-            </>
-          ) : (
-            <>
-              Latest block<em>● live</em>
-            </>
-          )}
+          Latest block<em>● live</em>
         </div>
         <div className="hh">
           {latestHeight !== undefined ? (
@@ -151,17 +139,13 @@ export const HeroTip: FC<Props> = ({
       </div>
 
       <div className="tip-cell">
-        {isArchived ? (
-          <div className="kicker">No new blocks · archived rollup</div>
-        ) : (
-          <BlockClock
-            since={seen.since}
-            seenAt={seen.at}
-            arrived={seen.arrived}
-            observedAt={observedAt}
-            rhythm={rhythm}
-          />
-        )}
+        <BlockClock
+          since={seen.since}
+          seenAt={seen.at}
+          arrived={seen.arrived}
+          observedAt={observedAt}
+          rhythm={rhythm}
+        />
       </div>
     </div>
   );

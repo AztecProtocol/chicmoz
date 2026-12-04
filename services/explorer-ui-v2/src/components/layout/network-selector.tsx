@@ -1,11 +1,10 @@
 import { type FC, useCallback, useMemo, useRef, useState } from "react";
 import { useDismissableMenu } from "~/hooks/use-dismissable-menu";
 import { cn } from "~/lib/utils";
-import { getNetworkEntries } from "~/service/deployments";
 import { L2_NETWORK_ID, UI_DEPLOYMENTS } from "~/service/constants";
 import { normalizeUrl, withCurrentPath } from "./deployment-url";
 
-/** Picks the network; switching always lands on its canonical version. */
+/** Picks the network; switching opens the current path on its deployment. */
 export const NetworkSelector: FC = () => {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -15,7 +14,7 @@ export const NetworkSelector: FC = () => {
 
   const networks = useMemo(
     () =>
-      getNetworkEntries(UI_DEPLOYMENTS).map(({ network, url }) => ({
+      UI_DEPLOYMENTS.map(({ network, url }) => ({
         name: network,
         url: normalizeUrl(url),
       })),

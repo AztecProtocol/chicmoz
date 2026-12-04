@@ -9,8 +9,8 @@ const BODY =
 
 type Env = { notice?: string; version?: string; deployments?: string };
 
-// The setting and the deployment status are read when constants.ts is first
-// imported, and a dismissal for this page view lives in module state.
+// The settings are read when constants.ts is first imported, and a dismissal
+// for this page view lives in module state.
 const loadNotice = async ({ notice, version, deployments }: Env) => {
   vi.resetModules();
   vi.stubEnv("VITE_L2_NETWORK_ID", "TESTNET");
@@ -71,13 +71,14 @@ describe("RetiredVersionNotice", () => {
     );
   });
 
-  it("stays hidden on a build that is not canonical", async () => {
+  it("shows on its setting alone, whatever version and status the build lists", async () => {
+    stubStorage(new Map());
     const { render } = await loadNotice({
       notice: "true",
       version: "v5",
       deployments: "Testnet|https://v5.example.test|v5|archived",
     });
-    expect(render()).toBe("");
+    expect(render()).toContain(TITLE);
   });
 
   it("hides on Dismiss and stores the dismissal under its key", async () => {

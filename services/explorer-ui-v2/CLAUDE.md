@@ -12,26 +12,19 @@ Every `VITE_*` value is a compile-time constant; there is no runtime env
 injection (no `window._env_`). Changing a URL means rebuilding. Production
 builds one bundle per network with these baked in:
 
-| Variable                                            | Purpose                                                                                                                      |
-| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `VITE_L2_NETWORK_ID`                                | `MAINNET`, `TESTNET`, `SANDBOX`, … — branch behaviour on this, never fork components per network                             |
-| `VITE_API_URL`                                      | REST base, with trailing `/v1`                                                                                               |
-| `VITE_API_KEY`                                      | Public path token appended to the API URL                                                                                    |
-| `VITE_WS_URL`                                       | WebSocket server (unused on an archived version)                                                                             |
-| `VITE_NETWORK_VERSION`                              | This build's major Aztec version, e.g. `v6`; unset for an unversioned network                                                |
-| `VITE_CHICMOZ_ALL_UI_URLS`                          | Every deployment, comma-separated `Network\|URL[\|version[\|status]]`; status is `canonical` (default), `live` or `archived` |
-| `VITE_VERSION_STRING`                               | Build label shown in the footer, e.g. `prod-<12 hex>`; unset or blank shows none                                             |
-| `VITE_CHICMOZ_V5_RETIRED_NOTICE`                    | Exactly `true` shows the Alpha V5 notice on a canonical deployment; unset or anything else hides it                          |
-| `VITE_DISCORD_URL`, `VITE_GITHUB_URL`, `VITE_X_URL` | Social links                                                                                                                 |
+| Variable                                            | Purpose                                                                                                                                                                       |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VITE_L2_NETWORK_ID`                                | `MAINNET`, `TESTNET`, `SANDBOX`, … — branch behaviour on this, never fork components per network                                                                              |
+| `VITE_API_URL`                                      | REST base, with trailing `/v1`                                                                                                                                                |
+| `VITE_API_KEY`                                      | Public path token appended to the API URL                                                                                                                                     |
+| `VITE_WS_URL`                                       | WebSocket server                                                                                                                                                              |
+| `VITE_CHICMOZ_ALL_UI_URLS`                          | Every network's deployment, comma-separated `Network\|URL`; fields after the URL (a legacy `\|version\|status`) are ignored, and a network listed twice keeps its first entry |
+| `VITE_VERSION_STRING`                               | Build label shown in the footer, e.g. `prod-<12 hex>`; unset or blank shows none                                                                                              |
+| `VITE_CHICMOZ_V5_RETIRED_NOTICE`                    | Exactly `true` shows the Alpha V5 notice; unset or anything else hides it                                                                                                     |
+| `VITE_DISCORD_URL`, `VITE_GITHUB_URL`, `VITE_X_URL` | Social links                                                                                                                                                                  |
 
-Each major Aztec version of a network is its own deployment (own backend
-stack and UI build). The network picker links each network to its
-`canonical` deployment; the version picker lists the current network's
-versions and opens a version's landing page. A non-canonical build shows a
-banner pointing at the canonical one, and an `archived` build drops live
-features (WebSocket, the latest-block clock). Its API runs with
-`ARCHIVE_MODE=true`. Example:
-`Mainnet|https://aztecscan.xyz,Testnet|https://testnet.aztecscan.xyz|v6|canonical,Testnet|https://v5.testnet.aztecscan.xyz|v5|archived`.
+The network picker links each network to its deployment and keeps the current
+path. Example: `Mainnet|https://aztecscan.xyz,Testnet|https://testnet.aztecscan.xyz`.
 
 Production values are set by `foundation-iac/aztecscan.xyz/scripts/deploy-ui.sh`,
 which builds `dist/` and publishes it to S3 behind CloudFront (extensionless

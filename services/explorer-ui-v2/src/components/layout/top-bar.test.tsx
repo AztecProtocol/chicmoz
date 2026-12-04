@@ -45,7 +45,6 @@ vi.mock("~/hooks/use-chain-health", () => ({
 }));
 vi.mock("~/api", () => ({ searchL2Api: {} }));
 vi.mock("./network-selector", () => ({ NetworkSelector: () => null }));
-vi.mock("./version-selector", () => ({ VersionSelector: () => null }));
 
 // The viewport's width, which answers each of the stylesheet's max-width
 // queries on its own and picks the links shown through the bar's breakpoints.

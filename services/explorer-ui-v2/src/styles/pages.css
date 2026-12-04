@@ -40,9 +40,6 @@
   font-style: normal;
   margin-left: 6px;
 }
-.tip .kicker em.muted {
-  color: var(--ink-3);
-}
 .tip .kicker em.warn {
   color: #c99800;
 }
@@ -2185,9 +2182,8 @@ a.block-tx-row:focus-visible {
   .topbar .more-menu {
     margin-left: auto;
   }
-  /* Their -12 px pull would close this narrower gap; keep the one-row bar's 8 px. */
-  .topbar .network-selector,
-  .topbar .version-selector {
+  /* Its -12 px pull would close this narrower gap; keep the one-row bar's 8 px. */
+  .topbar .network-selector {
     margin-left: -4px;
   }
   .console-head {

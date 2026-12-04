@@ -106,7 +106,6 @@ vi.mock("~/hooks/use-chain-health", () => ({
 }));
 vi.mock("~/api", () => ({ searchL2Api: {} }));
 vi.mock("./network-selector", () => ({ NetworkSelector: () => null }));
-vi.mock("./version-selector", () => ({ VersionSelector: () => null }));
 
 const { flushSync } = await import("react-dom");
 const { createRoot } = await import("react-dom/client");

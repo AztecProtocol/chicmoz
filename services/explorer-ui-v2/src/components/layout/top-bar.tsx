@@ -23,7 +23,6 @@ import {
 import { getSingleSearchDestination } from "~/lib/search-results";
 import { BrandLogo } from "./brand-logo";
 import { NetworkSelector } from "./network-selector";
-import { VersionSelector } from "./version-selector";
 
 /** The nav link a page belongs to, highlighted wherever the link is shown. */
 export type TopBarActive =
@@ -380,7 +379,6 @@ export const TopBar: FC<Props> = ({ active }) => {
         </div>
       </Link>
       <NetworkSelector />
-      <VersionSelector />
 
       <Link
         to="/health"
