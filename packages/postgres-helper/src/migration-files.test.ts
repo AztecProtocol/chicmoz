@@ -83,6 +83,11 @@ describe("parseDownFile", () => {
       /statement 5: COMMIT would split/,
     ],
     [
+      "a COMMIT after an escape string continued past a vertical tab",
+      reversible(WHEN, "SELECT E'a'\v\n'\\''; COMMIT; -- '"),
+      /statement 5: COMMIT would split/,
+    ],
+    [
       "a COMMIT after a non-ASCII identifier ending in $$",
       reversible(WHEN, "SELECT 1 AS é$$; COMMIT; SELECT $$x$$;"),
       /statement 5: COMMIT would split/,

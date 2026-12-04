@@ -18,12 +18,12 @@ export const parseJournal = (json: string): Journal =>
   journalSchema.parse(JSON.parse(json));
 
 // Postgres reads every non-ASCII character as an identifier character.
-const DOLLAR_TAG = /^\$(?:[A-Za-z_\u0080-￿][\w\u0080-￿]*)?\$/;
-const ENDS_IDENTIFIER = /[\w$\u0080-￿]$/;
-const ENDS_E_PREFIX = /(^|[^\w$\u0080-￿])[eE]$/;
+const DOLLAR_TAG = /^\$(?:[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$/;
+const ENDS_IDENTIFIER = /[\w$\u0080-\uffff]$/;
+const ENDS_E_PREFIX = /(^|[^\w$\u0080-\uffff])[eE]$/;
 /** Whitespace holding a line break, then a quote: the string goes on, as an escape string if it began as one. */
 const CONTINUATION =
-  /^(?:[ \t\f]|--[^\n\r]*)*[\n\r](?:[ \t\n\r\f\v]|--[^\n\r]*[\n\r])*'/;
+  /^(?:[ \t\f\v]|--[^\n\r]*)*[\n\r](?:[ \t\n\r\f\v]|--[^\n\r]*[\n\r])*'/;
 
 /** Index just past the quoted text that opens at `start`; `''` or `""` escapes the quote. */
 const quotedEnd = (text: string, start: number, backslashEscapes: boolean) => {
@@ -84,7 +84,6 @@ export const scanStatements = (text: string): Statement[] => {
     const c = text[i];
     let next = i + 1;
     if (text.startsWith("--", i)) {
-      // A carriage return ends the comment too.
       const eol = text.slice(i).search(/[\n\r]/);
       next = eol === -1 ? text.length : i + eol;
       current += " ";
