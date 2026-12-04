@@ -5,9 +5,16 @@ import { type Logger, is, sql } from "drizzle-orm";
 import { type NodePgDatabase, drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { IndexedColumn, PgTable, getTableConfig } from "drizzle-orm/pg-core";
-import { parseJournal } from "@chicmoz-pkg/postgres-helper/migration-files";
+import {
+  parseJournal,
+  scanStatements,
+} from "@chicmoz-pkg/postgres-helper/migration-files";
 import pg from "pg";
-import { type MigratingService, migrationsDir } from "./migrations.js";
+import {
+  type MigratingService,
+  migrationsDir,
+  writesRows,
+} from "./migrations.js";
 import { REPO_ROOT } from "./repo.js";
 import { type StackInfo } from "./stack.js";
 
@@ -267,17 +274,55 @@ export const dumpData = async (
     const { rows: tables } = await db.execute<{ name: string }>(
       sql`SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename`,
     );
-    const data: Record<string, string[]> = {};
+    const data: [string, string[]][] = [];
     for (const { name } of tables) {
       // ROW(t.*), not t: a column named t would stand in for the row.
       const { rows } = await db.execute<{ row: string }>(
-        sql`SELECT ROW(t.*)::text COLLATE "C" AS row FROM ${sql.identifier(name)} AS t ORDER BY 1`,
+        sql`SELECT ROW(t.*)::text COLLATE "C" AS row FROM "public".${sql.identifier(name)} AS t ORDER BY 1`,
       );
-      data[name] = rows.map(({ row }) => row);
+      data.push([name, rows.map(({ row }) => row)]);
     }
-    return data;
+    // Not assignment into {}, where a table named __proto__ would vanish.
+    return Object.fromEntries(data);
   } finally {
     await pool.end();
+  }
+};
+
+/**
+ * The top-level INSERT, UPDATE, DELETE, MERGE and WITH statements of `up`
+ * that write no row on `database`, running `up` one statement at a time in a
+ * transaction that rolls back. pg_stat_xact_user_tables counts the rows, so
+ * a schema change in the same up counts none.
+ */
+export const statementsWritingNoRow = async (
+  stack: StackInfo,
+  database: string,
+  up: string,
+): Promise<string[]> => {
+  const client = new pg.Client(credentials(stack, database));
+  await client.connect();
+  try {
+    const db = drizzle(client);
+    const written = async () =>
+      (
+        await db.execute<{ n: string }>(
+          sql`SELECT coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0)::text AS n FROM pg_stat_xact_user_tables`,
+        )
+      ).rows[0].n;
+    const idle: string[] = [];
+    await db.execute(sql`BEGIN`);
+    for (const { source, text } of scanStatements(up)) {
+      const before = await written();
+      await db.execute(sql.raw(source));
+      if (writesRows(text) && (await written()) === before) {
+        idle.push(text);
+      }
+    }
+    await db.execute(sql`ROLLBACK`);
+    return idle;
+  } finally {
+    await client.end();
   }
 };
 

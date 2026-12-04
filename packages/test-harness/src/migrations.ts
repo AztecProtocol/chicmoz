@@ -15,7 +15,6 @@ import {
   type Journal,
   parseDownFile,
   parseJournal,
-  splitStatements,
 } from "@chicmoz-pkg/postgres-helper/migration-files";
 import { REPO_ROOT, git } from "./repo.js";
 
@@ -89,13 +88,12 @@ export const readDownFile = (
   { tag, when }: { tag: string; when: number },
 ): DownFile => parseDownFile(readFileSync(downFile(svc, tag), "utf8"), when);
 
-const ROW_WRITES = new Set(["INSERT", "UPDATE", "DELETE", "TRUNCATE", "MERGE"]);
+// WITH for data-modifying CTEs. Not TRUNCATE: the row counts the floor reads leave it out.
+const ROW_WRITES = new Set(["INSERT", "UPDATE", "DELETE", "MERGE", "WITH"]);
 
-/** Whether a top-level statement of `sql` writes rows; statements inside `DO` blocks are not seen. */
-export const writesRows = (sql: string): boolean =>
-  splitStatements(sql).some((statement) =>
-    ROW_WRITES.has(statement.split(" ")[0].toUpperCase()),
-  );
+/** Whether `statement`, a `scanStatements` text, is a row write the floor counts. */
+export const writesRows = (statement: string): boolean =>
+  ROW_WRITES.has(statement.split(" ")[0].toUpperCase());
 
 /** Journal entries after `legacyHead`: each must ship a down file. */
 export const entriesAfter = (
@@ -323,7 +321,10 @@ export const appliedMigrationChanges = (
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const [status, file] = [fields[i], fields[i + 1]];
     const inDown = file.startsWith(`${dir}/down/`);
-    if (status === "A" || (status === "M" && (file === journalFile || inDown))) {
+    if (
+      status === "A" ||
+      (status === "M" && (file === journalFile || inDown))
+    ) {
       continue;
     }
     violations.push(

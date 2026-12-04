@@ -93,13 +93,17 @@ twice; the migration again. It requires:
 The seed, `migrations/down/<tag>.seed.sql`, inserts synthetic rows at the
 level below, parents first, with foreign keys on. Never copy production
 rows: this repository is public. A seed may only add rows: CI checks that it
-leaves the schema and the journal unchanged. For each migration after the
-legacy head (`LEGACY_HEAD` in the harness), CI requires that:
+leaves the schema, the journal and every existing row unchanged. For each
+migration after the legacy head (`LEGACY_HEAD` in the harness), CI requires
+that:
 
 - every existing table whose columns the migration changes, or that it
   drops or renames, holds a seeded row;
-- a migration that changes no schema, or that runs `INSERT`, `UPDATE`,
-  `DELETE`, `TRUNCATE` or `MERGE`, changes a seeded row.
+- each top-level `INSERT`, `UPDATE`, `DELETE`, `MERGE` or `WITH` statement
+  of the migration writes a row on the seeded database (CI runs the
+  migration once more, in a transaction it rolls back, and counts each
+  statement's rows);
+- a migration that changes no schema changes a seeded row.
 
 A migration that only adds tables, indexes or constraints needs no seed.
 
@@ -112,7 +116,9 @@ What this does not prove:
   them, such as a re-added unique key over new duplicates (say so in its
   header);
 - tables reached only through cascades, triggers, views, functions or `DO`
-  blocks that the seed leaves empty or unchanged;
+  blocks that the seed leaves empty or unchanged; a `TRUNCATE`, or a write
+  inside a `DO` block, is checked only in a migration that changes no
+  schema;
 - sequence positions, lock times on production-sized tables, and anything
   outside the database: other services' databases, Kafka topics and
   consumer offsets, Redis, and messages the new code consumed.

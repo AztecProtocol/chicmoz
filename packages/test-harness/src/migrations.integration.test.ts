@@ -25,7 +25,6 @@ import {
   resolveMigrationsBase,
   seedFile,
   writeMigrationsUpTo,
-  writesRows,
 } from "./migrations.js";
 import {
   appliedMigrations,
@@ -38,6 +37,7 @@ import {
   recordMigration,
   runMigrateEntrypoint,
   runSqlFile,
+  statementsWritingNoRow,
 } from "./postgres.js";
 import { REPO_ROOT } from "./repo.js";
 import { attach } from "./stack.js";
@@ -82,6 +82,23 @@ const tablesThatDiffer = (
     (table) => !isDeepStrictEqual(a[table] ?? [], b[table] ?? []),
   );
 
+/** Tables in which `after` lacks a row of `before`, duplicates counted. */
+const tablesMissingRows = (
+  before: Record<string, string[]>,
+  after: Record<string, string[]>,
+) =>
+  Object.keys(before).filter((table) => {
+    const left = new Map<string, number>();
+    for (const row of after[table] ?? []) {
+      left.set(row, (left.get(row) ?? 0) + 1);
+    }
+    return before[table].some((row) => {
+      const n = left.get(row) ?? 0;
+      left.set(row, n - 1);
+      return n < 1;
+    });
+  });
+
 type DownProof = {
   label: string;
   database: string;
@@ -109,15 +126,19 @@ const proveDown = async (p: DownProof) => {
   const belowSchema = await dumpSchema(stack, db);
   const belowJournal = await appliedMigrations(stack, db);
   const belowColumns = await dumpColumns(stack, db);
+  let seeded = await dumpData(stack, db);
   if (p.seed !== undefined) {
+    const below = seeded;
     await runSqlFile(stack, db, p.seed);
+    seeded = await dumpData(stack, db);
     const message = `${label}: a seed may only add rows`;
     expect(await dumpSchema(stack, db), message).toBe(belowSchema);
     expect(await appliedMigrations(stack, db), message).toEqual(belowJournal);
+    expect(tablesMissingRows(below, seeded), message).toEqual([]);
   }
-  const seeded = await dumpData(stack, db);
 
   const upText = readFileSync(p.up, "utf8");
+  const idle = p.floor ? await statementsWritingNoRow(stack, db, upText) : [];
   await migrateDir(stack, db, p.target, label);
   const upJournal = await appliedMigrations(stack, db);
   // Proves the up ran: a skipped data-only up would leave the schema as it was.
@@ -141,10 +162,14 @@ const proveDown = async (p: DownProof) => {
       ),
       `${label}: the up changes the columns of these tables, or drops them; seed a row in each`,
     ).toEqual([]);
-    if (applied === belowSchema || writesRows(upText)) {
+    expect(
+      idle,
+      `${label}: these statements of the up write no row on the seeded database; seed rows for them`,
+    ).toEqual([]);
+    if (applied === belowSchema) {
       expect(
         tablesThatDiffer(seeded, await dumpData(stack, db)),
-        `${label}: the up writes rows but changed no seeded one; seed rows that it changes`,
+        `${label}: the up changes no schema and no seeded row; seed rows that it changes`,
       ).not.toEqual([]);
     }
   }
@@ -157,9 +182,10 @@ const proveDown = async (p: DownProof) => {
       : expect(ran, `${label}: second run`).rejects.toThrow(
           /this migration is not applied/,
         ));
-    expect(await dumpSchema(stack, db), `${label}: schema after the ${run} run`).toBe(
-      belowSchema,
-    );
+    expect(
+      await dumpSchema(stack, db),
+      `${label}: schema after the ${run} run`,
+    ).toBe(belowSchema);
     // A schema dump shows no journal row, and an older row deleted too
     // would not stop the migration from applying again.
     expect(
@@ -174,12 +200,14 @@ const proveDown = async (p: DownProof) => {
   }
 
   await migrateDir(stack, db, p.target, `${label} again`);
-  expect(await appliedMigrations(stack, db), `${label}: journal after the second up`).toEqual(
-    upJournal,
-  );
-  expect(await dumpSchema(stack, db), `${label}: schema after the second up`).toBe(
-    applied,
-  );
+  expect(
+    await appliedMigrations(stack, db),
+    `${label}: journal after the second up`,
+  ).toEqual(upJournal);
+  expect(
+    await dumpSchema(stack, db),
+    `${label}: schema after the second up`,
+  ).toBe(applied);
 };
 
 describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
@@ -313,13 +341,13 @@ describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
 const SYNTHETIC_WHEN = 1_700_000_000_001;
 
 /**
- * Two migrations folders under the run dir: `below` creates table "gap",
- * `target` adds `0001_change`, which runs `up`.
+ * Two migrations folders under the run dir: `below` creates table "gap" and
+ * runs `rows`, `target` adds `0001_change`, which runs `up`.
  */
-const writeSyntheticChain = (name: string, up: string) => {
+const writeSyntheticChain = (name: string, up: string, rows = "") => {
   const root = join(stack.runDir, "synthetic", name);
   const files: Record<string, string> = {
-    "0000_gap": `CREATE TABLE "gap" ("id" integer PRIMARY KEY, "n" integer NOT NULL DEFAULT 0);`,
+    "0000_gap": `CREATE TABLE "gap" ("id" integer PRIMARY KEY, "n" integer NOT NULL DEFAULT 0);${rows}`,
     "0001_change": up,
   };
   const write = (folder: string, tags: string[]) => {
@@ -352,8 +380,20 @@ const writeSyntheticChain = (name: string, up: string) => {
 
 const RESET = `UPDATE "gap" SET "n" = 0;`;
 const ADD_COLUMN = `ALTER TABLE "gap" ADD COLUMN "m" integer;`;
+const BACKFILL = `${ADD_COLUMN}\nUPDATE "gap" SET "m" = "n" WHERE "n" < 0;`;
+const DROP_COLUMN = `ALTER TABLE "gap" DROP COLUMN IF EXISTS "m";`;
 
-it.for([
+type SyntheticCase = {
+  name: string;
+  /** Rows the level below holds before the seed. */
+  rows?: string;
+  up: string;
+  reverse: string;
+  seed?: string;
+  error?: RegExp;
+};
+
+it.for<SyntheticCase>([
   {
     name: "refuses a down that leaves the rows the up changed",
     up: RESET,
@@ -366,25 +406,39 @@ it.for([
     up: RESET,
     reverse: "",
     seed: `INSERT INTO "gap" VALUES (1, 0);`,
-    error: /the up writes rows but changed no seeded one/,
+    error: /the up changes no schema and no seeded row/,
   },
   {
     name: "refuses an up that changes the columns of a table the seed left empty",
     up: ADD_COLUMN,
-    reverse: `ALTER TABLE "gap" DROP COLUMN IF EXISTS "m";`,
-    seed: undefined,
+    reverse: DROP_COLUMN,
     error: /the up changes the columns of these tables/,
   },
   {
-    name: "accepts a down that restores every seeded row",
-    up: ADD_COLUMN,
-    reverse: `ALTER TABLE "gap" DROP COLUMN IF EXISTS "m";`,
+    // The added column changes every row's text, so only a count of the update's rows shows it.
+    name: "refuses an update that reaches no seeded row beside a column it adds",
+    up: BACKFILL,
+    reverse: DROP_COLUMN,
     seed: `INSERT INTO "gap" VALUES (1, 7);`,
-    error: undefined,
+    error: /these statements of the up write no row on the seeded database/,
+  },
+  {
+    name: "refuses a seed that deletes rows of the level below",
+    rows: `INSERT INTO "gap" VALUES (1, 7);`,
+    up: RESET,
+    reverse: "",
+    seed: `DELETE FROM "gap";`,
+    error: /a seed may only add rows/,
+  },
+  {
+    name: "accepts a down that restores every seeded row",
+    up: BACKFILL,
+    reverse: DROP_COLUMN,
+    seed: `INSERT INTO "gap" VALUES (1, -7);`,
   },
 ])("the round trip $name", async (c, { expect }) => {
   const name = c.name.replaceAll(/\W+/g, "_").slice(0, 40);
-  const chain = writeSyntheticChain(name, c.up);
+  const chain = writeSyntheticChain(name, c.up, c.rows);
   const down = join(chain.root, "down.sql");
   writeFileSync(down, reversibleDownFile(SYNTHETIC_WHEN, c.reverse));
   let seed: string | undefined;

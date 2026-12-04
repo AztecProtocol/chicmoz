@@ -1,3 +1,4 @@
+import { splitStatements } from "@chicmoz-pkg/postgres-helper/migration-files";
 import { describe, expect, it } from "vitest";
 import {
   MIGRATING_SERVICES,
@@ -98,17 +99,20 @@ describe("down files", () => {
   });
 });
 
-it("tells an up that writes rows by its top-level statements", () => {
+it("tells the row writes among an up's top-level statements", () => {
   expect(
-    writesRows(
-      `ALTER TABLE "t" ADD COLUMN "c" integer;--> statement-breakpoint\nupdate "t" SET "c" = 1;`,
-    ),
-  ).toBe(true);
-  expect(
-    writesRows(
-      `-- UPDATE in a comment\nCREATE TABLE "c" ("p" integer REFERENCES "p" ON DELETE CASCADE ON UPDATE CASCADE);\nDO $$ BEGIN CREATE TYPE "e" AS ENUM ('a'); EXCEPTION WHEN duplicate_object THEN null; END $$;`,
-    ),
-  ).toBe(false);
+    splitStatements(
+      `ALTER TABLE "t" ADD COLUMN "c" integer;--> statement-breakpoint
+update "t" SET "c" = 1;
+WITH "d" AS (DELETE FROM "t" RETURNING *) INSERT INTO "u" SELECT * FROM "d";
+-- UPDATE in a comment
+CREATE TABLE "c" ("p" integer REFERENCES "p" ON DELETE CASCADE ON UPDATE CASCADE);
+DO $$ BEGIN CREATE TYPE "e" AS ENUM ('a'); EXCEPTION WHEN duplicate_object THEN null; END $$;`,
+    ).filter(writesRows),
+  ).toEqual([
+    `update "t" SET "c" = 1`,
+    `WITH "d" AS (DELETE FROM "t" RETURNING *) INSERT INTO "u" SELECT * FROM "d"`,
+  ]);
 });
 
 describe("applied migrations", () => {

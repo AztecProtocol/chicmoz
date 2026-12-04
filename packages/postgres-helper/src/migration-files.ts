@@ -22,7 +22,8 @@ const DOLLAR_TAG = /^\$(?:[A-Za-z_\u0080-￿][\w\u0080-￿]*)?\$/;
 const ENDS_IDENTIFIER = /[\w$\u0080-￿]$/;
 const ENDS_E_PREFIX = /(^|[^\w$\u0080-￿])[eE]$/;
 /** Whitespace holding a line break, then a quote: the string goes on, as an escape string if it began as one. */
-const CONTINUATION = /^(?:[ \t\f]|--[^\n\r]*)*[\n\r](?:[ \t\n\r\f\v]|--[^\n\r]*[\n\r])*'/;
+const CONTINUATION =
+  /^(?:[ \t\f]|--[^\n\r]*)*[\n\r](?:[ \t\n\r\f\v]|--[^\n\r]*[\n\r])*'/;
 
 /** Index just past the quoted text that opens at `start`; `''` or `""` escapes the quote. */
 const quotedEnd = (text: string, start: number, backslashEscapes: boolean) => {
@@ -60,17 +61,24 @@ const blockCommentEnd = (text: string, start: number) => {
   return i;
 };
 
+export type Statement = {
+  /** As written, comments included, without its `;`: what to run. */
+  source: string;
+  /** Comments dropped and every run of whitespace one space: what to compare. */
+  text: string;
+};
+
 /**
- * Splits SQL at its top-level semicolons, for comparing and classifying
- * statements, not for running them: comments are dropped and every run of
- * whitespace becomes one space. Quoted text, quoted identifiers and
- * dollar-quoted bodies (a `DO` block's own `BEGIN … END;`) stay whole. It
- * must lex as the server does with standard_conforming_strings on: where the
- * two disagree, a down file can hide a statement from `parseDownFile`.
+ * The statements of SQL, split at its top-level semicolons; quoted text,
+ * quoted identifiers and dollar-quoted bodies (a `DO` block's own
+ * `BEGIN … END;`) stay whole. It must lex as the server does with
+ * standard_conforming_strings on: where the two disagree, a down file can
+ * hide a statement from `parseDownFile`.
  */
-export const splitStatements = (text: string): string[] => {
-  const statements: string[] = [];
+export const scanStatements = (text: string): Statement[] => {
+  const statements: Statement[] = [];
   let current = "";
+  let start = 0;
   let i = 0;
   while (i < text.length) {
     const c = text[i];
@@ -100,18 +108,25 @@ export const splitStatements = (text: string): string[] => {
       }
       current += text.slice(i, next);
     } else if (c === ";") {
-      statements.push(current);
+      statements.push({ source: text.slice(start, i), text: current });
       current = "";
+      start = next;
     } else {
       current += c;
     }
     i = next;
   }
-  statements.push(current);
+  statements.push({ source: text.slice(start), text: current });
   return statements
-    .map((statement) => statement.replace(/\s+/g, " ").trim())
-    .filter((statement) => statement.length > 0);
+    .map((s) => ({
+      source: s.source,
+      text: s.text.replace(/\s+/g, " ").trim(),
+    }))
+    .filter((s) => s.text.length > 0);
 };
+
+export const splitStatements = (text: string): string[] =>
+  scanStatements(text).map((statement) => statement.text);
 
 export type DownFile =
   | { kind: "reversible" }
