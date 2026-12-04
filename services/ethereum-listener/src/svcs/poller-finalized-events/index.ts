@@ -1,13 +1,20 @@
 import { isDatabaseNotReadyError } from "@chicmoz-pkg/postgres-helper";
 import { type MicroserviceBaseSvc } from "@chicmoz-pkg/microservice-base";
 import { logger } from "../../logger.js";
-import { DEFAULT_BLOCK_CHUNK_SIZE } from "../../network-client/contracts/get-events.js";
-import { getFinalizedContractEvents } from "../../network-client/contracts/index.js";
+import { getLatestFinalizedHeight } from "../../network-client/client/index.js";
+import { getL1Contracts } from "../../network-client/contracts/index.js";
 import { describeError } from "../../utils/describe-error.js";
+import { FINALIZED_SPAN, runFinalizedPass } from "./finalized-pass.js";
 
 let started = false;
 let timeoutId: NodeJS.Timeout | undefined;
 let isFinalizedPollStarted = false;
+
+const runPass = async () => {
+  const contracts = await getL1Contracts();
+  const finalized = await getLatestFinalizedHeight();
+  return runFinalizedPass({ contracts, finalized });
+};
 
 const pollFinalizedEvents = async () => {
   if (isFinalizedPollStarted) {
@@ -19,7 +26,7 @@ const pollFinalizedEvents = async () => {
 
   isFinalizedPollStarted = true;
   try {
-    await getFinalizedContractEvents();
+    await runPass();
   } finally {
     isFinalizedPollStarted = false;
   }
@@ -36,7 +43,9 @@ const init = async () => {
       .then((isComplete) => {
         if (isComplete) {
           pollFinalizedEvents().catch((e) => {
-            logger.error(`🐻 error getting finalized events: ${describeError(e)}`);
+            logger.error(
+              `🐻 error getting finalized events: ${describeError(e)}`,
+            );
           });
         }
       })
@@ -48,27 +57,46 @@ const init = async () => {
 
 let isCatchupStarted = false;
 let isCatchupComplete = false;
-let prevSmallestDiff: bigint | undefined = undefined;
-let currSmallestDiff: bigint | undefined = undefined;
-let lastLoopStartTimestamp = Date.now();
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const logCatchupProgress = (
+  previous: { lag: bigint; at: number } | undefined,
+  lag: bigint,
+) => {
+  logger.info(`🐻 finalized events: furthest stream ${lag} blocks behind`);
+  if (previous === undefined) {
+    return;
+  }
+  const blocksGained = Number(previous.lag - lag);
+  if (blocksGained > 0) {
+    const msPerBlock = (Date.now() - previous.at) / blocksGained;
+    logger.info(
+      `🐻🐻 estimated time to catch up: ${(msPerBlock * Number(lag)) / 1000 / 60 / 60} hrs`,
+    );
+  } else {
+    logger.info(
+      `🐻🐻 no catchup progress in last loop; progressBlocks=${blocksGained}, skipping ETA`,
+    );
+  }
+};
+
+/** Passes back to back until every stream is within one span of the finalized block. */
 const runCatchup = async (): Promise<boolean> => {
   if (isCatchupStarted) {
     return isCatchupComplete;
   }
   isCatchupStarted = true;
-  let pollersRes = false;
-  while (!pollersRes) {
+  let previous: { lag: bigint; at: number } | undefined;
+  for (;;) {
+    await sleep(1000);
     try {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      const lengthsFromLatestHeight = await getFinalizedContractEvents();
-      prevSmallestDiff = currSmallestDiff;
-      pollersRes = lengthsFromLatestHeight.every((diff) => {
-        if (currSmallestDiff === undefined || diff < currSmallestDiff) {
-          currSmallestDiff = diff;
-        }
-        return diff < DEFAULT_BLOCK_CHUNK_SIZE;
-      });
+      const { lag } = await runPass();
+      if (lag < FINALIZED_SPAN) {
+        break;
+      }
+      logCatchupProgress(previous, lag);
+      previous = { lag, at: Date.now() };
     } catch (e) {
       const errMsg = e instanceof Error ? e.message : "";
       if (
@@ -78,37 +106,11 @@ const runCatchup = async (): Promise<boolean> => {
         logger.info(
           `🐻 waiting for dependencies during catchup (${errMsg})...`,
         );
-        await new Promise((resolve) => setTimeout(resolve, 5000));
+        await sleep(5000);
       } else {
         logger.error(
           `🐻 error getting finalized events while catching up: ${describeError(e)}`,
         );
-      }
-    }
-    if (!pollersRes) {
-      if (prevSmallestDiff && currSmallestDiff) {
-        const now = Date.now();
-        const loopDuration = now - lastLoopStartTimestamp;
-        lastLoopStartTimestamp = now;
-        logger.info(
-          `🐻 loop duration: ${
-            loopDuration / 1000
-          }s, closest behind: ${currSmallestDiff} blocks`,
-        );
-        const aproxBlocksProcessedInLoop =
-          Number(prevSmallestDiff) - Number(currSmallestDiff);
-        if (aproxBlocksProcessedInLoop > 0) {
-          const timePerBlock = loopDuration / aproxBlocksProcessedInLoop;
-          logger.info(
-            `🐻🐻 estimated time to catch up: ${
-              (timePerBlock * Number(currSmallestDiff)) / 1000 / 60 / 60
-            } hrs`,
-          );
-        } else {
-          logger.info(
-            `🐻🐻 no catchup progress in last loop; progressBlocks=${aproxBlocksProcessedInLoop}, skipping ETA`,
-          );
-        }
       }
     }
   }

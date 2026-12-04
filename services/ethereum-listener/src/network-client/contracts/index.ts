@@ -7,82 +7,162 @@ import {
   RegistryAbi,
   RollupAbi,
 } from "@aztec-foundation/l1-artifacts";
+import { type Address } from "viem";
 import { controllers as dbControllers } from "../../svcs/database/index.js";
 import {
   getLatestFinalizedHeight,
   getPublicHttpClient,
 } from "../client/index.js";
-import { getAllContractsEvents } from "./get-events.js";
 import { type AztecContracts, getTypedContract } from "./utils.js";
-import { queryStakingStateAndEmitUpdates } from "../client/get-attester-view.js";
 
-export const getL1Contracts = async (): Promise<AztecContracts> => {
-  const dbContracts = await dbControllers.getL1Contracts();
-  const publicClient = getPublicHttpClient();
+type GovernanceAddresses = { governance: Address; governanceProposer: Address };
 
-  // Resolve governance address from registry, then governanceProposer from governance
-  const rollupContract = getTypedContract(
-    RollupAbi,
-    dbContracts.rollupAddress as `0x${string}`,
-    publicClient,
-  );
-  const registryContract = getTypedContract(
+/** Backstop for a change no handled event announces, such as the registry's owner. */
+export const GOVERNANCE_ADDRESSES_TTL_MS = 60 * 60 * 1000;
+
+/** Events after which the governance addresses are read again. */
+export const GOVERNANCE_ADDRESS_EVENTS = new Set([
+  "registry CanonicalRollupUpdated",
+  "governance GovernanceProposerUpdated",
+]);
+
+let governanceAddresses:
+  | {
+      registry: string;
+      expiresAt: number;
+      addresses: Promise<GovernanceAddresses>;
+    }
+  | undefined;
+
+const readGovernanceAddresses = async (
+  registry: Address,
+  at: { blockNumber: bigint } | { blockTag: "latest" },
+): Promise<GovernanceAddresses> => {
+  const client = getPublicHttpClient();
+  const governance = await getTypedContract(
     RegistryAbi,
-    dbContracts.registryAddress as `0x${string}`,
-    publicClient,
-  );
-  const governanceAddress = await registryContract.read.getGovernance();
-  const governanceContract = getTypedContract(
+    registry,
+    client,
+  ).read.getGovernance(at);
+  const governanceProposer = await getTypedContract(
     GovernanceAbi,
-    governanceAddress,
-    publicClient,
-  );
-  const governanceProposerAddress =
-    await governanceContract.read.governanceProposer();
-  const governanceProposerContract = getTypedContract(
-    GovernanceProposerAbi,
-    governanceProposerAddress,
-    publicClient,
-  );
+    governance,
+    client,
+  ).read.governanceProposer(at);
+  return { governance, governanceProposer };
+};
 
+/**
+ * Both reads at the node's finalized block, as the cache outlives them and
+ * must not keep an address a reorg takes back; never below a block the
+ * poller has stored, which a node whose finalized block lags, before or after
+ * a restart, would answer with an address replaced since.
+ */
+const readFinalizedGovernanceAddresses = async (registry: Address) => {
+  const [finalized, stored] = await Promise.all([
+    getLatestFinalizedHeight(),
+    dbControllers.getMaxFinalizedHeight(),
+  ]);
+  return readGovernanceAddresses(registry, {
+    blockNumber: finalized > stored ? finalized : stored,
+  });
+};
+
+/**
+ * The registry's governance and its proposer, read once per registry and
+ * kept for GOVERNANCE_ADDRESSES_TTL_MS; callers meanwhile share one read, and
+ * a failed read is not kept.
+ */
+const getGovernanceAddresses = (registry: Address) => {
+  const now = Date.now();
+  if (
+    governanceAddresses === undefined ||
+    governanceAddresses.registry !== registry.toLowerCase() ||
+    now >= governanceAddresses.expiresAt
+  ) {
+    const entry = {
+      registry: registry.toLowerCase(),
+      expiresAt: now + GOVERNANCE_ADDRESSES_TTL_MS,
+      addresses: readFinalizedGovernanceAddresses(registry),
+    };
+    entry.addresses.catch(() => {
+      if (governanceAddresses === entry) {
+        governanceAddresses = undefined;
+      }
+    });
+    governanceAddresses = entry;
+  }
+  return governanceAddresses.addresses;
+};
+
+/** The next `getL1Contracts` reads the governance addresses again. */
+export const forgetGovernanceAddresses = () => {
+  governanceAddresses = undefined;
+};
+
+type StoredL1Contracts = Awaited<
+  ReturnType<typeof dbControllers.getL1Contracts>
+>;
+
+const contractsOf = (
+  stored: StoredL1Contracts,
+  { governance, governanceProposer }: GovernanceAddresses,
+): AztecContracts => {
+  const publicClient = getPublicHttpClient();
   return {
-    rollup: rollupContract,
+    rollup: getTypedContract(
+      RollupAbi,
+      stored.rollupAddress as Address,
+      publicClient,
+    ),
     registry: getTypedContract(
       RegistryAbi,
-      dbContracts.registryAddress as `0x${string}`,
+      stored.registryAddress as Address,
       publicClient,
     ),
     inbox: getTypedContract(
       InboxAbi,
-      dbContracts.inboxAddress as `0x${string}`,
+      stored.inboxAddress as Address,
       publicClient,
     ),
     outbox: getTypedContract(
       OutboxAbi,
-      dbContracts.outboxAddress as `0x${string}`,
+      stored.outboxAddress as Address,
       publicClient,
     ),
     feeJuicePortal: getTypedContract(
       FeeJuicePortalAbi,
-      dbContracts.feeJuicePortalAddress as `0x${string}`,
+      stored.feeJuicePortalAddress as Address,
       publicClient,
     ),
-    governance: governanceContract,
-    governanceProposer: governanceProposerContract,
+    governance: getTypedContract(GovernanceAbi, governance, publicClient),
+    governanceProposer: getTypedContract(
+      GovernanceProposerAbi,
+      governanceProposer,
+      publicClient,
+    ),
   };
 };
 
-export const getFinalizedContractEvents = async () => {
-  const contracts = await getL1Contracts();
-  const latestHeight = await getLatestFinalizedHeight();
-  return getAllContractsEvents({ contracts, latestHeight });
+/** The stored contracts, and the governance addresses as finalized and kept. */
+export const getL1Contracts = async (): Promise<AztecContracts> => {
+  const stored = await dbControllers.getL1Contracts();
+  return contractsOf(
+    stored,
+    await getGovernanceAddresses(stored.registryAddress as Address),
+  );
 };
 
-export const getAttestersView = async () => {
-  const contracts = await getL1Contracts();
-  const latestHeight = await getLatestFinalizedHeight();
-  return queryStakingStateAndEmitUpdates({
-    contracts,
-    latestHeight,
-  });
+/**
+ * The stored contracts, and the governance addresses the latest block names,
+ * read now and not kept: the live loop follows the head.
+ */
+export const getLiveL1Contracts = async (): Promise<AztecContracts> => {
+  const stored = await dbControllers.getL1Contracts();
+  return contractsOf(
+    stored,
+    await readGovernanceAddresses(stored.registryAddress as Address, {
+      blockTag: "latest",
+    }),
+  );
 };

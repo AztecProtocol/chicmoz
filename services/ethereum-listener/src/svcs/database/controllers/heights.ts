@@ -1,7 +1,5 @@
 import { getDb as db } from "@chicmoz-pkg/postgres-helper";
-import { and, eq, getTableColumns, sql } from "drizzle-orm";
-import { logger } from "../../../logger.js";
-import { getEarliestRollupBlockNumber } from "../../../network-client/client/index.js";
+import { and, eq, getTableColumns, max, sql } from "drizzle-orm";
 import { heightsTable } from "../schema.js";
 
 export type PartialDbError = {
@@ -9,64 +7,25 @@ export type PartialDbError = {
   detail: string;
 };
 
-/** The finalized poller's height of one event stream, stored when a batch ends. */
-export const inMemoryHeightTracker = async ({
-  contractAddress,
-  contractName,
-  eventName,
-  latestHeight,
-}: {
-  contractAddress: string;
+/** One event stream's row in `heights`. */
+export type HeightKey = {
   contractName: string;
+  contractAddress: string;
   eventName: string;
-  latestHeight: bigint;
-}) => {
-  const { latestFinalizedHeight: lastProcessedHeight } = await getHeights({
-    contractName,
-    contractAddress,
-    eventName,
-    latestHeight,
-  });
-  let overrideStoreHeight: bigint | undefined;
-  const setOverrideStoreHeight = (height: bigint) => {
-    overrideStoreHeight = height;
-  };
+};
 
-  const genesisBlock = await getEarliestRollupBlockNumber();
-  let memoryHeight =
-    lastProcessedHeight < genesisBlock ? genesisBlock : lastProcessedHeight;
-  const lastProcessedHeightClamped =
-    lastProcessedHeight < genesisBlock ? genesisBlock : lastProcessedHeight;
-  logger.info(
-    `START ${lastProcessedHeightClamped} ✅ ${contractName} ${eventName}`,
-  );
-  const updateMemory = (newHeight: bigint) => {
-    if (newHeight > memoryHeight) {
-      memoryHeight = newHeight;
-    }
-  };
-  const getMemoryHeight = () => memoryHeight;
-
-  const updateDb = async () => {
-    logger.info(`END   ${memoryHeight} ✅ ${contractName} ${eventName}`);
-    await setHeight({
-      contractName,
-      contractAddress,
-      eventName,
-      height: overrideStoreHeight ?? memoryHeight,
-    });
-  };
-  const resumeFrom =
-    lastProcessedHeight < genesisBlock
-      ? genesisBlock
-      : lastProcessedHeight + 1n;
-  return {
-    updateHeight: updateMemory,
-    storeHeight: updateDb,
-    fromBlock: resumeFrom,
-    getMemoryHeight,
-    setOverrideStoreHeight,
-  };
+/**
+ * The first block the finalized poller has yet to read for one stream: the
+ * block after its stored height, or the rollup's genesis block when the
+ * stored height is below it (a stream reset to 0 replays from there). A
+ * stream with no row reads as one stored at the genesis block.
+ */
+export const getFinalizedResumeBlock = async (
+  key: HeightKey,
+  genesisBlock: bigint,
+) => {
+  const stored = (await getHeights(key))?.latestFinalizedHeight ?? genesisBlock;
+  return stored < genesisBlock ? genesisBlock : stored + 1n;
 };
 
 export const setHeight = async ({
@@ -74,12 +33,7 @@ export const setHeight = async ({
   contractAddress,
   eventName,
   height,
-}: {
-  contractName: string;
-  contractAddress: string;
-  eventName: string;
-  height: bigint;
-}) => {
+}: HeightKey & { height: bigint }) => {
   const now = new Date();
   await db()
     .insert(heightsTable)
@@ -103,18 +57,21 @@ export const setHeight = async ({
     });
 };
 
+/** The highest finalized block any stream has stored, or 0 with none. */
+export const getMaxFinalizedHeight = async (): Promise<bigint> => {
+  const [row] = await db()
+    .select({ height: max(heightsTable.latestFinalizedHeight) })
+    .from(heightsTable);
+  return row?.height ?? 0n;
+};
+
+/** The stream's stored row, or undefined when it has none. */
 export const getHeights = async ({
   contractName,
   contractAddress,
   eventName,
-  latestHeight: _latestHeight,
-}: {
-  contractName: string;
-  contractAddress: string;
-  eventName: string;
-  latestHeight: bigint;
-}) => {
-  const res = await db()
+}: HeightKey): Promise<typeof heightsTable.$inferSelect | undefined> => {
+  const [row] = await db()
     .select(getTableColumns(heightsTable))
     .from(heightsTable)
     .where(
@@ -125,14 +82,5 @@ export const getHeights = async ({
       ),
     )
     .limit(1);
-  if (!res.length) {
-    const earliestBlockNumber = await getEarliestRollupBlockNumber();
-    return {
-      // The finalized poller backfills a new event from genesis.
-      latestPendingHeight: earliestBlockNumber,
-      latestFinalizedHeight: earliestBlockNumber,
-    };
-  }
-
-  return res[0];
+  return row;
 };

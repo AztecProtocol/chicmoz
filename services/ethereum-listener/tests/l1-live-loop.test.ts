@@ -392,10 +392,10 @@ const handedLog = async (raw: Record<string, unknown>, block: bigint) => {
   const { buildLiveRoutes, decodeRoutedLog, routeKey } = await import(
     "../src/svcs/events-watcher/routes.js"
   );
-  const { getL1Contracts } = await import(
+  const { getLiveL1Contracts } = await import(
     "../src/network-client/contracts/index.js"
   );
-  const routes = buildLiveRoutes((await getL1Contracts())!);
+  const routes = buildLiveRoutes(await getLiveL1Contracts());
   const [log] = checkLogsAnswer([raw], { fromBlock: block, toBlock: block });
   return decodeRoutedLog(
     routes.byKey.get(routeKey(log.address, log.topics[0]))!,

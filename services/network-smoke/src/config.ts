@@ -11,6 +11,8 @@ export type Config = {
   ports?: Ports;
   /** Otherwise `anvil` and `forge` come from PATH. */
   foundryBinDir?: string;
+  /** How long the services run on after the tests pass, for the L1 request count. */
+  holdSeconds: number;
 };
 
 const env = z
@@ -20,6 +22,7 @@ const env = z
     NETWORK_SMOKE_PORTS: z.string().min(1).optional(),
     FOUNDRY_BIN_DIR: z.string().min(1).optional(),
     XDG_CACHE_HOME: z.string().min(1).optional(),
+    NETWORK_SMOKE_HOLD_S: z.string().regex(/^\d+$/).optional(),
   })
   .parse(process.env);
 
@@ -38,4 +41,5 @@ export const readConfig = (): Config => ({
     ? parsePorts(env.NETWORK_SMOKE_PORTS)
     : undefined,
   foundryBinDir: env.FOUNDRY_BIN_DIR ? resolve(env.FOUNDRY_BIN_DIR) : undefined,
+  holdSeconds: Number(env.NETWORK_SMOKE_HOLD_S ?? 0),
 });

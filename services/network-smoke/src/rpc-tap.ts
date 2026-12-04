@@ -148,20 +148,29 @@ const readAll = async (stream: IncomingMessage) => {
 
 export type RpcTap = { url: string; close: () => Promise<void> };
 
+/** What a tap records of one exchange, batched or not, answered at `at`. */
+export type RecordsOf = (
+  requestBody: unknown,
+  replyBody: unknown,
+  at: number,
+) => object[];
+
 /**
- * A pass-through proxy to a node's JSON-RPC that appends each read of the
- * proposed tip, with what the node answered, to `file` as one JSON line. It
- * records what its client read, whichever of the two methods it reads the
- * tip with, without changing what the client gets.
+ * A pass-through proxy to a node's JSON-RPC that appends what `recordsOf`
+ * makes of each exchange to `file`, one JSON line per record, without
+ * changing what the client gets. `tipReadsOf` records the reads of the
+ * proposed tip.
  */
 export const startRpcTap = async ({
   port,
   upstream,
   file,
+  recordsOf,
 }: {
   port: number;
   upstream: string;
   file: string;
+  recordsOf: RecordsOf;
 }): Promise<RpcTap> => {
   const target = new URL(upstream);
   writeFileSync(file, "");
@@ -189,15 +198,15 @@ export const startRpcTap = async ({
     });
     res.end(replyBody);
     return () => {
-      const reads = tipReadsOf(
+      const records = recordsOf(
         json(body),
         json(decoded(replyBody, reply.headers["content-encoding"])),
         at,
       );
-      if (reads.length > 0) {
+      if (records.length > 0) {
         appendFileSync(
           file,
-          reads.map((r) => `${JSON.stringify(r)}\n`).join(""),
+          records.map((r) => `${JSON.stringify(r)}\n`).join(""),
         );
       }
     };
