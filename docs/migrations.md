@@ -77,13 +77,14 @@ migration. To keep a lossy migration undoable, have it keep a before-image
 
 A down file that re-inserts rows with their keys must also move the
 sequence past them, or the next insert reuses a key. Move it only when the
-next value would collide, and only up: `setval` is not rolled back, so any
-other change would outlast a down file that failed after it.
+next value would collide, and only up: `setval` is not rolled back, so its
+change outlasts a down file that fails after it, and only a raise is
+harmless then. For an ascending sequence that steps by 1:
 
 ```sql
 SELECT setval('"t_id_seq"', m)
   FROM (SELECT max("id") AS m FROM "t") AS t, "t_id_seq" AS s
- WHERE m >= s.last_value + s.is_called::int;
+ WHERE m > s.last_value OR (m = s.last_value AND NOT s.is_called);
 ```
 
 ## Seeds and what CI proves
@@ -109,9 +110,12 @@ that:
   drops or renames, holds a seeded row;
 - each top-level `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` or `WITH`
   statement of the migration changes a row on the seeded database (CI runs
-  the migration once more on a copy of it and compares every row before and
-  after each such statement; a read-only `WITH` fails this, and has no place
-  in a migration);
+  the migration once more on a copy of it and compares every row, temporary
+  tables included, before and after each such statement; a read-only `WITH`
+  fails this, and has no place in a migration). There, each statement of a
+  breakpoint chunk that holds one runs as its own command, so a function
+  with a `BEGIN ATOMIC` body needs a `--> statement-breakpoint` between it
+  and such a statement;
 - a migration that changes no schema changes a seeded row.
 
 A migration that only adds tables, indexes or constraints needs no seed.
