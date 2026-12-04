@@ -5,12 +5,9 @@ import { type Logger, is, sql } from "drizzle-orm";
 import { type NodePgDatabase, drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { IndexedColumn, PgTable, getTableConfig } from "drizzle-orm/pg-core";
+import { parseJournal } from "@chicmoz-pkg/postgres-helper/migration-files";
 import pg from "pg";
-import {
-  type MigratingService,
-  migrationsDir,
-  parseJournal,
-} from "./migrations.js";
+import { type MigratingService, migrationsDir } from "./migrations.js";
 import { REPO_ROOT } from "./repo.js";
 import { type StackInfo } from "./stack.js";
 

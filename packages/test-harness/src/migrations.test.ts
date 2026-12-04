@@ -3,8 +3,10 @@ import {
   MIGRATING_SERVICES,
   OUT_OF_ORDER_ENTRIES,
   appliedMigrationChanges,
+  downFileViolations,
   journalViolations,
   listSqlFiles,
+  readDownFileViolations,
   readJournal,
   resolveMigrationsBase,
 } from "./migrations.js";
@@ -54,6 +56,43 @@ describe("migration journal", () => {
         "0002_listed is listed as out of order but is not",
       ),
       expect.stringContaining("exception 0099_gone is not in the journal"),
+    ]);
+  });
+});
+
+describe("down files", () => {
+  it("give every migration after the legacy head a checked undo path", () => {
+    expect(MIGRATING_SERVICES.flatMap(readDownFileViolations)).toEqual([]);
+  });
+
+  it("flag a missing, stray, unparsable or seed-only file", () => {
+    const journal = {
+      entries: ["0000_old", "0001_new", "0002_newer", "0003_newest"].map(
+        (tag, idx) => ({ idx, when: 10 + idx, tag }),
+      ),
+    };
+    const files: Record<string, string> = {
+      "0001_new.sql": "-- irreversible: drops every stored row\n",
+      "0001_new.seed.sql": "INSERT INTO t VALUES (1);\n",
+      "0002_newer.sql": "BEGIN;\nCOMMIT;\n",
+      "0009_gone.sql": "-- irreversible: names no journal entry\n",
+    };
+
+    expect(
+      downFileViolations(
+        "svc",
+        journal,
+        "0000_old",
+        Object.keys(files),
+        (file) => files[file],
+      ),
+    ).toEqual([
+      expect.stringContaining("0002_newer.sql: expected the statements"),
+      expect.stringContaining("0009_gone.sql is not <tag>.sql"),
+      expect.stringContaining(
+        "0001_new.seed.sql has no reversible 0001_new.sql",
+      ),
+      expect.stringContaining("down/0003_newest.sql is missing"),
     ]);
   });
 });

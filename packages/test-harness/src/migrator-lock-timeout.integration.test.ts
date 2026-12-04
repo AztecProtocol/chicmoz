@@ -3,9 +3,20 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { performance } from "node:perf_hooks";
 import { pathToFileURL } from "node:url";
+import {
+  MIGRATION_LOCK_SQL,
+  MIGRATION_UNLOCK_SQL,
+  parseDownFile,
+  reversibleDownFile,
+} from "@chicmoz-pkg/postgres-helper";
 import pg from "pg";
 import { inject, it } from "vitest";
-import { appliedMigrations, createDatabase } from "./postgres.js";
+import {
+  appliedMigrations,
+  createDatabase,
+  dumpSchema,
+  migrateDir,
+} from "./postgres.js";
 import { REPO_ROOT } from "./repo.js";
 import { attach } from "./stack.js";
 
@@ -26,6 +37,15 @@ const credentials = (database: string) => ({
   database,
 });
 
+const WHEN = 1_700_000_000_000;
+
+/** The down file of the one migration that `writeMigrations` writes. */
+const DOWN_FILE = reversibleDownFile(
+  WHEN,
+  `DROP TABLE IF EXISTS "applied_first";
+ALTER TABLE "contended" DROP COLUMN IF EXISTS "added";`,
+);
+
 /** A migrations folder whose one migration creates a table, then needs an ACCESS EXCLUSIVE lock on `contended`. */
 const writeMigrations = (parent: string) => {
   mkdirSync(join(parent, "migrations", "meta"), { recursive: true });
@@ -39,7 +59,7 @@ const writeMigrations = (parent: string) => {
         {
           idx: 0,
           version: "7",
-          when: 1_700_000_000_000,
+          when: WHEN,
           tag,
           breakpoints: true,
         },
@@ -281,6 +301,82 @@ it.concurrent(
       expect(await migrator.exit, migrator.output()).toBe(1);
       expect(migrator.output()).toContain("🐘 Migrator connection failed");
       expect(migrator.output()).not.toContain("Unhandled 'error' event");
+    } finally {
+      migrator?.child.kill();
+      await holder.end();
+      await probe.end();
+      writeFileSync(join(stack.runDir, `${db}.log`), migrator?.output() ?? "");
+    }
+  },
+);
+
+/** Sets up `db` with the one migration applied, and holds a client open on it for the test. */
+const prepareApplied = async (db: string) => {
+  const prepared = await prepare(db);
+  await prepared.holder.query(`CREATE TABLE "contended" ("id" integer)`);
+  await migrateDir(stack, db, join(prepared.cwd, "migrations"), db);
+  return prepared;
+};
+
+// `for` rather than `each`: it passes the test context, whose `expect` a concurrent test needs.
+it.concurrent.for(["read committed", "repeatable read"])(
+  "makes a down file wait for a migrator holding the lock, then refuse on the newer migration it committed (session default %s)",
+  async (isolation, { expect }) => {
+    expect(parseDownFile(DOWN_FILE, WHEN).kind).toBe("reversible");
+    const db = `down_waits_${isolation.replace(" ", "_")}`;
+    const { probe, holder } = await prepareApplied(db);
+    const down = new pg.Client(credentials(db));
+    await down.connect();
+    try {
+      await holder.query(MIGRATION_LOCK_SQL);
+      await down.query(`SET default_transaction_isolation = '${isolation}'`);
+      const ran = down.query(DOWN_FILE);
+      // Awaited below; handled here so a test that fails first leaves no unhandled rejection.
+      ran.catch(() => undefined);
+      expect(await lockWaiter(probe, db, "%pg_advisory_xact_lock%")).toBeDefined();
+
+      // What a migrator does under the lock: commit a newer migration, then let go.
+      await holder.query(
+        `INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ('newer', ${WHEN + 1})`,
+      );
+      const schema = await dumpSchema(stack, db);
+      const journal = await appliedMigrations(stack, db);
+      await holder.query(MIGRATION_UNLOCK_SQL);
+
+      await expect(ran).rejects.toThrow(/a newer migration is applied/);
+      expect(await dumpSchema(stack, db)).toBe(schema);
+      expect(await appliedMigrations(stack, db)).toEqual(journal);
+    } finally {
+      await down.end();
+      await holder.end();
+      await probe.end();
+    }
+  },
+);
+
+it.concurrent(
+  "makes the built migrator wait for an open down file, then apply the migration again rather than skip it",
+  async ({ expect }) => {
+    const db = "migrator_waits_for_down";
+    const { cwd, probe, holder } = await prepareApplied(db);
+    const applied = await appliedMigrations(stack, db);
+    let migrator: ReturnType<typeof startMigrator> | undefined;
+    try {
+      // The down file up to its COMMIT: the open transaction holds the lock and has deleted the row.
+      await holder.query(DOWN_FILE.replace(/COMMIT;\s*$/, ""));
+      migrator = startMigrator(cwd, migratorEnv(db, {}));
+      expect(
+        await lockWaiter(probe, db, "%pg_advisory_lock%"),
+        migrator.output(),
+      ).toBeDefined();
+      await holder.query("COMMIT");
+
+      expect(await migrator.exit, migrator.output()).toBe(0);
+      expect(await appliedMigrations(stack, db)).toEqual(applied);
+      const after = await probe.query(
+        `SELECT to_regclass('public.applied_first') AS t`,
+      );
+      expect(after.rows).toEqual([{ t: "applied_first" }]);
     } finally {
       migrator?.child.kill();
       await holder.end();

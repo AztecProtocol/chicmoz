@@ -5,6 +5,9 @@ const h = vi.hoisted(() => ({
   migrate: vi.fn<() => Promise<void>>(),
   /** The 1-based table listing that fails with a lock timeout; 0 for none. */
   failListing: 0,
+  /** Each entry fails the first query that contains its text, once. */
+  failOnce: [] as { text: string; code: string }[],
+  release: vi.fn<(destroy?: boolean) => void>(),
   endError: undefined as Error | undefined,
   poolError: undefined as Error | undefined,
 }));
@@ -21,11 +24,16 @@ vi.mock("pg", () => {
       if (text.includes("table_name") && listings.length === h.failListing) {
         return Promise.reject(pgError("55P03"));
       }
+      const failure = h.failOnce.findIndex((f) => text.includes(f.text));
+      if (failure !== -1) {
+        const [{ code }] = h.failOnce.splice(failure, 1);
+        return Promise.reject(pgError(code));
+      }
       return Promise.resolve({ rows: [{ lock_timeout: "10s", pid: 1 }] });
     },
     on: () => client,
     removeListener: () => client,
-    release: () => undefined,
+    release: h.release,
   };
   class Pool {
     constructor() {
@@ -50,10 +58,12 @@ beforeEach(() => {
   Object.assign(h, {
     queries: [],
     failListing: 0,
+    failOnce: [],
     endError: undefined,
     poolError: undefined,
   });
   h.migrate.mockReset().mockResolvedValue(undefined);
+  h.release.mockReset();
   exit.mockClear();
   vi.unstubAllEnvs();
   // TOTAL_DB_RESET is read when the module loads.
@@ -101,6 +111,32 @@ it("waits 5 s before the first lock retry and 10 s before the next", async () =>
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("retries a wait on the migration lock that passes lock_timeout, before anything else runs", async () => {
+  h.failOnce = [{ text: "pg_advisory_lock(", code: "55P03" }];
+  const { runMigrations: run } = await import("./migrate-db.js");
+  vi.useFakeTimers();
+  try {
+    const done = run();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await done;
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(exit).not.toHaveBeenCalled();
+  expect(h.migrate).toHaveBeenCalledTimes(1);
+  expect(h.queries.filter((q) => q.includes("table_name"))).toHaveLength(2);
+  expect(h.release.mock.calls).toEqual([[true], []]);
+});
+
+it("closes the session, and still succeeds, when the unlock after the commit fails", async () => {
+  h.failOnce = [{ text: "pg_advisory_unlock(", code: "57P01" }];
+  await runMigrations();
+
+  expect(exit).not.toHaveBeenCalled();
+  expect(h.migrate).toHaveBeenCalledTimes(1);
+  expect(h.release.mock.calls).toEqual([[true]]);
 });
 
 it.each([

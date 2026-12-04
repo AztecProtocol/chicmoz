@@ -1,15 +1,16 @@
--- Drizzle applies a migration only when its journal time is later than the
--- newest applied row. So this deletes its migration's row, for the next start
--- to apply it again, and refuses while a newer migration is applied: deleting
--- the row then would make that start skip the migration. Run it only while no
--- forward migration is running or can start: migrations run in their own step
--- before the service, so stopping the service alone is not enough.
+-- Deletes its migration's journal row so the next migrate applies it again, and refuses
+-- unless that migration is the newest applied. Migrators built before the migration lock
+-- do not wait for it: stop them first.
 -- It fails, changing nothing, while two l2_rpc_node rows share an rpc_url; delete all but one of each first.
-BEGIN;
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SELECT pg_advisory_xact_lock(1634891045::int4, 0::int4);
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM "drizzle"."__drizzle_migrations" WHERE "created_at" > 1779960000023) THEN
     RAISE EXCEPTION 'a newer migration is applied; reverse it first';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM "drizzle"."__drizzle_migrations" WHERE "created_at" = 1779960000023) THEN
+    RAISE EXCEPTION 'this migration is not applied';
   END IF;
 END
 $$;

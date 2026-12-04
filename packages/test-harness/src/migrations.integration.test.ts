@@ -9,6 +9,7 @@ import {
   downFile,
   listDownTags,
   migrationsDir,
+  readDownFile,
   readJournal,
   resolveMigrationsBase,
   writeMigrationsUpTo,
@@ -95,14 +96,17 @@ describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
     );
   });
 
+  // Irreversible files hold no statement to run.
   const downTargets = () => {
     const { entries } = readJournal(svc);
-    return listDownTags(svc).map((tag) => {
+    return listDownTags(svc).flatMap((tag) => {
       const at = entries.findIndex((entry) => entry.tag === tag);
       if (at === -1) {
         throw new Error(`${svc}: down/${tag}.sql names no journal entry`);
       }
-      return { tag, at, entries };
+      return readDownFile(svc, entries[at]).kind === "reversible"
+        ? [{ tag, at, entries }]
+        : [];
     });
   };
   // One folder per test: the tests run concurrently and write the same names.
@@ -138,9 +142,12 @@ describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
 
       const belowSchema = await dumpSchema(stack, below);
       const belowJournal = await appliedMigrations(stack, below);
-      // The second run, at the same boundary, must change nothing.
+      // A second run, by hand after an uncertain first, must refuse rather than reverse twice.
       for (const run of ["first", "second"]) {
-        await runSqlFile(stack, reversed, downFile(svc, tag));
+        const ran = runSqlFile(stack, reversed, downFile(svc, tag));
+        await (run === "first"
+          ? ran
+          : expect(ran).rejects.toThrow(/this migration is not applied/));
         expect(await dumpSchema(stack, reversed), `${run} run`).toBe(
           belowSchema,
         );

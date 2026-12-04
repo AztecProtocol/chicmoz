@@ -8,8 +8,17 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { z } from "zod";
+// Not the package root: it loads @chicmoz-pkg/types, which reads NODE_ENV on import, before
+// a test that imports the harness can stub it.
+import {
+  type DownFile,
+  type Journal,
+  parseDownFile,
+  parseJournal,
+} from "@chicmoz-pkg/postgres-helper/migration-files";
 import { REPO_ROOT, git } from "./repo.js";
+
+export { type Journal };
 
 export const MIGRATING_SERVICES = [
   "explorer-api",
@@ -17,19 +26,6 @@ export const MIGRATING_SERVICES = [
   "ethereum-listener",
 ] as const;
 export type MigratingService = (typeof MIGRATING_SERVICES)[number];
-
-const journalSchema = z.object({
-  entries: z.array(
-    z
-      .object({
-        idx: z.number().int(),
-        when: z.number().int(),
-        tag: z.string().min(1),
-      })
-      .passthrough(),
-  ),
-});
-export type Journal = z.infer<typeof journalSchema>;
 
 const JOURNAL_PATH = "meta/_journal.json";
 
@@ -46,11 +42,18 @@ export const OUT_OF_ORDER_ENTRIES: Record<MigratingService, readonly string[]> =
     "ethereum-listener": ["0001_rename_l2_block_proposed"],
   };
 
+/**
+ * Each service's newest entry from before every new migration had to ship a
+ * down file. Entries up to it need none, and their down files need no seed.
+ */
+export const LEGACY_HEAD: Record<MigratingService, string> = {
+  "explorer-api": "0046_chain_info_slot_timing",
+  "aztec-listener": "0005_l2_block_stream",
+  "ethereum-listener": "0001_rename_l2_block_proposed",
+};
+
 export const migrationsDir = (svc: MigratingService): string =>
   join(REPO_ROOT, "services", svc, "migrations");
-
-export const parseJournal = (json: string): Journal =>
-  journalSchema.parse(JSON.parse(json));
 
 export const readJournal = (svc: MigratingService): Journal =>
   parseJournal(readFileSync(join(migrationsDir(svc), JOURNAL_PATH), "utf8"));
@@ -61,16 +64,103 @@ export const listSqlFiles = (svc: MigratingService): string[] =>
 // A top-level file without a journal entry is a violation, so down files live a level below.
 const downDir = (svc: MigratingService) => join(migrationsDir(svc), "down");
 
+const DOWN_DIR_FILE = /^(\d{4}_[a-z0-9_]+)(\.seed)?\.sql$/;
+
+const listDownDir = (svc: MigratingService): string[] =>
+  existsSync(downDir(svc)) ? readdirSync(downDir(svc)) : [];
+
 /** Tags that have a hand-run down file, `migrations/down/<tag>.sql`. */
 export const listDownTags = (svc: MigratingService): string[] =>
-  existsSync(downDir(svc))
-    ? readdirSync(downDir(svc))
-        .filter((file) => file.endsWith(".sql"))
-        .map((file) => file.slice(0, -".sql".length))
-    : [];
+  listDownDir(svc).flatMap((file) => {
+    const match = DOWN_DIR_FILE.exec(file);
+    return match && match[2] === undefined ? [match[1]] : [];
+  });
 
 export const downFile = (svc: MigratingService, tag: string): string =>
   join(downDir(svc), `${tag}.sql`);
+
+/** The rows a down file's round trip runs on, `migrations/down/<tag>.seed.sql`. */
+export const seedFile = (svc: MigratingService, tag: string): string =>
+  join(downDir(svc), `${tag}.seed.sql`);
+
+export const readDownFile = (
+  svc: MigratingService,
+  { tag, when }: { tag: string; when: number },
+): DownFile => parseDownFile(readFileSync(downFile(svc, tag), "utf8"), when);
+
+/** Journal entries after `legacyHead`: each must ship a down file. */
+export const entriesAfter = (
+  journal: Journal,
+  legacyHead: string,
+): Journal["entries"] => {
+  const legacy = journal.entries.findIndex(({ tag }) => tag === legacyHead);
+  if (legacy === -1) {
+    throw new Error(`legacy head ${legacyHead} is not in the journal`);
+  }
+  return journal.entries.slice(legacy + 1);
+};
+
+/**
+ * Every way the `down/` folder can leave a migration without a checked undo
+ * path: an entry after `legacyHead` with no down file, a file that names no
+ * journal entry or does not parse, and a seed with no reversible down file.
+ */
+export const downFileViolations = (
+  svc: string,
+  journal: Journal,
+  legacyHead: string,
+  downDirFiles: readonly string[],
+  read: (file: string) => string,
+): string[] => {
+  const violations: string[] = [];
+  const dir = `services/${svc}/migrations/down`;
+  const entries = new Map(journal.entries.map((entry) => [entry.tag, entry]));
+  const kinds = new Map<string, DownFile["kind"] | "unparsed">();
+  const seeds: string[] = [];
+  for (const file of downDirFiles) {
+    const match = DOWN_DIR_FILE.exec(file);
+    const entry = match ? entries.get(match[1]) : undefined;
+    if (match === null || entry === undefined) {
+      violations.push(
+        `${dir}/${file} is not <tag>.sql or <tag>.seed.sql for a journal entry`,
+      );
+    } else if (match[2] !== undefined) {
+      seeds.push(entry.tag);
+    } else {
+      try {
+        kinds.set(entry.tag, parseDownFile(read(file), entry.when).kind);
+      } catch (e) {
+        kinds.set(entry.tag, "unparsed");
+        violations.push(`${dir}/${file}: ${(e as Error).message}`);
+      }
+    }
+  }
+  for (const tag of seeds) {
+    const kind = kinds.get(tag);
+    if (kind === undefined || kind === "irreversible") {
+      violations.push(
+        `${dir}/${tag}.seed.sql has no reversible ${tag}.sql to run on it`,
+      );
+    }
+  }
+  for (const { tag } of entriesAfter(journal, legacyHead)) {
+    if (!kinds.has(tag)) {
+      violations.push(
+        `${dir}/${tag}.sql is missing: add one with the statements that reverse ${tag} (and a ${tag}.seed.sql when it changes columns or rows), or one whose first line is "-- irreversible: <what is lost>"`,
+      );
+    }
+  }
+  return violations;
+};
+
+export const readDownFileViolations = (svc: MigratingService): string[] =>
+  downFileViolations(
+    svc,
+    readJournal(svc),
+    LEGACY_HEAD[svc],
+    listDownDir(svc),
+    (file) => readFileSync(join(downDir(svc), file), "utf8"),
+  );
 
 /**
  * Writes a migrations folder under `parent` that holds only the first `count`
@@ -196,7 +286,9 @@ export const resolveMigrationsBase = (
 /**
  * Applied migrations that differ between `baseSha` and the working tree: any
  * file under `migrations/` modified or deleted, and any base journal entry not
- * kept verbatim at the same position. Added files and appended entries pass.
+ * kept verbatim at the same position. Added files and appended entries pass,
+ * and so does an edit under `down/`, which Drizzle never applies; a deleted or
+ * renamed one does not, so an undo path cannot vanish quietly.
  */
 export const appliedMigrationChanges = (
   baseSha: string,
@@ -221,13 +313,16 @@ export const appliedMigrationChanges = (
     .filter(Boolean);
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const [status, file] = [fields[i], fields[i + 1]];
-    if (status === "A" || (status === "M" && file === journalFile)) {
+    const inDown = file.startsWith(`${dir}/down/`);
+    if (status === "A" || (status === "M" && (file === journalFile || inDown))) {
       continue;
     }
     violations.push(
-      `${svc}: ${file} ${
-        status === "D" ? "was deleted" : "changed"
-      } since ${base}; an applied migration must stay byte-identical`,
+      inDown
+        ? `${svc}: ${file} was deleted since ${base}; a down file or seed may change, never go`
+        : `${svc}: ${file} ${
+            status === "D" ? "was deleted" : "changed"
+          } since ${base}; an applied migration must stay byte-identical`,
     );
   }
 

@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vitest";
+import {
+  parseDownFile,
+  reversibleDownFile,
+  splitStatements,
+} from "./migration-files.js";
+
+const WHEN = 1_779_960_000_026;
+
+const reversible = (
+  when = WHEN,
+  reverse = `ALTER TABLE "t" DROP COLUMN IF EXISTS "c";`,
+) =>
+  `-- Header comment; with a semicolon.\n${reversibleDownFile(when, reverse)}`;
+
+describe("splitStatements", () => {
+  it("splits only at top-level semicolons", () => {
+    expect(
+      splitStatements(`-- a; comment
+UPDATE "x;y" SET v = 'a;''b' /* c; /* nested; */ d; */ WHERE e = E'\\';';
+DO $body$ BEGIN PERFORM 1; END $body$;
+SELECT $1, f$g FROM h`),
+    ).toEqual([
+      `UPDATE "x;y" SET v = 'a;''b' WHERE e = E'\\';'`,
+      "DO $body$ BEGIN PERFORM 1; END $body$",
+      "SELECT $1, f$g FROM h",
+    ]);
+  });
+});
+
+describe("parseDownFile", () => {
+  it("reads a reversible file, with or without reverse statements, and an irreversible marker", () => {
+    expect(parseDownFile(reversible(), WHEN)).toEqual({ kind: "reversible" });
+    expect(parseDownFile(reversible(WHEN, ""), WHEN)).toEqual({
+      kind: "reversible",
+    });
+    expect(
+      parseDownFile(
+        "-- irreversible: drops every reset request count\n-- More words.\n",
+        WHEN,
+      ),
+    ).toEqual({
+      kind: "irreversible",
+      reason: "drops every reset request count",
+    });
+  });
+
+  it.each([
+    ["another migration's time", reversible(WHEN + 1), /statement 3 must be/],
+    [
+      "no lock",
+      reversible().replace(/SELECT pg_advisory_xact_lock.*\n/, ""),
+      /statement 2 must be: SELECT pg_advisory_xact_lock/,
+    ],
+    [
+      "a second COMMIT",
+      reversible(WHEN, `UPDATE "t" SET "c" = 1;\nCOMMIT;`),
+      /statement 5: COMMIT would split/,
+    ],
+    [
+      "a statement after COMMIT",
+      `${reversible()}SELECT 1;\n`,
+      /statement 7 must be: COMMIT/,
+    ],
+    ["a blank reason", "-- irreversible:   \n", /needs a reason/],
+    [
+      "a statement under the marker",
+      "-- irreversible: drops every reset request count\nSELECT 1;\n",
+      /comments only/,
+    ],
+    [
+      "a marker below the first line",
+      `-- Header.\n-- irreversible: drops every reset request count\n`,
+      /line 2: the irreversible marker must be the first line/,
+    ],
+  ])("refuses %s", (_, text, error) => {
+    expect(() => parseDownFile(text, WHEN)).toThrow(error);
+  });
+});
