@@ -155,6 +155,28 @@ describe("TopBar", () => {
     ]);
   });
 
+  it("shows one more link just above each breakpoint than at it", () => {
+    const expected = [
+      [365, 0],
+      [366, 1],
+      [406, 1],
+      [407, 2],
+      [924, 2],
+      [925, 3],
+      [1035, 3],
+      [1036, 4],
+      [1129, 4],
+      [1130, 5],
+    ];
+    const seen = expected.map(([width]) => {
+      viewport.width = width;
+      return [width, navOf(renderToStaticMarkup(<TopBar />)).length];
+    });
+    viewport.width = 1280;
+
+    expect(seen).toEqual(expected);
+  });
+
   it("on a health page marks the chain pill, adds a marked Health entry to the menu from 900 px down, and puts the search after the menu from 720 px down", () => {
     const at = (width: number) => {
       viewport.width = width;

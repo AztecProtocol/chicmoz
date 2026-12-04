@@ -1,7 +1,15 @@
 import { type UiBlockTable } from "@chicmoz-pkg/types";
 import { type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { type BlockRhythm } from "~/lib/block-time";
 
 // One mounted HeroTip: each useState call, in render order, keeps its value
@@ -44,6 +52,10 @@ afterAll(() => {
 });
 beforeEach(() => {
   kept.slots = [];
+});
+// HeroTip above read its env at import; a test that imports it again stubs its own.
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 const RHYTHM: BlockRhythm = { slotMs: 72_000, blocksPerSlot: 3, exact: false };
@@ -194,6 +206,7 @@ describe("HeroTip's latest-block clock", () => {
 
   it("runs on a build whose version the deployment list marks archived", async () => {
     vi.resetModules();
+    vi.stubEnv("VITE_L2_NETWORK_ID", "SANDBOX");
     vi.stubEnv("VITE_NETWORK_VERSION", "v5");
     vi.stubEnv(
       "VITE_CHICMOZ_ALL_UI_URLS",

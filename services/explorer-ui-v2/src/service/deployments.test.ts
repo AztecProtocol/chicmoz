@@ -29,11 +29,17 @@ describe("parseUiDeployments", () => {
           "Testnet|https://testnet.aztecscan.xyz|v6|canonical",
           "Devnet|https://v4.devnet.aztecscan.xyz|v4|live",
           "Testnet|https://v7.testnet.aztecscan.xyz|v7|canonical",
+          "Mainnet|https://v5.aztecscan.xyz|v5|live",
+          "Mainnet|https://aztecscan.xyz|v6|CANONICAL",
+          "Sandbox|https://v5.sandbox.aztecscan.xyz|v5|archived",
+          "Sandbox|https://sandbox.aztecscan.xyz",
         ].join(","),
       ),
     ).toEqual([
       { network: "TESTNET", url: "https://testnet.aztecscan.xyz" },
       { network: "DEVNET", url: "https://v5.devnet.aztecscan.xyz" },
+      { network: "MAINNET", url: "https://aztecscan.xyz" },
+      { network: "SANDBOX", url: "https://sandbox.aztecscan.xyz" },
     ]);
   });
 });

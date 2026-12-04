@@ -47,6 +47,7 @@ describe("Shell", () => {
       vi.stubEnv("VITE_L2_NETWORK_ID", "TESTNET");
       vi.stubEnv("VITE_NETWORK_VERSION", version);
       vi.stubEnv("VITE_CHICMOZ_ALL_UI_URLS", deployments);
+      vi.stubEnv("VITE_CHICMOZ_V5_RETIRED_NOTICE", "false");
       const { Shell } = await import("./shell");
       const { TopBar } = await import("./top-bar");
       const bar = renderToStaticMarkup(<TopBar />);
