@@ -1,0 +1,172 @@
+# Migrations
+
+Three services own Drizzle migrations: `explorer-api`, `aztec-listener` and
+`ethereum-listener`, each in `services/<service>/migrations/`. Each runs
+`yarn migrate` (`runMigrations()` in `@chicmoz-pkg/postgres-helper`) before
+the service starts. This page covers writing a migration, its down file, and
+undoing one.
+
+## Writing a migration
+
+1. Add `migrations/<tag>.sql` and append its entry to
+   `migrations/meta/_journal.json` by hand (`yarn generate` cannot run on
+   explorer-api's snapshot chain,
+   [#121](https://github.com/AztecProtocol/chicmoz/issues/121)). The tag is `NNNN_snake_case`, the
+   next number in that service's chain.
+2. Set its `when` to one more than the highest `when` in the journal.
+   Drizzle applies an entry only when its `when` is above the newest applied
+   one, so an entry dated lower is skipped for good on every database that
+   already ran a later one. The unit tests refuse that.
+3. Never edit or reorder a merged migration or journal entry; append a new
+   one. CI compares them with the base commit.
+4. Add its down file, `migrations/down/<tag>.sql` (below). CI fails a PR that
+   adds a migration without one.
+
+A one-off data fix that depends only on the schema, stays inside one
+database and is safe while the old code still writes can be a migration too.
+Give it a coded row bound, so it stops rather than rewrites more rows than
+it should:
+
+```sql
+DO $$
+DECLARE n int;
+BEGIN
+  UPDATE "t" SET "c" = 0 WHERE "c" < 0;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n > 1000 THEN RAISE EXCEPTION 'expected at most 1000 rows, got %', n; END IF;
+END $$;
+```
+
+## Down files
+
+A down file undoes one migration: the schema, the journal row, and the rows
+the migration changed. It is one of two kinds.
+
+**Reversible.** One transaction that takes the migration lock, refuses
+unless its migration is the newest applied, runs the statements that undo
+it, and deletes its journal row (so the next `yarn migrate` applies it
+again). Only comments may stand outside it. `reversibleDownFile(when,
+reverse)` in `@chicmoz-pkg/postgres-helper` writes the frame; the parser
+accepts nothing else:
+
+```sql
+-- What the down file restores and any precondition, in a sentence or two.
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SELECT pg_advisory_xact_lock(1634891045::int4, 0::int4);
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM "drizzle"."__drizzle_migrations" WHERE "created_at" > <when>) THEN
+    RAISE EXCEPTION 'a newer migration is applied; reverse it first';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM "drizzle"."__drizzle_migrations" WHERE "created_at" = <when>) THEN
+    RAISE EXCEPTION 'this migration is not applied';
+  END IF;
+END
+$$;
+ALTER TABLE "t" DROP COLUMN IF EXISTS "c";
+DELETE FROM "drizzle"."__drizzle_migrations" WHERE "created_at" = <when>;
+COMMIT;
+```
+
+**Irreversible.** A first line `-- irreversible: <what is lost>` and
+nothing but comments. Use it when the schema or the data cannot come back:
+a dropped column or table, a lossy type change, rows changed or deleted.
+`yarn migrate:down` refuses it, so it also blocks undoing every older
+migration. To keep a lossy migration undoable, have it keep a before-image
+(a copy of the rows or columns it changes) that the down file restores from.
+
+A down file that re-inserts rows with their keys must also move the
+sequence past them (`setval`), or the next insert reuses a key.
+
+## Seeds and what CI proves
+
+For a reversible down file, the integration suite (`yarn test:integration`
+in `packages/test-harness`, the `migrations` CI job) runs, on one database:
+the chain up to the level below; the seed; the migration; the down file,
+twice; the migration again. It requires:
+
+- after the down file, the schema dump, the journal and every row of every
+  table in `public` equal what they were before the migration;
+- the second run refuses, changing nothing;
+- the migration applies again to the same schema.
+
+The seed, `migrations/down/<tag>.seed.sql`, inserts synthetic rows at the
+level below, parents first, with foreign keys on. Never copy production
+rows: this repository is public. A seed may only add rows: CI checks that it
+leaves the schema and the journal unchanged. For each migration after the
+legacy head (`LEGACY_HEAD` in the harness), CI requires that:
+
+- every existing table whose columns the migration changes, or that it
+  drops or renames, holds a seeded row;
+- a migration that changes no schema, or that runs `INSERT`, `UPDATE`,
+  `DELETE`, `TRUNCATE` or `MERGE`, changes a seeded row.
+
+A migration that only adds tables, indexes or constraints needs no seed.
+
+What this does not prove:
+
+- rows outside the seed's cases: choose rows that reach the migration's
+  predicates, joins and constraints with values it changes;
+- rows the new code writes after the migration (any down file loses the
+  values in new columns and tables), and a down file that cannot run on
+  them, such as a re-added unique key over new duplicates (say so in its
+  header);
+- tables reached only through cascades, triggers, views, functions or `DO`
+  blocks that the seed leaves empty or unchanged;
+- sequence positions, lock times on production-sized tables, and anything
+  outside the database: other services' databases, Kafka topics and
+  consumer offsets, Redis, and messages the new code consumed.
+
+## Undoing a migration
+
+Order:
+
+1. Stop everything that can start a forward migration: deploy retries and
+   any migrate step that runs before a service starts. Migrators built
+   before the migration lock do not wait for a down file.
+2. Stop the old writers that touch the tables the down file changes: its
+   DDL waits for their locks, and every query queued behind that wait
+   stalls with it.
+3. Undo migrations newest first, one per command, then deploy the older
+   code.
+
+From the service's directory, with the `POSTGRES_*` variables of the
+database to change:
+
+```sh
+yarn migrate:down <tag> --database <name>          # preview: reads only
+yarn migrate:down <tag> --database <name> --apply  # runs the down file
+```
+
+It refuses unless the connection is to `<name>`, `<tag>` is the newest
+applied migration, and its journal row holds the hash of this service's
+`migrations/<tag>.sql`; on a refusal it prints the newest applied migration.
+With `--apply` it holds the migration lock from those checks through the
+down file, so a forward migrator of this release waits and then applies
+what the down file left. Each lock wait is bounded at 10 s and each
+statement at 60 s; `PGOPTIONS` cannot lift either. If the connection drops
+after `--apply`, run the preview again: it shows the head as it is now.
+
+A hand run, if the command cannot be used: a fresh session, with the bounds
+set explicitly.
+
+```sh
+PGOPTIONS='-c lock_timeout=10s -c statement_timeout=60s' \
+  psql -X -v ON_ERROR_STOP=1 -d <name> -f migrations/down/<tag>.sql
+```
+
+## Repairs that need more than one migration
+
+A data repair that needs a service stopped and restarted, spans databases,
+or waits on chain state does not fit in a migration. Write it as a reviewed
+procedure, one step per database:
+
+- **Preconditions**, each a read-only query with its expected result.
+- **Preview**: a read-only query that lists the keys of the rows the step
+  changes, and their count.
+- **Change**: one transaction with `SET LOCAL lock_timeout`, the statement,
+  and a check of `ROW_COUNT` against the preview's count that raises on a
+  mismatch.
+- **Undo**: the statement that writes the saved values back, from the
+  preview's output.
+- **Done when**: the query and value that show the repair complete.

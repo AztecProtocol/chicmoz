@@ -155,7 +155,7 @@ export const downFileViolations = (
   for (const { tag } of entriesAfter(journal, legacyHead)) {
     if (!kinds.has(tag)) {
       violations.push(
-        `${dir}/${tag}.sql is missing: add one with the statements that reverse ${tag} (and a ${tag}.seed.sql when it changes columns or rows), or one whose first line is "-- irreversible: <what is lost>"`,
+        `${dir}/${tag}.sql is missing: add one with the statements that reverse ${tag} (and a ${tag}.seed.sql when it changes columns or rows), or one whose first line is "-- irreversible: <what is lost>" (docs/migrations.md)`,
       );
     }
   }
