@@ -76,12 +76,14 @@ migration. To keep a lossy migration undoable, have it keep a before-image
 (a copy of the rows or columns it changes) that the down file restores from.
 
 A down file that re-inserts rows with their keys must also move the
-sequence past them, or the next insert reuses a key. Only ever raise it:
-`setval` is not rolled back, so a value it lowered would outlast a down file
-that failed after it.
+sequence past them, or the next insert reuses a key. Move it only when the
+next value would collide, and only up: `setval` is not rolled back, so any
+other change would outlast a down file that failed after it.
 
 ```sql
-SELECT setval('"t_id_seq"', GREATEST((SELECT max("id") FROM "t"), (SELECT last_value FROM "t_id_seq")));
+SELECT setval('"t_id_seq"', m)
+  FROM (SELECT max("id") AS m FROM "t") AS t, "t_id_seq" AS s
+ WHERE m >= s.last_value + s.is_called::int;
 ```
 
 ## Seeds and what CI proves
@@ -105,10 +107,11 @@ that:
 
 - every existing table whose columns the migration changes, or that it
   drops or renames, holds a seeded row;
-- each top-level `INSERT`, `UPDATE`, `DELETE`, `MERGE` or `WITH` statement
-  of the migration writes a row on the seeded database (CI runs the
-  migration once more, in a transaction it rolls back, and counts each
-  statement's rows);
+- each top-level `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` or `WITH`
+  statement of the migration changes a row on the seeded database (CI runs
+  the migration once more on a copy of it and compares every row before and
+  after each such statement; a read-only `WITH` fails this, and has no place
+  in a migration);
 - a migration that changes no schema changes a seeded row.
 
 A migration that only adds tables, indexes or constraints needs no seed.
@@ -122,9 +125,8 @@ What this does not prove:
   them, such as a re-added unique key over new duplicates (say so in its
   header);
 - tables reached only through cascades, triggers, views, functions or `DO`
-  blocks that the seed leaves empty or unchanged; a `TRUNCATE`, or a write
-  inside a `DO` block, is checked only in a migration that changes no
-  schema;
+  blocks that the seed leaves empty or unchanged; a write inside a `DO`
+  block is checked only in a migration that changes no schema;
 - sequence positions, lock times on production-sized tables, and anything
   outside the database: other services' databases, Kafka topics and
   consumer offsets, Redis, and messages the new code consumed.
@@ -168,12 +170,12 @@ fresh sessions with the same settings:
 ```sh
 export PGHOST=<host> PGPORT=<port> PGUSER=<role> PGDATABASE=<name>
 export PGOPTIONS='-c lock_timeout=10s -c statement_timeout=60s -c search_path=public -c standard_conforming_strings=on'
-psql -X -c 'SELECT current_database(), created_at, hash FROM drizzle.__drizzle_migrations ORDER BY created_at DESC, id DESC LIMIT 1'
+psql -X -c 'SELECT current_database(), created_at, count(*), array_agg(hash) FROM drizzle.__drizzle_migrations GROUP BY created_at ORDER BY created_at DESC LIMIT 1'
 sha256sum migrations/<tag>.sql
 ```
 
-The newest row must have the `when` of `<tag>` in `meta/_journal.json` and
-the hash `sha256sum` printed. Then:
+It must show the `when` of `<tag>` in `meta/_journal.json`, a count of 1,
+and the hash `sha256sum` printed. Then:
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 -f migrations/down/<tag>.sql
