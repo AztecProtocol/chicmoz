@@ -124,9 +124,9 @@ Order:
 1. Stop everything that can start a forward migration: deploy retries and
    any migrate step that runs before a service starts. Migrators built
    before the migration lock do not wait for a down file.
-2. Stop the old writers that touch the tables the down file changes: its
-   DDL waits for their locks, and every query queued behind that wait
-   stalls with it.
+2. Stop the services that write the tables the down file changes: its DDL
+   waits for their locks, and every query queued behind that wait stalls
+   with it.
 3. Undo migrations newest first, one per command, then deploy the older
    code.
 
@@ -138,21 +138,33 @@ yarn migrate:down <tag> --database <name>          # preview: reads only
 yarn migrate:down <tag> --database <name> --apply  # runs the down file
 ```
 
-It refuses unless the connection is to `<name>`, `<tag>` is the newest
-applied migration, and its journal row holds the hash of this service's
-`migrations/<tag>.sql`; on a refusal it prints the newest applied migration.
-With `--apply` it holds the migration lock from those checks through the
-down file, so a forward migrator of this release waits and then applies
-what the down file left. Each lock wait is bounded at 10 s and each
-statement at 60 s; `PGOPTIONS` cannot lift either. If the connection drops
-after `--apply`, run the preview again: it shows the head as it is now.
+It prints the host and port it connected to. It refuses unless the
+connection is to `<name>`, `<tag>` is the newest applied migration, and its
+journal row holds the hash of this service's `migrations/<tag>.sql`; on a
+refusal about the journal it prints the newest applied migration. With
+`--apply` it holds the migration lock from those checks through the down
+file, so a forward migrator of this release waits and then applies what the
+down file left. Each lock wait is bounded at 10 s and each statement at
+60 s, the search path is `public` and `standard_conforming_strings` is on;
+`PGOPTIONS` can change none of these. If it fails after sending the down
+file without knowing whether it committed, it says so: run the preview
+again, which shows the head as it is now.
 
-A hand run, if the command cannot be used: a fresh session, with the bounds
-set explicitly.
+A hand run, if the command cannot be used, makes the same checks by hand, in
+fresh sessions with the same settings:
 
 ```sh
-PGOPTIONS='-c lock_timeout=10s -c statement_timeout=60s' \
-  psql -X -v ON_ERROR_STOP=1 -d <name> -f migrations/down/<tag>.sql
+export PGHOST=<host> PGPORT=<port> PGUSER=<role> PGDATABASE=<name>
+export PGOPTIONS='-c lock_timeout=10s -c statement_timeout=60s -c search_path=public -c standard_conforming_strings=on'
+psql -X -c 'SELECT current_database(), created_at, hash FROM drizzle.__drizzle_migrations ORDER BY created_at DESC, id DESC LIMIT 1'
+sha256sum migrations/<tag>.sql
+```
+
+The newest row must have the `when` of `<tag>` in `meta/_journal.json` and
+the hash `sha256sum` printed. Then:
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -f migrations/down/<tag>.sql
 ```
 
 ## Repairs that need more than one migration

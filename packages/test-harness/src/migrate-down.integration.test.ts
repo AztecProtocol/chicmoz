@@ -1,6 +1,11 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { reversibleDownFile } from "@chicmoz-pkg/postgres-helper/migration-files";
+import {
+  MIGRATION_LOCK_SQL,
+  MIGRATION_UNLOCK_SQL,
+  reversibleDownFile,
+} from "@chicmoz-pkg/postgres-helper";
+import pg from "pg";
 import { expect, inject, it } from "vitest";
 import {
   appliedMigrations,
@@ -69,6 +74,26 @@ const writeService = (name: string, { variant = "", count = 2 } = {}) => {
   return { dir, migrations };
 };
 
+/** Whether a session in `database` waits for a lock while running a query LIKE `pattern`, polled for up to 10 s. */
+const waitsForLock = async (
+  probe: pg.Client,
+  database: string,
+  pattern: string,
+) => {
+  for (let i = 0; i < 200; i++) {
+    const { rows } = await probe.query(
+      `SELECT 1 FROM pg_stat_activity
+        WHERE datname = $1 AND wait_event_type = 'Lock' AND query LIKE $2`,
+      [database, pattern],
+    );
+    if (rows.length > 0) {
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return false;
+};
+
 it("undoes only the newest migration of the named database, through the built entrypoint", async () => {
   if (!existsSync(SCRIPT)) {
     throw new Error(
@@ -78,7 +103,11 @@ it("undoes only the newest migration of the named database, through the built en
   const svc = writeService("svc");
   const other = writeService("other", { variant: "\n-- another file" });
   const below = writeService("below", { count: 1 });
-  const [db, otherDb, belowDb] = ["down_cli", "down_cli_other", "down_cli_below"];
+  const [db, otherDb, belowDb] = [
+    "down_cli",
+    "down_cli_other",
+    "down_cli_below",
+  ];
   await Promise.all(
     [db, otherDb, belowDb].map((name) => createDatabase(stack, name)),
   );
@@ -86,8 +115,11 @@ it("undoes only the newest migration of the named database, through the built en
   await migrateDir(stack, otherDb, other.migrations, "other");
   await migrateDir(stack, belowDb, below.migrations, "below");
 
-  // Always this service's files; the database comes from POSTGRES_DB_NAME.
-  const run = (database: string, args: string[]) =>
+  const run = (
+    database: string,
+    args: string[],
+    env: Record<string, string> = {},
+  ) =>
     runNode(
       SCRIPT,
       svc.dir,
@@ -98,6 +130,7 @@ it("undoes only the newest migration of the named database, through the built en
         POSTGRES_ADMIN: stack.env.POSTGRES_ADMIN,
         POSTGRES_PASSWORD: stack.env.POSTGRES_PASSWORD,
         POSTGRES_DB_NAME: database,
+        ...env,
       },
       args,
     );
@@ -115,14 +148,23 @@ it("undoes only the newest migration of the named database, through the built en
   expect(preview.output).toContain("Preview only: nothing changed.");
   await expectUnchanged(preview.output);
 
-  const wrongName = await run(db, ["0001_column", "--database", otherDb, "--apply"]);
+  const wrongName = await run(db, [
+    "0001_column",
+    "--database",
+    otherDb,
+    "--apply",
+  ]);
   expect(wrongName.code).toBe(1);
-  expect(wrongName.output).toContain(`Connected to database ${db}, not ${otherDb}.`);
+  expect(wrongName.output).toContain(
+    `Connected to database ${db}, not ${otherDb}.`,
+  );
   await expectUnchanged(wrongName.output);
 
   const notNewest = await run(db, ["0000_gap", "--database", db, "--apply"]);
   expect(notNewest.code).toBe(1);
-  expect(notNewest.output).toContain("0000_gap is not the newest applied migration");
+  expect(notNewest.output).toContain(
+    "0000_gap is not the newest applied migration",
+  );
   expect(notNewest.output).toContain(`created_at ${WHEN + 1}`);
   await expectUnchanged(notNewest.output);
 
@@ -135,21 +177,44 @@ it("undoes only the newest migration of the named database, through the built en
   expect(otherService.code).toBe(1);
   expect(otherService.output).toContain("has another hash");
 
-  const applied = await run(db, apply);
+  // PGOPTIONS cannot move the reverse statements off public.
+  const applied = await run(db, apply, {
+    PGOPTIONS: "-c search_path=pg_catalog",
+  });
   expect(applied.code, applied.output).toBe(0);
   const belowSchema = await dumpSchema(stack, belowDb);
   const belowJournal = await appliedMigrations(stack, belowDb);
   expect(await dumpSchema(stack, db)).toBe(belowSchema);
   expect(await appliedMigrations(stack, db)).toEqual(belowJournal);
 
-  // Under the session lock, the second waits for the first and then finds nothing to undo.
+  // The run takes the lock before its checks: another session holding it
+  // undoes the migration meanwhile, so the run then finds nothing to undo.
   await migrateDir(stack, db, svc.migrations, "svc again");
-  const both = await Promise.all([run(db, apply), run(db, apply)]);
-  const outputs = both.map(({ output }) => output).join("\n");
-  expect(both.map(({ code }) => code).sort(), outputs).toEqual([0, 1]);
-  const refused = both.find(({ code }) => code === 1)?.output ?? "";
-  expect(refused).toContain("0001_column is not applied here");
-  expect(refused).toContain(`Newest applied migration: created_at ${WHEN},`);
+  const holder = new pg.Client({
+    host: stack.env.POSTGRES_IP,
+    port: Number(stack.env.POSTGRES_PORT),
+    user: stack.env.POSTGRES_ADMIN,
+    password: stack.env.POSTGRES_PASSWORD,
+    database: db,
+  });
+  await holder.connect();
+  try {
+    await holder.query(MIGRATION_LOCK_SQL);
+    const late = run(db, apply);
+    expect(await waitsForLock(holder, db, "%pg_advisory_lock(%")).toBe(true);
+    await holder.query(
+      readFileSync(join(svc.migrations, "down", "0001_column.sql"), "utf8"),
+    );
+    await holder.query(MIGRATION_UNLOCK_SQL);
+    const refused = await late;
+    expect(refused.code, refused.output).toBe(1);
+    expect(refused.output).toContain("0001_column is not applied here");
+    expect(refused.output).toContain(
+      `Newest applied migration: created_at ${WHEN},`,
+    );
+  } finally {
+    await holder.end();
+  }
   expect(await dumpSchema(stack, db)).toBe(belowSchema);
   expect(await appliedMigrations(stack, db)).toEqual(belowJournal);
 });

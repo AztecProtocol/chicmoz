@@ -13,7 +13,10 @@ import { parseDownFile, parseJournal } from "./migration-files.js";
 import { MIGRATION_LOCK_SQL, MIGRATION_UNLOCK_SQL } from "./migration-lock.js";
 
 const MIGRATIONS = "./migrations";
-const STATEMENT_TIMEOUT = "60s";
+// Last in the options, so PGOPTIONS can change none of them: a bound, and the
+// search path and string syntax that down files are parsed and tested under.
+const PINNED =
+  "-c statement_timeout=60s -c search_path=public -c standard_conforming_strings=on";
 const USAGE = "usage: yarn migrate:down <tag> --database <name> [--apply]";
 
 const argsSchema = z.object({
@@ -74,47 +77,51 @@ const describeHead = (head: Head) =>
 const hasCode = (e: unknown, code: string): boolean =>
   typeof e === "object" && e !== null && "code" in e && e.code === code;
 
-/** Refuses unless `db` is `database` and its newest applied migration is `when`, with `hash`. */
+type JournalState = {
+  head_created_at: string | null;
+  head_hash: string | null;
+  newer: number;
+  hashes: string[];
+};
+
+/** Refuses unless the newest applied migration is `when`, with `hash`; one statement, so one snapshot. */
 const checkTarget = async (
   db: NodePgDatabase,
   target: { tag: string; database: string; when: number; hash: string },
 ): Promise<Head> => {
-  const [{ name }] = (
-    await db.execute<{ name: string }>(sql`SELECT current_database() AS name`)
-  ).rows;
-  let head: Head;
+  let state: JournalState;
   try {
-    head = await readHead(db);
+    [state] = (
+      await db.execute<JournalState>(
+        sql`SELECT (SELECT created_at::text FROM "drizzle"."__drizzle_migrations" ORDER BY created_at DESC, id DESC LIMIT 1) AS head_created_at,
+                   (SELECT hash FROM "drizzle"."__drizzle_migrations" ORDER BY created_at DESC, id DESC LIMIT 1) AS head_hash,
+                   (SELECT count(*)::int FROM "drizzle"."__drizzle_migrations" WHERE "created_at" > ${target.when}) AS newer,
+                   ARRAY(SELECT hash FROM "drizzle"."__drizzle_migrations" WHERE "created_at" = ${target.when}) AS hashes`,
+      )
+    ).rows;
   } catch (e) {
     if (hasCode(e, "42P01") || hasCode(e, "3F000")) {
-      throw new Refusal(`${name} has no migration journal.`);
+      throw new Refusal(`${target.database} has no migration journal.`);
     }
     throw e;
   }
+  const head: Head =
+    state.head_created_at === null || state.head_hash === null
+      ? undefined
+      : { created_at: state.head_created_at, hash: state.head_hash };
   const refuse = (why: string) => new Refusal(`${why} ${describeHead(head)}`);
-  if (name !== target.database) {
-    throw refuse(`Connected to database ${name}, not ${target.database}.`);
-  }
-  const [{ newer }] = (
-    await db.execute<{ newer: number }>(
-      sql`SELECT count(*)::int AS newer FROM "drizzle"."__drizzle_migrations" WHERE "created_at" > ${target.when}`,
-    )
-  ).rows;
-  if (newer > 0) {
+  if (state.newer > 0) {
     throw refuse(
-      `${target.tag} is not the newest applied migration: undo the ${newer} newer first.`,
+      `${target.tag} is not the newest applied migration: undo the ${state.newer} newer first.`,
     );
   }
-  const { rows } = await db.execute<{ hash: string }>(
-    sql`SELECT hash FROM "drizzle"."__drizzle_migrations" WHERE "created_at" = ${target.when}`,
-  );
-  if (rows.length !== 1) {
+  if (state.hashes.length !== 1) {
     throw refuse(
-      `${target.tag} is not applied here: ${rows.length} journal rows have created_at ${target.when}.`,
+      `${target.tag} is not applied here: ${state.hashes.length} journal rows have created_at ${target.when}.`,
     );
   }
   // The name catches another network's database; the hash, another service's.
-  if (rows[0].hash !== target.hash) {
+  if (state.hashes[0] !== target.hash) {
     throw refuse(
       `The journal row at ${target.when} has another hash: this database did not run this service's ${target.tag}.`,
     );
@@ -126,7 +133,7 @@ const checkTarget = async (
  * `yarn migrate:down <tag> --database <name> [--apply]`, run from a service's
  * directory against the database its POSTGRES_* variables name. Previews the
  * down file of the newest applied migration; with `--apply`, runs it. Never
- * rejects: a refusal or a failure exits 1.
+ * rejects: a refusal or a failure sets exit code 1.
  */
 export async function runMigrationDown(argv: readonly string[]): Promise<void> {
   let code = 0;
@@ -160,8 +167,7 @@ export async function runMigrationDown(argv: readonly string[]): Promise<void> {
     pool = new pg.Pool({
       ...dbCredentials,
       max: 1,
-      // Last, so PGOPTIONS can lift neither bound.
-      options: `${migratorOptions(process.env.PGOPTIONS)} -c statement_timeout=${STATEMENT_TIMEOUT}`,
+      options: `${migratorOptions(process.env.PGOPTIONS)} ${PINNED}`,
     });
     pool.on("error", (e) => {
       console.error(`🐘 Idle connection failed: ${e.message}`);
@@ -175,6 +181,17 @@ export async function runMigrationDown(argv: readonly string[]): Promise<void> {
     let reusable = false;
     try {
       const db = drizzle(client);
+      // Before the lock, so a wrong database is neither waited on nor locked.
+      const [{ name }] = (
+        await db.execute<{ name: string }>(
+          sql`SELECT current_database() AS name`,
+        )
+      ).rows;
+      if (name !== args.database) {
+        throw new Refusal(
+          `Connected to database ${name}, not ${args.database}.`,
+        );
+      }
       if (args.apply) {
         // Held from the checks through the file, whose own lock this session then already holds.
         await db.execute(sql.raw(MIGRATION_LOCK_SQL));
@@ -182,7 +199,7 @@ export async function runMigrationDown(argv: readonly string[]): Promise<void> {
       const head = await checkTarget(db, { ...args, when: entry.when, hash });
       console.log(
         [
-          `Database: ${args.database}`,
+          `Database: ${args.database} at ${dbCredentials.host}:${dbCredentials.port}`,
           `Migration: ${args.tag} (created_at ${entry.when})`,
           describeHead(head),
           `Down file ${downPath}:`,
@@ -191,6 +208,7 @@ export async function runMigrationDown(argv: readonly string[]): Promise<void> {
       );
       if (args.apply) {
         stage = "sent";
+        // With no parameters pg sends one simple query, the only kind that may hold several statements.
         await db.execute(sql.raw(text));
         stage = "committed";
         console.log(`Undid ${args.tag}. ${describeHead(await readHead(db))}`);
@@ -215,8 +233,12 @@ export async function runMigrationDown(argv: readonly string[]): Promise<void> {
     console.error(e instanceof Refusal ? `Refused. ${e.message}` : e);
     if (stage === "committed") {
       console.error("The down file had committed before this failure.");
-    } else if (stage === "sent" && !(e instanceof pg.DatabaseError)) {
-      // A server error rolls the file's one transaction back; a lost connection leaves it unknown.
+    } else if (
+      stage === "sent" &&
+      !(e instanceof pg.DatabaseError && e.severity === "ERROR")
+    ) {
+      // Only an ERROR surely rolled the file's one transaction back: after a
+      // FATAL or a lost connection, its COMMIT may have run.
       console.error(
         "The down file may have committed: run this again without --apply to see the head now.",
       );
@@ -228,5 +250,6 @@ export async function runMigrationDown(argv: readonly string[]): Promise<void> {
     console.error(e);
     code = 1;
   }
-  process.exit(code);
+  // Not process.exit, which can cut off output still flowing into a pipe.
+  process.exitCode = code;
 }
