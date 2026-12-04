@@ -60,6 +60,7 @@
     "dev": "yarn node build/src/index.js",
     "generate": "yarn build && L2_NETWORK_ID=SANDBOX drizzle-kit generate",
     "migrate": "yarn node build/scripts/migrate.js",
+    "migrate:down": "yarn node build/scripts/migrate-down.js",
     "start": "yarn node --unhandled-rejections=strict --enable-source-maps build/src/index.js",
     "lint": "yarn run lint-base --ext .ts .",
     "lint-base": "yarn run g:lint",

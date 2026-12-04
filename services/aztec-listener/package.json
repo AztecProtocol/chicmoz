@@ -44,6 +44,7 @@
     "start": "yarn node build/src/index.js",
     "generate": "yarn build && L2_NETWORK_ID=SANDBOX drizzle-kit generate",
     "migrate": "yarn node build/scripts/migrate.js",
+    "migrate:down": "yarn node build/scripts/migrate-down.js",
     "test": "vitest run",
     "test-once": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",

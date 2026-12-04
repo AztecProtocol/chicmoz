@@ -169,9 +169,14 @@ export const recordMigration = async (
   );
 };
 
-const runNode = (script: string, cwd: string, env: Record<string, string>) =>
+export const runNode = (
+  script: string,
+  cwd: string,
+  env: Record<string, string>,
+  args: readonly string[] = [],
+) =>
   new Promise<{ code: number | null; output: string }>((resolve, reject) => {
-    const child = spawn(process.execPath, [script], {
+    const child = spawn(process.execPath, [script, ...args], {
       cwd,
       env,
       timeout: 120_000,
