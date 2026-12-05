@@ -109,15 +109,18 @@ that:
 - every existing table whose columns the migration changes, or that it
   drops or renames, holds a seeded row;
 - each top-level `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` or `WITH`
-  statement of the migration changes a row on the seeded database (CI runs
-  the migration once more on a copy of it and compares every row, temporary
-  tables included, before and after each such statement; a read-only `WITH`
-  fails this, and has no place in a migration). There, each statement of a
-  breakpoint chunk that holds one runs as its own command, so a function
-  with a `BEGIN ATOMIC` body needs a `--> statement-breakpoint` between it
-  and such a statement;
+  statement of the migration stands alone between `--> statement-breakpoint`
+  lines and changes a row on the seeded database (CI runs the migration once
+  more on a copy of it, one command per breakpoint chunk as Drizzle does, and
+  compares every row, temporary tables included, before and after each such
+  chunk; a read-only `WITH` fails this, and has no place in a migration);
+- every existing table such a statement changes holds a seeded row;
 - a migration that changes no schema changes a seeded row.
 
+Statements inside a `BEGIN ATOMIC` function body are read as top-level
+ones, so give a function a dollar-quoted body. The copy lacks database
+settings (`ALTER DATABASE … SET`), so CI refuses a seed or an older
+migration that sets one.
 A migration that only adds tables, indexes or constraints needs no seed.
 
 What this does not prove:
@@ -131,6 +134,8 @@ What this does not prove:
 - tables reached only through cascades, triggers, views, functions or `DO`
   blocks that the seed leaves empty or unchanged; a write inside a `DO`
   block is checked only in a migration that changes no schema;
+- a down file's deletes and updates in tables the seed leaves empty and the
+  migration does not write;
 - sequence positions, lock times on production-sized tables, and anything
   outside the database: other services' databases, Kafka topics and
   consumer offsets, Redis, and messages the new code consumed.
