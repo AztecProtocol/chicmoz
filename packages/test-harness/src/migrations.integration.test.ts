@@ -13,6 +13,7 @@ import { isDeepStrictEqual } from "node:util";
 import { reversibleDownFile } from "@chicmoz-pkg/postgres-helper/migration-files";
 import { describe, expect, inject, it } from "vitest";
 import {
+  BREAKPOINT,
   LEGACY_HEAD,
   MIGRATING_SERVICES,
   type MigratingService,
@@ -25,11 +26,13 @@ import {
   resolveMigrationsBase,
   seedFile,
   writeMigrationsUpTo,
+  writesSharingAChunk,
 } from "./migrations.js";
 import {
   appliedMigrations,
   assertDeclaredSchemaExists,
   createDatabase,
+  dryRunWrites,
   dumpColumns,
   dumpData,
   dumpSchema,
@@ -37,7 +40,6 @@ import {
   recordMigration,
   runMigrateEntrypoint,
   runSqlFile,
-  statementsChangingNoRow,
 } from "./postgres.js";
 import { REPO_ROOT } from "./repo.js";
 import { attach } from "./stack.js";
@@ -138,7 +140,15 @@ const proveDown = async (p: DownProof) => {
   }
 
   const upText = readFileSync(p.up, "utf8");
-  const idle = p.floor ? await statementsChangingNoRow(stack, db, upText) : [];
+  if (p.floor) {
+    expect(
+      writesSharingAChunk(upText),
+      `${label}: these row writes share a breakpoint chunk with other statements; put a "${BREAKPOINT}" line before and after each`,
+    ).toEqual([]);
+  }
+  const dry = p.floor
+    ? await dryRunWrites(stack, db, upText)
+    : { idle: [], written: [] };
   await migrateDir(stack, db, p.target, label);
   const upJournal = await appliedMigrations(stack, db);
   // Proves the up ran: a skipped data-only up would leave the schema as it was.
@@ -163,8 +173,15 @@ const proveDown = async (p: DownProof) => {
       `${label}: the up changes the columns of these tables, or drops them; seed a row in each`,
     ).toEqual([]);
     expect(
-      idle,
+      dry.idle,
       `${label}: these statements of the up change no row on the seeded database; seed rows they change`,
+    ).toEqual([]);
+    // Else a down that deletes every row of such a table looks exact.
+    expect(
+      dry.written.filter(
+        (table) => Object.hasOwn(seeded, table) && seeded[table].length === 0,
+      ),
+      `${label}: the up writes rows of these tables, which the seed left empty; seed a row in each`,
     ).toEqual([]);
     if (applied === belowSchema) {
       expect(
@@ -380,7 +397,7 @@ const writeSyntheticChain = (name: string, up: string, belowSql = "") => {
 
 const RESET = `UPDATE "gap" SET "n" = 0;`;
 const ADD_COLUMN = `ALTER TABLE "gap" ADD COLUMN "m" integer;`;
-const BACKFILL = `${ADD_COLUMN}\nUPDATE "gap" SET "m" = "n" WHERE "n" < 0;`;
+const BACKFILL = `${ADD_COLUMN}\n${BREAKPOINT}\nUPDATE "gap" SET "m" = "n" WHERE "n" < 0;`;
 const DROP_COLUMN = `ALTER TABLE "gap" DROP COLUMN IF EXISTS "m";`;
 
 type SyntheticCase = {
@@ -417,7 +434,7 @@ it.for<SyntheticCase>([
     // The added column changes every row's text, and the update still writes
     // a row version: only the rows compared around the update show it.
     name: "refuses an update that changes no seeded value beside a column it adds",
-    up: `${ADD_COLUMN}\n${RESET}`,
+    up: `${ADD_COLUMN}\n${BREAKPOINT}\n${RESET}`,
     reverse: DROP_COLUMN,
     seed: `INSERT INTO "gap" VALUES (1, 0);`,
     error: /these statements of the up change no row on the seeded database/,
@@ -441,7 +458,9 @@ it.for<SyntheticCase>([
     // settings; one named pg_class shadows an unqualified catalog read.
     name: "accepts an up that stages rows in a temporary table under the session's settings",
     up: `CREATE TEMP TABLE "pg_class" ("id" integer) ON COMMIT DROP;
+${BREAKPOINT}
 INSERT INTO "pg_class" SELECT "id" FROM "gap" WHERE current_setting('DateStyle') <> 'ISO, YMD';
+${BREAKPOINT}
 UPDATE "gap" SET "n" = 0 FROM "pg_class" WHERE "gap"."id" = "pg_class"."id";`,
     reverse: `UPDATE "gap" SET "n" = 7 WHERE "id" = 1;`,
     seed: `INSERT INTO "gap" VALUES (1, 7);`,
@@ -452,12 +471,33 @@ UPDATE "gap" SET "n" = 0 FROM "pg_class" WHERE "gap"."id" = "pg_class"."id";`,
     belowSql: `CREATE TABLE "serial" ("id" serial PRIMARY KEY);`,
     up: `INSERT INTO "serial" DEFAULT VALUES;`,
     reverse: `DELETE FROM "serial" WHERE "id" = 1;`,
+    seed: `INSERT INTO "serial" VALUES (100);`,
+  },
+  {
+    // As one command, both statements read one statement_timestamp() and the
+    // DELETE removes nothing; as two, it removes the row just stamped.
+    name: "refuses a row write that shares its breakpoint chunk",
+    belowSql: `CREATE TABLE "queue" ("id" integer PRIMARY KEY, "expires_at" timestamptz);`,
+    up: `UPDATE "queue" SET "expires_at" = statement_timestamp() WHERE "expires_at" IS NULL;
+DELETE FROM "queue" WHERE "expires_at" < statement_timestamp();`,
+    reverse: `UPDATE "queue" SET "expires_at" = NULL WHERE "id" = 1;`,
+    seed: `INSERT INTO "queue" VALUES (1, NULL);`,
+    error: /share a breakpoint chunk/,
+  },
+  {
+    // Else a down that deletes every row of it looks exact.
+    name: "refuses an up that inserts into a table the seed left empty",
+    up: `INSERT INTO "gap" VALUES (5, 5);`,
+    reverse: `DELETE FROM "gap";`,
+    error: /which the seed left empty/,
   },
   {
     // The second update reads where TimeZone came from, which reading rows must not change.
     name: "accepts writes that depend on the session's own settings and their sources",
     up: `SET LOCAL "DateStyle" = 'SQL, DMY';
+${BREAKPOINT}
 UPDATE "gap" SET "n" = 1 WHERE current_setting('DateStyle') = 'SQL, DMY';
+${BREAKPOINT}
 UPDATE "gap" SET "n" = 2 WHERE (SELECT "source" FROM pg_settings WHERE "name" = 'TimeZone') <> 'session';`,
     reverse: `UPDATE "gap" SET "n" = 7 WHERE "id" = 1;`,
     seed: `INSERT INTO "gap" VALUES (1, 7);`,

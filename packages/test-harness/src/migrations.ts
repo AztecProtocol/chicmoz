@@ -15,6 +15,7 @@ import {
   type Journal,
   parseDownFile,
   parseJournal,
+  splitStatements,
 } from "@chicmoz-pkg/postgres-helper/migration-files";
 import { REPO_ROOT, git } from "./repo.js";
 
@@ -98,10 +99,24 @@ const ROW_WRITES = new Set([
   "WITH",
 ]);
 
-/** Whether `statement`, a `scanStatements` text, is a row write the floor counts. */
+/** Whether `statement`, from `splitStatements`, is a row write the floor counts. */
 export const writesRows = (statement: string): boolean =>
   // Letters only: `UPDATE"t"` needs no space after its keyword.
   ROW_WRITES.has((/^[A-Za-z]+/.exec(statement)?.[0] ?? "").toUpperCase());
+
+/** What Drizzle splits a migration at; it sends each chunk as one command. */
+export const BREAKPOINT = "--> statement-breakpoint";
+
+/**
+ * The row writes of `up` that share their breakpoint chunk with another
+ * statement. The dry run reads rows only between chunks, and a statement
+ * split into its own command reads its own `statement_timestamp()`.
+ */
+export const writesSharingAChunk = (up: string): string[] =>
+  up.split(BREAKPOINT).flatMap((chunk) => {
+    const statements = splitStatements(chunk);
+    return statements.length > 1 ? statements.filter(writesRows) : [];
+  });
 
 /** Journal entries after `legacyHead`: each must ship a down file. */
 export const entriesAfter = (

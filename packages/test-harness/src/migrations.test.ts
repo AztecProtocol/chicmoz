@@ -1,6 +1,7 @@
 import { splitStatements } from "@chicmoz-pkg/postgres-helper/migration-files";
 import { describe, expect, it } from "vitest";
 import {
+  BREAKPOINT,
   MIGRATING_SERVICES,
   OUT_OF_ORDER_ENTRIES,
   appliedMigrationChanges,
@@ -11,6 +12,7 @@ import {
   readJournal,
   resolveMigrationsBase,
   writesRows,
+  writesSharingAChunk,
 } from "./migrations.js";
 
 describe("migration journal", () => {
@@ -117,6 +119,16 @@ DO $$ BEGIN CREATE TYPE "e" AS ENUM ('a'); EXCEPTION WHEN duplicate_object THEN 
     `TRUNCATE"u"`,
     `WITH "d" AS (DELETE FROM "t" RETURNING *) INSERT INTO "u" SELECT * FROM "d"`,
   ]);
+});
+
+it("finds the row writes that share a breakpoint chunk", () => {
+  expect(
+    writesSharingAChunk(`ALTER TABLE "t" ADD COLUMN "c" integer;
+UPDATE "t" SET "c" = 1;
+${BREAKPOINT}
+-- alone
+DELETE FROM "t" WHERE "c" = 2;`),
+  ).toEqual([`UPDATE "t" SET "c" = 1`]);
 });
 
 describe("applied migrations", () => {

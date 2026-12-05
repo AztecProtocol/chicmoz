@@ -7,12 +7,12 @@ import { type NodePgDatabase, drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { IndexedColumn, PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import {
-  type Statement,
   parseJournal,
-  scanStatements,
+  splitStatements,
 } from "@chicmoz-pkg/postgres-helper/migration-files";
 import pg from "pg";
 import {
+  BREAKPOINT,
   type MigratingService,
   migrationsDir,
   writesRows,
@@ -332,32 +332,33 @@ export const dumpData = async (
   }
 };
 
-const BREAKPOINT = "--> statement-breakpoint";
+export type DryRun = {
+  /** The row writes that changed no row. */
+  idle: string[];
+  /** The tables of `public` whose rows a row write changed. */
+  written: string[];
+};
 
 /**
- * The top-level INSERT, UPDATE, DELETE, MERGE, TRUNCATE and WITH statements
- * of `up` that change no row (in `public` or a temporary table) when `up`
- * runs in one transaction on a copy of `database`: a rolled-back transaction
+ * Runs `up` as Drizzle does, one command per breakpoint chunk in one
+ * transaction, on a template copy of `database`: a rolled-back transaction
  * still moves sequences, and the real up must start where the seed left off.
- * A chunk between Drizzle's breakpoints runs as one command, as Drizzle sends
- * it, unless it holds such a statement; then each of its statements is its
- * own command, which splits a `BEGIN ATOMIC` body and gives each statement
- * its own `statement_timestamp()`. Rows are read before and after each such
- * statement, so the schema changes before it are in both reads.
+ * Rows are read before and after each chunk that holds a row write, which
+ * must be alone in its chunk (`writesSharingAChunk`), so the schema changes
+ * before it are in both reads.
  */
-export const statementsChangingNoRow = async (
+export const dryRunWrites = async (
   stack: StackInfo,
   database: string,
   up: string,
-): Promise<string[]> => {
+): Promise<DryRun> => {
   const chunks = up.split(BREAKPOINT).map((chunk) => ({
     chunk,
-    statements: scanStatements(chunk),
+    write: splitStatements(chunk).find(writesRows),
   }));
-  const writes = ({ statements }: { statements: Statement[] }) =>
-    statements.some(({ text }) => writesRows(text));
-  if (!chunks.some(writes)) {
-    return [];
+  const result: DryRun = { idle: [], written: [] };
+  if (chunks.every(({ write }) => write === undefined)) {
+    return result;
   }
   const copy = `${database.slice(0, 55)}_dry_run`;
   await createDatabase(stack, copy, { template: database });
@@ -366,26 +367,29 @@ export const statementsChangingNoRow = async (
   await client.connect();
   try {
     const db = drizzle(client);
-    const idle: string[] = [];
     await db.execute(sql`BEGIN`);
-    for (const chunk of chunks) {
-      if (!writes(chunk)) {
-        await db.execute(sql.raw(chunk.chunk));
+    for (const { chunk, write } of chunks) {
+      if (write === undefined) {
+        await db.execute(sql.raw(chunk));
         continue;
       }
-      for (const { source, text } of chunk.statements) {
-        const before = writesRows(text) ? await readDataPinned(db) : undefined;
-        await db.execute(sql.raw(source));
+      const before = await readDataPinned(db);
+      await db.execute(sql.raw(chunk));
+      const after = await readDataPinned(db);
+      if (isDeepStrictEqual(before, after)) {
+        result.idle.push(write);
+      }
+      for (const table of Object.keys(after.public)) {
         if (
-          before !== undefined &&
-          isDeepStrictEqual(before, await readDataPinned(db))
+          !isDeepStrictEqual(before.public[table], after.public[table]) &&
+          !result.written.includes(table)
         ) {
-          idle.push(text);
+          result.written.push(table);
         }
       }
     }
     await db.execute(sql`ROLLBACK`);
-    return idle;
+    return result;
   } finally {
     await client.end();
   }
