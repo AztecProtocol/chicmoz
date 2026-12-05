@@ -100,7 +100,8 @@ const ROW_WRITES = new Set([
 
 /** Whether `statement`, a `scanStatements` text, is a row write the floor counts. */
 export const writesRows = (statement: string): boolean =>
-  ROW_WRITES.has(statement.split(" ")[0].toUpperCase());
+  // Letters only: `UPDATE"t"` needs no space after its keyword.
+  ROW_WRITES.has((/^[A-Za-z]+/.exec(statement)?.[0] ?? "").toUpperCase());
 
 /** Journal entries after `legacyHead`: each must ship a down file. */
 export const entriesAfter = (

@@ -104,6 +104,8 @@ it("tells the row writes among an up's top-level statements", () => {
     splitStatements(
       `ALTER TABLE "t" ADD COLUMN "c" integer;--> statement-breakpoint
 update "t" SET "c" = 1;
+UPDATE"t" SET "c" = 2;
+TRUNCATE"u";
 WITH "d" AS (DELETE FROM "t" RETURNING *) INSERT INTO "u" SELECT * FROM "d";
 -- UPDATE in a comment
 CREATE TABLE "c" ("p" integer REFERENCES "p" ON DELETE CASCADE ON UPDATE CASCADE);
@@ -111,6 +113,8 @@ DO $$ BEGIN CREATE TYPE "e" AS ENUM ('a'); EXCEPTION WHEN duplicate_object THEN 
     ).filter(writesRows),
   ).toEqual([
     `update "t" SET "c" = 1`,
+    `UPDATE"t" SET "c" = 2`,
+    `TRUNCATE"u"`,
     `WITH "d" AS (DELETE FROM "t" RETURNING *) INSERT INTO "u" SELECT * FROM "d"`,
   ]);
 });
