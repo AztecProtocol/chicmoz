@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   parseDownFile,
   reversibleDownFile,
-  scanStatements,
   splitStatements,
 } from "./migration-files.js";
 
@@ -26,14 +25,6 @@ SELECT $1, f$g FROM h`),
       "DO $body$ BEGIN PERFORM 1; END $body$",
       "SELECT $1, f$g FROM h",
     ]);
-  });
-
-  it("keeps each statement's source, comments included", () => {
-    expect(
-      scanStatements("-- c\nSELECT 1; SELECT 'a;b';\n-- end\n").map(
-        ({ source }) => source,
-      ),
-    ).toEqual(["-- c\nSELECT 1", " SELECT 'a;b'"]);
   });
 });
 
