@@ -437,11 +437,12 @@ it.for<SyntheticCase>([
     seed: `INSERT INTO "gap" VALUES (1, -7);`,
   },
   {
-    // The dry run must read temporary tables, and run under the session's own settings.
+    // The dry run must read temporary tables, under the session's own
+    // settings; one named pg_class shadows an unqualified catalog read.
     name: "accepts an up that stages rows in a temporary table under the session's settings",
-    up: `CREATE TEMP TABLE "stage" ("id" integer) ON COMMIT DROP;
-INSERT INTO "stage" SELECT "id" FROM "gap" WHERE current_setting('DateStyle') <> 'ISO, YMD';
-UPDATE "gap" SET "n" = 0 FROM "stage" WHERE "gap"."id" = "stage"."id";`,
+    up: `CREATE TEMP TABLE "pg_class" ("id" integer) ON COMMIT DROP;
+INSERT INTO "pg_class" SELECT "id" FROM "gap" WHERE current_setting('DateStyle') <> 'ISO, YMD';
+UPDATE "gap" SET "n" = 0 FROM "pg_class" WHERE "gap"."id" = "pg_class"."id";`,
     reverse: `UPDATE "gap" SET "n" = 7 WHERE "id" = 1;`,
     seed: `INSERT INTO "gap" VALUES (1, 7);`,
   },
@@ -451,6 +452,15 @@ UPDATE "gap" SET "n" = 0 FROM "stage" WHERE "gap"."id" = "stage"."id";`,
     belowSql: `CREATE TABLE "serial" ("id" serial PRIMARY KEY);`,
     up: `INSERT INTO "serial" DEFAULT VALUES;`,
     reverse: `DELETE FROM "serial" WHERE "id" = 1;`,
+  },
+  {
+    // The second update reads where TimeZone came from, which reading rows must not change.
+    name: "accepts writes that depend on the session's own settings and their sources",
+    up: `SET LOCAL "DateStyle" = 'SQL, DMY';
+UPDATE "gap" SET "n" = 1 WHERE current_setting('DateStyle') = 'SQL, DMY';
+UPDATE "gap" SET "n" = 2 WHERE (SELECT "source" FROM pg_settings WHERE "name" = 'TimeZone') <> 'session';`,
+    reverse: `UPDATE "gap" SET "n" = 7 WHERE "id" = 1;`,
+    seed: `INSERT INTO "gap" VALUES (1, 7);`,
   },
 ])("the round trip $name", async (c, { expect }) => {
   const name = c.name.replaceAll(/\W+/g, "_").slice(0, 40);

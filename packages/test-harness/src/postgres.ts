@@ -261,18 +261,20 @@ const TEXT_OUTPUT = OUTPUT_SETTINGS.map(
 
 /**
  * `dumpData` on a connection that has the output settings, inside its
- * transaction if one is open; `temp` adds the session's temporary tables.
+ * transaction if one is open: the tables of `public`, or with `temp`, the
+ * session's temporary tables.
  */
 const readData = async (
   db: NodePgDatabase,
   { temp = false } = {},
 ): Promise<Record<string, string[]>> => {
+  // Qualified: a temporary table is looked up before pg_catalog, so one named pg_class would shadow it.
   const { rows: tables } = await db.execute<{ schema: string; name: string }>(
     sql`SELECT n.nspname AS schema, c.relname AS name
-          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
          WHERE c.relkind IN ('r', 'p')
-           AND (n.nspname = 'public' OR (${temp} AND n.oid = pg_my_temp_schema()))
-         ORDER BY 1, 2`,
+           AND ${temp ? sql`n.oid = pg_catalog.pg_my_temp_schema()` : sql`n.nspname = 'public'`}
+         ORDER BY 2`,
   );
   const data: [string, string[]][] = [];
   for (const { schema, name } of tables) {
@@ -280,42 +282,33 @@ const readData = async (
     const { rows } = await db.execute<{ row: string }>(
       sql`SELECT ROW(t.*)::text COLLATE "C" AS row FROM ${sql.identifier(schema)}.${sql.identifier(name)} AS t ORDER BY 1`,
     );
-    data.push([
-      schema === "public" ? name : `${schema}.${name}`,
-      rows.map(({ row }) => row),
-    ]);
+    data.push([name, rows.map(({ row }) => row)]);
   }
   // Not assignment into {}, where a table named __proto__ would vanish.
   return Object.fromEntries(data);
 };
 
-/** Sets the given settings for the rest of the open transaction. */
-const setLocal = (db: NodePgDatabase, settings: [string, string][]) =>
-  db.execute(
-    sql`SELECT ${sql.join(
-      settings.map(([name, value]) => sql`set_config(${name}, ${value}, true)`),
-      sql`, `,
-    )}`,
-  );
-
-/** `readData` under the output settings, which then go back to what the session had. */
+/**
+ * `readData` of `public` and of the temporary tables, under the output
+ * settings. Inside a savepoint it rolls back, so each setting gets back its
+ * value and its source.
+ */
 const readDataPinned = async (db: NodePgDatabase) => {
-  const {
-    rows: [had],
-  } = await db.execute<Record<string, string>>(
+  await db.execute(sql`SAVEPOINT read_rows`);
+  await db.execute(
     sql`SELECT ${sql.join(
       OUTPUT_SETTINGS.map(
-        ([name]) => sql`current_setting(${name}) AS ${sql.identifier(name)}`,
+        ([name, value]) => sql`pg_catalog.set_config(${name}, ${value}, true)`,
       ),
       sql`, `,
     )}`,
   );
-  await setLocal(db, OUTPUT_SETTINGS);
-  const data = await readData(db, { temp: true });
-  await setLocal(
-    db,
-    OUTPUT_SETTINGS.map(([name]) => [name, had[name]]),
-  );
+  const data = {
+    public: await readData(db),
+    temp: await readData(db, { temp: true }),
+  };
+  await db.execute(sql`ROLLBACK TO SAVEPOINT read_rows`);
+  await db.execute(sql`RELEASE SAVEPOINT read_rows`);
   return data;
 };
 
