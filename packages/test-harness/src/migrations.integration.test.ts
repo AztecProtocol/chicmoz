@@ -409,7 +409,8 @@ type SyntheticCase = {
   error?: RegExp;
 };
 
-it.for<SyntheticCase>([
+// Concurrent: each case has its own databases and folders.
+it.concurrent.for<SyntheticCase>([
   {
     name: "refuses a down that leaves the rows the up changed",
     up: RESET,
