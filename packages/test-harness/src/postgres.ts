@@ -360,6 +360,18 @@ export const dryRunWrites = async (
   if (chunks.every(({ write }) => write === undefined)) {
     return result;
   }
+  const own = await withDb(stack, "postgres", (db) =>
+    db.execute<{ setting: string }>(
+      sql`SELECT unnest(s.setconfig) AS setting
+            FROM pg_catalog.pg_db_role_setting s JOIN pg_catalog.pg_database d ON d.oid = s.setdatabase
+           WHERE d.datname = ${database}`,
+    ),
+  );
+  if (own.rows.length > 0) {
+    throw new Error(
+      `${database} has settings of its own (${own.rows.map(({ setting }) => setting).join(", ")}), which its copy for the dry run would lack`,
+    );
+  }
   const copy = `${database.slice(0, 55)}_dry_run`;
   await createDatabase(stack, copy, { template: database });
   // The session settings of the real up; readDataPinned pins output only while it reads.

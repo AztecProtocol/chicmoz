@@ -492,6 +492,17 @@ DELETE FROM "queue" WHERE "expires_at" < statement_timestamp();`,
     error: /which the seed left empty/,
   },
   {
+    // A template copy does not carry ALTER DATABASE … SET.
+    name: "refuses a database with settings of its own",
+    up: `${ADD_COLUMN}
+${BREAKPOINT}
+UPDATE "gap" SET "n" = 0 WHERE current_setting('DateStyle') <> 'ISO, DMY';`,
+    reverse: DROP_COLUMN,
+    seed: `INSERT INTO "gap" VALUES (1, 7);
+DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET "DateStyle" = %L', current_database(), 'ISO, DMY'); END $$;`,
+    error: /settings of its own/,
+  },
+  {
     // The second update reads where TimeZone came from, which reading rows must not change.
     name: "accepts writes that depend on the session's own settings and their sources",
     up: `SET LOCAL "DateStyle" = 'SQL, DMY';
