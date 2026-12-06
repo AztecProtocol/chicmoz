@@ -14,7 +14,7 @@ import {
   parseJournal,
   reversibleDownFile,
 } from "@chicmoz-pkg/postgres-helper/migration-files";
-import { type ExpectStatic, describe, expect, inject, it } from "vitest";
+import { type ExpectStatic, describe, inject, it } from "vitest";
 import {
   BREAKPOINT,
   LEGACY_HEAD,
@@ -264,7 +264,9 @@ const proveDown = async (p: DownProof, expect: ExpectStatic) => {
 };
 
 describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
-  it("build the declared schema from empty through the deploy entrypoint, and re-run as a no-op", async () => {
+  it("build the declared schema from empty through the deploy entrypoint, and re-run as a no-op", async ({
+    expect,
+  }) => {
     const db = dbName("empty", svc);
     await createDatabase(stack, db);
     await runMigrateEntrypoint(stack, svc, db);
@@ -276,6 +278,7 @@ describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
   });
 
   it("upgrade from the base commit to the same schema as a fresh database", async ({
+    expect,
     skip,
   }) => {
     const base = resolveMigrationsBase();
@@ -357,6 +360,7 @@ describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
   // Run past a newer migration, a down file that deleted its row would make
   // the next start skip its migration under the newer one's row.
   it("refuse each down file while a newer migration is applied, changing nothing", async ({
+    expect,
     skip,
   }) => {
     const targets = downTargets();
@@ -556,7 +560,7 @@ DELETE FROM "obs" WHERE "source_db" <> current_database();`,
     error: /these statements of the up change no row on the seeded database/,
   },
   {
-    // The write lands under another name; only the rows after the up show it.
+    // The write lands under another name; the table's OID ties it to the seed.
     name: "refuses an up that writes a table the seed left empty under another name",
     belowSql: `CREATE TABLE "jobs" ("id" integer);`,
     up: `ALTER TABLE "jobs" RENAME TO "jobs_stage";
