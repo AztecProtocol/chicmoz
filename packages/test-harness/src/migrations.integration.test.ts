@@ -134,7 +134,6 @@ const proveDown = async (p: DownProof, expect: ExpectStatic) => {
   await migrateDir(stack, db, p.below, `${label} below`);
   const belowSchema = await dumpSchema(stack, db);
   const belowJournal = await appliedMigrations(stack, db);
-  const belowTables = await dumpTables(stack, db);
   let seeded = await dumpData(stack, db);
   if (p.seed !== undefined) {
     const below = seeded;
@@ -145,6 +144,8 @@ const proveDown = async (p: DownProof, expect: ExpectStatic) => {
     expect(await appliedMigrations(stack, db), message).toEqual(belowJournal);
     expect(tablesMissingRows(below, seeded), message).toEqual([]);
   }
+  // After the seed: a seed that rewrites a table would look like the up did.
+  const seededTables = await dumpTables(stack, db);
 
   const upText = readFileSync(p.up, "utf8");
   let observed: Observed = { idle: [], written: [] };
@@ -195,9 +196,9 @@ const proveDown = async (p: DownProof, expect: ExpectStatic) => {
   if (p.floor) {
     const tables = await dumpTables(stack, db);
     expect(
-      Object.keys(belowTables).filter(
+      Object.keys(seededTables).filter(
         (table) =>
-          tables[table] !== belowTables[table] && seeded[table].length === 0,
+          tables[table] !== seededTables[table] && seeded[table].length === 0,
       ),
       `${label}: the up drops, renames, replaces or rewrites these tables, or changes their columns; seed a row in each`,
     ).toEqual([]);
@@ -699,6 +700,15 @@ ${BREAKPOINT}
 CREATE INDEX "gap_n" ON "gap" ("n");`,
     reverse: `DROP INDEX IF EXISTS "gap_n";`,
     error: /the up drops, renames, replaces or rewrites these tables/,
+  },
+  {
+    // The truncate gives "untouched" a new file node before the up runs.
+    name: "accepts a seed that truncates a table the up does not touch",
+    belowSql: `CREATE TABLE "untouched" ("id" integer);`,
+    up: RESET,
+    reverse: `UPDATE "gap" SET "n" = 7 WHERE "id" = 1;`,
+    seed: `INSERT INTO "gap" VALUES (1, 7);
+TRUNCATE "untouched";`,
   },
 ];
 
