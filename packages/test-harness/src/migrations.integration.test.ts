@@ -215,8 +215,8 @@ const proveDown = async (p: DownProof, expect: ExpectStatic) => {
     // blocks, functions, triggers.
     const changed = tablesThatDiffer(seeded, await dumpData(stack, db));
     // Else a down that deletes every row of such a table looks exact. A table
-    // with no entry, a partitioned one with no partition, holds no row on any
-    // database at this level.
+    // with no entry, a partitioned one with no leaf partition, holds no row on
+    // any database at this level.
     expect(
       [...new Set([...written, ...changed])].filter(
         (table) =>
@@ -738,14 +738,17 @@ CREATE TABLE "events_old" PARTITION OF "events" FOR VALUES FROM (0) TO (100);`,
     error: /the up changes or removes the catalog entries of these tables/,
   },
   {
-    // With no partition it holds no row and can take none: no seed could cover it.
-    name: "accepts an up that replaces a partitioned table with no partition",
-    belowSql: `CREATE TABLE "events" ("id" bigint) PARTITION BY RANGE ("id");`,
+    // Its only partition is partitioned too, so the tree holds no row and can
+    // take none: no seed could cover it.
+    name: "accepts an up that replaces a partitioned table with no leaf partition",
+    belowSql: `CREATE TABLE "events" ("id" bigint, "k" integer) PARTITION BY LIST ("k");
+CREATE TABLE "events_block" PARTITION OF "events" FOR VALUES IN (1) PARTITION BY RANGE ("id");`,
     up: `DROP TABLE "events";
 ${BREAKPOINT}
-CREATE TABLE "events" ("id" bigint) PARTITION BY HASH ("id");`,
+CREATE TABLE "events" ("id" bigint, "k" integer) PARTITION BY HASH ("id");`,
     reverse: `DROP TABLE "events";
-CREATE TABLE "events" ("id" bigint) PARTITION BY RANGE ("id");`,
+CREATE TABLE "events" ("id" bigint, "k" integer) PARTITION BY LIST ("k");
+CREATE TABLE "events_block" PARTITION OF "events" FOR VALUES IN (1) PARTITION BY RANGE ("id");`,
   },
   {
     name: "accepts an up that fills a partitioned table with no partition",
