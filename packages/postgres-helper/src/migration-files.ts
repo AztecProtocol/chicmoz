@@ -21,9 +21,14 @@ export const parseJournal = (json: string): Journal =>
 const DOLLAR_TAG = /^\$(?:[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$/;
 const ENDS_IDENTIFIER = /[\w$\u0080-\uffff]$/;
 const ENDS_E_PREFIX = /(^|[^\w$\u0080-\uffff])[eE]$/;
-/** Whitespace holding a line break, then a quote: the string goes on, as an escape string if it began as one. */
+/**
+ * Whitespace holding a line break, then a quote: the string goes on, as an
+ * escape string if it began as one. Before the first line break a comment
+ * runs to the line's end, so at most one can stand there: a repeated group
+ * would split a run of dashes into comments in exponentially many ways.
+ */
 const CONTINUATION =
-  /^(?:[ \t\f\v]|--[^\n\r]*)*[\n\r](?:[ \t\n\r\f\v]|--[^\n\r]*[\n\r])*'/;
+  /^[ \t\f\v]*(?:--[^\n\r]*)?[\n\r](?:[ \t\n\r\f\v]|--[^\n\r]*[\n\r])*'/;
 
 /** Index just past the quoted text that opens at `start`; `''` or `""` escapes the quote. */
 const quotedEnd = (text: string, start: number, backslashEscapes: boolean) => {

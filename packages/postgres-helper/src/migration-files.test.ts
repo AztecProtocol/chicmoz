@@ -26,6 +26,18 @@ SELECT $1, f$g FROM h`),
       "SELECT $1, f$g FROM h",
     ]);
   });
+
+  it("reads a comment of dashes after an escape string in linear time", () => {
+    const comment = `-- ${"-".repeat(40)}`;
+    for (const [text, statement] of [
+      [`SELECT E'x' ${comment}`, "SELECT E'x'"],
+      [`SELECT E'x' ${comment}\nSELECT 1`, "SELECT E'x' SELECT 1"],
+    ]) {
+      const start = performance.now();
+      expect(splitStatements(text)).toEqual([statement]);
+      expect(performance.now() - start).toBeLessThan(500);
+    }
+  });
 });
 
 describe("parseDownFile", () => {
