@@ -792,6 +792,15 @@ UPDATE "gap" SET "n" = length('QUE'
     seed: `INSERT INTO "gap" VALUES (1, 7);`,
   },
   {
+    // The deleted rows come back from "retired" without their request counts.
+    name: "refuses a CREATE TABLE AS whose WITH deletes from a table the seed left empty",
+    belowSql: `CREATE TABLE "gaps" ("id" integer PRIMARY KEY, "request_count" integer NOT NULL DEFAULT 0);`,
+    up: `CREATE TABLE "retired" AS WITH "moved" AS (DELETE FROM "gaps" WHERE "request_count" > 0 RETURNING "id") SELECT "id" FROM "moved";`,
+    reverse: `INSERT INTO "gaps" ("id") SELECT "id" FROM "retired";
+DROP TABLE "retired";`,
+    error: /no row of public\.gaps changed/,
+  },
+  {
     // The rule's NOTIFY is a bare string in the plan, beside the update's plan.
     name: "accepts an update of a table whose rule also notifies",
     belowSql: `CREATE RULE "gap_notify" AS ON UPDATE TO "gap" DO ALSO NOTIFY "gap_changed";`,

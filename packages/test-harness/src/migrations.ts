@@ -107,6 +107,23 @@ const firstWord = (statement: string) =>
 export const writesRows = (statement: string): boolean =>
   ROW_WRITES.has(firstWord(statement));
 
+// A data-modifying WITH can stand only at the top of the query, right after
+// AS; WITH NO DATA runs no query.
+const CREATE_TABLE_AS_WITH =
+  /^CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?TABLE\s[\s\S]*?\bAS\s*\(?\s*WITH\b/i;
+const NO_DATA = /\bWITH\s+NO\s+DATA$/i;
+
+/**
+ * Whether `statement`, from `splitStatements`, is a CREATE TABLE ... AS whose
+ * query starts with WITH, so its parts may write rows.
+ */
+export const createsTableAsWith = (statement: string): boolean =>
+  CREATE_TABLE_AS_WITH.test(statement) && !NO_DATA.test(statement);
+
+/** Whether the observer reads the rows around `statement`'s chunk. */
+export const observedWrite = (statement: string): boolean =>
+  writesRows(statement) || createsTableAsWith(statement);
+
 /**
  * Whether EXPLAIN accepts `statement`, a row write: every one but TRUNCATE,
  * whose tables each get a new file node and so count as touched anyway.
@@ -118,14 +135,14 @@ export const plannable = (statement: string): boolean =>
 export const BREAKPOINT = "--> statement-breakpoint";
 
 /**
- * The row writes of `up` that share their breakpoint chunk with another
+ * The observed writes of `up` that share their breakpoint chunk with another
  * statement: rows are read only between chunks, so such a write cannot be
  * checked on its own.
  */
 export const writesSharingAChunk = (up: string): string[] =>
   up.split(BREAKPOINT).flatMap((chunk) => {
     const statements = splitStatements(chunk);
-    return statements.length > 1 ? statements.filter(writesRows) : [];
+    return statements.length > 1 ? statements.filter(observedWrite) : [];
   });
 
 const TRANSACTION_CONTROL = new Set([

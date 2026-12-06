@@ -16,6 +16,7 @@ import {
   BREAKPOINT,
   type MigratingService,
   migrationsDir,
+  observedWrite,
   plannable,
   writesRows,
 } from "./migrations.js";
@@ -428,8 +429,9 @@ export type Observed = {
 
 /**
  * `migrateDir` for a folder whose one pending migration is `up`, reading
- * every row before and after each chunk of `up` that holds a row write,
- * inside the migration's own transaction. Such a write must be alone in its
+ * every row before and after each chunk of `up` that holds a row write or a
+ * CREATE TABLE ... AS WITH (`observedWrite`), inside the migration's own
+ * transaction. Such a write must be alone in its
  * chunk (`writesSharingAChunk`), so the schema changes before it are in both
  * reads. Each table it writes, by its plan, must have a changed row: one
  * statement can write several. Drizzle must send each such chunk once, in
@@ -444,7 +446,7 @@ export const migrateObserved = async (
   up: string,
 ): Promise<Observed> => {
   const writes = up.split(BREAKPOINT).flatMap((chunk, i) => {
-    const write = splitStatements(chunk).find(writesRows);
+    const write = splitStatements(chunk).find(observedWrite);
     return write === undefined
       ? []
       : [{ chunk, write, name: `chunk ${i + 1} (${write})` }];
@@ -504,7 +506,12 @@ export const migrateObserved = async (
         const before = await read("before", at.name);
         const result = await query(...args);
         const after = await read("after", at.name);
-        if (isDeepStrictEqual(before.data, after.data)) {
+        // A CREATE TABLE ... AS need change no row itself: its query may only
+        // read, and its new table may sit where the reads do not look.
+        if (
+          writesRows(at.write) &&
+          isDeepStrictEqual(before.data, after.data)
+        ) {
           observed.idle.push(at.write);
         } else {
           // A target the reads do not cover (another schema, a view, a

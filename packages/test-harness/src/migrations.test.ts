@@ -5,6 +5,7 @@ import {
   MIGRATING_SERVICES,
   OUT_OF_ORDER_ENTRIES,
   appliedMigrationChanges,
+  createsTableAsWith,
   downFileViolations,
   journalViolations,
   listSqlFiles,
@@ -119,6 +120,24 @@ DO $$ BEGIN CREATE TYPE "e" AS ENUM ('a'); EXCEPTION WHEN duplicate_object THEN 
     `UPDATE"t" SET "c" = 2`,
     `TRUNCATE"u"`,
     `WITH "d" AS (DELETE FROM "t" RETURNING *) INSERT INTO "u" SELECT * FROM "d"`,
+  ]);
+});
+
+it("tells a CREATE TABLE ... AS whose query starts with WITH", () => {
+  expect(
+    splitStatements(
+      `CREATE TABLE "a" AS WITH "d" AS (DELETE FROM "t" RETURNING *) SELECT * FROM "d";
+create temp table if not exists "b" as ( with "c" as (select 1) select * from "c" );
+CREATE UNLOGGED TABLE "c" WITH (fillfactor = 70) AS WITH "d" AS (DELETE FROM "t" RETURNING *) SELECT * FROM "d";
+CREATE TABLE "e" AS WITH "d" AS (DELETE FROM "t" RETURNING *) SELECT * FROM "d" WITH NO DATA;
+CREATE TABLE "f" AS SELECT * FROM "t";
+CREATE TABLE "g" ("h" integer GENERATED ALWAYS AS ("i" + 1) STORED);
+CREATE VIEW "v" AS WITH "c" AS (SELECT 1) SELECT * FROM "c";`,
+    ).filter(createsTableAsWith),
+  ).toEqual([
+    `CREATE TABLE "a" AS WITH "d" AS (DELETE FROM "t" RETURNING *) SELECT * FROM "d"`,
+    `create temp table if not exists "b" as ( with "c" as (select 1) select * from "c" )`,
+    `CREATE UNLOGGED TABLE "c" WITH (fillfactor = 70) AS WITH "d" AS (DELETE FROM "t" RETURNING *) SELECT * FROM "d"`,
   ]);
 });
 
