@@ -11,6 +11,7 @@ import {
   readDownFileViolations,
   readJournal,
   resolveMigrationsBase,
+  transactionControl,
   writesRows,
   writesSharingAChunk,
 } from "./migrations.js";
@@ -129,6 +130,17 @@ ${BREAKPOINT}
 -- alone
 DELETE FROM "t" WHERE "c" = 2;`),
   ).toEqual([`UPDATE "t" SET "c" = 1`]);
+});
+
+it("finds the statements that would end or open a transaction", () => {
+  expect(
+    transactionControl(`ALTER TABLE "t" ADD COLUMN "c" integer;
+${BREAKPOINT}
+COMMIT;
+start transaction;
+DO $$ BEGIN UPDATE "t" SET "c" = 1; END $$;
+CREATE FUNCTION "g"() RETURNS integer LANGUAGE sql BEGIN ATOMIC SELECT 1; END;`),
+  ).toEqual(["COMMIT", "start transaction", "END"]);
 });
 
 describe("applied migrations", () => {

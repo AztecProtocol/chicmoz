@@ -99,24 +99,47 @@ const ROW_WRITES = new Set([
   "WITH",
 ]);
 
+// Letters only: `UPDATE"t"` needs no space after its keyword.
+const firstWord = (statement: string) =>
+  (/^[A-Za-z]+/.exec(statement)?.[0] ?? "").toUpperCase();
+
 /** Whether `statement`, from `splitStatements`, is a row write the floor counts. */
 export const writesRows = (statement: string): boolean =>
-  // Letters only: `UPDATE"t"` needs no space after its keyword.
-  ROW_WRITES.has((/^[A-Za-z]+/.exec(statement)?.[0] ?? "").toUpperCase());
+  ROW_WRITES.has(firstWord(statement));
 
 /** What Drizzle splits a migration at; it sends each chunk as one command. */
 export const BREAKPOINT = "--> statement-breakpoint";
 
 /**
  * The row writes of `up` that share their breakpoint chunk with another
- * statement. The dry run reads rows only between chunks, and a statement
- * split into its own command reads its own `statement_timestamp()`.
+ * statement: rows are read only between chunks, so such a write cannot be
+ * checked on its own.
  */
 export const writesSharingAChunk = (up: string): string[] =>
   up.split(BREAKPOINT).flatMap((chunk) => {
     const statements = splitStatements(chunk);
     return statements.length > 1 ? statements.filter(writesRows) : [];
   });
+
+const TRANSACTION_CONTROL = new Set([
+  "ABORT",
+  "BEGIN",
+  "COMMIT",
+  "END",
+  "ROLLBACK",
+  "START",
+]);
+
+/**
+ * The top-level statements of `up` that would end the transaction Drizzle
+ * runs it in, or open another. A `BEGIN ATOMIC` function body is among them:
+ * its statements read as top-level ones, so its `END` closes a transaction.
+ */
+export const transactionControl = (up: string): string[] =>
+  up
+    .split(BREAKPOINT)
+    .flatMap(splitStatements)
+    .filter((statement) => TRANSACTION_CONTROL.has(firstWord(statement)));
 
 /** Journal entries after `legacyHead`: each must ship a down file. */
 export const entriesAfter = (

@@ -25,6 +25,7 @@ import {
   readJournal,
   resolveMigrationsBase,
   seedFile,
+  transactionControl,
   writeMigrationsUpTo,
   writesSharingAChunk,
 } from "./migrations.js";
@@ -142,6 +143,10 @@ const proveDown = async (p: DownProof, expect: ExpectStatic) => {
 
   const upText = readFileSync(p.up, "utf8");
   if (p.floor) {
+    expect(
+      transactionControl(upText),
+      `${label}: these statements would end Drizzle's transaction or open another`,
+    ).toEqual([]);
     expect(
       writesSharingAChunk(upText),
       `${label}: these row writes share a breakpoint chunk with other statements; put a "${BREAKPOINT}" line before and after each`,
@@ -519,6 +524,13 @@ ${BREAKPOINT}
 UPDATE "gap" SET "n" = 2 WHERE (SELECT "source" FROM pg_settings WHERE "name" = 'TimeZone') <> 'session';`,
     reverse: `UPDATE "gap" SET "n" = 7 WHERE "id" = 1;`,
     seed: `INSERT INTO "gap" VALUES (1, 7);`,
+  },
+  {
+    name: "refuses an up that commits the transaction it runs in",
+    up: `${ADD_COLUMN}\n${BREAKPOINT}\nCOMMIT;`,
+    reverse: DROP_COLUMN,
+    seed: `INSERT INTO "gap" VALUES (1, 7);`,
+    error: /these statements would end Drizzle's transaction or open another/,
   },
 ];
 
