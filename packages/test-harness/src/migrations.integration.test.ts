@@ -37,9 +37,9 @@ import {
   appliedMigrations,
   assertDeclaredSchemaExists,
   createDatabase,
-  dumpColumns,
   dumpData,
   dumpSchema,
+  dumpTables,
   migrateDir,
   migrateObserved,
   recordMigration,
@@ -134,7 +134,7 @@ const proveDown = async (p: DownProof, expect: ExpectStatic) => {
   await migrateDir(stack, db, p.below, `${label} below`);
   const belowSchema = await dumpSchema(stack, db);
   const belowJournal = await appliedMigrations(stack, db);
-  const belowColumns = await dumpColumns(stack, db);
+  const belowTables = await dumpTables(stack, db);
   let seeded = await dumpData(stack, db);
   if (p.seed !== undefined) {
     const below = seeded;
@@ -193,13 +193,13 @@ const proveDown = async (p: DownProof, expect: ExpectStatic) => {
   const applied = await dumpSchema(stack, db);
 
   if (p.floor) {
-    const columns = await dumpColumns(stack, db);
+    const tables = await dumpTables(stack, db);
     expect(
-      Object.keys(belowColumns).filter(
+      Object.keys(belowTables).filter(
         (table) =>
-          columns[table] !== belowColumns[table] && seeded[table].length === 0,
+          tables[table] !== belowTables[table] && seeded[table].length === 0,
       ),
-      `${label}: the up changes the columns of these tables, or drops them; seed a row in each`,
+      `${label}: the up drops, renames, replaces or rewrites these tables, or changes their columns; seed a row in each`,
     ).toEqual([]);
     expect(
       observed.idle,
@@ -472,7 +472,8 @@ const SYNTHETIC_CASES: SyntheticCase[] = [
     name: "refuses an up that changes the columns of a table the seed left empty",
     up: ADD_COLUMN,
     reverse: DROP_COLUMN,
-    error: /the up changes the columns of these tables/,
+    error:
+      /the up drops, renames, replaces or rewrites these tables, or changes their columns/,
   },
   {
     // The added column changes every row's text, and the update still writes
@@ -656,6 +657,48 @@ RESET ROLE;`,
     seed: `INSERT INTO "audit" VALUES (1);`,
     error:
       /the row read before chunk 2 \(INSERT INTO "audit" VALUES \(2\)\) failed: reading table audit: query would be affected by row-level security policy/,
+  },
+  {
+    // The rows stay in the archive, which the down drops.
+    name: "refuses an up that replaces a table the seed left empty",
+    belowSql: `CREATE TABLE "events" ("id" bigint);`,
+    up: `ALTER TABLE "events" RENAME TO "events_archive";
+${BREAKPOINT}
+CREATE TABLE "events" ("id" bigint);`,
+    reverse: `DROP TABLE "events_archive";`,
+    error: /the up drops, renames, replaces or rewrites these tables/,
+  },
+  {
+    // A partitioned table has no file node: only its OID shows the replacement.
+    name: "refuses an up that replaces a partitioned table the seed left empty",
+    belowSql: `CREATE TABLE "events" ("id" bigint) PARTITION BY RANGE ("id");
+CREATE TABLE "events_all" PARTITION OF "events" DEFAULT;`,
+    up: `ALTER TABLE "events" RENAME TO "events_archive";
+${BREAKPOINT}
+CREATE TABLE "events" ("id" bigint) PARTITION BY RANGE ("id");`,
+    reverse: `DROP TABLE "events_archive";
+CREATE TABLE "events_all" PARTITION OF "events" DEFAULT;`,
+    error: /the up drops, renames, replaces or rewrites these tables/,
+  },
+  {
+    // Added again, the column has a new number and none of its old values.
+    name: "refuses an up that drops and adds a column of a table the seed left empty",
+    up: `ALTER TABLE "gap" DROP COLUMN "n";
+${BREAKPOINT}
+ALTER TABLE "gap" ADD COLUMN "n" integer NOT NULL DEFAULT 0;
+${BREAKPOINT}
+CREATE INDEX "gap_n" ON "gap" ("n");`,
+    reverse: `DROP INDEX IF EXISTS "gap_n";`,
+    error: /the up drops, renames, replaces or rewrites these tables/,
+  },
+  {
+    // Rewritten to the same shape, the table has a new file node and new values.
+    name: "refuses an up that rewrites a table the seed left empty",
+    up: `ALTER TABLE "gap" ALTER COLUMN "n" TYPE integer USING "n" * 2;
+${BREAKPOINT}
+CREATE INDEX "gap_n" ON "gap" ("n");`,
+    reverse: `DROP INDEX IF EXISTS "gap_n";`,
+    error: /the up drops, renames, replaces or rewrites these tables/,
   },
 ];
 

@@ -465,26 +465,33 @@ export const migrateObserved = async (
   return observed;
 };
 
-/** Each table in `public` with its columns' names, types, nullability and defaults, in order. */
-export const dumpColumns = (
+/**
+ * Each table in `public`, by name, as the catalog has it: its OID, its file
+ * node, and each column's number, name, type, nullability and default. A
+ * replaced table has another OID, a table rewritten in place another file
+ * node (a partitioned table has none), a column dropped and added again
+ * another number.
+ */
+export const dumpTables = (
   stack: StackInfo,
   database: string,
 ): Promise<Record<string, string>> =>
   withDb(stack, database, async (db) => {
-    const { rows } = await db.execute<{ name: string; columns: string }>(
+    const { rows } = await db.execute<{ name: string; entry: string }>(
       sql`SELECT c.relname AS name,
-                 string_agg(format('%I %s%s%s', a.attname, format_type(a.atttypid, a.atttypmod),
+                 format('oid %s, file %s: ', c.oid, c.relfilenode) ||
+                 string_agg(format('%s %I %s%s%s', a.attnum, a.attname, format_type(a.atttypid, a.atttypmod),
                                    CASE WHEN a.attnotnull THEN ' not null' ELSE '' END,
                                    coalesce(' default ' || pg_get_expr(d.adbin, d.adrelid), '')),
-                            ', ' ORDER BY a.attnum) AS columns
-            FROM pg_class c
-            JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
-            JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-            LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
+                            ', ' ORDER BY a.attnum) AS entry
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+            LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
            WHERE c.relkind IN ('r', 'p')
-           GROUP BY c.relname`,
+           GROUP BY c.oid, c.relname, c.relfilenode`,
     );
-    return Object.fromEntries(rows.map(({ name, columns }) => [name, columns]));
+    return Object.fromEntries(rows.map(({ name, entry }) => [name, entry]));
   });
 
 /** `pg_dump --schema-only`, run inside the Postgres container; the fixed restrict key keeps dumps comparable. */
