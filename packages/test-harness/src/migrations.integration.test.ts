@@ -734,6 +734,16 @@ CREATE TABLE "events_old" PARTITION OF "events" FOR VALUES FROM (0) TO (100);`,
 CREATE TABLE "events_old" PARTITION OF "events" FOR VALUES FROM (0) TO (100);`,
     error: /the up drops, renames, replaces or rewrites these tables/,
   },
+  {
+    // With no partition it holds no row and can take none: no seed could cover it.
+    name: "accepts an up that replaces a partitioned table with no partition",
+    belowSql: `CREATE TABLE "events" ("id" bigint) PARTITION BY RANGE ("id");`,
+    up: `DROP TABLE "events";
+${BREAKPOINT}
+CREATE TABLE "events" ("id" bigint) PARTITION BY HASH ("id");`,
+    reverse: `DROP TABLE "events";
+CREATE TABLE "events" ("id" bigint) PARTITION BY RANGE ("id");`,
+  },
 ];
 
 // Concurrent: each case has its own databases and folders, named by its index.

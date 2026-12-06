@@ -475,7 +475,8 @@ export const migrateObserved = async (
  * table with no columns is in it too: it holds rows. A column whose type is
  * an enum, or a domain or array over one at any depth,
  * carries the enum's labels in order: renaming one changes how stored values
- * read.
+ * read. A partitioned table with no partition is left out: it holds no row
+ * and can take none, so no seed could cover it.
  */
 export const dumpTables = (
   stack: StackInfo,
@@ -512,7 +513,8 @@ export const dumpTables = (
                           WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped)) AS entry
             FROM pg_catalog.pg_class c
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
-           WHERE c.relkind IN ('r', 'p')`,
+           WHERE c.relkind = 'r'
+              OR (c.relkind = 'p' AND EXISTS (SELECT FROM pg_catalog.pg_inherits i WHERE i.inhparent = c.oid))`,
     );
     return Object.fromEntries(rows.map(({ name, entry }) => [name, entry]));
   });
