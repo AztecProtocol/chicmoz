@@ -118,6 +118,10 @@ and of the session's temporary tables. It requires that:
   with `EXPLAIN`, which plans the statement without running it; a
   `TRUNCATE`, which it cannot plan, need only change a row. A read-only
   `WITH` fails this, and has no place in a migration;
+- each `CREATE TABLE ... AS` whose query starts with `WITH` (which can
+  write) stands alone in its chunk too, and changes a row of each table
+  its `WITH` writes; it need change no row itself, and `WITH NO DATA`,
+  which runs no query, is exempt;
 - every existing table of `public` that the migration touches holds a
   seeded row;
 - a migration that changes no schema changes a seeded row.
@@ -159,10 +163,11 @@ What this does not prove:
   them, such as a re-added unique key over new duplicates (say so in its
   header);
 - writes that are not counted as row writes: `EXPLAIN ANALYZE`, `PREPARE`
-  then `EXECUTE`, `CALL`, and writes in `DO` blocks, functions, triggers
-  and cascades. CI sees only their effect on the rows after the migration,
-  so one that changes no seeded row passes unless the migration changes no
-  schema;
+  then `EXECUTE` or `CREATE TABLE ... AS EXECUTE`, `COPY (...) TO` with a
+  data-modifying query, `CALL`, and writes in `DO` blocks, functions,
+  triggers and cascades. CI sees only their effect on the rows after the
+  migration, so one that changes no seeded row passes unless the migration
+  changes no schema;
 - a down file's deletes and updates in tables the seed leaves empty and the
   migration does not write;
 - a write through a parent, which is one table written: a partition or
