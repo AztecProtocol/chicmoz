@@ -376,6 +376,10 @@ const planNode = z.object({
 });
 type PlanNode = z.infer<typeof planNode>;
 
+// A utility statement in the result, such as a rule's NOTIFY, is a bare
+// string: it has no plan and writes no table.
+const explained = z.array(z.union([z.object({ Plan: planNode }), z.string()]));
+
 /**
  * The tables the one statement in `chunk` writes, as PostgreSQL plans it
  * without running it: one ModifyTable node per data-modifying CTE and per
@@ -392,9 +396,10 @@ const writeTargets = async (
     sql.raw(`EXPLAIN (VERBOSE, FORMAT JSON)\n${chunk}`),
   );
   const raw = rows[0]?.["QUERY PLAN"];
-  const plans = z
-    .array(z.object({ Plan: planNode }))
-    .parse(typeof raw === "string" ? JSON.parse(raw) : raw);
+  const plans = explained.parse(
+    typeof raw === "string" ? JSON.parse(raw) : raw,
+  );
+  // Keyed by the pair: public."a.b" and "public.a".b join to the same text.
   const targets = new Map<string, { schema: string; name: string }>();
   const visit = (node: PlanNode): void => {
     if (node["Node Type"] === "ModifyTable") {
@@ -402,11 +407,15 @@ const writeTargets = async (
       if (schema === undefined || name === undefined) {
         throw new Error("a ModifyTable node names no table");
       }
-      targets.set(`${schema}.${name}`, { schema, name });
+      targets.set(JSON.stringify([schema, name]), { schema, name });
     }
     node.Plans?.forEach(visit);
   };
-  plans.forEach(({ Plan }) => visit(Plan));
+  for (const entry of plans) {
+    if (typeof entry !== "string") {
+      visit(entry.Plan);
+    }
+  }
   return [...targets.values()];
 };
 

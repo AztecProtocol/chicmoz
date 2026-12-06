@@ -791,6 +791,14 @@ UPDATE "gap" SET "n" = length('QUE'
     reverse: `UPDATE "gap" SET "n" = 7 WHERE "id" = 1;`,
     seed: `INSERT INTO "gap" VALUES (1, 7);`,
   },
+  {
+    // The rule's NOTIFY is a bare string in the plan, beside the update's plan.
+    name: "accepts an update of a table whose rule also notifies",
+    belowSql: `CREATE RULE "gap_notify" AS ON UPDATE TO "gap" DO ALSO NOTIFY "gap_changed";`,
+    up: `UPDATE "gap" SET "n" = 0 WHERE "id" = 1;`,
+    reverse: `UPDATE "gap" SET "n" = 7 WHERE "id" = 1;`,
+    seed: `INSERT INTO "gap" VALUES (1, 7);`,
+  },
 ];
 
 // Concurrent: each case has its own databases and folders, named by its index.
