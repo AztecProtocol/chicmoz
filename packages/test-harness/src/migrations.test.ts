@@ -129,6 +129,7 @@ it("tells a CREATE TABLE ... AS whose query starts with WITH", () => {
       `CREATE TABLE "a" AS WITH "d" AS (DELETE FROM "t" RETURNING *) SELECT * FROM "d";
 create temp table if not exists "b" as ( with "c" as (select 1) select * from "c" );
 CREATE UNLOGGED TABLE "c" WITH (fillfactor = 70) AS WITH "d" AS (DELETE FROM "t" RETURNING *) SELECT * FROM "d";
+CREATE TABLE "retired" AS ((WITH "moved" AS (DELETE FROM "gaps" WHERE "request_count" > 0 RETURNING "id") SELECT "id" FROM "moved"));
 CREATE TABLE "e" AS WITH "d" AS (DELETE FROM "t" RETURNING *) SELECT * FROM "d" WITH NO DATA;
 CREATE TABLE "f" AS SELECT * FROM "t";
 CREATE TABLE "g" ("h" integer GENERATED ALWAYS AS ("i" + 1) STORED);
@@ -138,6 +139,7 @@ CREATE VIEW "v" AS WITH "c" AS (SELECT 1) SELECT * FROM "c";`,
     `CREATE TABLE "a" AS WITH "d" AS (DELETE FROM "t" RETURNING *) SELECT * FROM "d"`,
     `create temp table if not exists "b" as ( with "c" as (select 1) select * from "c" )`,
     `CREATE UNLOGGED TABLE "c" WITH (fillfactor = 70) AS WITH "d" AS (DELETE FROM "t" RETURNING *) SELECT * FROM "d"`,
+    `CREATE TABLE "retired" AS ((WITH "moved" AS (DELETE FROM "gaps" WHERE "request_count" > 0 RETURNING "id") SELECT "id" FROM "moved"))`,
   ]);
 });
 

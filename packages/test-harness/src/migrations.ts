@@ -108,9 +108,9 @@ export const writesRows = (statement: string): boolean =>
   ROW_WRITES.has(firstWord(statement));
 
 // A data-modifying WITH can stand only at the top of the query, right after
-// AS; WITH NO DATA runs no query.
+// AS and any parentheses the grammar strips; WITH NO DATA runs no query.
 const CREATE_TABLE_AS_WITH =
-  /^CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?TABLE\s[\s\S]*?\bAS\s*\(?\s*WITH\b/i;
+  /^CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?TABLE\s[\s\S]*?\bAS\s*(?:\(\s*)*WITH\b/i;
 const NO_DATA = /\bWITH\s+NO\s+DATA$/i;
 
 /**
