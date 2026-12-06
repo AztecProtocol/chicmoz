@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { reversibleDownFile } from "@chicmoz-pkg/postgres-helper/migration-files";
-import { describe, expect, inject, it } from "vitest";
+import { type ExpectStatic, describe, expect, inject, it } from "vitest";
 import {
   BREAKPOINT,
   LEGACY_HEAD,
@@ -120,8 +120,9 @@ type DownProof = {
  * Up, down, down again and up again on one database seeded at the level
  * below. The down must restore the schema, the journal and every row, and
  * refuse its second run; the floor makes sure the up had seeded rows to change.
+ * `expect` is the test's own: concurrent tests must not share one.
  */
-const proveDown = async (p: DownProof) => {
+const proveDown = async (p: DownProof, expect: ExpectStatic) => {
   const { label, database: db } = p;
   await createDatabase(stack, db);
   await migrateDir(stack, db, p.below, `${label} below`);
@@ -287,6 +288,7 @@ describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
   const upToFolder = (test: string) => join(stack.runDir, "up-to", test);
 
   it("reverse each migration that has a down file to the schema, journal and rows below it, then apply it again", async ({
+    expect,
     skip,
   }) => {
     const targets = downTargets();
@@ -300,17 +302,20 @@ describe.concurrent.each(MIGRATING_SERVICES)("%s migrations", (svc) => {
     );
     for (const { tag, at, entries } of targets) {
       const seed = seedFile(svc, tag);
-      await proveDown({
-        label: `${svc} ${tag}`,
-        database: dbName(`reversed_${at}`, svc),
-        below: writeMigrationsUpTo(svc, at, parent),
-        target: writeMigrationsUpTo(svc, at + 1, parent),
-        up: join(migrationsDir(svc), `${tag}.sql`),
-        when: entries[at].when,
-        down: downFile(svc, tag),
-        seed: existsSync(seed) ? seed : undefined,
-        floor: needingDown.has(tag),
-      });
+      await proveDown(
+        {
+          label: `${svc} ${tag}`,
+          database: dbName(`reversed_${at}`, svc),
+          below: writeMigrationsUpTo(svc, at, parent),
+          target: writeMigrationsUpTo(svc, at + 1, parent),
+          up: join(migrationsDir(svc), `${tag}.sql`),
+          when: entries[at].when,
+          down: downFile(svc, tag),
+          seed: existsSync(seed) ? seed : undefined,
+          floor: needingDown.has(tag),
+        },
+        expect,
+      );
     }
   });
 
@@ -409,8 +414,7 @@ type SyntheticCase = {
   error?: RegExp;
 };
 
-// Concurrent: each case has its own databases and folders.
-it.concurrent.for<SyntheticCase>([
+const SYNTHETIC_CASES: SyntheticCase[] = [
   {
     name: "refuses a down that leaves the rows the up changed",
     up: RESET,
@@ -514,28 +518,37 @@ UPDATE "gap" SET "n" = 2 WHERE (SELECT "source" FROM pg_settings WHERE "name" = 
     reverse: `UPDATE "gap" SET "n" = 7 WHERE "id" = 1;`,
     seed: `INSERT INTO "gap" VALUES (1, 7);`,
   },
-])("the round trip $name", async (c, { expect }) => {
-  const name = c.name.replaceAll(/\W+/g, "_").slice(0, 40);
-  const chain = writeSyntheticChain(name, c.up, c.belowSql);
-  const down = join(chain.root, "down.sql");
-  writeFileSync(down, reversibleDownFile(SYNTHETIC_WHEN, c.reverse));
-  let seed: string | undefined;
-  if (c.seed !== undefined) {
-    seed = join(chain.root, "seed.sql");
-    writeFileSync(seed, c.seed);
-  }
-  const proof = proveDown({
-    label: name,
-    database: `synthetic_${name}`.slice(0, 63).toLowerCase(),
-    below: chain.below,
-    target: chain.target,
-    up: join(chain.target, "0001_change.sql"),
-    when: SYNTHETIC_WHEN,
-    down,
-    seed,
-    floor: true,
-  });
-  await (c.error === undefined
-    ? proof
-    : expect(proof).rejects.toThrow(c.error));
-});
+];
+
+// Concurrent: each case has its own databases and folders, named by its index.
+it.concurrent.for(SYNTHETIC_CASES.map((c, index) => ({ ...c, index })))(
+  "the round trip $index: $name",
+  async ({ index, ...c }, { expect }) => {
+    const name = `${index}_${c.name.replaceAll(/\W+/g, "_")}`.slice(0, 40);
+    const chain = writeSyntheticChain(name, c.up, c.belowSql);
+    const down = join(chain.root, "down.sql");
+    writeFileSync(down, reversibleDownFile(SYNTHETIC_WHEN, c.reverse));
+    let seed: string | undefined;
+    if (c.seed !== undefined) {
+      seed = join(chain.root, "seed.sql");
+      writeFileSync(seed, c.seed);
+    }
+    const proof = proveDown(
+      {
+        label: name,
+        database: `synthetic_${name}`.slice(0, 63).toLowerCase(),
+        below: chain.below,
+        target: chain.target,
+        up: join(chain.target, "0001_change.sql"),
+        when: SYNTHETIC_WHEN,
+        down,
+        seed,
+        floor: true,
+      },
+      expect,
+    );
+    await (c.error === undefined
+      ? proof
+      : expect(proof).rejects.toThrow(c.error));
+  },
+);
