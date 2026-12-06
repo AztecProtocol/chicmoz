@@ -627,6 +627,17 @@ ALTER TABLE "jobs_stage" RENAME TO "jobs";`,
     seed: `INSERT INTO "gap" VALUES (1, 7);`,
     error: /which the seed left empty/,
   },
+  {
+    // The second chunk is observed too, and finds no row left to change.
+    name: "refuses the second of two identical write chunks when it changes no row",
+    up: [
+      `UPDATE "gap" SET "n" = 8 WHERE "n" = 7;`,
+      `UPDATE "gap" SET "n" = 8 WHERE "n" = 7;`,
+    ].join(BREAKPOINT),
+    reverse: `UPDATE "gap" SET "n" = 7 WHERE "id" = 1;`,
+    seed: `INSERT INTO "gap" VALUES (1, 7);`,
+    error: /these statements of the up change no row on the seeded database/,
+  },
 ];
 
 // Concurrent: each case has its own databases and folders, named by its index.
