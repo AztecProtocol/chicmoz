@@ -152,6 +152,7 @@ What this does not prove:
   that reads `pg_stat_xact_*` views, or depends on when a `REPEATABLE READ`
   snapshot is taken, sees them. Deferred constraint triggers fire at commit,
   after the last read;
+- rows outside `public`: only its tables are read and compared;
 - sequence positions, lock times on production-sized tables, and anything
   outside the database: other services' databases, Kafka topics and
   consumer offsets, Redis, and messages the new code consumed.
