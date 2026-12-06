@@ -103,25 +103,31 @@ The seed, `migrations/down/<tag>.seed.sql`, inserts synthetic rows at the
 level below, parents first, with foreign keys on. Never copy production
 rows: this repository is public. A seed may only add rows: CI checks that it
 leaves the schema, the journal and every existing row unchanged. For each
-migration after the legacy head (`LEGACY_HEAD` in the harness), CI requires
-that:
+migration after the legacy head (`LEGACY_HEAD` in the harness), CI watches
+the migration as Drizzle applies it to the seeded database: between its
+breakpoint chunks, inside its transaction, CI reads every row of `public`
+and of the session's temporary tables. It requires that:
 
+- the migration has no top-level `BEGIN`, `START TRANSACTION`, `COMMIT`,
+  `END`, `ROLLBACK` or `ABORT`: Drizzle runs it in a transaction;
 - every existing table whose columns the migration changes, or that it
   drops or renames, holds a seeded row;
 - each top-level `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` or `WITH`
-  statement of the migration stands alone between `--> statement-breakpoint`
-  lines and changes a row on the seeded database (CI runs the migration once
-  more on a copy of it, one command per breakpoint chunk as Drizzle does, and
-  compares every row, temporary tables included, before and after each such
-  chunk; a read-only `WITH` fails this, and has no place in a migration);
-- every existing table such a statement changes holds a seeded row;
+  statement stands alone between `--> statement-breakpoint` lines and
+  changes a row in the reads around it (a read-only `WITH` fails this, and
+  has no place in a migration);
+- every existing table whose rows such a statement changes, or whose rows
+  differ after the migration, holds a seeded row;
 - a migration that changes no schema changes a seeded row.
 
-Statements inside a `BEGIN ATOMIC` function body are read as top-level
-ones, so give a function a dollar-quoted body. The copy lacks database
-settings (`ALTER DATABASE … SET`), so CI refuses a seed or an older
-migration that sets one.
-A migration that only adds tables, indexes or constraints needs no seed.
+A `BEGIN ATOMIC` function body is read as top-level statements, the last an
+`END` that would close the transaction, so CI refuses it: give a function a
+dollar-quoted body. A rule's parenthesised list of actions is also read as
+top-level statements, and refused if one is a row write: give each action
+its own rule. A read can fail where the migration would not, such as after
+`SET LOCAL ROLE` to a role that cannot read every table; CI then fails,
+naming the table and the chunk. A migration that only adds tables, indexes
+or constraints needs no seed.
 
 What this does not prove:
 
@@ -131,11 +137,19 @@ What this does not prove:
   values in new columns and tables), and a down file that cannot run on
   them, such as a re-added unique key over new duplicates (say so in its
   header);
-- tables reached only through cascades, triggers, views, functions or `DO`
-  blocks that the seed leaves empty or unchanged; a write inside a `DO`
-  block is checked only in a migration that changes no schema;
+- writes that are not counted as row writes: `EXPLAIN ANALYZE`, `PREPARE`
+  then `EXECUTE`, `CALL`, a rule's actions, and writes in `DO` blocks,
+  functions, triggers and cascades. CI sees only their effect on the rows
+  after the migration, so one that changes no seeded row passes unless the
+  migration changes no schema;
 - a down file's deletes and updates in tables the seed leaves empty and the
   migration does not write;
+- a deploy that applies several migrations: it runs them all in one
+  transaction, while CI proves each alone;
+- what the reads change inside the migration's transaction: a migration
+  that reads `pg_stat_xact_*` views, or depends on when a `REPEATABLE READ`
+  snapshot is taken, sees them. Deferred constraint triggers fire at commit,
+  after the last read;
 - sequence positions, lock times on production-sized tables, and anything
   outside the database: other services' databases, Kafka topics and
   consumer offsets, Redis, and messages the new code consumed.
