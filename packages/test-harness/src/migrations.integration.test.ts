@@ -10,7 +10,10 @@ import {
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { reversibleDownFile } from "@chicmoz-pkg/postgres-helper/migration-files";
+import {
+  parseJournal,
+  reversibleDownFile,
+} from "@chicmoz-pkg/postgres-helper/migration-files";
 import { type ExpectStatic, describe, expect, inject, it } from "vitest";
 import {
   BREAKPOINT,
@@ -30,14 +33,15 @@ import {
   writesSharingAChunk,
 } from "./migrations.js";
 import {
+  type Observed,
   appliedMigrations,
   assertDeclaredSchemaExists,
   createDatabase,
-  dryRunWrites,
   dumpColumns,
   dumpData,
   dumpSchema,
   migrateDir,
+  migrateObserved,
   recordMigration,
   runMigrateEntrypoint,
   runSqlFile,
@@ -142,6 +146,7 @@ const proveDown = async (p: DownProof, expect: ExpectStatic) => {
   }
 
   const upText = readFileSync(p.up, "utf8");
+  let observed: Observed = { idle: [], written: [] };
   if (p.floor) {
     expect(
       transactionControl(upText),
@@ -151,11 +156,20 @@ const proveDown = async (p: DownProof, expect: ExpectStatic) => {
       writesSharingAChunk(upText),
       `${label}: these row writes share a breakpoint chunk with other statements; put a "${BREAKPOINT}" line before and after each`,
     ).toEqual([]);
+    // The up's chunks are known by their text, so no other migration may run beside them.
+    const last = Math.max(...belowJournal.map((row) => Number(row.created_at)));
+    expect(
+      parseJournal(
+        readFileSync(join(p.target, "meta", "_journal.json"), "utf8"),
+      )
+        .entries.filter(({ when }) => when > last)
+        .map(({ when }) => when),
+      `${label}: the migration under proof must be the only one pending`,
+    ).toEqual([p.when]);
+    observed = await migrateObserved(stack, db, p.target, label, upText);
+  } else {
+    await migrateDir(stack, db, p.target, label);
   }
-  const dry = p.floor
-    ? await dryRunWrites(stack, db, upText)
-    : { idle: [], written: [] };
-  await migrateDir(stack, db, p.target, label);
   const upJournal = await appliedMigrations(stack, db);
   // Proves the up ran: a skipped data-only up would leave the schema as it was.
   expect(upJournal, `${label}: journal after the up`).toEqual(
@@ -179,12 +193,12 @@ const proveDown = async (p: DownProof, expect: ExpectStatic) => {
       `${label}: the up changes the columns of these tables, or drops them; seed a row in each`,
     ).toEqual([]);
     expect(
-      dry.idle,
+      observed.idle,
       `${label}: these statements of the up change no row on the seeded database; seed rows they change`,
     ).toEqual([]);
     // Else a down that deletes every row of such a table looks exact.
     expect(
-      dry.written.filter(
+      observed.written.filter(
         (table) => Object.hasOwn(seeded, table) && seeded[table].length === 0,
       ),
       `${label}: the up writes rows of these tables, which the seed left empty; seed a row in each`,
@@ -464,8 +478,8 @@ const SYNTHETIC_CASES: SyntheticCase[] = [
     seed: `INSERT INTO "gap" VALUES (1, -7);`,
   },
   {
-    // The dry run must read temporary tables, under the session's own
-    // settings; temporary tables named pg_class and text shadow unqualified
+    // The reads must see temporary tables and leave the session's settings
+    // alone; temporary tables named pg_class and text shadow unqualified
     // catalog names.
     name: "accepts an up that stages rows in a temporary table under the session's settings",
     up: `CREATE TEMP TABLE "pg_class" ("id" integer) ON COMMIT DROP;
@@ -478,7 +492,7 @@ UPDATE "gap" SET "n" = 0 FROM "pg_class" WHERE "gap"."id" = "pg_class"."id";`,
     seed: `INSERT INTO "gap" VALUES (1, 7);`,
   },
   {
-    // The checks run on a copy, so the up's insert takes key 1 here too.
+    // Observing runs each chunk once, so the insert takes key 1.
     name: "accepts a down that deletes the row the up inserted by its generated key",
     belowSql: `CREATE TABLE "serial" ("id" serial PRIMARY KEY);`,
     up: `INSERT INTO "serial" DEFAULT VALUES;`,
@@ -486,8 +500,7 @@ UPDATE "gap" SET "n" = 0 FROM "pg_class" WHERE "gap"."id" = "pg_class"."id";`,
     seed: `INSERT INTO "serial" VALUES (100);`,
   },
   {
-    // As one command, both statements read one statement_timestamp() and the
-    // DELETE removes nothing; as two, it removes the row just stamped.
+    // Rows are read only between chunks: neither write could be checked alone.
     name: "refuses a row write that shares its breakpoint chunk",
     belowSql: `CREATE TABLE "queue" ("id" integer PRIMARY KEY, "expires_at" timestamptz);`,
     up: `UPDATE "queue" SET "expires_at" = statement_timestamp() WHERE "expires_at" IS NULL;
@@ -504,17 +517,6 @@ DELETE FROM "queue" WHERE "expires_at" < statement_timestamp();`,
     error: /which the seed left empty/,
   },
   {
-    // A template copy does not carry ALTER DATABASE … SET.
-    name: "refuses a database with settings of its own",
-    up: `${ADD_COLUMN}
-${BREAKPOINT}
-UPDATE "gap" SET "n" = 0 WHERE current_setting('DateStyle') <> 'ISO, DMY';`,
-    reverse: DROP_COLUMN,
-    seed: `INSERT INTO "gap" VALUES (1, 7);
-DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET "DateStyle" = %L', current_database(), 'ISO, DMY'); END $$;`,
-    error: /settings of its own/,
-  },
-  {
     // The second update reads where TimeZone came from, which reading rows must not change.
     name: "accepts writes that depend on the session's own settings and their sources",
     up: `SET LOCAL "DateStyle" = 'SQL, DMY';
@@ -526,11 +528,48 @@ UPDATE "gap" SET "n" = 2 WHERE (SELECT "source" FROM pg_settings WHERE "name" = 
     seed: `INSERT INTO "gap" VALUES (1, 7);`,
   },
   {
+    // The delete reaches no row in the database it runs in; a run anywhere
+    // else would credit it.
+    name: "refuses a delete that keeps the rows of the database it runs in",
+    belowSql: `CREATE TABLE "obs" ("source_db" text);`,
+    up: `ALTER TABLE "obs" ADD COLUMN "m" integer;
+${BREAKPOINT}
+DELETE FROM "obs" WHERE "source_db" <> current_database();`,
+    reverse: `ALTER TABLE "obs" DROP COLUMN IF EXISTS "m";`,
+    seed: `INSERT INTO "obs" VALUES (current_database());`,
+    error: /these statements of the up change no row on the seeded database/,
+  },
+  {
+    name: "accepts two identical write chunks, observing each",
+    up: [
+      `UPDATE "gap" SET "n" = "n" + 1;`,
+      `UPDATE "gap" SET "n" = "n" + 1;`,
+    ].join(BREAKPOINT),
+    reverse: `UPDATE "gap" SET "n" = 7 WHERE "id" = 1;`,
+    seed: `INSERT INTO "gap" VALUES (1, 7);`,
+  },
+  {
     name: "refuses an up that commits the transaction it runs in",
     up: `${ADD_COLUMN}\n${BREAKPOINT}\nCOMMIT;`,
     reverse: DROP_COLUMN,
     seed: `INSERT INTO "gap" VALUES (1, 7);`,
     error: /these statements would end Drizzle's transaction or open another/,
+  },
+  {
+    // The update may run where the reads around it may not.
+    name: "refuses a write whose surroundings the reads cannot see",
+    belowSql: `CREATE TABLE "secret" ("id" integer);
+DO $$ BEGIN CREATE ROLE "cannot_read_secret"; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+GRANT SELECT, UPDATE ON "gap" TO "cannot_read_secret";`,
+    up: `SET LOCAL ROLE "cannot_read_secret";
+${BREAKPOINT}
+UPDATE "gap" SET "n" = 0;
+${BREAKPOINT}
+RESET ROLE;`,
+    reverse: `UPDATE "gap" SET "n" = 7 WHERE "id" = 1;`,
+    seed: `INSERT INTO "gap" VALUES (1, 7);`,
+    error:
+      /the row read before chunk 2 \(UPDATE "gap" SET "n" = 0\) failed: reading table secret: permission denied/,
   },
 ];
 

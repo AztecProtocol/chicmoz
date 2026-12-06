@@ -41,11 +41,10 @@ const withDb = async <T>(
   stack: StackInfo,
   database: string,
   use: (db: NodePgDatabase) => Promise<T>,
-  logger?: Logger,
 ): Promise<T> => {
   const pool = new pg.Pool({ ...credentials(stack, database), max: 1 });
   try {
-    return await use(drizzle(pool, { logger }));
+    return await use(drizzle(pool));
   } finally {
     await pool.end();
   }
@@ -93,15 +92,19 @@ const fileOfFailure = (folder: string, queries: readonly string[]) => {
   return "the migrator's own bookkeeping";
 };
 
+type Query = (...args: unknown[]) => unknown;
+
 /**
  * Applies the pending migrations in `folder` with Drizzle's migrator, in
  * process. A failure names the SQL file that holds the failing statement.
+ * `observe` returns the `query` Drizzle calls in place of the client's.
  */
 export const migrateDir = async (
   stack: StackInfo,
   database: string,
   folder: string,
   label: string,
+  observe?: (client: pg.Client) => Query,
 ): Promise<void> => {
   const queries: string[] = [];
   const logger: Logger = {
@@ -109,19 +112,25 @@ export const migrateDir = async (
       queries.push(q);
     },
   };
+  // A client, not a pool: given a pool, Drizzle runs its transaction on a
+  // client it checks out, out of `observe`'s reach; given anything else, it
+  // calls only `query`.
+  const client = new pg.Client(credentials(stack, database));
+  await client.connect();
   try {
-    await withDb(
-      stack,
-      database,
-      (db) => migrate(db, { migrationsFolder: folder }),
-      logger,
-    );
+    const session =
+      observe === undefined
+        ? client
+        : ({ query: observe(client) } as unknown as pg.Client);
+    await migrate(drizzle(session, { logger }), { migrationsFolder: folder });
   } catch (e) {
     throw new Error(
       `${label}: ${fileOfFailure(folder, queries)} failed: ${
         (e as Error).message
       }`,
     );
+  } finally {
+    await client.end();
   }
 };
 
@@ -280,9 +289,12 @@ const readData = async (
   const data: [string, string[]][] = [];
   for (const { schema, name } of tables) {
     // ROW(t.*), not t: a column named t would stand in for the row.
-    const { rows } = await db.execute<{ row: string }>(
-      sql`SELECT ROW(t.*)::pg_catalog.text COLLATE pg_catalog."C" AS row FROM ${sql.identifier(schema)}.${sql.identifier(name)} AS t ORDER BY 1`,
-    );
+    const query = sql`SELECT ROW(t.*)::pg_catalog.text COLLATE pg_catalog."C" AS row FROM ${sql.identifier(schema)}.${sql.identifier(name)} AS t ORDER BY 1`;
+    const { rows } = await db
+      .execute<{ row: string }>(query)
+      .catch((e: Error) => {
+        throw new Error(`reading table ${name}: ${e.message}`);
+      });
     data.push([name, rows.map(({ row }) => row)]);
   }
   // Not assignment into {}, where a table named __proto__ would vanish.
@@ -333,7 +345,7 @@ export const dumpData = async (
   }
 };
 
-export type DryRun = {
+export type Observed = {
   /** The row writes that changed no row. */
   idle: string[];
   /** The tables of `public` whose rows a row write changed. */
@@ -341,71 +353,93 @@ export type DryRun = {
 };
 
 /**
- * Runs `up` as Drizzle does, one command per breakpoint chunk in one
- * transaction, on a template copy of `database`: a rolled-back transaction
- * still moves sequences, and the real up must start where the seed left off.
- * Rows are read before and after each chunk that holds a row write, which
- * must be alone in its chunk (`writesSharingAChunk`), so the schema changes
- * before it are in both reads.
+ * `migrateDir` for a folder whose one pending migration is `up`, reading
+ * every row before and after each chunk of `up` that holds a row write,
+ * inside the migration's own transaction. Such a write must be alone in its
+ * chunk (`writesSharingAChunk`), so the schema changes before it are in both
+ * reads. Drizzle must send each such chunk once, in order, as it does
+ * (`dialect.migrate`): `{ name, text }` with no parameters, through `query`.
  */
-export const dryRunWrites = async (
+export const migrateObserved = async (
   stack: StackInfo,
   database: string,
+  folder: string,
+  label: string,
   up: string,
-): Promise<DryRun> => {
-  const chunks = up.split(BREAKPOINT).map((chunk) => ({
-    chunk,
-    write: splitStatements(chunk).find(writesRows),
-  }));
-  const result: DryRun = { idle: [], written: [] };
-  if (chunks.every(({ write }) => write === undefined)) {
-    return result;
-  }
-  const own = await withDb(stack, "postgres", (db) =>
-    db.execute<{ setting: string }>(
-      sql`SELECT unnest(s.setconfig) AS setting
-            FROM pg_catalog.pg_db_role_setting s JOIN pg_catalog.pg_database d ON d.oid = s.setdatabase
-           WHERE d.datname = ${database}`,
-    ),
-  );
-  if (own.rows.length > 0) {
+): Promise<Observed> => {
+  const writes = up.split(BREAKPOINT).flatMap((chunk, i) => {
+    const write = splitStatements(chunk).find(writesRows);
+    return write === undefined
+      ? []
+      : [{ chunk, write, name: `chunk ${i + 1} (${write})` }];
+  });
+  const observed: Observed = { idle: [], written: [] };
+  let next = 0;
+  await migrateDir(stack, database, folder, label, (client) => {
+    const query = client.query.bind(client) as Query;
+    // Reads go to the client itself, so they never reach the observer.
+    const db = drizzle(client);
+    const read = (when: string, chunk: string) =>
+      readDataPinned(db).catch((e: Error) => {
+        throw new Error(`the row read ${when} ${chunk} failed: ${e.message}`);
+      });
+    return (...args) => {
+      const [config, values] = args;
+      if (
+        args.some((arg) => typeof arg === "function") ||
+        (typeof config === "object" &&
+          config !== null &&
+          ("submit" in config || "callback" in config))
+      ) {
+        throw new Error(
+          "Drizzle sent a query with a callback or a submittable, which the observer does not read",
+        );
+      }
+      const text =
+        typeof config === "object" && config !== null && "text" in config
+          ? config.text
+          : undefined;
+      if (
+        !(
+          values === undefined ||
+          (Array.isArray(values) && values.length === 0)
+        ) ||
+        !writes.some(({ chunk }) => chunk === text)
+      ) {
+        return query(...args);
+      }
+      if (next === writes.length || writes[next].chunk !== text) {
+        throw new Error(
+          `Drizzle sent a write chunk out of order or twice: ${String(text)}`,
+        );
+      }
+      const at = writes[next];
+      next += 1;
+      return (async () => {
+        const before = await read("before", at.name);
+        const result = await query(...args);
+        const after = await read("after", at.name);
+        if (isDeepStrictEqual(before, after)) {
+          observed.idle.push(at.write);
+        }
+        for (const table of Object.keys(after.public)) {
+          if (
+            !isDeepStrictEqual(before.public[table], after.public[table]) &&
+            !observed.written.includes(table)
+          ) {
+            observed.written.push(table);
+          }
+        }
+        return result;
+      })();
+    };
+  });
+  if (next < writes.length) {
     throw new Error(
-      `${database} has settings of its own (${own.rows.map(({ setting }) => setting).join(", ")}), which its copy for the dry run would lack`,
+      `${label}: Drizzle never sent ${writes[next].name} as the observer expects`,
     );
   }
-  const copy = `${database.slice(0, 55)}_dry_run`;
-  await createDatabase(stack, copy, { template: database });
-  // The session settings of the real up; readDataPinned pins output only while it reads.
-  const client = new pg.Client(credentials(stack, copy));
-  await client.connect();
-  try {
-    const db = drizzle(client);
-    await db.execute(sql`BEGIN`);
-    for (const { chunk, write } of chunks) {
-      if (write === undefined) {
-        await db.execute(sql.raw(chunk));
-        continue;
-      }
-      const before = await readDataPinned(db);
-      await db.execute(sql.raw(chunk));
-      const after = await readDataPinned(db);
-      if (isDeepStrictEqual(before, after)) {
-        result.idle.push(write);
-      }
-      for (const table of Object.keys(after.public)) {
-        if (
-          !isDeepStrictEqual(before.public[table], after.public[table]) &&
-          !result.written.includes(table)
-        ) {
-          result.written.push(table);
-        }
-      }
-    }
-    await db.execute(sql`ROLLBACK`);
-    return result;
-  } finally {
-    await client.end();
-  }
+  return observed;
 };
 
 /** Each table in `public` with its columns' names, types, nullability and defaults, in order. */
