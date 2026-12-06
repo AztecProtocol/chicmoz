@@ -460,9 +460,11 @@ const SYNTHETIC_CASES: SyntheticCase[] = [
   },
   {
     // The dry run must read temporary tables, under the session's own
-    // settings; one named pg_class shadows an unqualified catalog read.
+    // settings; temporary tables named pg_class and text shadow unqualified
+    // catalog names.
     name: "accepts an up that stages rows in a temporary table under the session's settings",
     up: `CREATE TEMP TABLE "pg_class" ("id" integer) ON COMMIT DROP;
+CREATE TEMP TABLE "text" ("id" integer) ON COMMIT DROP;
 ${BREAKPOINT}
 INSERT INTO "pg_class" SELECT "id" FROM "gap" WHERE current_setting('DateStyle') <> 'ISO, YMD';
 ${BREAKPOINT}

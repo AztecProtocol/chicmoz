@@ -268,7 +268,8 @@ const readData = async (
   db: NodePgDatabase,
   { temp = false } = {},
 ): Promise<Record<string, string[]>> => {
-  // Qualified: a temporary table is looked up before pg_catalog, so one named pg_class would shadow it.
+  // Qualified: tables and types are looked up in the temporary schema before
+  // pg_catalog, so a temporary table named pg_class or text would shadow them.
   const { rows: tables } = await db.execute<{ schema: string; name: string }>(
     sql`SELECT n.nspname AS schema, c.relname AS name
           FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -280,7 +281,7 @@ const readData = async (
   for (const { schema, name } of tables) {
     // ROW(t.*), not t: a column named t would stand in for the row.
     const { rows } = await db.execute<{ row: string }>(
-      sql`SELECT ROW(t.*)::text COLLATE "C" AS row FROM ${sql.identifier(schema)}.${sql.identifier(name)} AS t ORDER BY 1`,
+      sql`SELECT ROW(t.*)::pg_catalog.text COLLATE pg_catalog."C" AS row FROM ${sql.identifier(schema)}.${sql.identifier(name)} AS t ORDER BY 1`,
     );
     data.push([name, rows.map(({ row }) => row)]);
   }
