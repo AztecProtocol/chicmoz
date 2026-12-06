@@ -660,12 +660,13 @@ RESET ROLE;`,
       /the row read before chunk 2 \(INSERT INTO "audit" VALUES \(2\)\) failed: reading table audit: query would be affected by row-level security policy/,
   },
   {
-    // The rows stay in the archive, which the down drops.
+    // The rows stay in the archive, which the down drops. A table with no
+    // columns still holds rows.
     name: "refuses an up that replaces a table the seed left empty",
-    belowSql: `CREATE TABLE "events" ("id" bigint);`,
+    belowSql: `CREATE TABLE "events" ();`,
     up: `ALTER TABLE "events" RENAME TO "events_archive";
 ${BREAKPOINT}
-CREATE TABLE "events" ("id" bigint);`,
+CREATE TABLE "events" ();`,
     reverse: `DROP TABLE "events_archive";`,
     error: /the up drops, renames, replaces or rewrites these tables/,
   },

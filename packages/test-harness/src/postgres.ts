@@ -470,7 +470,7 @@ export const migrateObserved = async (
  * node, and each column's number, name, type, nullability and default. A
  * replaced table has another OID, a table rewritten in place another file
  * node (a partitioned table has none), a column dropped and added again
- * another number.
+ * another number. A table with no columns is in it too: it holds rows.
  */
 export const dumpTables = (
   stack: StackInfo,
@@ -479,17 +479,17 @@ export const dumpTables = (
   withDb(stack, database, async (db) => {
     const { rows } = await db.execute<{ name: string; entry: string }>(
       sql`SELECT c.relname AS name,
-                 format('oid %s, file %s: ', c.oid, c.relfilenode) ||
-                 string_agg(format('%s %I %s%s%s', a.attnum, a.attname, format_type(a.atttypid, a.atttypmod),
-                                   CASE WHEN a.attnotnull THEN ' not null' ELSE '' END,
-                                   coalesce(' default ' || pg_get_expr(d.adbin, d.adrelid), '')),
-                            ', ' ORDER BY a.attnum) AS entry
+                 format('oid %s, file %s: %s', c.oid, c.relfilenode,
+                        (SELECT string_agg(format('%s %I %s%s%s', a.attnum, a.attname, format_type(a.atttypid, a.atttypmod),
+                                                  CASE WHEN a.attnotnull THEN ' not null' ELSE '' END,
+                                                  coalesce(' default ' || pg_get_expr(d.adbin, d.adrelid), '')),
+                                           ', ' ORDER BY a.attnum)
+                           FROM pg_catalog.pg_attribute a
+                           LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                          WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped)) AS entry
             FROM pg_catalog.pg_class c
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
-            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-            LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
-           WHERE c.relkind IN ('r', 'p')
-           GROUP BY c.oid, c.relname, c.relfilenode`,
+           WHERE c.relkind IN ('r', 'p')`,
     );
     return Object.fromEntries(rows.map(({ name, entry }) => [name, entry]));
   });
