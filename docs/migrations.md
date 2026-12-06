@@ -110,26 +110,41 @@ and of the session's temporary tables. It requires that:
 
 - the migration has no top-level `BEGIN`, `START TRANSACTION`, `COMMIT`,
   `END`, `ROLLBACK` or `ABORT`: Drizzle runs it in a transaction;
-- every existing table whose columns the migration changes, or that it
-  drops, renames, replaces or rewrites, holds a seeded row (a column dropped
-  and added again counts as changed);
 - each top-level `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` or `WITH`
   statement stands alone between `--> statement-breakpoint` lines and
   changes a row in the reads around it (a read-only `WITH` fails this, and
   has no place in a migration);
-- every existing table whose rows such a statement changes, or whose rows
-  differ after the migration, holds a seeded row;
+- every existing table of `public` that the migration touches holds a
+  seeded row;
 - a migration that changes no schema changes a seeded row.
+
+CI counts an existing table as touched when:
+
+- its catalog entry differs after the migration or is gone. The entry is
+  the table's OID, file node, parents in order and partition bound, and for
+  each column its number, name, type, nullability, default or generation
+  expression and, when the type is an enum or a domain or array over one,
+  the enum's labels in order. So a table dropped, renamed, replaced,
+  rewritten, detached or moved to another schema or parent counts, as does
+  a column added, dropped (even if added again) or changed, and an enum
+  value added or renamed;
+- a row write changed its rows;
+- or its rows differ after the migration, which catches writes no chunk
+  shows: `DO` blocks, functions, triggers, cascades.
+
+A partitioned table with no partition is never counted: no database at
+that level holds a row of it, and no seed can give it one.
 
 A `BEGIN ATOMIC` function body is read as top-level statements, the last an
 `END` that would close the transaction, so CI refuses it: give a function a
 dollar-quoted body. A rule's parenthesised list of actions is also read as
 top-level statements, and refused if one is a row write: give each action
 its own rule. A read can fail where the migration would not, such as after
-`SET LOCAL ROLE` to a role that cannot read every table, or whose reads
-row-level security would filter (the reads run with `row_security` off);
-CI then fails, naming the table and the chunk. A migration that only adds
-tables, indexes or constraints needs no seed.
+`SET LOCAL ROLE` to a role that cannot read every table. The reads run with
+`row_security` off, so a read fails on any table with row-level security
+enabled that the reading role does not bypass, even under a policy that
+filters nothing. CI then fails, naming the table and the chunk. A migration
+that only adds tables, indexes or constraints needs no seed.
 
 What this does not prove:
 
@@ -146,6 +161,27 @@ What this does not prove:
   migration changes no schema;
 - a down file's deletes and updates in tables the seed leaves empty and the
   migration does not write;
+- what makes the rows of a table the seed left empty read differently, or
+  leave its reads, without touching it as above:
+  - a column whose type is or wraps a composite type, or another table's
+    row type, whose attributes the migration adds or drops: a dropped
+    attribute's values are gone even if it is added back;
+  - an enum inside a composite or range type, whose values the migration
+    renames;
+  - a base type whose output function changes, such as an extension's
+    after `ALTER EXTENSION ... UPDATE`;
+  - `regclass` and the other `reg*` types, which print the current name of
+    the object they point to, and a bare number once it is dropped;
+  - a child table outside `public` that the migration detaches: only tables
+    in `public` have entries;
+- rules: a rule changes what later writes do, not the rows a table holds,
+  so adding or dropping one does not touch the table. An `ON SELECT` rule,
+  the kind that changes reads, turns only an empty table into a view, which
+  counts as gone;
+- foreign tables, views and materialized views: they have no entry and are
+  not read, except a foreign table's rows through a parent in `public`;
+- database and role settings (`ALTER DATABASE ... SET`,
+  `ALTER ROLE ... SET`): the schema dump leaves them out;
 - a deploy that applies several migrations: it runs them all in one
   transaction, while CI proves each alone;
 - what the reads change inside the migration's transaction: a migration
