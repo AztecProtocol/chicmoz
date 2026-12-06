@@ -729,9 +729,12 @@ ALTER TABLE "jobs" ALTER COLUMN "status" TYPE "status"
   },
   {
     // Detached, the partition's rows leave "events"; the down drops them.
+    // "events_new" stays, so "events" keeps a leaf and an unchanged entry:
+    // only the parents and bound of "events_old" show the detach.
     name: "refuses an up that detaches a partition the seed left empty",
     belowSql: `CREATE TABLE "events" ("id" bigint) PARTITION BY RANGE ("id");
-CREATE TABLE "events_old" PARTITION OF "events" FOR VALUES FROM (0) TO (100);`,
+CREATE TABLE "events_old" PARTITION OF "events" FOR VALUES FROM (0) TO (100);
+CREATE TABLE "events_new" PARTITION OF "events" FOR VALUES FROM (100) TO (200);`,
     up: `ALTER TABLE "events" DETACH PARTITION "events_old";`,
     reverse: `DROP TABLE "events_old";
 CREATE TABLE "events_old" PARTITION OF "events" FOR VALUES FROM (0) TO (100);`,
