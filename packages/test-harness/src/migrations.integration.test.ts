@@ -755,6 +755,16 @@ ${BREAKPOINT}
 INSERT INTO "events" VALUES (1);`,
     reverse: `DROP TABLE "events_0";`,
   },
+  {
+    // Only its parents change: the child's rows leave "events"; the down drops them.
+    name: "refuses an up that takes a table the seed left empty out of its parent",
+    belowSql: `CREATE TABLE "events" ("id" bigint);
+CREATE TABLE "events_old" () INHERITS ("events");`,
+    up: `ALTER TABLE "events_old" NO INHERIT "events";`,
+    reverse: `DROP TABLE "events_old";
+CREATE TABLE "events_old" () INHERITS ("events");`,
+    error: /the up drops, renames, replaces or rewrites these tables/,
+  },
 ];
 
 // Concurrent: each case has its own databases and folders, named by its index.
