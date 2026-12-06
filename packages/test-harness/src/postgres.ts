@@ -321,13 +321,14 @@ export const tableOids = (
 /**
  * `readData` of `public` and of the temporary tables, under the output
  * settings, and `readOids`. Inside a savepoint it rolls back, so each setting
- * gets back its value and its source.
+ * gets back its value and its source. With row security off, a read that a
+ * policy would filter fails instead of seeing no change.
  */
 const readDataPinned = async (db: NodePgDatabase) => {
   await db.execute(sql`SAVEPOINT read_rows`);
   await db.execute(
     sql`SELECT ${sql.join(
-      OUTPUT_SETTINGS.map(
+      [...OUTPUT_SETTINGS, ["row_security", "off"]].map(
         ([name, value]) => sql`pg_catalog.set_config(${name}, ${value}, true)`,
       ),
       sql`, `,

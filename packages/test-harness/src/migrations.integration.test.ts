@@ -638,6 +638,25 @@ ALTER TABLE "jobs_stage" RENAME TO "jobs";`,
     seed: `INSERT INTO "gap" VALUES (1, 7);`,
     error: /these statements of the up change no row on the seeded database/,
   },
+  {
+    // Under the role, row security hides every row of "audit" from the reads.
+    name: "refuses a write whose rows row security hides from the reads",
+    belowSql: `CREATE TABLE "audit" ("id" integer);
+ALTER TABLE "audit" ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN CREATE ROLE "writes_audit"; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+GRANT SELECT, INSERT ON "audit" TO "writes_audit";
+GRANT SELECT ON "gap" TO "writes_audit";
+CREATE POLICY "audit_insert" ON "audit" FOR INSERT TO "writes_audit" WITH CHECK (true);`,
+    up: `SET LOCAL ROLE "writes_audit";
+${BREAKPOINT}
+INSERT INTO "audit" VALUES (2);
+${BREAKPOINT}
+RESET ROLE;`,
+    reverse: `DELETE FROM "audit" WHERE "id" = 2;`,
+    seed: `INSERT INTO "audit" VALUES (1);`,
+    error:
+      /the row read before chunk 2 \(INSERT INTO "audit" VALUES \(2\)\) failed: reading table audit: query would be affected by row-level security policy/,
+  },
 ];
 
 // Concurrent: each case has its own databases and folders, named by its index.
