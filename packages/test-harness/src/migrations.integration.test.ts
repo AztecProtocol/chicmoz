@@ -202,9 +202,10 @@ const proveDown = async (p: DownProof, expect: ExpectStatic) => {
       ),
       `${label}: the up changes or removes the catalog entries of these tables (docs/migrations.md lists their parts); seed a row in each`,
     ).toEqual([]);
+    // Listed in the message too: a long statement prints as "Array(1)".
     expect(
       observed.idle,
-      `${label}: these statements of the up change no row on the seeded database; seed rows they change`,
+      `${label}: these statements of the up change no row on the seeded database, or no row of a table they write; seed rows they change: ${observed.idle.join(" | ")}`,
     ).toEqual([]);
     // A table the up created has no OID from the seed.
     const written = observed.written.flatMap(
@@ -763,6 +764,19 @@ CREATE TABLE "events_old" () INHERITS ("events");`,
     reverse: `DROP TABLE "events_old";
 CREATE TABLE "events_old" () INHERITS ("events");`,
     error: /the up changes or removes the catalog entries of these tables/,
+  },
+  {
+    // The CTE runs in full though nothing reads it; the down restores only l2.
+    name: "refuses a statement that writes a table the seed left empty beside a seeded one",
+    belowSql: `CREATE TABLE "l1_open_gap" ("id" integer PRIMARY KEY, "request_count" integer NOT NULL DEFAULT 0);
+CREATE TABLE "l2_open_gap" ("id" integer PRIMARY KEY, "request_count" integer NOT NULL DEFAULT 0);`,
+    seed: `INSERT INTO "l2_open_gap" VALUES (1, 7);`,
+    up: `CREATE TABLE "gap_backup" AS SELECT "id", "request_count" FROM "l2_open_gap";
+${BREAKPOINT}
+WITH "l1" AS (UPDATE "l1_open_gap" SET "request_count" = 0 WHERE "request_count" > 0) UPDATE "l2_open_gap" SET "request_count" = 0 WHERE "request_count" > 0;`,
+    reverse: `UPDATE "l2_open_gap" AS t SET "request_count" = b."request_count" FROM "gap_backup" AS b WHERE b."id" = t."id";
+DROP TABLE "gap_backup";`,
+    error: /no row of public\.l1_open_gap changed/,
   },
 ];
 

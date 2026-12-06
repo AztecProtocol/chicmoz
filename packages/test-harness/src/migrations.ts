@@ -107,6 +107,13 @@ const firstWord = (statement: string) =>
 export const writesRows = (statement: string): boolean =>
   ROW_WRITES.has(firstWord(statement));
 
+/**
+ * Whether EXPLAIN accepts `statement`, a row write: every one but TRUNCATE,
+ * whose tables each get a new file node and so count as touched anyway.
+ */
+export const plannable = (statement: string): boolean =>
+  firstWord(statement) !== "TRUNCATE";
+
 /** What Drizzle splits a migration at; it sends each chunk as one command. */
 export const BREAKPOINT = "--> statement-breakpoint";
 

@@ -11,10 +11,12 @@ import {
   splitStatements,
 } from "@chicmoz-pkg/postgres-helper/migration-files";
 import pg from "pg";
+import { z } from "zod";
 import {
   BREAKPOINT,
   type MigratingService,
   migrationsDir,
+  plannable,
   writesRows,
 } from "./migrations.js";
 import { REPO_ROOT } from "./repo.js";
@@ -364,8 +366,49 @@ export const dumpData = async (
   }
 };
 
+const planNode = z.object({
+  "Node Type": z.string(),
+  "Relation Name": z.string().optional(),
+  Schema: z.string().optional(),
+  get Plans() {
+    return z.array(planNode).optional();
+  },
+});
+type PlanNode = z.infer<typeof planNode>;
+
+/**
+ * The tables `statement` writes, as PostgreSQL plans it without running it:
+ * one ModifyTable node per data-modifying CTE and per rule action. A write
+ * through a parent names only the parent.
+ */
+const writeTargets = async (
+  db: NodePgDatabase,
+  statement: string,
+): Promise<{ schema: string; name: string }[]> => {
+  const { rows } = await db.execute<{ "QUERY PLAN": unknown }>(
+    sql.raw(`EXPLAIN (VERBOSE, FORMAT JSON) ${statement}`),
+  );
+  const raw = rows[0]?.["QUERY PLAN"];
+  const plans = z
+    .array(z.object({ Plan: planNode }))
+    .parse(typeof raw === "string" ? JSON.parse(raw) : raw);
+  const targets = new Map<string, { schema: string; name: string }>();
+  const visit = (node: PlanNode): void => {
+    if (node["Node Type"] === "ModifyTable") {
+      const { Schema: schema, "Relation Name": name } = node;
+      if (schema === undefined || name === undefined) {
+        throw new Error("a ModifyTable node names no table");
+      }
+      targets.set(`${schema}.${name}`, { schema, name });
+    }
+    node.Plans?.forEach(visit);
+  };
+  plans.forEach(({ Plan }) => visit(Plan));
+  return [...targets.values()];
+};
+
 export type Observed = {
-  /** The row writes that changed no row. */
+  /** The row writes that changed no row, or no row of a table they write. */
   idle: string[];
   /** The `pg_class` OIDs of the tables of `public` whose rows a row write changed. */
   written: string[];
@@ -376,8 +419,10 @@ export type Observed = {
  * every row before and after each chunk of `up` that holds a row write,
  * inside the migration's own transaction. Such a write must be alone in its
  * chunk (`writesSharingAChunk`), so the schema changes before it are in both
- * reads. Drizzle must send each such chunk once, in order, as it does
- * (`dialect.migrate`): `{ name, text }` with no parameters, through `query`.
+ * reads. Each table it writes, by its plan, must have a changed row: one
+ * statement can write several. Drizzle must send each such chunk once, in
+ * order, as it does (`dialect.migrate`): `{ name, text }` with no
+ * parameters, through `query`.
  */
 export const migrateObserved = async (
   stack: StackInfo,
@@ -402,6 +447,14 @@ export const migrateObserved = async (
       readDataPinned(db).catch((e: Error) => {
         throw new Error(`the row read ${when} ${chunk} failed: ${e.message}`);
       });
+    // EXPLAIN takes the locks the statement's own planning takes, and an
+    // error it raises the statement would raise: no savepoint needed.
+    const plan = ({ write, name }: (typeof writes)[number]) =>
+      plannable(write)
+        ? writeTargets(db, write).catch((e: Error) => {
+            throw new Error(`planning ${name} failed: ${e.message}`);
+          })
+        : Promise.resolve([]);
     return (...args) => {
       const [config, values] = args;
       if (
@@ -435,11 +488,32 @@ export const migrateObserved = async (
       const at = writes[next];
       next += 1;
       return (async () => {
+        const targets = await plan(at);
         const before = await read("before", at.name);
         const result = await query(...args);
         const after = await read("after", at.name);
         if (isDeepStrictEqual(before.data, after.data)) {
           observed.idle.push(at.write);
+        } else {
+          // A target the reads do not cover (another schema, a view, a
+          // foreign table) has no rows to compare.
+          for (const { schema, name } of targets) {
+            const rows =
+              schema === "public"
+                ? "public"
+                : schema === "pg_temp"
+                  ? "temp"
+                  : undefined;
+            if (
+              rows !== undefined &&
+              Object.hasOwn(after.data[rows], name) &&
+              isDeepStrictEqual(before.data[rows][name], after.data[rows][name])
+            ) {
+              observed.idle.push(
+                `${at.write} (no row of ${schema}.${name} changed)`,
+              );
+            }
+          }
         }
         for (const table of Object.keys(after.data.public)) {
           const oid = after.oids[table];
