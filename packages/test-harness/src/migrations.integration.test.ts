@@ -196,16 +196,19 @@ const proveDown = async (p: DownProof, expect: ExpectStatic) => {
       observed.idle,
       `${label}: these statements of the up change no row on the seeded database; seed rows they change`,
     ).toEqual([]);
+    // The tables that differ after the up add writes no chunk shows: DO
+    // blocks, functions, triggers, a table renamed away and back.
+    const changed = tablesThatDiffer(seeded, await dumpData(stack, db));
     // Else a down that deletes every row of such a table looks exact.
     expect(
-      observed.written.filter(
+      [...new Set([...observed.written, ...changed])].filter(
         (table) => Object.hasOwn(seeded, table) && seeded[table].length === 0,
       ),
       `${label}: the up writes rows of these tables, which the seed left empty; seed a row in each`,
     ).toEqual([]);
     if (applied === belowSchema) {
       expect(
-        tablesThatDiffer(seeded, await dumpData(stack, db)),
+        changed,
         `${label}: the up changes no schema and no seeded row; seed rows that it changes`,
       ).not.toEqual([]);
     }
@@ -538,6 +541,24 @@ DELETE FROM "obs" WHERE "source_db" <> current_database();`,
     reverse: `ALTER TABLE "obs" DROP COLUMN IF EXISTS "m";`,
     seed: `INSERT INTO "obs" VALUES (current_database());`,
     error: /these statements of the up change no row on the seeded database/,
+  },
+  {
+    // The write lands under another name; only the rows after the up show it.
+    name: "refuses an up that writes a table the seed left empty under another name",
+    belowSql: `CREATE TABLE "jobs" ("id" integer);`,
+    up: `ALTER TABLE "jobs" RENAME TO "jobs_stage";
+${BREAKPOINT}
+INSERT INTO "jobs_stage" VALUES (1);
+${BREAKPOINT}
+ALTER TABLE "jobs_stage" RENAME TO "jobs";`,
+    reverse: `DELETE FROM "jobs";`,
+    error: /which the seed left empty/,
+  },
+  {
+    name: "refuses a DO block that inserts into a table the seed left empty",
+    up: `DO $$ BEGIN INSERT INTO "gap" VALUES (5, 5); END $$;`,
+    reverse: `DELETE FROM "gap";`,
+    error: /which the seed left empty/,
   },
   {
     name: "accepts two identical write chunks, observing each",
