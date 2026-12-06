@@ -724,6 +724,16 @@ ALTER TABLE "jobs" ALTER COLUMN "status" TYPE "status"
   USING CASE WHEN "status" = 'PENDING' THEN 'PENDING'::"status" ELSE 'FAILED'::"status" END;`,
     error: /the up drops, renames, replaces or rewrites these tables/,
   },
+  {
+    // Detached, the partition's rows leave "events"; the down drops them.
+    name: "refuses an up that detaches a partition the seed left empty",
+    belowSql: `CREATE TABLE "events" ("id" bigint) PARTITION BY RANGE ("id");
+CREATE TABLE "events_old" PARTITION OF "events" FOR VALUES FROM (0) TO (100);`,
+    up: `ALTER TABLE "events" DETACH PARTITION "events_old";`,
+    reverse: `DROP TABLE "events_old";
+CREATE TABLE "events_old" PARTITION OF "events" FOR VALUES FROM (0) TO (100);`,
+    error: /the up drops, renames, replaces or rewrites these tables/,
+  },
 ];
 
 // Concurrent: each case has its own databases and folders, named by its index.

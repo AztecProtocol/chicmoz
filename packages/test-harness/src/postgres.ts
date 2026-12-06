@@ -470,8 +470,10 @@ export const migrateObserved = async (
  * node, and each column's number, name, type, nullability and default. A
  * replaced table has another OID, a table rewritten in place another file
  * node (a partitioned table has none), a column dropped and added again
- * another number. A table with no columns is in it too: it holds rows. A
- * column whose type is an enum, or a domain or array over one at any depth,
+ * another number. Its parents and partition bound: a table detached from a
+ * parent, or moved to another, takes its rows out of the parent's reads. A
+ * table with no columns is in it too: it holds rows. A column whose type is
+ * an enum, or a domain or array over one at any depth,
  * carries the enum's labels in order: renaming one changes how stored values
  * read.
  */
@@ -495,7 +497,10 @@ export const dumpTables = (
              GROUP BY o.type
           )
           SELECT c.relname AS name,
-                 format('oid %s, file %s: %s', c.oid, c.relfilenode,
+                 format('oid %s, file %s, parents %s, bound %s: %s', c.oid, c.relfilenode,
+                        (SELECT string_agg(i.inhparent::pg_catalog.text, ' ' ORDER BY i.inhseqno)
+                           FROM pg_catalog.pg_inherits i WHERE i.inhrelid = c.oid),
+                        pg_catalog.pg_get_expr(c.relpartbound, c.oid),
                         (SELECT string_agg(format('%s %I %s%s%s%s', a.attnum, a.attname, format_type(a.atttypid, a.atttypmod),
                                                   CASE WHEN a.attnotnull THEN ' not null' ELSE '' END,
                                                   coalesce(' default ' || pg_get_expr(d.adbin, d.adrelid), ''),
