@@ -200,7 +200,7 @@ const proveDown = async (p: DownProof, expect: ExpectStatic) => {
         (table) =>
           tables[table] !== seededTables[table] && seeded[table].length === 0,
       ),
-      `${label}: the up drops, renames, replaces or rewrites these tables, or changes their columns; seed a row in each`,
+      `${label}: the up changes or removes the catalog entries of these tables (docs/migrations.md lists their parts); seed a row in each`,
     ).toEqual([]);
     expect(
       observed.idle,
@@ -476,8 +476,7 @@ const SYNTHETIC_CASES: SyntheticCase[] = [
     name: "refuses an up that changes the columns of a table the seed left empty",
     up: ADD_COLUMN,
     reverse: DROP_COLUMN,
-    error:
-      /the up drops, renames, replaces or rewrites these tables, or changes their columns/,
+    error: /the up changes or removes the catalog entries of these tables/,
   },
   {
     // The added column changes every row's text, and the update still writes
@@ -671,7 +670,7 @@ RESET ROLE;`,
 ${BREAKPOINT}
 CREATE TABLE "events" ();`,
     reverse: `DROP TABLE "events_archive";`,
-    error: /the up drops, renames, replaces or rewrites these tables/,
+    error: /the up changes or removes the catalog entries of these tables/,
   },
   {
     // A partitioned table has no file node: only its OID shows the replacement.
@@ -683,7 +682,7 @@ ${BREAKPOINT}
 CREATE TABLE "events" ("id" bigint) PARTITION BY RANGE ("id");`,
     reverse: `DROP TABLE "events_archive";
 CREATE TABLE "events_all" PARTITION OF "events" DEFAULT;`,
-    error: /the up drops, renames, replaces or rewrites these tables/,
+    error: /the up changes or removes the catalog entries of these tables/,
   },
   {
     // Added again, the column has a new number and none of its old values.
@@ -694,7 +693,7 @@ ALTER TABLE "gap" ADD COLUMN "n" integer NOT NULL DEFAULT 0;
 ${BREAKPOINT}
 CREATE INDEX "gap_n" ON "gap" ("n");`,
     reverse: `DROP INDEX IF EXISTS "gap_n";`,
-    error: /the up drops, renames, replaces or rewrites these tables/,
+    error: /the up changes or removes the catalog entries of these tables/,
   },
   {
     // Rewritten to the same shape, the table has a new file node and new values.
@@ -703,7 +702,7 @@ CREATE INDEX "gap_n" ON "gap" ("n");`,
 ${BREAKPOINT}
 CREATE INDEX "gap_n" ON "gap" ("n");`,
     reverse: `DROP INDEX IF EXISTS "gap_n";`,
-    error: /the up drops, renames, replaces or rewrites these tables/,
+    error: /the up changes or removes the catalog entries of these tables/,
   },
   {
     // The truncate gives "untouched" a new file node before the up runs.
@@ -725,7 +724,7 @@ DROP TYPE "status";
 CREATE TYPE "status" AS ENUM ('PENDING', 'FAILED');
 ALTER TABLE "jobs" ALTER COLUMN "status" TYPE "status"
   USING CASE WHEN "status" = 'PENDING' THEN 'PENDING'::"status" ELSE 'FAILED'::"status" END;`,
-    error: /the up drops, renames, replaces or rewrites these tables/,
+    error: /the up changes or removes the catalog entries of these tables/,
   },
   {
     // Detached, the partition's rows leave "events"; the down drops them.
@@ -735,7 +734,7 @@ CREATE TABLE "events_old" PARTITION OF "events" FOR VALUES FROM (0) TO (100);`,
     up: `ALTER TABLE "events" DETACH PARTITION "events_old";`,
     reverse: `DROP TABLE "events_old";
 CREATE TABLE "events_old" PARTITION OF "events" FOR VALUES FROM (0) TO (100);`,
-    error: /the up drops, renames, replaces or rewrites these tables/,
+    error: /the up changes or removes the catalog entries of these tables/,
   },
   {
     // With no partition it holds no row and can take none: no seed could cover it.
@@ -763,7 +762,7 @@ CREATE TABLE "events_old" () INHERITS ("events");`,
     up: `ALTER TABLE "events_old" NO INHERIT "events";`,
     reverse: `DROP TABLE "events_old";
 CREATE TABLE "events_old" () INHERITS ("events");`,
-    error: /the up drops, renames, replaces or rewrites these tables/,
+    error: /the up changes or removes the catalog entries of these tables/,
   },
 ];
 
