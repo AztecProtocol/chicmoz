@@ -473,10 +473,10 @@ export const migrateObserved = async (
  * another number. Its parents and partition bound: a table detached from a
  * parent, or moved to another, takes its rows out of the parent's reads. A
  * table with no columns is in it too: it holds rows. A column whose type is
- * an enum, or a domain or array over one at any depth,
- * carries the enum's labels in order: renaming one changes how stored values
- * read. A partitioned table with no partition is left out: it holds no row
- * and can take none, so no seed could cover it.
+ * an enum, or a domain or array over one at any depth, carries the enum's
+ * labels in order: renaming one changes how stored values read. A
+ * partitioned table with no partition is left out: it holds no row and can
+ * take none, so no seed could cover it.
  */
 export const dumpTables = (
   stack: StackInfo,

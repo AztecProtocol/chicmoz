@@ -333,7 +333,9 @@ it.concurrent.for(["read committed", "repeatable read"])(
       const ran = down.query(DOWN_FILE);
       // Awaited below; handled here so a test that fails first leaves no unhandled rejection.
       ran.catch(() => undefined);
-      expect(await lockWaiter(probe, db, "%pg_advisory_xact_lock%")).toBeDefined();
+      expect(
+        await lockWaiter(probe, db, "%pg_advisory_xact_lock%"),
+      ).toBeDefined();
 
       // What a migrator does under the lock: commit a newer migration, then let go.
       await holder.query(
