@@ -213,10 +213,13 @@ const proveDown = async (p: DownProof, expect: ExpectStatic) => {
     // The tables that differ after the up add writes no chunk shows: DO
     // blocks, functions, triggers.
     const changed = tablesThatDiffer(seeded, await dumpData(stack, db));
-    // Else a down that deletes every row of such a table looks exact.
+    // Else a down that deletes every row of such a table looks exact. A table
+    // with no entry, a partitioned one with no partition, holds no row on any
+    // database at this level.
     expect(
       [...new Set([...written, ...changed])].filter(
-        (table) => Object.hasOwn(seeded, table) && seeded[table].length === 0,
+        (table) =>
+          Object.hasOwn(seededTables, table) && seeded[table].length === 0,
       ),
       `${label}: the up writes rows of these tables, which the seed left empty; seed a row in each`,
     ).toEqual([]);
@@ -743,6 +746,14 @@ ${BREAKPOINT}
 CREATE TABLE "events" ("id" bigint) PARTITION BY HASH ("id");`,
     reverse: `DROP TABLE "events";
 CREATE TABLE "events" ("id" bigint) PARTITION BY RANGE ("id");`,
+  },
+  {
+    name: "accepts an up that fills a partitioned table with no partition",
+    belowSql: `CREATE TABLE "events" ("id" bigint) PARTITION BY RANGE ("id");`,
+    up: `CREATE TABLE "events_0" PARTITION OF "events" FOR VALUES FROM (0) TO (100);
+${BREAKPOINT}
+INSERT INTO "events" VALUES (1);`,
+    reverse: `DROP TABLE "events_0";`,
   },
 ];
 
