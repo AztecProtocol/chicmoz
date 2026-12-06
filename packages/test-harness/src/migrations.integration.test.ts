@@ -711,6 +711,19 @@ CREATE INDEX "gap_n" ON "gap" ("n");`,
     seed: `INSERT INTO "gap" VALUES (1, 7);
 TRUNCATE "untouched";`,
   },
+  {
+    // Every stored PENDING now reads QUEUED; the rebuild turns it into FAILED.
+    name: "refuses an up that renames a value of an enum a table the seed left empty uses",
+    belowSql: `CREATE TYPE "status" AS ENUM ('PENDING', 'FAILED');
+CREATE TABLE "jobs" ("id" integer PRIMARY KEY, "status" "status" NOT NULL);`,
+    up: `ALTER TYPE "status" RENAME VALUE 'PENDING' TO 'QUEUED';`,
+    reverse: `ALTER TABLE "jobs" ALTER COLUMN "status" TYPE text;
+DROP TYPE "status";
+CREATE TYPE "status" AS ENUM ('PENDING', 'FAILED');
+ALTER TABLE "jobs" ALTER COLUMN "status" TYPE "status"
+  USING CASE WHEN "status" = 'PENDING' THEN 'PENDING'::"status" ELSE 'FAILED'::"status" END;`,
+    error: /the up drops, renames, replaces or rewrites these tables/,
+  },
 ];
 
 // Concurrent: each case has its own databases and folders, named by its index.

@@ -470,7 +470,10 @@ export const migrateObserved = async (
  * node, and each column's number, name, type, nullability and default. A
  * replaced table has another OID, a table rewritten in place another file
  * node (a partitioned table has none), a column dropped and added again
- * another number. A table with no columns is in it too: it holds rows.
+ * another number. A table with no columns is in it too: it holds rows. A
+ * column whose type is an enum, or a domain or array over one at any depth,
+ * carries the enum's labels in order: renaming one changes how stored values
+ * read.
  */
 export const dumpTables = (
   stack: StackInfo,
@@ -478,14 +481,29 @@ export const dumpTables = (
 ): Promise<Record<string, string>> =>
   withDb(stack, database, async (db) => {
     const { rows } = await db.execute<{ name: string; entry: string }>(
-      sql`SELECT c.relname AS name,
+      sql`WITH RECURSIVE over_enum (type, enum) AS (
+            SELECT oid, oid FROM pg_catalog.pg_type WHERE typtype = 'e'
+            UNION ALL
+            SELECT t.oid, o.enum
+              FROM over_enum o
+              JOIN pg_catalog.pg_type t
+                ON (t.typtype = 'd' AND t.typbasetype = o.type)
+                OR (t.typcategory = 'A' AND t.typelem = o.type)
+          ), labels (type, labels) AS (
+            SELECT o.type, string_agg(quote_literal(e.enumlabel), ' ' ORDER BY e.enumsortorder)
+              FROM over_enum o JOIN pg_catalog.pg_enum e ON e.enumtypid = o.enum
+             GROUP BY o.type
+          )
+          SELECT c.relname AS name,
                  format('oid %s, file %s: %s', c.oid, c.relfilenode,
-                        (SELECT string_agg(format('%s %I %s%s%s', a.attnum, a.attname, format_type(a.atttypid, a.atttypmod),
+                        (SELECT string_agg(format('%s %I %s%s%s%s', a.attnum, a.attname, format_type(a.atttypid, a.atttypmod),
                                                   CASE WHEN a.attnotnull THEN ' not null' ELSE '' END,
-                                                  coalesce(' default ' || pg_get_expr(d.adbin, d.adrelid), '')),
+                                                  coalesce(' default ' || pg_get_expr(d.adbin, d.adrelid), ''),
+                                                  coalesce(' labels ' || l.labels, '')),
                                            ', ' ORDER BY a.attnum)
                            FROM pg_catalog.pg_attribute a
                            LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                           LEFT JOIN labels l ON l.type = a.atttypid
                           WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped)) AS entry
             FROM pg_catalog.pg_class c
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
