@@ -301,10 +301,27 @@ const readData = async (
   return Object.fromEntries(data);
 };
 
+/** The `pg_class` OID of each table in `public`, by name: a rename keeps it. */
+const readOids = async (
+  db: NodePgDatabase,
+): Promise<Record<string, string>> => {
+  const { rows } = await db.execute<{ name: string; oid: string }>(
+    sql`SELECT c.relname AS name, c.oid::pg_catalog.text AS oid
+          FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+         WHERE c.relkind IN ('r', 'p') AND n.nspname = 'public'`,
+  );
+  return Object.fromEntries(rows.map(({ name, oid }) => [name, oid]));
+};
+
+export const tableOids = (
+  stack: StackInfo,
+  database: string,
+): Promise<Record<string, string>> => withDb(stack, database, readOids);
+
 /**
  * `readData` of `public` and of the temporary tables, under the output
- * settings. Inside a savepoint it rolls back, so each setting gets back its
- * value and its source.
+ * settings, and `readOids`. Inside a savepoint it rolls back, so each setting
+ * gets back its value and its source.
  */
 const readDataPinned = async (db: NodePgDatabase) => {
   await db.execute(sql`SAVEPOINT read_rows`);
@@ -320,9 +337,10 @@ const readDataPinned = async (db: NodePgDatabase) => {
     public: await readData(db),
     temp: await readData(db, { temp: true }),
   };
+  const oids = await readOids(db);
   await db.execute(sql`ROLLBACK TO SAVEPOINT read_rows`);
   await db.execute(sql`RELEASE SAVEPOINT read_rows`);
-  return data;
+  return { data, oids };
 };
 
 /**
@@ -348,7 +366,7 @@ export const dumpData = async (
 export type Observed = {
   /** The row writes that changed no row. */
   idle: string[];
-  /** The tables of `public` whose rows a row write changed. */
+  /** The `pg_class` OIDs of the tables of `public` whose rows a row write changed. */
   written: string[];
 };
 
@@ -419,15 +437,19 @@ export const migrateObserved = async (
         const before = await read("before", at.name);
         const result = await query(...args);
         const after = await read("after", at.name);
-        if (isDeepStrictEqual(before, after)) {
+        if (isDeepStrictEqual(before.data, after.data)) {
           observed.idle.push(at.write);
         }
-        for (const table of Object.keys(after.public)) {
+        for (const table of Object.keys(after.data.public)) {
+          const oid = after.oids[table];
           if (
-            !isDeepStrictEqual(before.public[table], after.public[table]) &&
-            !observed.written.includes(table)
+            !isDeepStrictEqual(
+              before.data.public[table],
+              after.data.public[table],
+            ) &&
+            !observed.written.includes(oid)
           ) {
-            observed.written.push(table);
+            observed.written.push(oid);
           }
         }
         return result;

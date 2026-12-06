@@ -45,6 +45,7 @@ import {
   recordMigration,
   runMigrateEntrypoint,
   runSqlFile,
+  tableOids,
 } from "./postgres.js";
 import { REPO_ROOT } from "./repo.js";
 import { attach } from "./stack.js";
@@ -147,6 +148,8 @@ const proveDown = async (p: DownProof, expect: ExpectStatic) => {
 
   const upText = readFileSync(p.up, "utf8");
   let observed: Observed = { idle: [], written: [] };
+  // By OID: a write reaches a seeded table under whatever name it has then.
+  let seededByOid = new Map<string, string>();
   if (p.floor) {
     expect(
       transactionControl(upText),
@@ -166,6 +169,12 @@ const proveDown = async (p: DownProof, expect: ExpectStatic) => {
         .map(({ when }) => when),
       `${label}: the migration under proof must be the only one pending`,
     ).toEqual([p.when]);
+    seededByOid = new Map(
+      Object.entries(await tableOids(stack, db)).map(([name, oid]) => [
+        oid,
+        name,
+      ]),
+    );
     observed = await migrateObserved(stack, db, p.target, label, upText);
   } else {
     await migrateDir(stack, db, p.target, label);
@@ -196,12 +205,16 @@ const proveDown = async (p: DownProof, expect: ExpectStatic) => {
       observed.idle,
       `${label}: these statements of the up change no row on the seeded database; seed rows they change`,
     ).toEqual([]);
+    // A table the up created has no OID from the seed.
+    const written = observed.written.flatMap(
+      (oid) => seededByOid.get(oid) ?? [],
+    );
     // The tables that differ after the up add writes no chunk shows: DO
-    // blocks, functions, triggers, a table renamed away and back.
+    // blocks, functions, triggers.
     const changed = tablesThatDiffer(seeded, await dumpData(stack, db));
     // Else a down that deletes every row of such a table looks exact.
     expect(
-      [...new Set([...observed.written, ...changed])].filter(
+      [...new Set([...written, ...changed])].filter(
         (table) => Object.hasOwn(seeded, table) && seeded[table].length === 0,
       ),
       `${label}: the up writes rows of these tables, which the seed left empty; seed a row in each`,
@@ -591,6 +604,24 @@ RESET ROLE;`,
     seed: `INSERT INTO "gap" VALUES (1, 7);`,
     error:
       /the row read before chunk 2 \(UPDATE "gap" SET "n" = 0\) failed: reading table secret: permission denied/,
+  },
+  {
+    // Renamed back and emptied again, the table ends as the seed left it:
+    // only its OID ties the writes to it.
+    name: "refuses an up that writes and empties a table the seed left empty under another name",
+    belowSql: `CREATE TABLE "jobs" ("id" integer);`,
+    up: `${ADD_COLUMN}
+${BREAKPOINT}
+ALTER TABLE "jobs" RENAME TO "jobs_stage";
+${BREAKPOINT}
+INSERT INTO "jobs_stage" VALUES (1);
+${BREAKPOINT}
+DELETE FROM "jobs_stage" WHERE "id" = 1;
+${BREAKPOINT}
+ALTER TABLE "jobs_stage" RENAME TO "jobs";`,
+    reverse: `${DROP_COLUMN}\nDELETE FROM "jobs";`,
+    seed: `INSERT INTO "gap" VALUES (1, 7);`,
+    error: /which the seed left empty/,
   },
 ];
 
