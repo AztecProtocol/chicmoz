@@ -781,6 +781,16 @@ WITH "l1" AS (UPDATE "l1_open_gap" SET "request_count" = 0 WHERE "request_count"
 DROP TABLE "gap_backup";`,
     error: /no row of public\.l1_open_gap changed/,
   },
+  {
+    // PostgreSQL joins string constants split across lines; on one line they
+    // are a syntax error, so the plan must see the chunk as Drizzle sends it.
+    name: "accepts an update whose string literal continues on the next line",
+    up: `-- a comment the splitter drops
+UPDATE "gap" SET "n" = length('QUE'
+'UED') WHERE "id" = 1;`,
+    reverse: `UPDATE "gap" SET "n" = 7 WHERE "id" = 1;`,
+    seed: `INSERT INTO "gap" VALUES (1, 7);`,
+  },
 ];
 
 // Concurrent: each case has its own databases and folders, named by its index.

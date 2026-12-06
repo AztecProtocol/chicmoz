@@ -377,16 +377,19 @@ const planNode = z.object({
 type PlanNode = z.infer<typeof planNode>;
 
 /**
- * The tables `statement` writes, as PostgreSQL plans it without running it:
- * one ModifyTable node per data-modifying CTE and per rule action. A write
- * through a parent names only the parent.
+ * The tables the one statement in `chunk` writes, as PostgreSQL plans it
+ * without running it: one ModifyTable node per data-modifying CTE and per
+ * rule action. A write through a parent names only the parent. The chunk is
+ * planned as Drizzle sends it: the splitter's text collapses whitespace
+ * inside literals and drops comments.
  */
 const writeTargets = async (
   db: NodePgDatabase,
-  statement: string,
+  chunk: string,
 ): Promise<{ schema: string; name: string }[]> => {
+  // On its own line, so a leading line comment in the chunk ends before it.
   const { rows } = await db.execute<{ "QUERY PLAN": unknown }>(
-    sql.raw(`EXPLAIN (VERBOSE, FORMAT JSON) ${statement}`),
+    sql.raw(`EXPLAIN (VERBOSE, FORMAT JSON)\n${chunk}`),
   );
   const raw = rows[0]?.["QUERY PLAN"];
   const plans = z
@@ -449,9 +452,9 @@ export const migrateObserved = async (
       });
     // EXPLAIN takes the locks the statement's own planning takes, and an
     // error it raises the statement would raise: no savepoint needed.
-    const plan = ({ write, name }: (typeof writes)[number]) =>
+    const plan = ({ chunk, write, name }: (typeof writes)[number]) =>
       plannable(write)
-        ? writeTargets(db, write).catch((e: Error) => {
+        ? writeTargets(db, chunk).catch((e: Error) => {
             throw new Error(`planning ${name} failed: ${e.message}`);
           })
         : Promise.resolve([]);
