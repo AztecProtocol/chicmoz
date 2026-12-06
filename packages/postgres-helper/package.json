@@ -20,7 +20,8 @@
     "@chicmoz-pkg/types": "workspace:^",
     "drizzle-orm": "0.33.0",
     "exponential-backoff": "3.1.1",
-    "pg": "8.11.3"
+    "pg": "8.11.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/pg": "8.11.8",
@@ -35,6 +36,16 @@
   },
   "main": "build/index.js",
   "types": "build/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./build/index.d.ts",
+      "default": "./build/index.js"
+    },
+    "./migration-files": {
+      "types": "./build/migration-files.d.ts",
+      "default": "./build/migration-files.js"
+    }
+  },
   "files": [
     "build"
   ]

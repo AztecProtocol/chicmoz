@@ -95,8 +95,10 @@ and are decoded with `parseBlock()`.
   rather than silently committing); undeserializable messages are skipped.
 - Database: Drizzle only, no raw SQL outside a Drizzle `sql` template;
   schema in `svcs/database/schema/`; every schema change ships a migration
-  (`yarn migrate` runs before the service starts). `TOTAL_DB_RESET` is
-  destructive — warn before suggesting it.
+  (`yarn migrate` runs before the service starts) and a down file: reverse
+  statements (with a seed when it changes columns or rows), or an
+  `irreversible` marker with a reason (`docs/migrations.md`).
+  `TOTAL_DB_RESET` is destructive — warn before suggesting it.
 - Logging through `@chicmoz-pkg/logger-server` only.
 - Errors through `@chicmoz-pkg/error-middleware`; never swallow silently.
 - Sanitize IP addresses in RPC-node error events before publishing.
@@ -144,6 +146,7 @@ paths. Cite file and line; explain why.
 | API routes + validators                      | `services/explorer-api/src/svcs/http-server/routes/`              |
 | OpenAPI spec                                 | `services/explorer-api/src/svcs/http-server/open-api-spec.ts`     |
 | Explorer API DB schema                       | `services/explorer-api/src/svcs/database/schema/`                 |
+| Migrations, down files, `yarn migrate:down`  | `docs/migrations.md`, `services/*/migrations/{,down/}`            |
 | L2 polling / publishers                      | `services/aztec-listener/src/svcs/poller/`, `src/events/emitted/` |
 | L1 watchers                                  | `services/ethereum-listener/src/svcs/events-watcher/`             |
 | Compile job backends                         | `services/compiler-orchestrator/src/svcs/job-manager/backends/`   |

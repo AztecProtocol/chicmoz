@@ -6,6 +6,7 @@ import { dbCredentials } from "./environment.js";
 import { backOff } from "exponential-backoff";
 import pg, { PoolClient } from "pg";
 import { migrationRetry, migratorOptions } from "./lock-timeout.js";
+import { MIGRATION_LOCK_SQL, MIGRATION_UNLOCK_SQL } from "./migration-lock.js";
 
 class MyLogger implements Logger {
   logQuery(query: string): void {
@@ -27,13 +28,15 @@ async function printTableList(client: PoolClient, ID: string): Promise<void> {
   console.log("==============================");
 }
 
-async function tryMigrate(pool: pg.Pool, attempt: number) {
+const onClientError = (e: Error) => {
+  console.error(`🐘 Migrator connection failed: ${e.message}`);
+};
+
+/** Resolves with the client still holding the migration lock. */
+async function tryMigrate(pool: pg.Pool, attempt: number): Promise<PoolClient> {
   const client = await pool.connect();
   // The pool's listener covers idle clients only; unheard, a dropped session's `error` ends the process.
-  const onError = (e: Error) => {
-    console.error(`🐘 Migrator connection failed: ${e.message}`);
-  };
-  client.on("error", onError);
+  client.on("error", onClientError);
   try {
     const { rows } = await client.query<{ lock_timeout: string; pid: number }>(
       "SELECT current_setting('lock_timeout') AS lock_timeout, pg_backend_pid() AS pid"
@@ -41,6 +44,8 @@ async function tryMigrate(pool: pg.Pool, attempt: number) {
     console.log(
       `🔒 Attempt ${attempt}: lock_timeout ${rows[0].lock_timeout}, backend ${rows[0].pid}`
     );
+    // Before the reset and before Drizzle reads the journal head, so a down file is either committed or not begun.
+    await client.query(MIGRATION_LOCK_SQL);
     await printTableList(client, "BEFORE MIGRATION");
     if (TOTAL_DB_RESET) {
       await dropAllTables(client);
@@ -51,20 +56,33 @@ async function tryMigrate(pool: pg.Pool, attempt: number) {
       migrationsFolder: "./migrations",
     });
   } catch (e) {
-    // A failed attempt's session may be dead or mid-transaction: close it rather than pool it.
-    client.removeListener("error", onError);
+    // A failed attempt's session may be dead, mid-transaction or holding the lock: close it rather than pool it.
+    client.removeListener("error", onClientError);
     client.release(true);
     throw e;
   }
-  // Past the migration's commit nothing may fail the attempt: a retry would rerun TOTAL_DB_RESET.
+  return client;
+}
+
+/** Runs outside the retried attempt: past the migration's commit, a retry would rerun TOTAL_DB_RESET. */
+async function finish(client: PoolClient) {
   try {
     await printTableList(client, "AFTER MIGRATION");
   } catch (e) {
     console.log(`🤷 Could not list tables after migrating: ${String(e)}`);
   }
-  client.removeListener("error", onError);
-  client.release();
-  console.log("👌 Client released");
+  try {
+    await client.query(MIGRATION_UNLOCK_SQL);
+    client.removeListener("error", onClientError);
+    client.release();
+    console.log("👌 Client released");
+  } catch (e) {
+    console.log(
+      `🤷 Could not release the migration lock (${String(e)}); closing the session instead`
+    );
+    client.removeListener("error", onClientError);
+    client.release(true);
+  }
 }
 
 async function run(dbCredentials: pg.PoolConfig, pool: pg.Pool) {
@@ -73,13 +91,14 @@ async function run(dbCredentials: pg.PoolConfig, pool: pg.Pool) {
     `host: ${dbCredentials.host} port: ${dbCredentials.port} db: ${dbCredentials.database} user: ${dbCredentials.user}`
   );
   let attempt = 0;
-  await backOff(() => tryMigrate(pool, (attempt += 1)), {
+  const client = await backOff(() => tryMigrate(pool, (attempt += 1)), {
     // 5 s, then 10 s: traffic queued behind a timed-out lock wait drains before the next one.
     startingDelay: 5000,
     maxDelay: 10000,
     numOfAttempts: retries,
     retry: migrationRetry(retries),
   });
+  await finish(client);
   console.log("🤩 Migrations complete!");
   if (TOTAL_DB_RESET) {console.log("🔥🔥🔥 Total DB reset!");}
 }
