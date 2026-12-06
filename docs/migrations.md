@@ -112,8 +112,12 @@ and of the session's temporary tables. It requires that:
   `END`, `ROLLBACK` or `ABORT`: Drizzle runs it in a transaction;
 - each top-level `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` or `WITH`
   statement stands alone between `--> statement-breakpoint` lines and
-  changes a row in the reads around it (a read-only `WITH` fails this, and
-  has no place in a migration);
+  changes a row of each table it writes, in the reads around it. One
+  statement can write several tables: a `WITH` whose parts write, or a
+  statement on a table whose rules write others. CI asks PostgreSQL which
+  with `EXPLAIN`, which plans the statement without running it; a
+  `TRUNCATE`, which it cannot plan, need only change a row. A read-only
+  `WITH` fails this, and has no place in a migration;
 - every existing table of `public` that the migration touches holds a
   seeded row;
 - a migration that changes no schema changes a seeded row.
@@ -132,8 +136,8 @@ CI counts an existing table as touched when:
 - or its rows differ after the migration, which catches writes no chunk
   shows: `DO` blocks, functions, triggers, cascades.
 
-A partitioned table with no partition is never counted: no database at
-that level holds a row of it, and no seed can give it one.
+A partitioned table with no leaf partition below it is never counted: no
+database at that level holds a row of it, and no seed can give it one.
 
 A `BEGIN ATOMIC` function body is read as top-level statements, the last an
 `END` that would close the transaction, so CI refuses it: give a function a
@@ -155,12 +159,18 @@ What this does not prove:
   them, such as a re-added unique key over new duplicates (say so in its
   header);
 - writes that are not counted as row writes: `EXPLAIN ANALYZE`, `PREPARE`
-  then `EXECUTE`, `CALL`, a rule's actions, and writes in `DO` blocks,
-  functions, triggers and cascades. CI sees only their effect on the rows
-  after the migration, so one that changes no seeded row passes unless the
-  migration changes no schema;
+  then `EXECUTE`, `CALL`, and writes in `DO` blocks, functions, triggers
+  and cascades. CI sees only their effect on the rows after the migration,
+  so one that changes no seeded row passes unless the migration changes no
+  schema;
 - a down file's deletes and updates in tables the seed leaves empty and the
   migration does not write;
+- a write through a parent, which is one table written: a partition or
+  inherited child the seed leaves empty is not noticed while a sibling has
+  seeded rows;
+- a function marked `IMMUTABLE` or `STABLE` with a side effect PostgreSQL
+  allows there, such as calling `nextval`: planning may run it, and CI plans
+  each row write once more before running it;
 - what makes the rows of a table the seed left empty read differently, or
   leave its reads, without touching it as above:
   - a column whose type is or wraps a composite type, or another table's
@@ -172,8 +182,9 @@ What this does not prove:
     after `ALTER EXTENSION ... UPDATE`;
   - `regclass` and the other `reg*` types, which print the current name of
     the object they point to, and a bare number once it is dropped;
-  - a child table outside `public` that the migration detaches: only tables
-    in `public` have entries;
+  - a child table outside `public` that the migration detaches, or rewrites
+    through its parent (`ALTER COLUMN ... TYPE ... USING ...` on a parent
+    rewrites every child): only tables in `public` have entries;
 - rules: a rule changes what later writes do, not the rows a table holds,
   so adding or dropping one does not touch the table. An `ON SELECT` rule,
   the kind that changes reads, turns only an empty table into a view, which
