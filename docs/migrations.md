@@ -111,7 +111,8 @@ and of the session's temporary tables. It requires that:
 - the migration has no top-level `BEGIN`, `START TRANSACTION`, `COMMIT`,
   `END`, `ROLLBACK` or `ABORT`: Drizzle runs it in a transaction;
 - every existing table whose columns the migration changes, or that it
-  drops or renames, holds a seeded row;
+  drops, renames, replaces or rewrites, holds a seeded row (a column dropped
+  and added again counts as changed);
 - each top-level `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` or `WITH`
   statement stands alone between `--> statement-breakpoint` lines and
   changes a row in the reads around it (a read-only `WITH` fails this, and
@@ -125,9 +126,10 @@ A `BEGIN ATOMIC` function body is read as top-level statements, the last an
 dollar-quoted body. A rule's parenthesised list of actions is also read as
 top-level statements, and refused if one is a row write: give each action
 its own rule. A read can fail where the migration would not, such as after
-`SET LOCAL ROLE` to a role that cannot read every table; CI then fails,
-naming the table and the chunk. A migration that only adds tables, indexes
-or constraints needs no seed.
+`SET LOCAL ROLE` to a role that cannot read every table, or whose reads
+row-level security would filter (the reads run with `row_security` off);
+CI then fails, naming the table and the chunk. A migration that only adds
+tables, indexes or constraints needs no seed.
 
 What this does not prove:
 
