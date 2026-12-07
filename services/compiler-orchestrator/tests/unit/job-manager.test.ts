@@ -870,20 +870,24 @@ describe("job output reader", () => {
               'contract Token {\r\n\tfn f() -> str<2> { "\\\\n" }\n}\n\n',
           },
           { path: "src/empty.nr", content: "" },
+          { path: "examples/café (v2)/main.nr", content: "" },
           { path: "__repo_root__/LICENSE", content: "MIT" },
+          { path: "__repo_root__/LICENSE.MIT (English)", content: "MIT" },
         ];
         for (const file of [
           ...files,
           { path: "README.md", content: "not listed" },
         ]) {
-          await mkdir(path.dirname(path.join(output, "source", file.path)), {
-            recursive: true,
-          });
-          await writeFile(path.join(output, "source", file.path), file.content);
+          // Licences are copied apart and listed under __repo_root__/.
+          const onDisk = file.path.startsWith("__repo_root__/")
+            ? path.join(output, "licences", file.path.slice(14))
+            : path.join(output, "source", file.path);
+          await mkdir(path.dirname(onDisk), { recursive: true });
+          await writeFile(onDisk, file.content);
         }
         await mkdir(path.join(output, "artifact"));
         await writeFile(
-          path.join(output, "artifact", "token.json"),
+          path.join(output, "artifact", "artifact.json"),
           ARTIFACT_JSON,
         );
         await writeFile(path.join(output, "commit_hash"), `${COMMIT_HASH}\n`);
@@ -911,6 +915,43 @@ describe("job output reader", () => {
         });
         expect([...(result.sourceFiles as typeof files)].sort(byPath)).toEqual(
           [...files].sort(byPath),
+        );
+      } finally {
+        await rm(output, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(process.platform !== "linux").each([
+    { held: "a line break", name: "a\nb.nr" },
+    { held: "a double quote", name: 'a"b.nr' },
+    { held: "a backslash", name: "a\\b.nr" },
+  ])(
+    "fails rather than list a source name holding $held",
+    async ({ name }) => {
+      const output = await mkdtemp(path.join(tmpdir(), "reader-output-"));
+      try {
+        await mkdir(path.join(output, "source", "src"), { recursive: true });
+        await writeFile(path.join(output, "source", "src", name), "");
+        await mkdir(path.join(output, "artifact"));
+        await writeFile(
+          path.join(output, "artifact", "artifact.json"),
+          ARTIFACT_JSON,
+        );
+        const { execFile } =
+          await vi.importActual<typeof import("node:child_process")>(
+            "node:child_process",
+          );
+        const run = promisify(execFile)("/bin/sh", [
+          "-c",
+          buildReaderScript().replaceAll("/output", output),
+        ]);
+        const failed: unknown = await run.then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+        expect((failed as { stdout?: string } | undefined)?.stdout).toContain(
+          "UNSAFE_SOURCE_PATH",
         );
       } finally {
         await rm(output, { recursive: true, force: true });

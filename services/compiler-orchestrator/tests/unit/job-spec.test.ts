@@ -4,15 +4,28 @@ import {
 } from "@aws-sdk/client-batch";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { type JobState } from "../../src/svcs/job-manager/backend.js";
 import { createAwsBatchBackend } from "../../src/svcs/job-manager/backends/aws-batch.js";
 import { createK8sBackend } from "../../src/svcs/job-manager/backends/k8s.js";
+import { parseJobResults } from "../../src/svcs/job-manager/job-output.js";
 import { jobName } from "../../src/svcs/job-manager/naming.js";
 import {
   buildCompileScript,
+  buildOutputCleanup,
   buildReaderScript,
 } from "../../src/svcs/job-manager/scripts.js";
 
@@ -27,6 +40,7 @@ const mocks = vi.hoisted(() => {
     readNamespacedPod: vi.fn(),
     readNamespacedPodLog: vi.fn(),
     batchSend: vi.fn(),
+    logsSend: vi.fn(),
     logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
   };
 });
@@ -63,7 +77,9 @@ vi.mock("@aws-sdk/client-batch", () => {
   };
 });
 vi.mock("@aws-sdk/client-cloudwatch-logs", () => ({
-  CloudWatchLogsClient: class {},
+  CloudWatchLogsClient: class {
+    send = mocks.logsSend;
+  },
   GetLogEventsCommand: class {},
 }));
 
@@ -175,6 +191,99 @@ describe("compile script", () => {
       defaults.filter((command) => command.startsWith("git checkout")),
     ).toEqual([]);
   });
+
+  // GNU find, as in the compiler image; BSD find has no -printf.
+  it.skipIf(process.platform !== "linux")(
+    "empties every committed output directory before compiling, and keeps sources",
+    () => {
+      const commands = buildCompileScript(gitRef, subPath).split(" && ");
+      const cleanup = commands.indexOf(`rm -f "$OUTPUT_DIRS_LIST"`);
+      const compile = commands.findIndex((command) =>
+        command.startsWith("node "),
+      );
+      expect(cleanup).toBeGreaterThan(-1);
+      expect(compile).toBeGreaterThan(cleanup);
+
+      const root = realpathSync(
+        mkdtempSync(join(tmpdir(), "chicmoz-cleanup-")),
+      );
+      const outside = mkdtempSync(join(tmpdir(), "chicmoz-outside-"));
+      try {
+        const write = (relative: string, content = "{}") => {
+          mkdirSync(dirname(join(root, relative)), { recursive: true });
+          writeFileSync(join(root, relative), content);
+        };
+        // Nested workspaces: nargo builds into the outermost one.
+        write("outer/Nargo.toml", "['workspace']\nmembers = ['ws/member']\n");
+        write("outer/target/stale.json");
+        write("outer/ws/Nargo.toml", '  [workspace]\nmembers = ["member"]\n');
+        write("outer/ws/target/stale.json");
+        write("outer/ws/member/Nargo.toml", '[package]\nname = "member"\n');
+        write("outer/ws/member/target/stale.json");
+        write("outer/ws/member/src/target/mod.nr", "");
+        write("linked/target/stale.json");
+        symlinkSync(
+          "../outer/ws/member/Nargo.toml",
+          join(root, "linked/Nargo.toml"),
+        );
+        mkdirSync(join(root, "line\n"));
+        write("linksrc/Nargo.toml", '[package]\nname = "linksrc"\n');
+        write("linksrc/elsewhere.txt", "");
+        mkdirSync(join(root, "linksrc/src"));
+        symlinkSync("../elsewhere.txt", join(root, "linksrc/src/main.nr"));
+        symlinkSync(outside, join(root, "escape"));
+        mkdirSync(join(root, "outer/ws/member/docs"));
+        symlinkSync("../src", join(root, "outer/ws/member/docs/latest"));
+        write("linkdir/Nargo.toml", '[package]\nname = "linkdir"\n');
+        mkdirSync(join(root, "linkdir/src"));
+        symlinkSync("../../outer/ws/member/src", join(root, "linkdir/src/lib"));
+
+        const cleanupIn = (dir: string) =>
+          spawnSync(
+            "sh",
+            [
+              "-c",
+              `${buildOutputCleanup(root)} && echo "$COMPILE_DIR|$WORKSPACE_ROOT"`,
+            ],
+            { cwd: join(root, dir), encoding: "utf8" },
+          );
+
+        const run = cleanupIn("outer/ws/member");
+        expect(run.status, run.stderr).toBe(0);
+        expect(run.stdout.trim().split("\n").at(-1)).toBe(
+          `${root}/outer/ws/member|${root}/outer`,
+        );
+        expect(
+          [
+            "outer/target",
+            "outer/ws/target",
+            "outer/ws/member/target",
+            "linked/target",
+          ].filter((dir) => existsSync(join(root, dir))),
+        ).toEqual([]);
+        expect(
+          existsSync(join(root, "outer/ws/member/src/target/mod.nr")),
+        ).toBe(true);
+        const refused = (dir: string, reason: string) => {
+          const stopped = cleanupIn(dir);
+          expect(stopped.status).toBe(1);
+          expect(stopped.stdout).toContain(reason);
+        };
+        refused("line\n", "holds a line break");
+        refused("escape", "outside the checkout");
+        refused("linksrc", "symbolic link");
+        refused("linkdir", "symbolic link");
+        write("src/pkg/Nargo.toml", '[package]\nname = "pkg"\n');
+        mkdirSync(join(root, "src/pkg/docs"));
+        symlinkSync("../../../outer", join(root, "src/pkg/docs/latest"));
+        const underSrc = cleanupIn("src/pkg");
+        expect(underSrc.status, underSrc.stdout).toBe(0);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+        rmSync(outside, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe("job spec", () => {
@@ -241,7 +350,7 @@ describe("job spec", () => {
       jobName: state.backendJobName,
       containerOverrides: {
         command: [
-          `set -e\nmkdir -p /output /workspace\n${scripts.compileScript}\n${scripts.readerScript}`,
+          `set -e\nmkdir -p /output /workspace\n${scripts.compileScript} || exit 1\n${scripts.readerScript}`,
         ],
         environment: [
           { name: "NARGO_HOME" },
@@ -372,6 +481,44 @@ describe("memory kill", () => {
     await backend.launch(state, scripts, running);
 
     expect(await backend.readLogs(state)).toMatchObject({ outOfMemory: true });
+  });
+});
+
+describe("AWS Batch logs", () => {
+  it("selects the final reader block in a complete log", async () => {
+    stubBatch({
+      DescribeJobsCommand: {
+        jobs: [{ status: "SUCCEEDED", container: { logStreamName: "stream" } }],
+      },
+    });
+    const block = (artifact: string) => [
+      "===COMMIT_HASH_START===",
+      "abc",
+      "===COMMIT_HASH_END===",
+      "===ARTIFACT_START===",
+      artifact,
+      "===ARTIFACT_END===",
+      "===SOURCES_START===",
+      '{"path":"src/main.nr","content":"x"}',
+      "===SOURCES_END===",
+    ];
+    mocks.logsSend.mockResolvedValue({
+      events: [
+        "===STAGE:COMPILE===",
+        ...block('{"block":"first"}'),
+        "Done.",
+        ...block('{"block":"last"}'),
+      ].map((message) => ({ message })),
+    });
+    const backend = createAwsBatchBackend();
+    await backend.init();
+    const state = jobState();
+    await backend.launch(state, scripts, running);
+
+    const { readerLog } = await backend.readLogs(state);
+    expect(parseJobResults(readerLog ?? "").artifactJson).toBe(
+      '{"block":"last"}',
+    );
   });
 });
 
@@ -506,6 +653,7 @@ describe.skipIf(!compilerImage)(
         import.meta.url,
       ),
     );
+    const committedArtifact = "target/explorer_showcase-ExplorerShowcase.json";
     // The job clones this volume's repository instead of GitHub.
     const source = `chicmoz-compile-source-${randomUUID()}`;
     const containers: string[] = [];
@@ -527,14 +675,15 @@ describe.skipIf(!compilerImage)(
     };
 
     it("compiles a contract and derives its private functions' verification keys", async () => {
-      // Without target/, the job compiles from source instead of reusing the committed artifact.
+      // The fixture commits its target/, as many sources do; the job must still
+      // compile. The mark shows the returned artifact is not the committed file.
       const seeded = runOffline([
         "--volume",
         `${contract}:/contract:ro`,
         "--volume",
         `${source}:/source`,
         compilerImage,
-        "cp -R /contract/. /source && rm -rf /source/target && cd /source && git init -q && git add -A && git -c user.name=test -c user.email=test@localhost commit -qm source",
+        `cp -R /contract/. /source && cd /source && jq '. + {chicmozSeeded: true}' ${committedArtifact} > /tmp/seeded.json && mv /tmp/seeded.json ${committedArtifact} && git init -q && git add -A && git -c user.name=test -c user.email=test@localhost commit -qm source`,
       ]);
       expect(seeded.status, seeded.stderr).toBe(0);
 
@@ -583,11 +732,15 @@ describe.skipIf(!compilerImage)(
           job.stdout,
         )?.[1];
       expect(artifact).toBeDefined();
+      const compiled = JSON.parse(artifact ?? "") as Artifact & {
+        chicmozSeeded?: boolean;
+      };
+      expect(compiled.chicmozSeeded).toBeUndefined();
       const committed = readFileSync(
-        `${contract}/target/explorer_showcase-ExplorerShowcase.json`,
+        `${contract}/${committedArtifact}`,
         "utf8",
       );
-      expect(verificationKeys(JSON.parse(artifact ?? "") as Artifact)).toEqual(
+      expect(verificationKeys(compiled)).toEqual(
         verificationKeys(JSON.parse(committed) as Artifact),
       );
     }, 660_000);
