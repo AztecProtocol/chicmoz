@@ -5,11 +5,11 @@ import {
   type SourceVerificationFailureStage,
 } from "@chicmoz-pkg/types";
 import { execFile } from "child_process";
-import { mkdtemp, readFile, rm, stat } from "fs/promises";
+import { constants } from "fs";
+import { mkdtemp, open, realpath, rm, stat } from "fs/promises";
 import os from "os";
 import path from "path";
 import { promisify } from "util";
-import { z } from "zod";
 import { logger } from "../../logger.js";
 import {
   COMPILER_IMAGE,
@@ -21,6 +21,11 @@ import { publishMessage } from "../message-bus/index.js";
 import type { CompileBackend, JobLogs, JobState } from "./backend.js";
 import { createAwsBatchBackend } from "./backends/aws-batch.js";
 import { createK8sBackend } from "./backends/k8s.js";
+import { detectFailureStage, parseJobResults } from "./job-output.js";
+import {
+  extractAztecVersionFromNargoToml,
+  MAX_MANIFEST_BYTES,
+} from "./manifest.js";
 import { jobName } from "./naming.js";
 import { buildCompileScript, buildReaderScript } from "./scripts.js";
 
@@ -82,112 +87,6 @@ const trimCompileOutput = (output?: string): string | undefined => {
   return `[truncated to last ${MAX_COMPILE_OUTPUT_CHARS} chars]\n${normalizedOutput.slice(-MAX_COMPILE_OUTPUT_CHARS)}`;
 };
 
-const getLastStageMarker = (compileLog?: string): string | undefined => {
-  if (!compileLog) {
-    return undefined;
-  }
-
-  const matches = Array.from(compileLog.matchAll(/===STAGE:([A-Z_]+)===/g));
-
-  return matches.length > 0 ? matches[matches.length - 1]?.[1] : undefined;
-};
-
-const detectFailureStage = ({
-  reason,
-  compileLog,
-  readerLog,
-  podStatusOutput,
-  fallbackStage,
-}: {
-  reason?: string;
-  compileLog?: string;
-  readerLog?: string;
-  podStatusOutput?: string;
-  fallbackStage?: SourceVerificationFailureStage;
-}): SourceVerificationFailureStage => {
-  const jobOutput = [compileLog, readerLog].filter(Boolean).join("\n");
-  const combinedOutput = [jobOutput, podStatusOutput, reason]
-    .filter(Boolean)
-    .join("\n");
-
-  if (reason === "timeout") {
-    return "TIMEOUT";
-  }
-
-  if (
-    /ErrImagePull|ImagePullBackOff|InvalidImageName|Back-off pulling image|Failed to pull image|pull access denied|manifest unknown|no such image|failed to resolve reference|CannotPullContainerError/i.test(
-      combinedOutput,
-    )
-  ) {
-    return "IMAGE_RESOLUTION";
-  }
-
-  // Backend text names the job's containers and image, so the stages below
-  // are read from the job's own output only.
-  if (/Invalid git ref|Invalid sub-path/i.test(jobOutput)) {
-    return "INPUT_VALIDATION";
-  }
-
-  if (
-    /Selected artifact is not transpiled|Compiled artifact is still not transpiled|Transpiler doesn't know how to process|thread '\s*<unnamed>' panicked at .*transpile/i.test(
-      jobOutput,
-    )
-  ) {
-    return "TRANSPILATION";
-  }
-
-  if (
-    /No compiled artifact found after compile|No compiled artifact found after workspace compile|NO_ARTIFACT_FOUND|Could not parse artifact from job pod logs/i.test(
-      jobOutput,
-    )
-  ) {
-    return "ARTIFACT_DISCOVERY";
-  }
-
-  if (
-    /pathspec|reference is not a tree|did not match any file\(s\) known to git|can't cd to/i.test(
-      jobOutput,
-    )
-  ) {
-    return "CHECKOUT";
-  }
-
-  if (
-    /fatal: repository|repository .* not found|Could not resolve host|unable to access|Authentication failed/i.test(
-      jobOutput,
-    )
-  ) {
-    return "CLONE";
-  }
-
-  const stageMarker = getLastStageMarker(compileLog);
-  if (stageMarker === "CLONE") {
-    return "CLONE";
-  }
-  if (stageMarker === "CHECKOUT") {
-    return "CHECKOUT";
-  }
-  if (stageMarker === "ARTIFACT_DISCOVERY") {
-    return "ARTIFACT_DISCOVERY";
-  }
-  if (stageMarker === "SOURCE_EXTRACTION") {
-    return "SOURCE_EXTRACTION";
-  }
-  if (stageMarker === "COMPILE") {
-    return "COMPILE";
-  }
-
-  if (
-    /Compiling contract|Running compile command|bb exited with code|nargo|compile/i.test(
-      jobOutput,
-    )
-  ) {
-    return "COMPILE";
-  }
-
-  return fallbackStage ?? "INTERNAL";
-};
-
 const summarizeFailure = (
   failureStage: SourceVerificationFailureStage,
 ): string => {
@@ -237,38 +136,18 @@ const buildCompilerImage = (aztecVersion: string): string => {
   return `${COMPILER_IMAGE}:${normalizedAztecVersion}`;
 };
 
-const extractAztecVersionFromNargoToml = (
-  contents: string,
-): string | undefined => {
-  const dependenciesSection = contents.match(
-    /^\[dependencies\]\s*([\s\S]*?)(?=^\[|$)/m,
-  )?.[1];
-
-  const inlineTag = dependenciesSection
-    ?.match(
-      /^\s*aztec\s*=\s*\{[\s\S]*?\btag\s*=\s*"([^"]+)"[\s\S]*?\}\s*$/m,
-    )?.[1]
-    ?.trim();
-  if (inlineTag) {
-    return inlineTag;
-  }
-
-  const aztecSection = contents.match(
-    /^\[dependencies\.aztec\]\s*([\s\S]*?)(?=^\[|$)/m,
-  )?.[1];
-
-  return aztecSection?.match(/^\s*tag\s*=\s*"([^"]+)"/m)?.[1]?.trim();
-};
-
 const runGit = async (
   args: string[],
+  signal: AbortSignal,
   cwd?: string,
 ): Promise<{ stdout: string; stderr: string }> => {
+  signal.throwIfAborted();
   try {
     const { stdout, stderr } = await execFileAsync("git", args, {
       cwd,
       maxBuffer: 10 * 1024 * 1024,
       timeout: GIT_COMMAND_TIMEOUT_MS,
+      signal,
     });
 
     return {
@@ -296,8 +175,102 @@ const runGit = async (
   }
 };
 
+/** Whether the real path `target` is `root` or lies below it. */
+const isWithin = (root: string, target: string): boolean => {
+  const relative = path.relative(root, target);
+  return (
+    relative !== ".." &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  );
+};
+
+const cannotEnter = (subPath: string): ResolveCompileInputsError =>
+  createResolveCompileInputsError(
+    "CHECKOUT",
+    `Could not enter sub-path: ${subPath}`,
+  );
+
+/**
+ * The real path of the directory `subPath` names inside `checkout`, or of the
+ * checkout without one. Any other sub-path fails at CHECKOUT, an absolute one
+ * before any path is looked up.
+ */
+const enterSubPath = async (
+  checkout: string,
+  subPath: string | undefined,
+): Promise<string> => {
+  if (!subPath) {
+    return realpath(checkout);
+  }
+  if (
+    subPath.startsWith("/") ||
+    subPath.startsWith("\\") ||
+    path.isAbsolute(subPath)
+  ) {
+    throw cannotEnter(subPath);
+  }
+  const root = await realpath(checkout);
+  try {
+    const resolved = await realpath(path.resolve(root, subPath));
+    if (isWithin(root, resolved) && (await stat(resolved)).isDirectory()) {
+      return resolved;
+    }
+  } catch {
+    // Unresolvable: refused below.
+  }
+  throw cannotEnter(subPath);
+};
+
+/**
+ * The manifest at `manifestPath`, read only as a regular file of at most
+ * MAX_MANIFEST_BYTES whose real path, parents included, lies inside
+ * `checkout`; its type and size are checked on the handle the read uses.
+ */
+const readManifest = async (
+  checkout: string,
+  manifestPath: string,
+): Promise<string> => {
+  const resolved = await realpath(manifestPath);
+  if (!isWithin(await realpath(checkout), resolved)) {
+    throw new Error(`${manifestPath} resolves outside the checkout`);
+  }
+
+  const handle = await open(
+    resolved,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const stats = await handle.stat();
+    if (!stats.isFile() || stats.size > MAX_MANIFEST_BYTES) {
+      throw new Error(`${manifestPath} is not a regular file of manifest size`);
+    }
+    const { size } = stats;
+    // One byte more than its size, so a file that grew is caught.
+    const buffer = Buffer.alloc(size + 1);
+    let length = 0;
+    let bytesRead: number;
+    do {
+      ({ bytesRead } = await handle.read(
+        buffer,
+        length,
+        buffer.length - length,
+        length,
+      ));
+      length += bytesRead;
+    } while (bytesRead > 0 && length < buffer.length);
+    if (length > size) {
+      throw new Error(`${manifestPath} grew while it was read`);
+    }
+    return buffer.toString("utf8", 0, length);
+  } finally {
+    await handle.close();
+  }
+};
+
 const resolveCompileInputs = async (
   event: CompileSourceRequestEvent,
+  signal: AbortSignal,
 ): Promise<{ aztecVersion: string; compilerImage: string }> => {
   if (event.gitRef && !isValidGitRef(event.gitRef)) {
     throw createResolveCompileInputsError(
@@ -317,7 +290,7 @@ const resolveCompileInputs = async (
 
   try {
     try {
-      await runGit(["clone", "--depth", "1", event.githubUrl, tempDir]);
+      await runGit(["clone", "--depth", "1", event.githubUrl, tempDir], signal);
     } catch (error) {
       throw createResolveCompileInputsError(
         "CLONE",
@@ -329,9 +302,10 @@ const resolveCompileInputs = async (
       try {
         await runGit(
           ["fetch", "--depth", "1", "origin", "--", event.gitRef],
+          signal,
           tempDir,
         );
-        await runGit(["checkout", "--detach", "FETCH_HEAD"], tempDir);
+        await runGit(["checkout", "--detach", "FETCH_HEAD"], signal, tempDir);
       } catch (error) {
         throw createResolveCompileInputsError(
           "CHECKOUT",
@@ -340,54 +314,16 @@ const resolveCompileInputs = async (
       }
     }
 
-    const repoPath = (() => {
-      if (!event.subPath) {
-        return tempDir;
-      }
-
-      if (
-        event.subPath.startsWith("/") ||
-        event.subPath.startsWith("\\") ||
-        path.isAbsolute(event.subPath)
-      ) {
-        throw createResolveCompileInputsError(
-          "CHECKOUT",
-          `Could not enter sub-path: ${event.subPath}`,
-        );
-      }
-
-      const resolvedRepoPath = path.resolve(tempDir, event.subPath);
-      const relativeRepoPath = path.relative(tempDir, resolvedRepoPath);
-
-      if (
-        relativeRepoPath === ".." ||
-        relativeRepoPath.startsWith(`..${path.sep}`) ||
-        path.isAbsolute(relativeRepoPath)
-      ) {
-        throw createResolveCompileInputsError(
-          "CHECKOUT",
-          `Could not enter sub-path: ${event.subPath}`,
-        );
-      }
-
-      return resolvedRepoPath;
-    })();
-
-    try {
-      await stat(repoPath);
-    } catch {
-      throw createResolveCompileInputsError(
-        "CHECKOUT",
-        `Could not enter sub-path: ${event.subPath}`,
-      );
-    }
-
+    const repoPath = await enterSubPath(tempDir, event.subPath);
     const nargoPath = path.join(repoPath, "Nargo.toml");
 
     let nargoToml: string;
     try {
-      nargoToml = await readFile(nargoPath, "utf8");
-    } catch {
+      nargoToml = await readManifest(tempDir, nargoPath);
+    } catch (error) {
+      logger.warn(
+        `Manifest read failed for jobId=${event.jobId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
       throw createResolveCompileInputsError(
         "NARGO_DISCOVERY",
         `Could not find readable Nargo.toml at ${event.subPath ? `${event.subPath}/Nargo.toml` : "Nargo.toml"}`,
@@ -406,7 +342,17 @@ const resolveCompileInputs = async (
 
     return { aztecVersion, compilerImage };
   } finally {
-    await rm(tempDir, { recursive: true, force: true });
+    // Logged only: a leftover checkout must not change the request's outcome.
+    await rm(tempDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 3,
+      retryDelay: 200,
+    }).catch((error: unknown) => {
+      logger.warn(
+        `Could not remove the checkout for jobId=${event.jobId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
   }
 };
 
@@ -445,78 +391,6 @@ const buildFailedJobOutput = (
     return output;
   }
   return output ? `${output}\n\n${OUT_OF_MEMORY_LINE}` : OUT_OF_MEMORY_LINE;
-};
-
-const sourceRecordSchema = z.object({
-  path: z.string().min(1),
-  content: z.string(),
-});
-
-/**
- * One reader-script line. The script escapes only backslashes, double quotes
- * and newlines; JSON forbids the other control characters raw.
- */
-const parseSourceRecord = (
-  line: string,
-): z.infer<typeof sourceRecordSchema> => {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(
-      line.replace(
-        // eslint-disable-next-line no-control-regex
-        /[\u0000-\u001f]/g,
-        (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-      ),
-    );
-  } catch {
-    parsed = undefined;
-  }
-  const record = sourceRecordSchema.safeParse(parsed);
-  if (!record.success) {
-    throw new Error(
-      `Could not parse source file record: ${line.slice(0, 200)}`,
-    );
-  }
-  return record.data;
-};
-
-const parseJobResults = (
-  readerLog: string,
-): {
-  artifactJson: string;
-  sourceFiles: Array<{ path: string; content: string }>;
-  commitHash?: string;
-} => {
-  const logStr = readerLog;
-
-  // Parse commit hash
-  const commitHashMatch = logStr.match(
-    /===COMMIT_HASH_START===\n([\s\S]*?)\n===COMMIT_HASH_END===/,
-  );
-  const commitHash = commitHashMatch ? commitHashMatch[1].trim() : undefined;
-
-  // Parse artifact
-  const artifactMatch = logStr.match(
-    /===ARTIFACT_START===\n([\s\S]*?)\n===ARTIFACT_END===/,
-  );
-  if (!artifactMatch) {
-    throw new Error("Could not parse artifact from compile job logs");
-  }
-  const artifactJson = artifactMatch[1].trim();
-
-  // A result must carry every listed file, so an unreadable listing fails the job.
-  const sourcesMatch = logStr.match(
-    /^===SOURCES_START===$([\s\S]*?)^===SOURCES_END===$/m,
-  );
-  if (!sourcesMatch) {
-    throw new Error("Could not parse source files from compile job logs");
-  }
-  const sourceFiles = sourcesMatch[1]
-    .split("\n")
-    .filter(Boolean)
-    .map(parseSourceRecord);
-
-  return { artifactJson, sourceFiles, commitHash };
 };
 
 // --- Job completion handling ---
@@ -660,47 +534,54 @@ const rejectInput = async (
   logger.warn(
     `Rejected compile request jobId=${event.jobId}: ${compileOutput}`,
   );
-  try {
+  await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
+    jobId: event.jobId,
+    contractClassId: event.contractClassId,
+    version: event.version,
+    status: "compilation_failed",
+    error: summarizeFailure("INPUT_VALIDATION"),
+    failureStage: "INPUT_VALIDATION",
+    compileOutput,
+  });
+};
+
+// --- Public API ---
+
+/**
+ * Publishes one result for `event` or starts its job, and rejects when that
+ * result cannot be published; a request whose job is already tracked is
+ * acknowledged with neither. Once `signal` has aborted, this starts no git
+ * command, launch or publication, signals a running git command (that process
+ * only, not the helpers it started) and rejects with `signal.reason`. A launch
+ * or publication already handed to its client is not recalled: when it
+ * succeeds this fulfils, and a publication that fails rejects with its own
+ * error.
+ */
+export const handleCompileRequest = async (
+  event: CompileSourceRequestEvent,
+  signal: AbortSignal,
+): Promise<void> => {
+  signal.throwIfAborted();
+  if (activeJobs.has(event.jobId)) {
+    logger.info(
+      `Compile job for jobId=${event.jobId} is already running; acknowledging the redelivered request`,
+    );
+    return;
+  }
+  if (activeJobs.size >= MAX_CONCURRENT_JOBS) {
+    logger.warn(
+      `Max concurrent jobs (${MAX_CONCURRENT_JOBS}) reached, rejecting jobId=${event.jobId}`,
+    );
     await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
       jobId: event.jobId,
       contractClassId: event.contractClassId,
       version: event.version,
       status: "compilation_failed",
-      error: summarizeFailure("INPUT_VALIDATION"),
-      failureStage: "INPUT_VALIDATION",
-      compileOutput,
+      error: summarizeFailure("INTERNAL"),
+      failureStage: "INTERNAL",
+      compileOutput:
+        "Server at maximum compilation capacity. Please try again later.",
     });
-  } catch (e) {
-    logger.error(
-      `Failed to publish rejection for jobId=${event.jobId}: ${(e as Error).message}`,
-    );
-  }
-};
-
-// --- Public API ---
-export const handleCompileRequest = async (
-  event: CompileSourceRequestEvent,
-): Promise<void> => {
-  if (activeJobs.size >= MAX_CONCURRENT_JOBS) {
-    logger.warn(
-      `Max concurrent jobs (${MAX_CONCURRENT_JOBS}) reached, rejecting jobId=${event.jobId}`,
-    );
-    try {
-      await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
-        jobId: event.jobId,
-        contractClassId: event.contractClassId,
-        version: event.version,
-        status: "compilation_failed",
-        error: summarizeFailure("INTERNAL"),
-        failureStage: "INTERNAL",
-        compileOutput:
-          "Server at maximum compilation capacity. Please try again later.",
-      });
-    } catch (e) {
-      logger.error(
-        `Failed to publish rejection for jobId=${event.jobId}: ${(e as Error).message}`,
-      );
-    }
     return;
   }
 
@@ -733,8 +614,10 @@ export const handleCompileRequest = async (
   let resolvedInputs: { aztecVersion: string; compilerImage: string };
 
   try {
-    resolvedInputs = await resolveCompileInputs(event);
+    resolvedInputs = await resolveCompileInputs(event, signal);
   } catch (error) {
+    // An aborted git step is not the request's failure.
+    signal.throwIfAborted();
     const message = error instanceof Error ? error.message : String(error);
     const failureStage =
       (error as Partial<ResolveCompileInputsError>).failureStage ?? "INTERNAL";
@@ -745,26 +628,19 @@ export const handleCompileRequest = async (
       `Failed to resolve compile inputs for jobId=${event.jobId}: ${message}`,
     );
 
-    try {
-      await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
-        jobId: event.jobId,
-        contractClassId: event.contractClassId,
-        version: event.version,
-        status:
-          failureStage === "CLONE" ? "clone_failed" : "compilation_failed",
-        aztecVersion,
-        error: summarizeFailure(failureStage),
-        failureStage,
-        compileOutput:
-          failureStage === "INTERNAL"
-            ? internalFailureOutput(event.jobId)
-            : trimCompileOutput(message),
-      });
-    } catch (publishError) {
-      logger.error(
-        `Failed to publish resolution failure for jobId=${event.jobId}: ${(publishError as Error).message}`,
-      );
-    }
+    await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
+      jobId: event.jobId,
+      contractClassId: event.contractClassId,
+      version: event.version,
+      status: failureStage === "CLONE" ? "clone_failed" : "compilation_failed",
+      aztecVersion,
+      error: summarizeFailure(failureStage),
+      failureStage,
+      compileOutput:
+        failureStage === "INTERNAL"
+          ? internalFailureOutput(event.jobId)
+          : trimCompileOutput(message),
+    });
     return;
   }
 
@@ -785,34 +661,34 @@ export const handleCompileRequest = async (
     createdAt: new Date(),
   };
 
+  signal.throwIfAborted();
   try {
-    await backend.launch(state, {
-      compileScript: buildCompileScript(state.gitRef, state.subPath),
-      readerScript: buildReaderScript(),
-    });
+    await backend.launch(
+      state,
+      {
+        compileScript: buildCompileScript(state.gitRef, state.subPath),
+        readerScript: buildReaderScript(),
+      },
+      signal,
+    );
     activeJobs.set(event.jobId, state);
     logger.info(`Started compile job: jobId=${event.jobId} k8sJob=${jName}`);
   } catch (e) {
+    signal.throwIfAborted();
     logger.error(
       `Failed to create compile job for jobId=${event.jobId}: ${(e as Error).message}`,
     );
 
-    try {
-      await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
-        jobId: event.jobId,
-        contractClassId: event.contractClassId,
-        version: event.version,
-        status: "compilation_failed",
-        aztecVersion: state.aztecVersion,
-        error: summarizeFailure("INTERNAL"),
-        failureStage: "INTERNAL",
-        compileOutput: internalFailureOutput(event.jobId),
-      });
-    } catch (publishError) {
-      logger.error(
-        `Failed to publish failure result for jobId=${event.jobId}: ${(publishError as Error).message}`,
-      );
-    }
+    await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
+      jobId: event.jobId,
+      contractClassId: event.contractClassId,
+      version: event.version,
+      status: "compilation_failed",
+      aztecVersion: state.aztecVersion,
+      error: summarizeFailure("INTERNAL"),
+      failureStage: "INTERNAL",
+      compileOutput: internalFailureOutput(event.jobId),
+    });
   }
 };
 

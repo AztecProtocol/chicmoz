@@ -4,6 +4,7 @@ import { type Consumer, type ConsumerConfig, type Producer } from "kafkajs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type Heartbeat,
+  type MBOptions,
   MessageBus,
   MessageSerializationError,
 } from "./class.js";
@@ -36,7 +37,7 @@ vi.mock("kafkajs", async (importOriginal) => ({
   },
 }));
 
-const newMessageBus = () =>
+const newMessageBus = (options: Partial<MBOptions> = {}) =>
   new MessageBus({
     logger: {
       info: vi.fn(),
@@ -46,6 +47,7 @@ const newMessageBus = () =>
     clientId: "test",
     connection: "localhost:9092",
     saslConfig: { mechanism: "plain", username: "user", password: "pass" },
+    ...options,
   });
 
 describe("MessageBus", () => {
@@ -132,6 +134,19 @@ describe("MessageBus", () => {
 
     const restart = newConsumer.mock.calls[0]?.[0].retry?.restartOnFailure;
     await expect(restart?.(new Error("crash"))).resolves.toBe(false);
+  });
+
+  it("gives consumers the session timeout it was given, and KafkaJS's default otherwise", async () => {
+    await newMessageBus({ sessionTimeout: 10_000 }).subscribe(
+      "a",
+      "topic",
+      vi.fn(),
+    );
+    await newMessageBus().subscribe("b", "topic", vi.fn());
+
+    const [[configured], [unset]] = newConsumer.mock.calls;
+    expect(configured).toMatchObject({ groupId: "a", sessionTimeout: 10_000 });
+    expect(unset).not.toHaveProperty("sessionTimeout");
   });
 
   it("passes the handler its message's heartbeat and fails the message when it rejects", async () => {

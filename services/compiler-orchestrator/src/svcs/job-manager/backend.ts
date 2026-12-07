@@ -33,8 +33,18 @@ export type JobLogs = {
 export interface CompileBackend {
   readonly name: string;
   init(): Promise<void>;
-  /** Start the compile job. Must not throw for expected compile failures. */
-  launch(state: JobState, scripts: JobScripts): Promise<void>;
+  /**
+   * Start the compile job. Must not throw for expected compile failures.
+   * `signal` is checked when the launch starts, before any job definition is
+   * registered and before the job is submitted or created; once it has
+   * aborted, none of those starts. A call already handed to its client is not
+   * recalled, and a job it starts is tracked when it succeeds.
+   */
+  launch(
+    state: JobState,
+    scripts: JobScripts,
+    signal: AbortSignal,
+  ): Promise<void>;
   checkStatus(state: JobState): Promise<"running" | "succeeded" | "failed">;
   /**
    * Raw logs after the job reached a terminal state. On success, readerLog

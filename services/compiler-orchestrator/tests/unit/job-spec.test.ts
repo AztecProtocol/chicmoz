@@ -27,12 +27,11 @@ const mocks = vi.hoisted(() => {
     readNamespacedPod: vi.fn(),
     readNamespacedPodLog: vi.fn(),
     batchSend: vi.fn(),
+    logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
   };
 });
 
-vi.mock("../../src/logger.js", () => ({
-  logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
-}));
+vi.mock("../../src/logger.js", () => ({ logger: mocks.logger }));
 vi.mock("@kubernetes/client-node", () => ({
   BatchV1Api: class {},
   CoreV1Api: class {},
@@ -92,6 +91,9 @@ const scripts = {
   compileScript: "compile-script",
   readerScript: "reader-script",
 };
+
+/** The signal of a request still owned by this consumer. */
+const running = new AbortController().signal;
 
 /** Answers the Batch calls a launch makes, and `extra` by command name. */
 const stubBatch = (extra: Record<string, unknown> = {}) =>
@@ -181,7 +183,7 @@ describe("job spec", () => {
     await backend.init();
     const state = jobState();
 
-    await backend.launch(state, scripts);
+    await backend.launch(state, scripts, running);
 
     expect(mocks.createNamespacedJob).toHaveBeenCalledTimes(1);
     const [{ body: job }] = mocks.createNamespacedJob.mock.calls[0] as [
@@ -230,7 +232,7 @@ describe("job spec", () => {
     await backend.init();
     const state = jobState();
 
-    await backend.launch(state, scripts);
+    await backend.launch(state, scripts, running);
 
     const submits = sentInputs<SubmitJobCommandInput>("SubmitJobCommand");
     expect(submits).toHaveLength(1);
@@ -260,6 +262,73 @@ describe("job spec", () => {
     expect(pathsContaining(input, subPath)).toEqual([
       "containerOverrides.environment.4.value",
     ]);
+  });
+
+  it("neither creates nor logs a Kubernetes job once the signal has aborted", async () => {
+    const backend = createK8sBackend();
+    await backend.init();
+    const state = jobState();
+    const created = mocks.createNamespacedJob.mock.calls.length;
+    const membership = new AbortController();
+    const lost = new Error("member lost its partition");
+    membership.abort(lost);
+
+    await expect(
+      backend.launch(state, scripts, membership.signal),
+    ).rejects.toBe(lost);
+    expect(mocks.createNamespacedJob).toHaveBeenCalledTimes(created);
+    expect(mocks.logger.info.mock.calls.join("\n")).not.toContain(state.jobId);
+  });
+
+  it("registers no AWS Batch job definition and submits no job once the signal aborts", async () => {
+    stubBatch();
+    const answer = mocks.batchSend.getMockImplementation()!;
+    const lookup = Promise.withResolvers<void>();
+    mocks.batchSend.mockImplementation(
+      (command: { constructor: { name: string } }) =>
+        command.constructor.name === "DescribeJobDefinitionsCommand"
+          ? lookup.promise.then(() => answer(command) as unknown)
+          : (answer(command) as unknown),
+    );
+    const backend = createAwsBatchBackend();
+    await backend.init();
+    // A fresh image, so the launch looks its job definition up.
+    const state = {
+      ...jobState(),
+      compilerImage: `contract-compiler:${randomUUID()}`,
+    };
+    const membership = new AbortController();
+    const lost = new Error("member lost its partition");
+
+    // Aborted while its job definition is looked up.
+    const launching = backend.launch(state, scripts, membership.signal);
+    membership.abort(lost);
+    lookup.resolve();
+
+    await expect(launching).rejects.toBe(lost);
+    expect(
+      sentInputs<RegisterJobDefinitionCommandInput>(
+        "RegisterJobDefinitionCommand",
+      ).filter(
+        (input) => input.containerProperties?.image === state.compilerImage,
+      ),
+    ).toEqual([]);
+    expect(
+      sentInputs<SubmitJobCommandInput>("SubmitJobCommand").filter(
+        (input) => input.jobName === state.backendJobName,
+      ),
+    ).toEqual([]);
+
+    // Aborted before it starts.
+    mocks.batchSend.mockClear();
+    await expect(
+      backend.launch(
+        { ...state, compilerImage: `contract-compiler:${randomUUID()}` },
+        scripts,
+        membership.signal,
+      ),
+    ).rejects.toBe(lost);
+    expect(mocks.batchSend).not.toHaveBeenCalled();
   });
 });
 
@@ -300,7 +369,7 @@ describe("memory kill", () => {
     const backend = createAwsBatchBackend();
     await backend.init();
     const state = jobState();
-    await backend.launch(state, scripts);
+    await backend.launch(state, scripts, running);
 
     expect(await backend.readLogs(state)).toMatchObject({ outOfMemory: true });
   });
@@ -385,10 +454,14 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
         compilerImage: `contract-compiler:${randomUUID()}`,
       };
 
-      await backend.launch(state, {
-        compileScript: "echo compile-ran",
-        readerScript: "echo reader-ran && exit 7",
-      });
+      await backend.launch(
+        state,
+        {
+          compileScript: "echo compile-ran",
+          readerScript: "echo reader-ran && exit 7",
+        },
+        running,
+      );
 
       const [definition] = sentInputs<RegisterJobDefinitionCommandInput>(
         "RegisterJobDefinitionCommand",
@@ -475,10 +548,14 @@ describe.skipIf(!compilerImage)(
         subPath: undefined,
         compilerImage,
       };
-      await backend.launch(state, {
-        compileScript: buildCompileScript(state.gitRef, state.subPath),
-        readerScript: buildReaderScript(),
-      });
+      await backend.launch(
+        state,
+        {
+          compileScript: buildCompileScript(state.gitRef, state.subPath),
+          readerScript: buildReaderScript(),
+        },
+        running,
+      );
       const [submit] = sentInputs<SubmitJobCommandInput>(
         "SubmitJobCommand",
       ).filter((input) => input.jobName === state.backendJobName);

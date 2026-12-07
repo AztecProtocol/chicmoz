@@ -4,7 +4,8 @@ import {
   generateL2TopicName,
 } from "@chicmoz-pkg/message-registry";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -40,6 +41,8 @@ const mocks = vi.hoisted(() => ({
     getConfigStr: vi.fn(),
   },
   execFile: vi.fn(),
+  /** Every path the job manager resolves or stats. */
+  lookedUp: vi.fn(),
   logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
   publishMessage: vi.fn(),
   startSubscribe: vi.fn(),
@@ -59,6 +62,20 @@ vi.mock("@chicmoz-pkg/message-bus", () => ({
   startSubscribe: mocks.startSubscribe,
 }));
 vi.mock("child_process", () => ({ execFile: mocks.execFile }));
+vi.mock("fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("fs/promises")>();
+  return {
+    ...actual,
+    realpath: (file: string) => {
+      mocks.lookedUp(file);
+      return actual.realpath(file);
+    },
+    stat: (file: string) => {
+      mocks.lookedUp(file);
+      return actual.stat(file);
+    },
+  };
+});
 
 const POLL_INTERVAL_MS = 5000;
 const noHeartbeat = () => Promise.resolve();
@@ -226,6 +243,7 @@ describe("compile request handler", () => {
         compileScript: buildCompileScript(event.gitRef, event.subPath),
         readerScript: buildReaderScript(),
       },
+      expect.any(AbortSignal),
     );
     const [, { compileScript }] = mocks.backend.launch.mock.calls[0] as [
       unknown,
@@ -234,6 +252,18 @@ describe("compile request handler", () => {
     for (const value of [event.githubUrl, event.gitRef, event.subPath]) {
       expect(compileScript).not.toContain(value);
     }
+    expect(mocks.publishMessage).not.toHaveBeenCalled();
+  });
+
+  it("acknowledges a redelivered request whose job is already running", async () => {
+    const handler = await subscribedHandler();
+    const event = request();
+
+    await handler.cb(event, noHeartbeat);
+    await handler.cb(event, noHeartbeat);
+
+    expect(mocks.execFile).toHaveBeenCalledTimes(3);
+    expect(mocks.backend.launch).toHaveBeenCalledTimes(1);
     expect(mocks.publishMessage).not.toHaveBeenCalled();
   });
 
@@ -331,6 +361,156 @@ describe("compile request handler", () => {
     },
   );
 
+  type ManifestLayout = {
+    manifest: string;
+    /** Puts something other than a readable manifest at `file`. */
+    lay: (file: string, outside: string) => Promise<unknown>;
+    needsMkfifo?: true;
+  };
+
+  const mkfifo = (process.env.PATH ?? "")
+    .split(path.delimiter)
+    .map((dir) => path.join(dir, "mkfifo"))
+    .find((file) => existsSync(file));
+
+  it.for<ManifestLayout>([
+    {
+      manifest: "links out of the checkout",
+      lay: (file, outside) => symlink(`${outside}/main/Nargo.toml`, file),
+    },
+    {
+      manifest: "is larger than 64 KiB",
+      lay: (file) =>
+        writeFile(file, `${nargoToml("v6.1.0")}#${"x".repeat(64 * 1024)}\n`),
+    },
+    { manifest: "is a directory", lay: (file) => mkdir(file) },
+    {
+      manifest: "is a FIFO",
+      lay: async (file) => {
+        const { execFile } =
+          await vi.importActual<typeof import("node:child_process")>(
+            "node:child_process",
+          );
+        await promisify(execFile)(mkfifo ?? "mkfifo", [file]);
+      },
+      needsMkfifo: true,
+    },
+  ])(
+    "fails at NARGO_DISCOVERY when the manifest $manifest",
+    async ({ lay, needsMkfifo }, { skip }) => {
+      skip(needsMkfifo === true && mkfifo === undefined, "no mkfifo on PATH");
+      // A readable manifest outside the checkout, which must not be read.
+      const outside = await mkdtemp(path.join(tmpdir(), "outside-checkout-"));
+      try {
+        await mkdir(`${outside}/main`);
+        await writeFile(`${outside}/main/Nargo.toml`, nargoToml("v6.1.0"));
+        mocks.execFile.mockImplementationOnce(
+          (
+            _file: string,
+            args: string[],
+            _options: unknown,
+            callback: GitCallback,
+          ) => {
+            const dir = args[args.length - 1];
+            mkdir(`${dir}/contracts/main`, { recursive: true })
+              .then(() => lay(`${dir}/contracts/main/Nargo.toml`, outside))
+              .then(
+                () => callback(null, { stdout: "", stderr: "" }),
+                (error: Error) => callback(error),
+              );
+          },
+        );
+        const handler = await subscribedHandler();
+        const event = request({ gitRef: undefined });
+
+        await handler.cb(event, noHeartbeat);
+
+        expect(publishedResults()).toEqual([
+          expect.objectContaining({
+            jobId: event.jobId,
+            status: "compilation_failed",
+            failureStage: "NARGO_DISCOVERY",
+            compileOutput:
+              "Could not find readable Nargo.toml at contracts/main/Nargo.toml",
+          }),
+        ]);
+        expect(mocks.backend.launch).not.toHaveBeenCalled();
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("fails at CHECKOUT a sub-path that is missing, names a file or leads out of the checkout", async () => {
+    const outside = await mkdtemp(path.join(tmpdir(), "outside-checkout-"));
+    try {
+      await mkdir(`${outside}/main`);
+      await writeFile(`${outside}/main/Nargo.toml`, nargoToml("v6.1.0"));
+      const layouts = [
+        (dir: string) => symlink(outside, `${dir}/contracts`),
+        (dir: string) =>
+          mkdir(`${dir}/contracts`).then(() =>
+            writeFile(`${dir}/contracts/main`, nargoToml("v6.1.0")),
+          ),
+        () => Promise.resolve(),
+      ];
+      for (const lay of layouts) {
+        mocks.execFile.mockImplementationOnce(
+          (
+            _file: string,
+            args: string[],
+            _options: unknown,
+            callback: GitCallback,
+          ) => {
+            lay(args[args.length - 1]).then(
+              () => callback(null, { stdout: "", stderr: "" }),
+              (error: Error) => callback(error),
+            );
+          },
+        );
+      }
+      const handler = await subscribedHandler();
+      const events = layouts.map(() => request({ gitRef: undefined }));
+
+      for (const event of events) {
+        await handler.cb(event, noHeartbeat);
+      }
+
+      expect(publishedResults()).toEqual(
+        events.map(({ jobId }) => ({
+          jobId,
+          contractClassId: events[0].contractClassId,
+          version: events[0].version,
+          status: "compilation_failed",
+          error: "Repository checkout failed",
+          failureStage: "CHECKOUT",
+          compileOutput: "Could not enter sub-path: contracts/main",
+        })),
+      );
+      expect(mocks.backend.launch).not.toHaveBeenCalled();
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("fails an absolute sub-path at CHECKOUT before looking any path up", async () => {
+    const handler = await subscribedHandler();
+    const event = request({ gitRef: undefined, subPath: "/contracts/main" });
+
+    await handler.cb(event, noHeartbeat);
+
+    expect(publishedResults()).toEqual([
+      expect.objectContaining({
+        jobId: event.jobId,
+        status: "compilation_failed",
+        failureStage: "CHECKOUT",
+        compileOutput: "Could not enter sub-path: /contracts/main",
+      }),
+    ]);
+    expect(mocks.lookedUp).not.toHaveBeenCalled();
+    expect(mocks.backend.launch).not.toHaveBeenCalled();
+  });
+
   it("publishes git's own output when the clone fails", async () => {
     const gitOutput =
       "Command failed: git clone\nfatal: repository 'https://github.com/example/aztec-token/' not found";
@@ -354,6 +534,181 @@ describe("compile request handler", () => {
       }),
     ]);
   });
+
+  it("heartbeats through a clone until a heartbeat fails, then stops git, publishes nothing and rejects", async () => {
+    const cloneStarted = Promise.withResolvers<void>();
+    mocks.execFile.mockImplementation(
+      (
+        _file: string,
+        _args: string[],
+        { signal }: { signal?: AbortSignal },
+        callback: GitCallback,
+      ) => {
+        cloneStarted.resolve();
+        // A clone that ends only when its signal aborts it, as execFile does.
+        signal?.addEventListener("abort", () =>
+          callback(
+            Object.assign(new Error("The operation was aborted"), {
+              name: "AbortError",
+            }),
+          ),
+        );
+      },
+    );
+    const lost = new Error("member lost its partition");
+    const heartbeat = vi
+      .fn<() => Promise<void>>()
+      .mockResolvedValueOnce()
+      .mockResolvedValueOnce()
+      .mockRejectedValueOnce(lost);
+    const handler = await subscribedHandler();
+
+    const rejected = expect(handler.cb(request(), heartbeat)).rejects.toBe(
+      lost,
+    );
+    await cloneStarted.promise;
+    // Well inside the 30 s session, the clone has outlasted every scripted heartbeat.
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(heartbeat).toHaveBeenCalledTimes(3);
+    await rejected;
+
+    const [, , { signal }] = mocks.execFile.mock.calls[0] as [
+      string,
+      string[],
+      { signal?: AbortSignal },
+    ];
+    expect(signal?.aborted).toBe(true);
+    expect(mocks.publishMessage).not.toHaveBeenCalled();
+    expect(mocks.backend.launch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(heartbeat).toHaveBeenCalledTimes(3);
+  });
+
+  it("starts no job and publishes nothing when its signal aborts once the inputs are resolved", async () => {
+    await subscribedHandler();
+    const membership = new AbortController();
+    const lost = new Error("member lost its partition");
+    const git = mocks.execFile.getMockImplementation()!;
+    mocks.execFile.mockImplementation(
+      (
+        file: string,
+        args: string[],
+        options: unknown,
+        callback: GitCallback,
+      ) => {
+        // The last git step succeeds as the membership is lost.
+        if (args[0] === "checkout") {
+          membership.abort(lost);
+        }
+        return git(file, args, options, callback) as unknown;
+      },
+    );
+
+    await expect(
+      jobManager!.handleCompileRequest(request(), membership.signal),
+    ).rejects.toBe(lost);
+
+    const steps = mocks.execFile.mock.calls.map(
+      (call) => (call as [string, string[]])[1][0],
+    );
+    expect(steps).toEqual(["clone", "fetch", "checkout"]);
+    expect(mocks.backend.launch).not.toHaveBeenCalled();
+    expect(mocks.publishMessage).not.toHaveBeenCalled();
+  });
+
+  it("publishes nothing and rejects when its signal aborts while the launch fails", async () => {
+    await subscribedHandler();
+    const membership = new AbortController();
+    const lost = new Error("member lost its partition");
+    mocks.backend.launch.mockImplementation(() => {
+      membership.abort(lost);
+      return Promise.reject(new Error("launch interrupted"));
+    });
+
+    await expect(
+      jobManager!.handleCompileRequest(request(), membership.signal),
+    ).rejects.toBe(lost);
+
+    expect(mocks.backend.launch).toHaveBeenCalledTimes(1);
+    expect(mocks.publishMessage).not.toHaveBeenCalled();
+  });
+
+  /** The results a request publishes itself, and how to make it publish each. */
+  const requestResults: Array<{
+    result: string;
+    overrides: Partial<CompileSourceRequestEvent>;
+    setup: () => unknown;
+  }> = [
+    {
+      result: "input rejection",
+      overrides: { gitRef: "--help" },
+      setup: () => undefined,
+    },
+    {
+      result: "capacity rejection",
+      overrides: {},
+      setup: () => vi.stubEnv("MAX_CONCURRENT_JOBS", "0"),
+    },
+    {
+      result: "clone failure",
+      overrides: {},
+      setup: () =>
+        mocks.execFile.mockImplementation(
+          (
+            _file: string,
+            _args: string[],
+            _options: unknown,
+            callback: GitCallback,
+          ) => callback(new Error("fatal: repository not found")),
+        ),
+    },
+    {
+      result: "launch failure",
+      overrides: {},
+      setup: () =>
+        mocks.backend.launch.mockRejectedValue(new Error("launch failed")),
+    },
+  ];
+
+  it.each(requestResults)(
+    "rejects with the publication's error when its $result result fails to publish",
+    async ({ overrides, setup }) => {
+      setup();
+      const unavailable = new Error("broker unavailable");
+      mocks.publishMessage.mockRejectedValue(unavailable);
+      const handler = await subscribedHandler();
+
+      await expect(handler.cb(request(overrides), noHeartbeat)).rejects.toBe(
+        unavailable,
+      );
+      expect(mocks.publishMessage).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(requestResults)(
+    "rejects when its $result result fails to publish, after a failed heartbeat too",
+    async ({ overrides, setup }) => {
+      setup();
+      const publishing = Promise.withResolvers<void>();
+      const publication = Promise.withResolvers<void>();
+      mocks.publishMessage.mockImplementation(() => {
+        publishing.resolve();
+        return publication.promise;
+      });
+      const lost = new Error("member lost its partition");
+      const heartbeat = vi.fn<() => Promise<void>>().mockRejectedValue(lost);
+      const handler = await subscribedHandler();
+
+      const rejected = expect(
+        handler.cb(request(overrides), heartbeat),
+      ).rejects.toBe(lost);
+      await publishing.promise;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(heartbeat).toHaveBeenCalledTimes(1);
+      publication.reject(new Error("broker unavailable"));
+      await rejected;
+    },
+  );
 
   it("publishes a failed result for a job the backend reports failed", async () => {
     mocks.backend.getFailureReason.mockResolvedValue("timeout");

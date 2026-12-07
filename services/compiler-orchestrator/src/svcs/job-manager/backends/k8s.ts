@@ -41,7 +41,9 @@ const NETWORK_LABEL_VALUE = L2_NETWORK_ID.toLowerCase();
 const createCompileJob = async (
   state: JobState,
   scripts: JobScripts,
+  signal: AbortSignal,
 ): Promise<void> => {
+  signal.throwIfAborted();
   logger.info(
     `Creating compile job: jobId=${state.jobId} backendJobName=${state.backendJobName} contractClassId=${state.contractClassId} version=${state.version} githubUrl=${state.githubUrl} gitRef=${state.gitRef ?? "(default branch)"} subPath=${state.subPath ?? "(repo root)"} aztecVersion=${state.aztecVersion} compilerImage=${state.compilerImage} readerImage=${READER_POD_IMAGE} namespace=${K8S_NAMESPACE}`,
   );
@@ -404,8 +406,8 @@ export const createK8sBackend = (): CompileBackend => ({
     logger.info("K8s client initialized");
     return Promise.resolve();
   },
-  launch: (state: JobState, scripts: JobScripts) =>
-    createCompileJob(state, scripts),
+  launch: (state: JobState, scripts: JobScripts, signal: AbortSignal) =>
+    createCompileJob(state, scripts, signal),
   checkStatus: (state: JobState) => checkJobStatus(state),
   readLogs: async (state: JobState): Promise<JobLogs> => {
     const logs = await readJobLogs(state);
