@@ -17,10 +17,18 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { type JobState } from "../../src/svcs/job-manager/backend.js";
-import { createAwsBatchBackend } from "../../src/svcs/job-manager/backends/aws-batch.js";
+import {
+  BATCH_OVERRIDES_LIMIT,
+  createAwsBatchBackend,
+} from "../../src/svcs/job-manager/backends/aws-batch.js";
 import { createK8sBackend } from "../../src/svcs/job-manager/backends/k8s.js";
+import {
+  MAX_GIT_REF_LENGTH,
+  MAX_SUB_PATH_LENGTH,
+} from "../../src/svcs/job-manager/inputs.js";
 import { parseJobResults } from "../../src/svcs/job-manager/job-output.js";
 import { jobName } from "../../src/svcs/job-manager/naming.js";
 import {
@@ -110,6 +118,15 @@ const scripts = {
 
 /** The signal of a request still owned by this consumer. */
 const running = new AbortController().signal;
+
+/** The script a Batch job's command carries, unpacked. */
+const unpackedScript = (command: string | undefined): string | undefined => {
+  const packed =
+    /^script=\$\(node -e '[^']*' ([A-Za-z0-9+/=]+)\) && exec \/bin\/sh -c "\$script"$/.exec(
+      command ?? "",
+    )?.[1];
+  return packed && gunzipSync(Buffer.from(packed, "base64")).toString("utf8");
+};
 
 /** Answers the Batch calls a launch makes, and `extra` by command name. */
 const stubBatch = (extra: Record<string, unknown> = {}) =>
@@ -346,12 +363,13 @@ describe("job spec", () => {
     const submits = sentInputs<SubmitJobCommandInput>("SubmitJobCommand");
     expect(submits).toHaveLength(1);
     const [input] = submits;
+    expect(unpackedScript(input.containerOverrides?.command?.[0])).toBe(
+      `set -e\nmkdir -p /output /workspace\n${scripts.compileScript} || exit 1\n${scripts.readerScript}`,
+    );
     expect(input).toMatchObject({
       jobName: state.backendJobName,
       containerOverrides: {
-        command: [
-          `set -e\nmkdir -p /output /workspace\n${scripts.compileScript} || exit 1\n${scripts.readerScript}`,
-        ],
+        command: [expect.any(String)],
         environment: [
           { name: "NARGO_HOME" },
           { name: "GIT_URL", value: githubUrl },
@@ -371,6 +389,38 @@ describe("job spec", () => {
     expect(pathsContaining(input, subPath)).toEqual([
       "containerOverrides.environment.4.value",
     ]);
+  });
+
+  it("keeps an AWS Batch job's container overrides within Batch's limit for the longest accepted inputs", async () => {
+    stubBatch();
+    const backend = createAwsBatchBackend();
+    await backend.init();
+    // The URL must clone, so GitHub's longest owner and repository names (and
+    // its wiki form) bound it; the version is `v` and Docker's longest tag.
+    const state = {
+      ...jobState(),
+      githubUrl: `https://github.com/${"o".repeat(39)}/${"r".repeat(100)}.wiki.git/`,
+      aztecVersion: `v${"0".repeat(128)}`,
+      gitRef: "r".repeat(MAX_GIT_REF_LENGTH),
+      subPath: "s/".repeat(MAX_SUB_PATH_LENGTH / 2),
+    };
+
+    await backend.launch(
+      state,
+      {
+        compileScript: buildCompileScript(state.gitRef, state.subPath),
+        readerScript: buildReaderScript(),
+      },
+      running,
+    );
+
+    const [input] = sentInputs<SubmitJobCommandInput>(
+      "SubmitJobCommand",
+    ).filter((sent) => sent.jobName === state.backendJobName);
+    // 1 KiB is left for what Batch adds: the container's name and its own variables.
+    expect(
+      JSON.stringify(input?.containerOverrides).length,
+    ).toBeLessThanOrEqual(BATCH_OVERRIDES_LIMIT - 1024);
   });
 
   it("neither creates nor logs a Kubernetes job once the signal has aborted", async () => {
@@ -522,9 +572,10 @@ describe("AWS Batch logs", () => {
   });
 });
 
-// The integration harness's Redis image: small, pinned, and has /bin/sh.
+// The services' pinned Node base image: it has /bin/sh and node, which a
+// Batch job's command needs to unpack its script, as the compiler image does.
 const STAND_IN_BASE_IMAGE =
-  "redis:7.2-alpine@sha256:2f66de68111e64c3927859f158f8e666066dae2b97d9f82770a6f37a5aa1c335";
+  "node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea";
 
 const docker = (
   args: string[],

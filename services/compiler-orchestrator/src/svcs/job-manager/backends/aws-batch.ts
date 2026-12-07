@@ -11,6 +11,7 @@ import {
   CloudWatchLogsClient,
   GetLogEventsCommand,
 } from "@aws-sdk/client-cloudwatch-logs";
+import { gzipSync } from "node:zlib";
 import { logger } from "../../../logger.js";
 import {
   AWS_BATCH_EXECUTION_ROLE_ARN,
@@ -199,6 +200,18 @@ const buildCombinedScript = (scripts: JobScripts): string =>
     scripts.readerScript,
   ].join("\n");
 
+/** Batch refuses a job whose containerOverrides, command and environment as
+ * JSON, pass 8192 characters, and the script alone comes close. So the script
+ * travels gzipped in base64; the compiler image's node unpacks it in memory and
+ * `sh -c` runs it, as the entrypoint ran it inline. */
+export const BATCH_OVERRIDES_LIMIT = 8192;
+const UNPACK_SCRIPT = `node -e 'process.stdout.write(require("zlib").gunzipSync(Buffer.from(process.argv[1], "base64")))'`;
+
+const buildBatchCommand = (scripts: JobScripts): string => {
+  const packed = gzipSync(buildCombinedScript(scripts), { level: 9 });
+  return `script=$(${UNPACK_SCRIPT} ${packed.toString("base64")}) && exec /bin/sh -c "$script"`;
+};
+
 const launch = async (
   state: JobState,
   scripts: JobScripts,
@@ -230,7 +243,7 @@ const launch = async (
       containerOverrides: {
         // Batch `command` is the container's CMD, run by the compiler image's
         // ENTRYPOINT (`/bin/sh -c`), so it carries only the script.
-        command: [buildCombinedScript(scripts)],
+        command: [buildBatchCommand(scripts)],
         environment: [
           { name: "NARGO_HOME", value: "/root/nargo" },
           { name: "GIT_URL", value: state.githubUrl },

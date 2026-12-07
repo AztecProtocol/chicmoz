@@ -21,6 +21,13 @@ import { publishMessage } from "../message-bus/index.js";
 import type { CompileBackend, JobLogs, JobState } from "./backend.js";
 import { createAwsBatchBackend } from "./backends/aws-batch.js";
 import { createK8sBackend } from "./backends/k8s.js";
+import {
+  isValidAztecVersion,
+  isValidGitRef,
+  isValidSubPath,
+  MAX_GIT_REF_LENGTH,
+  MAX_SUB_PATH_LENGTH,
+} from "./inputs.js";
 import { detectFailureStage, parseJobResults } from "./job-output.js";
 import {
   extractAztecVersionFromNargoToml,
@@ -58,21 +65,6 @@ const createResolveCompileInputsError = (
     aztecVersion,
   });
 };
-
-
-/**
- * Validate that a git ref (branch, tag, commit hash) is safe.
- * Allows alphanumeric, '.', '-', '_', '/' (for branch names like feature/foo).
- */
-const isValidGitRef = (ref: string): boolean =>
-  /^[\w.\-/]+$/.test(ref) && !ref.includes("..") && !ref.startsWith("-");
-
-/**
- * Validate that a sub-path within a repository is safe.
- * Allows alphanumeric, '.', '-', '_', '/' (no '..' to prevent traversal).
- */
-const isValidSubPath = (path: string): boolean =>
-  /^[\w.\-/]+$/.test(path) && !path.includes("..");
 
 const trimCompileOutput = (output?: string): string | undefined => {
   const normalizedOutput = output?.trim();
@@ -337,6 +329,12 @@ const resolveCompileInputs = async (
         `Could not determine dependencies.aztec.tag from ${event.subPath ? `${event.subPath}/Nargo.toml` : "Nargo.toml"}`,
       );
     }
+    if (!isValidAztecVersion(aztecVersion)) {
+      throw createResolveCompileInputsError(
+        "IMAGE_RESOLUTION",
+        `dependencies.aztec.tag in ${event.subPath ? `${event.subPath}/Nargo.toml` : "Nargo.toml"} is not a compiler image tag`,
+      );
+    }
 
     const compilerImage = buildCompilerImage(aztecVersion);
 
@@ -596,7 +594,7 @@ export const handleCompileRequest = async (
   if (event.gitRef && !isValidGitRef(event.gitRef)) {
     await rejectInput(
       event,
-      "Invalid git ref. Only alphanumeric characters, '.', '-', '_', and '/' are allowed.",
+      `Invalid git ref. Only alphanumeric characters, '.', '-', '_', and '/' are allowed, up to ${MAX_GIT_REF_LENGTH} characters.`,
     );
     return;
   }
@@ -604,7 +602,7 @@ export const handleCompileRequest = async (
   if (event.subPath && !isValidSubPath(event.subPath)) {
     await rejectInput(
       event,
-      "Invalid sub-path. Only alphanumeric characters, '.', '-', '_', and '/' are allowed (no '..').",
+      `Invalid sub-path. Only alphanumeric characters, '.', '-', '_', and '/' are allowed (no '..'), up to ${MAX_SUB_PATH_LENGTH} characters.`,
     );
     return;
   }
