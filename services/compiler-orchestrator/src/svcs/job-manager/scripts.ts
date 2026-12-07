@@ -1,4 +1,41 @@
 /**
+ * Shell, run in the compile directory: sets COMPILE_DIR and WORKSPACE_ROOT to
+ * real paths (WORKSPACE_ROOT: the outermost ancestor up to `repoRoot` whose
+ * Nargo.toml has a line opening a workspace table or key; empty if none),
+ * refuses a link under COMPILE_DIR named *.nr or Nargo.toml, and a directory
+ * link named src or under a src/, then
+ * removes every target/ beside a Nargo.toml (regular or link) and both of
+ * theirs. `aztec compile` skips nargo while no source is newer than the oldest
+ * JSON in ./target, and a clone writes target/ after the sources. Paths are
+ * listed before removal, NUL-separated: removing during find's walk would
+ * break it.
+ */
+export const buildOutputCleanup = (repoRoot: string): string =>
+  [
+    // $(…) drops trailing line feeds, so the line count is checked first.
+    `if [ "$(pwd -P | wc -l)" -ne 1 ]; then echo "The compile directory's real path holds a line break"; exit 1; fi`,
+    `COMPILE_DIR="$(pwd -P)"`,
+    `case "$COMPILE_DIR/" in "${repoRoot}/"*) ;; *) echo "The compile directory is outside the checkout"; exit 1 ;; esac`,
+    `WORKSPACE_ROOT=""`,
+    `SEARCH_DIR="$COMPILE_DIR"`,
+    `while :; do if [ -f "$SEARCH_DIR/Nargo.toml" ] && grep -Eq "^[[:space:]]*(\\\\[[[:space:]]*[\\"']?workspace[\\"']?[[:space:]]*\\\\]|[\\"']?workspace[\\"']?[[:space:]]*[.=])" "$SEARCH_DIR/Nargo.toml"; then WORKSPACE_ROOT="$SEARCH_DIR"; fi; if [ "$SEARCH_DIR" = "${repoRoot}" ] || [ "$SEARCH_DIR" = / ]; then break; fi; SEARCH_DIR="$(dirname "$SEARCH_DIR")"; done`,
+    `if find . -type l \\( -name '*.nr' -o -name Nargo.toml -o -xtype d \\( -name src -o -path '*/src/*' \\) \\) -print | grep -q .; then echo "The source tree holds a symbolic link to a source file or directory"; exit 1; fi`,
+    `echo "Removing build output committed to the repository..."`,
+    `OUTPUT_DIRS_LIST="$(mktemp)"`,
+    `find "${repoRoot}" -path "${repoRoot}/.git" -prune -o -name Nargo.toml -printf '%h/target\\0' > "$OUTPUT_DIRS_LIST"`,
+    `printf '%s/target\\0' "$COMPILE_DIR" "\${WORKSPACE_ROOT:-$COMPILE_DIR}" >> "$OUTPUT_DIRS_LIST"`,
+    `xargs -0 -r rm -rf < "$OUTPUT_DIRS_LIST"`,
+    `rm -f "$OUTPUT_DIRS_LIST"`,
+  ].join(" && ");
+
+// The one file the reader returns as the artifact.
+const ARTIFACT_FILE = "/output/artifact/artifact.json";
+
+// Only the output directories of the compile directory and of the detected
+// workspace root, both emptied by buildOutputCleanup.
+const FIND_FRESH_ARTIFACTS = `find "$COMPILE_DIR/target" "\${WORKSPACE_ROOT:-$COMPILE_DIR}/target" -maxdepth 1 -type f -name '*.json' -newer "$ARTIFACT_MARKER_FILE" 2>/dev/null | sort -u`;
+
+/**
  * The job's inputs reach the script only as the environment variables
  * GIT_URL, GIT_REF and SUB_PATH; `gitRef` and `subPath` decide only whether it
  * checks out a ref and enters a sub-path.
@@ -41,6 +78,7 @@ export const buildCompileScript = (
     `echo "===STAGE:COMPILE==="`,
     `echo "Compile working directory: $PWD"`,
     `echo "Detected package name before compile: $(awk -F'"' '/^name[[:space:]]*=[[:space:]]*"/ { print $2; exit }' Nargo.toml 2>/dev/null || true)"`,
+    buildOutputCleanup("/workspace/repo"),
     `echo "Compiling contract..."`,
     `ARTIFACT_MARKER_FILE="$(mktemp)"`,
     `touch "$ARTIFACT_MARKER_FILE"`,
@@ -51,18 +89,18 @@ export const buildCompileScript = (
     `mkdir -p /output/artifact`,
     `CONTRACT_DIR_NAME="$(basename "$PWD")"`,
     `echo "Contract directory name: $CONTRACT_DIR_NAME"`,
-    `ARTIFACT_PATHS="$(find /workspace/repo -type f -path "*/target/*.json" -newer "$ARTIFACT_MARKER_FILE" | sort)"`,
+    `ARTIFACT_PATHS="$(${FIND_FRESH_ARTIFACTS})"`,
     `printf "%s\\n" "$ARTIFACT_PATHS" | sed '/^$/d' > /tmp/artifact-paths.txt`,
-    `if [ ! -s /tmp/artifact-paths.txt ]; then echo "No compiled artifact found after compile (searched: /workspace/repo/**/target/*.json newer than marker)"; exit 1; fi`,
+    `if [ ! -s /tmp/artifact-paths.txt ]; then echo "No compiled artifact found after compile (searched: target/*.json of the compile directory and its workspace root, newer than marker)"; exit 1; fi`,
     `echo "Discovered artifact paths:"`,
     `cat /tmp/artifact-paths.txt`,
     `SELECTED_ARTIFACT_PATH="$(grep "/target/$CONTRACT_DIR_NAME" /tmp/artifact-paths.txt | head -n 1 || true)"`,
     `if [ -z "$SELECTED_ARTIFACT_PATH" ]; then SELECTED_ARTIFACT_PATH="$(head -n 1 /tmp/artifact-paths.txt)"; fi`,
     `echo "Selected artifact path after first pass: $SELECTED_ARTIFACT_PATH"`,
     `echo "Selected artifact transpiled flag after first pass: $(jq -r '.transpiled // "missing"' "$SELECTED_ARTIFACT_PATH" 2>/dev/null || echo "unreadable")"`,
-    `if ! jq -e '.transpiled == true' "$SELECTED_ARTIFACT_PATH" >/dev/null 2>&1; then echo "Selected artifact is not transpiled: $SELECTED_ARTIFACT_PATH"; PACKAGE_NAME="$(awk -F'"' '/^name[[:space:]]*=[[:space:]]*"/ { print $2; exit }' Nargo.toml 2>/dev/null || true)"; WORKSPACE_ROOT=""; SEARCH_DIR="$PWD"; while [ "$SEARCH_DIR" != "/" ]; do if [ -f "$SEARCH_DIR/Nargo.toml" ] && grep -q '^\\[workspace\\]' "$SEARCH_DIR/Nargo.toml"; then WORKSPACE_ROOT="$SEARCH_DIR"; break; fi; if [ "$SEARCH_DIR" = "/workspace/repo" ]; then break; fi; SEARCH_DIR="$(dirname "$SEARCH_DIR")"; done; echo "Workspace root candidate: \${WORKSPACE_ROOT:-"(none)"}"; echo "Package name candidate: \${PACKAGE_NAME:-"(none)"}"; if [ -n "$PACKAGE_NAME" ] && [ -n "$WORKSPACE_ROOT" ]; then echo "Running fallback compile command: node --no-warnings /usr/src/yarn-project/aztec/dest/bin/index.js compile --package $PACKAGE_NAME"; echo "Recompiling from workspace root ($WORKSPACE_ROOT) with --package $PACKAGE_NAME to force postprocessing..."; cd "$WORKSPACE_ROOT"; node --no-warnings /usr/src/yarn-project/aztec/dest/bin/index.js compile --package "$PACKAGE_NAME"; ARTIFACT_PATHS="$(find /workspace/repo -type f -path "*/target/*.json" -newer "$ARTIFACT_MARKER_FILE" | sort)"; printf "%s\\n" "$ARTIFACT_PATHS" | sed '/^$/d' > /tmp/artifact-paths.txt; if [ ! -s /tmp/artifact-paths.txt ]; then echo "No compiled artifact found after workspace compile"; exit 1; fi; echo "Discovered artifact paths after fallback compile:"; cat /tmp/artifact-paths.txt; SELECTED_ARTIFACT_PATH="$(grep "/target/$CONTRACT_DIR_NAME" /tmp/artifact-paths.txt | head -n 1 || true)"; if [ -z "$SELECTED_ARTIFACT_PATH" ]; then SELECTED_ARTIFACT_PATH="$(head -n 1 /tmp/artifact-paths.txt)"; fi; echo "Selected artifact path after fallback compile: $SELECTED_ARTIFACT_PATH"; echo "Selected artifact transpiled flag after fallback compile: $(jq -r '.transpiled // "missing"' "$SELECTED_ARTIFACT_PATH" 2>/dev/null || echo "unreadable")"; else echo "Skipping fallback compile because package name or workspace root could not be determined"; fi; fi`,
+    `if ! jq -e '.transpiled == true' "$SELECTED_ARTIFACT_PATH" >/dev/null 2>&1; then echo "Selected artifact is not transpiled: $SELECTED_ARTIFACT_PATH"; PACKAGE_NAME="$(awk -F'"' '/^name[[:space:]]*=[[:space:]]*"/ { print $2; exit }' Nargo.toml 2>/dev/null || true)"; echo "Workspace root candidate: \${WORKSPACE_ROOT:-"(none)"}"; echo "Package name candidate: \${PACKAGE_NAME:-"(none)"}"; if [ -n "$PACKAGE_NAME" ] && [ -n "$WORKSPACE_ROOT" ]; then echo "Running fallback compile command: node --no-warnings /usr/src/yarn-project/aztec/dest/bin/index.js compile --package $PACKAGE_NAME"; echo "Recompiling from workspace root ($WORKSPACE_ROOT) with --package $PACKAGE_NAME to force postprocessing..."; cd "$WORKSPACE_ROOT" || exit 1; if ! node --no-warnings /usr/src/yarn-project/aztec/dest/bin/index.js compile --package "$PACKAGE_NAME"; then echo "Fallback compile failed"; exit 1; fi; ARTIFACT_PATHS="$(${FIND_FRESH_ARTIFACTS})"; printf "%s\\n" "$ARTIFACT_PATHS" | sed '/^$/d' > /tmp/artifact-paths.txt; if [ ! -s /tmp/artifact-paths.txt ]; then echo "No compiled artifact found after workspace compile"; exit 1; fi; echo "Discovered artifact paths after fallback compile:"; cat /tmp/artifact-paths.txt; SELECTED_ARTIFACT_PATH="$(grep "/target/$CONTRACT_DIR_NAME" /tmp/artifact-paths.txt | head -n 1 || true)"; if [ -z "$SELECTED_ARTIFACT_PATH" ]; then SELECTED_ARTIFACT_PATH="$(head -n 1 /tmp/artifact-paths.txt)"; fi; echo "Selected artifact path after fallback compile: $SELECTED_ARTIFACT_PATH"; echo "Selected artifact transpiled flag after fallback compile: $(jq -r '.transpiled // "missing"' "$SELECTED_ARTIFACT_PATH" 2>/dev/null || echo "unreadable")"; else echo "Skipping fallback compile because package name or workspace root could not be determined"; fi; fi`,
     `if ! jq -e '.transpiled == true' "$SELECTED_ARTIFACT_PATH" >/dev/null 2>&1; then echo "Compiled artifact is still not transpiled: $SELECTED_ARTIFACT_PATH"; exit 1; fi`,
-    `cp "$SELECTED_ARTIFACT_PATH" /output/artifact/`,
+    `cp "$SELECTED_ARTIFACT_PATH" ${ARTIFACT_FILE}`,
     `rm -f "$ARTIFACT_MARKER_FILE"`,
     `echo "===STAGE:SOURCE_EXTRACTION==="`,
     subPath
@@ -71,35 +109,58 @@ export const buildCompileScript = (
     `mkdir -p /output/source`,
     `SOURCE_ROOT="${sourceRoot}"`,
     `cd "$SOURCE_ROOT"`,
-    `find . -not -path './.git/*' -not -name '.git' | cpio -pdm /output/source/ 2>/dev/null || cp -r . /output/source/ && rm -rf /output/source/.git`,
-    `mkdir -p /output/source/__repo_root__`,
-    `find /workspace/repo -maxdepth 1 -type f '(' -iname 'LICENSE' -o -iname 'LICENSE.*' -o -iname 'LICENCE' -o -iname 'LICENCE.*' ')' -exec cp {} /output/source/__repo_root__/ ';'`,
+    // Grouped: in this && chain an ungrouped || would also catch any earlier failure.
+    `(find . -not -path './.git/*' -not -name '.git' | cpio -pdm /output/source/ 2>/dev/null || cp -r . /output/source/)`,
+    `rm -rf /output/source/.git`,
+    // Outside /output/source, so no copied entry can stand in for it.
+    `rm -rf /output/licences`,
+    `mkdir /output/licences`,
+    `find /workspace/repo -maxdepth 1 -type f '(' -iname 'LICENSE' -o -iname 'LICENSE.*' -o -iname 'LICENCE' -o -iname 'LICENCE.*' ')' -exec cp {} /output/licences/ ';'`,
     `echo "Done."`,
   ].join(" && ");
 };
 
 // One line per source file, {"path":…,"content":…}, with backslashes, double
-// quotes and newlines escaped. printf, not echo: dash's echo expands backslash
-// escapes. The x stops $(…) from stripping the file's trailing newlines.
+// quotes and newlines escaped in the content; the licences copied from the
+// repository root follow as __repo_root__/<name>. A source path holding a line
+// break, a double quote, a backslash or a control character makes the reader
+// fail; a licence named so is skipped. printf, not echo: dash's echo
+// expands backslash escapes. The x stops $(…) from stripping the file's
+// trailing newlines. POSIX only: the k8s reader runs on Alpine.
 export const buildReaderScript = (): string => {
   return `set -e
 echo "===COMMIT_HASH_START==="
 cat /output/commit_hash 2>/dev/null || echo ""
 echo "===COMMIT_HASH_END==="
-ARTIFACT_FILE=$(find /output/artifact -name "*.json" -type f | sort | head -n 1)
-if [ -z "$ARTIFACT_FILE" ]; then echo "NO_ARTIFACT_FOUND"; exit 1; fi
+ARTIFACT_FILE=${ARTIFACT_FILE}
+if [ ! -f "$ARTIFACT_FILE" ] || [ -L "$ARTIFACT_FILE" ]; then echo "NO_ARTIFACT_FOUND"; exit 1; fi
 echo "===ARTIFACT_START==="
 cat "$ARTIFACT_FILE"
 echo ""
 echo "===ARTIFACT_END==="
 echo "===SOURCES_START==="
-cd /output/source
-find . -type f \\( -name "*.nr" -o -name "Nargo.toml" -o -path './__repo_root__/LICENSE*' -o -path './__repo_root__/LICENCE*' \\) | sort | while read f; do
-  clean_path=$(echo "$f" | sed 's|^\\./||')
-  content=$({ cat "$f"; printf x; } | sed 's/\\\\/\\\\\\\\/g' | sed 's/"/\\\\"/g' | sed ':a;N;$!ba;s/\\n/\\\\n/g')
+record() {
+  content=$({ cat "$2"; printf x; } | sed 's/\\\\/\\\\\\\\/g' | sed 's/"/\\\\"/g' | sed ':a;N;$!ba;s/\\n/\\\\n/g')
   content=\${content%x}
-  printf '{"path":"%s","content":"%s"}\\n' "$clean_path" "$content"
+  printf '{"path":"%s","content":"%s"}\\n' "$1" "$content"
+}
+cd /output/source
+LISTED=$(find . -type f \\( -name "*.nr" -o -name "Nargo.toml" \\) -print0 | tr -cd '\\000' | wc -c)
+LINES=$(find . -type f \\( -name "*.nr" -o -name "Nargo.toml" \\) | wc -l)
+if [ "$LISTED" -ne "$LINES" ]; then echo "UNSAFE_SOURCE_PATH"; exit 1; fi
+find . -type f \\( -name "*.nr" -o -name "Nargo.toml" \\) | sort | while read -r f; do
+  clean_path=\${f#./}
+  case "$clean_path" in *\\\\*|*\\"*|*[[:cntrl:]]*) echo "UNSAFE_SOURCE_PATH"; exit 1 ;; esac
+  record "$clean_path" "$f"
 done
+if [ -d /output/licences ]; then
+  cd /output/licences
+  for f in *; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    case "$f" in *\\\\*|*\\"*|*[[:cntrl:]]*) continue ;; esac
+    record "__repo_root__/$f" "$f"
+  done
+fi
 echo "===SOURCES_END==="
 `;
 };

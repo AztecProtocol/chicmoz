@@ -23,7 +23,12 @@ import {
   L2_NETWORK_ID,
   MAX_CONCURRENT_JOBS,
 } from "../../../environment.js";
-import type { CompileBackend, JobLogs, JobScripts, JobState } from "../backend.js";
+import type {
+  CompileBackend,
+  JobLogs,
+  JobScripts,
+  JobState,
+} from "../backend.js";
 
 // Same identifying metadata as the k8s backend's labels/annotations, carried
 // as Batch job tags so restart recovery can rebuild JobState.
@@ -108,7 +113,9 @@ const toFargateMemoryMib = (memoryLimit: string, vcpu: number): number => {
 };
 
 const sanitizeDefinitionName = (image: string): string => {
-  const tag = image.includes(":") ? image.slice(image.lastIndexOf(":") + 1) : "latest";
+  const tag = image.includes(":")
+    ? image.slice(image.lastIndexOf(":") + 1)
+    : "latest";
   return `${AWS_BATCH_JOB_DEF_PREFIX}-${NETWORK_TAG_VALUE}-${tag}`
     .replace(/[^A-Za-z0-9_-]/g, "-")
     .substring(0, 128);
@@ -187,7 +194,8 @@ const buildCombinedScript = (scripts: JobScripts): string =>
     // The k8s backend provides /output as a volume; on Fargate the compile
     // and reader phases share one container filesystem instead.
     "mkdir -p /output /workspace",
-    scripts.compileScript,
+    // The reader runs only after the whole compile script succeeded.
+    `${scripts.compileScript} || exit 1`,
     scripts.readerScript,
   ].join("\n");
 
@@ -228,7 +236,9 @@ const launch = async (
           { name: "GIT_URL", value: state.githubUrl },
           { name: "AZTEC_VERSION", value: state.aztecVersion },
           ...(state.gitRef ? [{ name: "GIT_REF", value: state.gitRef }] : []),
-          ...(state.subPath ? [{ name: "SUB_PATH", value: state.subPath }] : []),
+          ...(state.subPath
+            ? [{ name: "SUB_PATH", value: state.subPath }]
+            : []),
         ],
       },
     }),
@@ -245,9 +255,7 @@ const launch = async (
 
 const describeJob = async (
   state: JobState,
-): Promise<
-  { handle: BatchJobHandle; status?: JobStatus } | undefined
-> => {
+): Promise<{ handle: BatchJobHandle; status?: JobStatus } | undefined> => {
   const handle = jobHandles.get(state.jobId);
   if (!handle) {
     return undefined;
@@ -272,7 +280,9 @@ const describeJob = async (
     lastAttempt?.container?.reason ??
     handle.containerReason;
   handle.exitCode =
-    job.container?.exitCode ?? lastAttempt?.container?.exitCode ?? handle.exitCode;
+    job.container?.exitCode ??
+    lastAttempt?.container?.exitCode ??
+    handle.exitCode;
 
   return { handle, status: job.status };
 };
@@ -303,6 +313,8 @@ const checkStatus = async (
     return "failed";
   }
 };
+
+const READER_MARKER = "===COMMIT_HASH_START===";
 
 const readLogStream = async (logStreamName: string): Promise<string> => {
   const messages: string[] = [];
@@ -350,10 +362,13 @@ const readLogs = async (state: JobState): Promise<JobLogs> => {
 
     const fullLog = await readLogStream(handle.logStreamName);
 
-    // The compile and reader phases share one log stream; the first reader
-    // marker separates them so downstream parsing matches the k8s backend.
-    const markerIndex = fullLog.indexOf("===COMMIT_HASH_START===");
-    const compileLog = markerIndex >= 0 ? fullLog.slice(0, markerIndex) : fullLog;
+    // The compile and reader phases share one log stream, split as the k8s
+    // backend's are. The reader runs last: its block starts at the last line
+    // that is exactly its marker.
+    const markerLine = fullLog.lastIndexOf(`\n${READER_MARKER}\n`);
+    const markerIndex = markerLine >= 0 ? markerLine + 1 : -1;
+    const compileLog =
+      markerIndex >= 0 ? fullLog.slice(0, markerIndex) : fullLog;
     const readerLog = markerIndex >= 0 ? fullLog.slice(markerIndex) : undefined;
 
     const diagnostics = [
@@ -431,7 +446,11 @@ const recoverActiveJobsFromBatch = async (): Promise<JobState[]> => {
       for (const job of described.jobs ?? []) {
         const tags = job.tags ?? {};
         const jobId = tags[TAG_JOB_ID];
-        if (!jobId || tags[TAG_NETWORK_ID] !== NETWORK_TAG_VALUE || !job.jobId) {
+        if (
+          !jobId ||
+          tags[TAG_NETWORK_ID] !== NETWORK_TAG_VALUE ||
+          !job.jobId
+        ) {
           continue;
         }
 
@@ -453,9 +472,13 @@ const recoverActiveJobsFromBatch = async (): Promise<JobState[]> => {
       }
     }
 
-    logger.info(`Recovery complete. ${recoveredJobs.length} active jobs found.`);
+    logger.info(
+      `Recovery complete. ${recoveredJobs.length} active jobs found.`,
+    );
   } catch (e) {
-    logger.error(`Failed to recover active Batch jobs: ${(e as Error).message}`);
+    logger.error(
+      `Failed to recover active Batch jobs: ${(e as Error).message}`,
+    );
   }
 
   return recoveredJobs;
