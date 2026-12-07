@@ -114,7 +114,10 @@ const sanitizeDefinitionName = (image: string): string => {
     .substring(0, 128);
 };
 
-const ensureJobDefinition = async (compilerImage: string): Promise<string> => {
+const ensureJobDefinition = async (
+  compilerImage: string,
+  signal: AbortSignal,
+): Promise<string> => {
   const cached = jobDefinitionCache.get(compilerImage);
   if (cached) {
     return cached;
@@ -139,6 +142,7 @@ const ensureJobDefinition = async (compilerImage: string): Promise<string> => {
   const vcpu = toFargateVcpu(JOB_CPU_LIMIT);
   const memoryMib = toFargateMemoryMib(JOB_MEMORY_LIMIT, vcpu);
 
+  signal.throwIfAborted();
   logger.info(
     `Registering Batch job definition ${definitionName} (image=${compilerImage} vcpu=${vcpu} memoryMib=${memoryMib})`,
   );
@@ -187,8 +191,17 @@ const buildCombinedScript = (scripts: JobScripts): string =>
     scripts.readerScript,
   ].join("\n");
 
-const launch = async (state: JobState, scripts: JobScripts): Promise<void> => {
-  const jobDefinitionArn = await ensureJobDefinition(state.compilerImage);
+const launch = async (
+  state: JobState,
+  scripts: JobScripts,
+  signal: AbortSignal,
+): Promise<void> => {
+  signal.throwIfAborted();
+  const jobDefinitionArn = await ensureJobDefinition(
+    state.compilerImage,
+    signal,
+  );
+  signal.throwIfAborted();
 
   const response = await batchClient.send(
     new SubmitJobCommand({

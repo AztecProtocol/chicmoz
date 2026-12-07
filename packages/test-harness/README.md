@@ -4,12 +4,12 @@ Test infrastructure for the backend: Docker-free checks that run in `yarn test`,
 
 ## Commands
 
-| Command                   | Needs                | What it runs                                                                                                                |
-| ------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `yarn test`               | nothing              | migration journal order, applied-migration immutability, aggregate status jobs (with every other unit test)                 |
-| `yarn test:integration`   | Docker, `yarn build` | migrations against real Postgres (this package), then explorer-api handler and route tests, then aztec-listener store tests |
-| `yarn harness ls`         | Docker               | harness compose projects on this host: run id, container states, created, worktree                                          |
-| `yarn harness down <run>` | Docker               | removes one harness project and its volumes; refuses anything without the harness label                                     |
+| Command                   | Needs                | What it runs                                                                                                                                                           |
+| ------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `yarn test`               | nothing              | migration journal order, applied-migration immutability, aggregate status jobs (with every other unit test)                                                            |
+| `yarn test:integration`   | Docker, `yarn build` | migrations against real Postgres (this package), then explorer-api handler and route tests, then aztec-listener store tests, then compiler-orchestrator consumer tests |
+| `yarn harness ls`         | Docker               | harness compose projects on this host: run id, container states, created, worktree                                                                                     |
+| `yarn harness down <run>` | Docker               | removes one harness project and its volumes; refuses anything without the harness label                                                                                |
 
 Each integration run is its own compose project (`ih<random>`). Every port is assigned by Docker on `127.0.0.1`, so parallel runs on one host do not collide, and a run removes only its own project. Set `HARNESS_KEEP=1` to keep the stack after the run; it prints the `yarn harness down` command.
 

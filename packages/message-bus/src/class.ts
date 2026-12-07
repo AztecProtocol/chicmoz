@@ -20,15 +20,20 @@ export interface MBOptions {
   connection: string;
   saslConfig: SASLOptions;
   ssl?: boolean;
+  /** Consumer group session timeout in ms; KafkaJS's 30 s when unset. */
+  sessionTimeout?: number;
 }
 
 // KafkaJS's heartbeat for the message being handled. A handler that can run
-// past the session timeout (30 s by default) awaits it while it works, never
-// after it returns, and lets a rejection propagate, so the message is
-// redelivered. Only a call that reaches the broker can learn of a rebalance:
-// within one heartbeat interval (3 s by default) after a successful heartbeat,
-// calls resolve locally, and concurrent calls share the request in flight. A
-// resolved call never proves that this member still owns the partition.
+// past the session timeout (30 s by default) calls it while it works, never
+// after it returns. After a call rejects, the handler starts no further work
+// and rejects, so the message is redelivered; work that completes anyway may
+// fulfil it, leaving whether the offset is committed to KafkaJS's heartbeat
+// after the handler and to the broker. Only a call that reaches the broker can
+// learn of a rebalance: within one heartbeat interval (3 s by default) after a
+// successful heartbeat, calls resolve locally, and concurrent calls share the
+// request in flight. A resolved call never proves that this member still owns
+// the partition.
 export type Heartbeat = EachMessagePayload["heartbeat"];
 
 type TopicCallback = (event: object, heartbeat: Heartbeat) => Promise<void>;
@@ -55,10 +60,12 @@ export class MessageBus {
   #producerConnectingPromise: Promise<void> | undefined;
   #consumers: Record<string, MBConsumer | undefined>;
   #shutdown = false;
+  #sessionTimeout: number | undefined;
   logger: Logger;
 
   constructor(options: MBOptions) {
     this.logger = options.logger;
+    this.#sessionTimeout = options.sessionTimeout;
     const kafkaConfig: KafkaConfig = {
       clientId: options.clientId,
       brokers: options.connection.split(","),
@@ -162,6 +169,9 @@ export class MessageBus {
       // its replacement, two members of one group in one process.
       consumer: this.#client.consumer({
         groupId,
+        ...(this.#sessionTimeout === undefined
+          ? {}
+          : { sessionTimeout: this.#sessionTimeout }),
         retry: { restartOnFailure: () => Promise.resolve(false) },
       }),
       topicCallbacks: {},

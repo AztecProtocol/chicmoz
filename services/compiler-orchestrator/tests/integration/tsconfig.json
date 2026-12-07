@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    // The harness is type-checked from its source, outside this service.
+    "rootDir": "../../../..",
+    "paths": {
+      "@chicmoz/test-harness": [
+        "../../../../packages/test-harness/src/index.ts"
+      ]
+    }
+  },
+  "include": ["./**/*", "../../src/**/*"],
+  "exclude": []
+}

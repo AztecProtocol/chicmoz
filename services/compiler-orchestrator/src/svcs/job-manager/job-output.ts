@@ -1,0 +1,271 @@
+import { type SourceVerificationFailureStage } from "@chicmoz-pkg/types";
+import { z } from "zod";
+
+// A job's output can be long, so everything below is linear in its length:
+// alternations of literals, repetitions that cannot overlap from one start to
+// the next, and scans by index.
+
+const isLineTerminator = (char: string | undefined): boolean =>
+  char === "\n" || char === "\r" || char === "\u2028" || char === "\u2029";
+
+/**
+ * Whether a match of `head` is followed, on the line where that match ends, by
+ * a match of `tail`: what `head.*tail` tests. `head` must be global, and no
+ * two of its matches may overlap. `tail` is tested on the rest of each line,
+ * so it must be neither global nor sticky nor anchored at the start.
+ */
+const followedOnItsLine = (
+  text: string,
+  head: RegExp,
+  tail: RegExp,
+): boolean => {
+  // The end of the last line searched; a later match ending on that line
+  // would search only part of the same text again.
+  let searchedTo = -1;
+  for (const match of text.matchAll(head)) {
+    const from = match.index + match[0].length;
+    if (from <= searchedTo) {
+      continue;
+    }
+    searchedTo = from;
+    while (searchedTo < text.length && !isLineTerminator(text[searchedTo])) {
+      searchedTo++;
+    }
+    if (tail.test(text.slice(from, searchedTo))) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/** The text between the first `start` and the first `end` after it. */
+const between = (
+  text: string,
+  start: string,
+  end: string,
+): string | undefined => {
+  const at = text.indexOf(start);
+  if (at === -1) {
+    return undefined;
+  }
+  const from = at + start.length;
+  const to = text.indexOf(end, from);
+  return to === -1 ? undefined : text.slice(from, to);
+};
+
+/** The index of the first line at or after `from` that is exactly `line`. */
+const indexOfLine = (text: string, line: string, from: number): number => {
+  for (
+    let at = text.indexOf(line, from);
+    at !== -1;
+    at = text.indexOf(line, at + 1)
+  ) {
+    if (
+      (at === 0 || isLineTerminator(text[at - 1])) &&
+      (at + line.length === text.length ||
+        isLineTerminator(text[at + line.length]))
+    ) {
+      return at;
+    }
+  }
+  return -1;
+};
+
+/** The text between the first line that is `start` and the next that is `end`. */
+const betweenLines = (
+  text: string,
+  start: string,
+  end: string,
+): string | undefined => {
+  const at = indexOfLine(text, start, 0);
+  if (at === -1) {
+    return undefined;
+  }
+  const from = at + start.length;
+  const to = indexOfLine(text, end, from);
+  return to === -1 ? undefined : text.slice(from, to);
+};
+
+const getLastStageMarker = (compileLog = ""): string | undefined => {
+  let last: string | undefined;
+  for (const [, stage] of compileLog.matchAll(/===STAGE:([A-Z_]+)===/g)) {
+    last = stage;
+  }
+  return last;
+};
+
+export const detectFailureStage = ({
+  reason,
+  compileLog,
+  readerLog,
+  podStatusOutput,
+  fallbackStage,
+}: {
+  reason?: string;
+  compileLog?: string;
+  readerLog?: string;
+  podStatusOutput?: string;
+  fallbackStage?: SourceVerificationFailureStage;
+}): SourceVerificationFailureStage => {
+  const jobOutput = [compileLog, readerLog].filter(Boolean).join("\n");
+  const combinedOutput = [jobOutput, podStatusOutput, reason]
+    .filter(Boolean)
+    .join("\n");
+
+  if (reason === "timeout") {
+    return "TIMEOUT";
+  }
+
+  if (
+    /ErrImagePull|ImagePullBackOff|InvalidImageName|Back-off pulling image|Failed to pull image|pull access denied|manifest unknown|no such image|failed to resolve reference|CannotPullContainerError/i.test(
+      combinedOutput,
+    )
+  ) {
+    return "IMAGE_RESOLUTION";
+  }
+
+  // Backend text names the job's containers and image, so the stages below
+  // are read from the job's own output only.
+  if (/Invalid git ref|Invalid sub-path/i.test(jobOutput)) {
+    return "INPUT_VALIDATION";
+  }
+
+  if (
+    /Selected artifact is not transpiled|Compiled artifact is still not transpiled|Transpiler doesn't know how to process/i.test(
+      jobOutput,
+    ) ||
+    // No match of the head starts inside another, as the helper requires.
+    followedOnItsLine(
+      jobOutput,
+      /thread '\s*<unnamed>' panicked at /gi,
+      /transpile/i,
+    )
+  ) {
+    return "TRANSPILATION";
+  }
+
+  if (
+    /No compiled artifact found after compile|No compiled artifact found after workspace compile|NO_ARTIFACT_FOUND|Could not parse artifact from job pod logs/i.test(
+      jobOutput,
+    )
+  ) {
+    return "ARTIFACT_DISCOVERY";
+  }
+
+  if (
+    /pathspec|reference is not a tree|did not match any file\(s\) known to git|can't cd to/i.test(
+      jobOutput,
+    )
+  ) {
+    return "CHECKOUT";
+  }
+
+  if (
+    /fatal: repository|Could not resolve host|unable to access|Authentication failed/i.test(
+      jobOutput,
+    ) ||
+    followedOnItsLine(jobOutput, /repository /gi, / not found/i)
+  ) {
+    return "CLONE";
+  }
+
+  const stageMarker = getLastStageMarker(compileLog);
+  if (stageMarker === "CLONE") {
+    return "CLONE";
+  }
+  if (stageMarker === "CHECKOUT") {
+    return "CHECKOUT";
+  }
+  if (stageMarker === "ARTIFACT_DISCOVERY") {
+    return "ARTIFACT_DISCOVERY";
+  }
+  if (stageMarker === "SOURCE_EXTRACTION") {
+    return "SOURCE_EXTRACTION";
+  }
+  if (stageMarker === "COMPILE") {
+    return "COMPILE";
+  }
+
+  if (
+    /Compiling contract|Running compile command|bb exited with code|nargo|compile/i.test(
+      jobOutput,
+    )
+  ) {
+    return "COMPILE";
+  }
+
+  return fallbackStage ?? "INTERNAL";
+};
+
+const sourceRecordSchema = z.object({
+  path: z.string().min(1),
+  content: z.string(),
+});
+
+/**
+ * One reader-script line. The script escapes only backslashes, double quotes
+ * and newlines; JSON forbids the other control characters raw.
+ */
+const parseSourceRecord = (
+  line: string,
+): z.infer<typeof sourceRecordSchema> => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(
+      line.replace(
+        // eslint-disable-next-line no-control-regex
+        /[\u0000-\u001f]/g,
+        (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+      ),
+    );
+  } catch {
+    parsed = undefined;
+  }
+  const record = sourceRecordSchema.safeParse(parsed);
+  if (!record.success) {
+    throw new Error(
+      `Could not parse source file record: ${line.slice(0, 200)}`,
+    );
+  }
+  return record.data;
+};
+
+export const parseJobResults = (
+  readerLog: string,
+): {
+  artifactJson: string;
+  sourceFiles: Array<{ path: string; content: string }>;
+  commitHash?: string;
+} => {
+  const commitHash = between(
+    readerLog,
+    "===COMMIT_HASH_START===\n",
+    "\n===COMMIT_HASH_END===",
+  )?.trim();
+
+  const artifact = between(
+    readerLog,
+    "===ARTIFACT_START===\n",
+    "\n===ARTIFACT_END===",
+  );
+  if (artifact === undefined) {
+    throw new Error("Could not parse artifact from compile job logs");
+  }
+  const artifactJson = artifact.trim();
+
+  // A result must carry every listed file, so an unreadable listing fails the job.
+  const sources = betweenLines(
+    readerLog,
+    "===SOURCES_START===",
+    "===SOURCES_END===",
+  );
+  if (sources === undefined) {
+    throw new Error("Could not parse source files from compile job logs");
+  }
+  const sourceFiles = sources
+    .split("\n")
+    .filter(Boolean)
+    .map(parseSourceRecord);
+
+  return { artifactJson, sourceFiles, commitHash };
+};
