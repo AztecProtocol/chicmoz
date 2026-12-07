@@ -303,8 +303,14 @@ describe("compile request handler", () => {
     ["git ref with a space", { gitRef: "main branch" }],
     ["git ref starting with a dash", { gitRef: "--help" }],
     ["git ref containing ..", { gitRef: "main..other" }],
+    ["git ref over 255 characters", { gitRef: "r".repeat(256) }],
     ["sub-path with a space", { subPath: "contracts main" }],
     ["sub-path containing ..", { subPath: "../outside" }],
+    // Resolves to `contracts`, yet is 1025 characters long.
+    [
+      "sub-path over 1024 characters",
+      { subPath: `${"./".repeat(508)}contracts` },
+    ],
   ])("refuses a %s before running git or the backend", async (_, overrides) => {
     const handler = await subscribedHandler();
 
@@ -372,6 +378,49 @@ describe("compile request handler", () => {
     .split(path.delimiter)
     .map((dir) => path.join(dir, "mkfifo"))
     .find((file) => existsSync(file));
+
+  it.each([
+    ["longer than Docker allows", `v${"0".repeat(129)}`],
+    ["with a character Docker forbids", "v6.1.0/other"],
+  ])(
+    "fails at IMAGE_RESOLUTION, starting no job, an Aztec tag %s",
+    async (_, tag) => {
+      mocks.execFile.mockImplementationOnce(
+        (
+          _file: string,
+          args: string[],
+          _options: unknown,
+          callback: GitCallback,
+        ) => {
+          const dir = args[args.length - 1];
+          mkdir(`${dir}/contracts/main`, { recursive: true })
+            .then(() =>
+              writeFile(`${dir}/contracts/main/Nargo.toml`, nargoToml(tag)),
+            )
+            .then(
+              () => callback(null, { stdout: "", stderr: "" }),
+              (error: Error) => callback(error),
+            );
+        },
+      );
+      const handler = await subscribedHandler();
+      const event = request({ gitRef: undefined });
+
+      await handler.cb(event, noHeartbeat);
+
+      expect(publishedResults()).toEqual([
+        expect.objectContaining({
+          jobId: event.jobId,
+          status: "compilation_failed",
+          failureStage: "IMAGE_RESOLUTION",
+          compileOutput:
+            "dependencies.aztec.tag in contracts/main/Nargo.toml is not a compiler image tag",
+        }),
+      ]);
+      expect(publishedResults()[0]?.aztecVersion).toBeUndefined();
+      expect(mocks.backend.launch).not.toHaveBeenCalled();
+    },
+  );
 
   it.for<ManifestLayout>([
     {
