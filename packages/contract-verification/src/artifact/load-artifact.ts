@@ -13,8 +13,8 @@ export const ARTIFACT_MAX_KEY_LENGTH = 128;
 export const ARTIFACT_REFUSED_MESSAGE = "Invalid or oversized artifact";
 
 /** An artifact refusal. Its message is the public one; `reason` names the check
- * that refused, for the server log only: it can quote the artifact, escaped and
- * cut to 300 characters. */
+ * that refused, for the server log only: it can quote the artifact, as one line
+ * of printable ASCII. */
 export class ArtifactRefusal extends Error {
   readonly reason: string;
 
@@ -27,11 +27,37 @@ export class ArtifactRefusal extends Error {
 
 const refusal = (reason: string) => new ArtifactRefusal(reason);
 
-/** An error as one escaped line of at most 300 characters. */
-const quoted = (error: unknown) =>
-  JSON.stringify(
-    error instanceof Error ? `${error.name}: ${error.message}` : String(error),
-  ).slice(0, 300);
+export const QUOTE_HEAD = 200;
+export const QUOTE_TAIL = 400;
+
+/** Whitespace runs as one space, any other character outside printable ASCII as
+ * `\uXXXX`: no line break or terminal control survives. */
+const printable = (text: string) =>
+  text
+    .replace(/\s+/g, " ")
+    .replace(
+      /[^\x20-\x7e]/g,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );
+
+/**
+ * An error as one printable line: its first QUOTE_HEAD and last QUOTE_TAIL
+ * characters when it is longer, since the SDK's schema errors name the failing
+ * path and message at the end. Reads a bounded slice of a message of any size.
+ */
+const quoted = (error: unknown) => {
+  const name = error instanceof Error ? `${error.name}: ` : "";
+  const message = error instanceof Error ? error.message : String(error);
+  // Each end reads four times what it keeps, as whitespace runs collapse.
+  const ends =
+    message.length <= 4 * (QUOTE_HEAD + QUOTE_TAIL)
+      ? [message]
+      : [message.slice(0, 4 * QUOTE_HEAD), message.slice(-4 * QUOTE_TAIL)];
+  const text = printable(name + ends.join(" ... "));
+  return text.length <= QUOTE_HEAD + QUOTE_TAIL
+    ? text
+    : `${text.slice(0, QUOTE_HEAD)} ... ${text.slice(-QUOTE_TAIL)}`;
+};
 
 /** Throws the refusal when a parsed value is over a limit. */
 export const checkArtifactShape = (root: unknown): void => {

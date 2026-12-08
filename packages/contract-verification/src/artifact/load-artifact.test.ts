@@ -1,4 +1,7 @@
-import { loadContractArtifact } from "@aztec-labs/aztec.js/abi";
+import {
+  loadContractArtifact,
+  type NoirCompiledContract,
+} from "@aztec-labs/aztec.js/abi";
 import ecdsaKAccountArtifactJson from "@aztec-labs/noir-contracts.js/artifacts/ecdsa_k_account_contract-EcdsaKAccount" with { type: "json" };
 import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -10,6 +13,8 @@ import {
   checkArtifactShape,
   loadArtifactJson,
   loadStoredArtifactJson,
+  QUOTE_HEAD,
+  QUOTE_TAIL,
 } from "./load-artifact.js";
 
 const bundledArtifactsDir = dirname(
@@ -110,19 +115,28 @@ describe("artifact limits", () => {
     },
   );
 
-  test("keeps a quoted error to one escaped line of at most 300 characters", () => {
-    const json = `{"a":\n"\u001b[31m${"x".repeat(1000)}`;
+  test("quotes a long SDK error as one printable line, keeping its start and its end", () => {
+    const artifact = { name: `a\n\u001b[31m\u009b\u2028${"x".repeat(5000)}` };
+    let sdkMessage = "";
+    try {
+      loadContractArtifact(artifact as unknown as NoirCompiledContract);
+    } catch (error) {
+      sdkMessage = (error as Error).message;
+    }
     let thrown: unknown;
     try {
-      loadArtifactJson(json);
+      loadArtifactJson(JSON.stringify(artifact));
     } catch (error) {
       thrown = error;
     }
     const { reason } = thrown as ArtifactRefusal;
-    expect(reason).not.toContain("\n");
-    expect(reason).not.toContain("\u001b");
+
+    expect(sdkMessage.length).toBeGreaterThan(4 * (QUOTE_HEAD + QUOTE_TAIL));
+    expect(reason).toMatch(/^[ -~]*$/);
+    expect(reason).toContain("a \\u001b[31m\\u009b xxx");
+    expect(reason.endsWith(sdkMessage.slice(-20))).toBe(true);
     expect(reason.length).toBeLessThanOrEqual(
-      `not JSON (${json.length} characters): `.length + 300,
+      "the SDK did not load it: ".length + QUOTE_HEAD + 5 + QUOTE_TAIL,
     );
   });
 });
