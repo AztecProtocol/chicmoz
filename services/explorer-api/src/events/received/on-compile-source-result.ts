@@ -1,4 +1,5 @@
 import {
+  ArtifactRefusal,
   type ArtifactVerification,
   verifyArtifactPayload,
 } from "@chicmoz-pkg/contract-verification";
@@ -108,8 +109,12 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
         failureStage: "ARTIFACT_VERIFICATION",
         compileOutput,
       });
+      const reason =
+        verifyError instanceof ArtifactRefusal
+          ? ` (${verifyError.reason})`
+          : "";
       logger.error(
-        `Source verification job ${jobId} verification error: ${errorMsg}`,
+        `Source verification job ${jobId} verification error: ${errorMsg}${reason}`,
       );
       return;
     }
