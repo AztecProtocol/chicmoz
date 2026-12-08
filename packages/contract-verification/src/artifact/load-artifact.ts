@@ -48,15 +48,17 @@ const printable = (text: string) =>
 const quoted = (error: unknown) => {
   const name = error instanceof Error ? `${error.name}: ` : "";
   const message = error instanceof Error ? error.message : String(error);
+  const cut = " ... ";
   // Each end reads four times what it keeps, as whitespace runs collapse.
-  const ends =
-    message.length <= 4 * (QUOTE_HEAD + QUOTE_TAIL)
-      ? [message]
-      : [message.slice(0, 4 * QUOTE_HEAD), message.slice(-4 * QUOTE_TAIL)];
-  const text = printable(name + ends.join(" ... "));
-  return text.length <= QUOTE_HEAD + QUOTE_TAIL
+  if (message.length > 4 * (QUOTE_HEAD + QUOTE_TAIL)) {
+    const head = printable(name + message.slice(0, 4 * QUOTE_HEAD));
+    const tail = printable(message.slice(-4 * QUOTE_TAIL));
+    return `${head.slice(0, QUOTE_HEAD)}${cut}${tail.slice(-QUOTE_TAIL)}`;
+  }
+  const text = printable(name + message);
+  return text.length <= QUOTE_HEAD + cut.length + QUOTE_TAIL
     ? text
-    : `${text.slice(0, QUOTE_HEAD)} ... ${text.slice(-QUOTE_TAIL)}`;
+    : `${text.slice(0, QUOTE_HEAD)}${cut}${text.slice(-QUOTE_TAIL)}`;
 };
 
 /** Throws the refusal when a parsed value is over a limit. */

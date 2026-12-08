@@ -139,4 +139,33 @@ describe("artifact limits", () => {
       "the SDK did not load it: ".length + QUOTE_HEAD + 5 + QUOTE_TAIL,
     );
   });
+
+  test("keeps the failing path and message of a long SDK schema error", () => {
+    const [first, ...rest] = ecdsaKAccountArtifactJson.functions;
+    const parameter = {
+      name: "p",
+      type: { kind: "nope" },
+      visibility: "private",
+    };
+    const artifact = {
+      ...ecdsaKAccountArtifactJson,
+      name: "N".repeat(3000),
+      functions: [
+        { ...first, abi: { ...first.abi, parameters: [parameter] } },
+        ...rest,
+      ],
+    };
+    let thrown: unknown;
+    try {
+      loadArtifactJson(JSON.stringify(artifact));
+    } catch (error) {
+      thrown = error;
+    }
+    const { reason } = thrown as ArtifactRefusal;
+
+    expect(reason).toContain(" ... ");
+    expect(reason).toContain(
+      '"path": [ "functions", 0, "parameters", 0, "type", "kind" ], "message": "',
+    );
+  });
 });
