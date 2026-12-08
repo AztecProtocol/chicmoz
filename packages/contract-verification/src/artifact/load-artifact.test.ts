@@ -1,4 +1,7 @@
-import { loadContractArtifact } from "@aztec-labs/aztec.js/abi";
+import {
+  loadContractArtifact,
+  type NoirCompiledContract,
+} from "@aztec-labs/aztec.js/abi";
 import ecdsaKAccountArtifactJson from "@aztec-labs/noir-contracts.js/artifacts/ecdsa_k_account_contract-EcdsaKAccount" with { type: "json" };
 import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -6,9 +9,12 @@ import { dirname, join } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
   ARTIFACT_REFUSED_MESSAGE,
+  ArtifactRefusal,
   checkArtifactShape,
   loadArtifactJson,
   loadStoredArtifactJson,
+  QUOTE_HEAD,
+  QUOTE_TAIL,
 } from "./load-artifact.js";
 
 const bundledArtifactsDir = dirname(
@@ -28,8 +34,6 @@ const withDepth = (depth: number) => {
 };
 
 const withKeyLength = (length: number) => ({ ["k".repeat(length)]: 0 });
-
-const refusal = new Error(ARTIFACT_REFUSED_MESSAGE);
 
 describe("artifact limits", () => {
   test("every bundled noir-contracts.js artifact is within the limits and loads", () => {
@@ -59,7 +63,7 @@ describe("artifact limits", () => {
     "accepts JSON at the %s limit and refuses it one over",
     (_, atLimit, overLimit) => {
       expect(() => checkArtifactShape(atLimit)).not.toThrow();
-      expect(() => checkArtifactShape(overLimit)).toThrow(refusal);
+      expect(() => checkArtifactShape(overLimit)).toThrow(ArtifactRefusal);
     },
   );
 
@@ -70,14 +74,115 @@ describe("artifact limits", () => {
     );
 
     expect(loadStoredArtifactJson(stored).name).toBe("EcdsaKAccount");
-    expect(() => checkArtifactShape(JSON.parse(stored))).toThrow(refusal);
-    expect(() => loadArtifactJson(stored)).toThrow(refusal);
+    expect(() => checkArtifactShape(JSON.parse(stored))).toThrow(
+      ArtifactRefusal,
+    );
+    expect(() => loadArtifactJson(stored)).toThrow(ArtifactRefusal);
   });
 
   test.each([
-    ["text that is not JSON", "{"],
-    ["JSON the SDK cannot load", "{}"],
-  ])("refuses %s with the same message", (_, json) => {
-    expect(() => loadArtifactJson(json)).toThrow(refusal);
+    ["text that is not JSON", "{", "not JSON (1 characters): "],
+    ["JSON the SDK cannot load", "{}", "the SDK did not load it: "],
+    [
+      "JSON over the node count",
+      JSON.stringify(withNodes(120_001)),
+      "more than 120000 JSON values",
+    ],
+    [
+      "JSON over the depth",
+      JSON.stringify(withDepth(65)),
+      "deeper than 64 levels",
+    ],
+    [
+      "JSON with a key over the length",
+      JSON.stringify(withKeyLength(129)),
+      "a key longer than 128 characters",
+    ],
+  ])(
+    "refuses %s with the same message, naming the check only in its reason",
+    (_, json, reason) => {
+      let thrown: unknown;
+      try {
+        loadArtifactJson(json);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(ArtifactRefusal);
+      expect((thrown as ArtifactRefusal).message).toBe(
+        ARTIFACT_REFUSED_MESSAGE,
+      );
+      expect((thrown as ArtifactRefusal).reason.startsWith(reason)).toBe(true);
+    },
+  );
+
+  const lineSeparator = String.fromCharCode(0x2028);
+  test.each([
+    [
+      "a name with controls, past the read window",
+      `a\n\u001b[31m\u009b${lineSeparator}${"x".repeat(5000)}`,
+      "a \\u001b[31m\\u009b xxx",
+    ],
+    ["a name within the read window", "x".repeat(1000), "for xxx"],
+    [
+      "a name whose start collapses to a space",
+      `${"\n".repeat(1000)}${"x".repeat(2000)}`,
+      "artifact for  ... xxx",
+    ],
+  ])(
+    "quotes the SDK error for %s as one printable line, cut once",
+    (_, name, start) => {
+      const artifact = { name };
+      let sdkMessage = "";
+      try {
+        loadContractArtifact(artifact as unknown as NoirCompiledContract);
+      } catch (error) {
+        sdkMessage = (error as Error).message;
+      }
+      let thrown: unknown;
+      try {
+        loadArtifactJson(JSON.stringify(artifact));
+      } catch (error) {
+        thrown = error;
+      }
+      const { reason } = thrown as ArtifactRefusal;
+
+      expect(sdkMessage.length).toBeGreaterThan(QUOTE_HEAD + 5 + QUOTE_TAIL);
+      expect(reason).toMatch(/^[ -~]*$/);
+      expect(reason).toContain(start);
+      expect(reason.split(" ... ")).toHaveLength(2);
+      expect(reason.endsWith(sdkMessage.slice(-20))).toBe(true);
+      expect(reason.length).toBeLessThanOrEqual(
+        "the SDK did not load it: ".length + QUOTE_HEAD + 5 + QUOTE_TAIL,
+      );
+    },
+  );
+
+  test("keeps the failing path and message of a long SDK schema error", () => {
+    const [first, ...rest] = ecdsaKAccountArtifactJson.functions;
+    const parameter = {
+      name: "p",
+      type: { kind: "nope" },
+      visibility: "private",
+    };
+    const artifact = {
+      ...ecdsaKAccountArtifactJson,
+      name: "N".repeat(3000),
+      functions: [
+        { ...first, abi: { ...first.abi, parameters: [parameter] } },
+        ...rest,
+      ],
+    };
+    let thrown: unknown;
+    try {
+      loadArtifactJson(JSON.stringify(artifact));
+    } catch (error) {
+      thrown = error;
+    }
+    const { reason } = thrown as ArtifactRefusal;
+
+    expect(reason).toContain(" ... ");
+    expect(reason).toContain(
+      '"path": [ "functions", 0, "parameters", 0, "type", "kind" ], "message": "Invalid discriminator value',
+    );
   });
 });

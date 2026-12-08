@@ -1,4 +1,5 @@
 import {
+  ArtifactRefusal,
   type ArtifactVerification,
   verifyArtifactPayload,
 } from "@chicmoz-pkg/contract-verification";
@@ -100,6 +101,13 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
         verifyError instanceof Error
           ? verifyError.message
           : "Unknown verification error";
+      const reason =
+        verifyError instanceof ArtifactRefusal
+          ? ` (${verifyError.reason})`
+          : "";
+      logger.error(
+        `Source verification job ${jobId} verification error: ${errorMsg}${reason}`,
+      );
       await db.l2Contract.updateSourceVerificationJobStatus({
         jobId,
         status: "FAILED",
@@ -108,12 +116,12 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
         failureStage: "ARTIFACT_VERIFICATION",
         compileOutput,
       });
-      logger.error(
-        `Source verification job ${jobId} verification error: ${errorMsg}`,
-      );
       return;
     }
     if (!verification.isMatchingClassId) {
+      logger.warn(
+        `Source verification job ${jobId} artifact does not match: ${verification.reason}`,
+      );
       await db.l2Contract.updateSourceVerificationJobStatus({
         jobId,
         status: "FAILED",
