@@ -115,30 +115,47 @@ describe("artifact limits", () => {
     },
   );
 
-  test("quotes a long SDK error as one printable line, keeping its start and its end", () => {
-    const artifact = { name: `a\n\u001b[31m\u009b\u2028${"x".repeat(5000)}` };
-    let sdkMessage = "";
-    try {
-      loadContractArtifact(artifact as unknown as NoirCompiledContract);
-    } catch (error) {
-      sdkMessage = (error as Error).message;
-    }
-    let thrown: unknown;
-    try {
-      loadArtifactJson(JSON.stringify(artifact));
-    } catch (error) {
-      thrown = error;
-    }
-    const { reason } = thrown as ArtifactRefusal;
+  const lineSeparator = String.fromCharCode(0x2028);
+  test.each([
+    [
+      "a name with controls, past the read window",
+      `a\n\u001b[31m\u009b${lineSeparator}${"x".repeat(5000)}`,
+      "a \\u001b[31m\\u009b xxx",
+    ],
+    ["a name within the read window", "x".repeat(1000), "for xxx"],
+    [
+      "a name whose start collapses to a space",
+      `${"\n".repeat(1000)}${"x".repeat(2000)}`,
+      "artifact for  ... xxx",
+    ],
+  ])(
+    "quotes the SDK error for %s as one printable line, cut once",
+    (_, name, start) => {
+      const artifact = { name };
+      let sdkMessage = "";
+      try {
+        loadContractArtifact(artifact as unknown as NoirCompiledContract);
+      } catch (error) {
+        sdkMessage = (error as Error).message;
+      }
+      let thrown: unknown;
+      try {
+        loadArtifactJson(JSON.stringify(artifact));
+      } catch (error) {
+        thrown = error;
+      }
+      const { reason } = thrown as ArtifactRefusal;
 
-    expect(sdkMessage.length).toBeGreaterThan(4 * (QUOTE_HEAD + QUOTE_TAIL));
-    expect(reason).toMatch(/^[ -~]*$/);
-    expect(reason).toContain("a \\u001b[31m\\u009b xxx");
-    expect(reason.endsWith(sdkMessage.slice(-20))).toBe(true);
-    expect(reason.length).toBeLessThanOrEqual(
-      "the SDK did not load it: ".length + QUOTE_HEAD + 5 + QUOTE_TAIL,
-    );
-  });
+      expect(sdkMessage.length).toBeGreaterThan(QUOTE_HEAD + 5 + QUOTE_TAIL);
+      expect(reason).toMatch(/^[ -~]*$/);
+      expect(reason).toContain(start);
+      expect(reason.split(" ... ")).toHaveLength(2);
+      expect(reason.endsWith(sdkMessage.slice(-20))).toBe(true);
+      expect(reason.length).toBeLessThanOrEqual(
+        "the SDK did not load it: ".length + QUOTE_HEAD + 5 + QUOTE_TAIL,
+      );
+    },
+  );
 
   test("keeps the failing path and message of a long SDK schema error", () => {
     const [first, ...rest] = ecdsaKAccountArtifactJson.functions;
@@ -165,7 +182,7 @@ describe("artifact limits", () => {
 
     expect(reason).toContain(" ... ");
     expect(reason).toContain(
-      '"path": [ "functions", 0, "parameters", 0, "type", "kind" ], "message": "',
+      '"path": [ "functions", 0, "parameters", 0, "type", "kind" ], "message": "Invalid discriminator value',
     );
   });
 });
