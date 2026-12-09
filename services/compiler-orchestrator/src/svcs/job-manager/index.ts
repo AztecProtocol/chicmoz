@@ -29,7 +29,11 @@ import {
   MAX_GIT_REF_LENGTH,
   MAX_SUB_PATH_LENGTH,
 } from "./inputs.js";
-import { detectFailureStage, parseJobResults } from "./job-output.js";
+import {
+  detectFailureStage,
+  IncompleteJobOutput,
+  parseJobResults,
+} from "./job-output.js";
 import {
   extractAztecVersionFromNargoToml,
   MAX_MANIFEST_BYTES,
@@ -394,17 +398,37 @@ const buildFailedJobOutput = (
 
 // --- Job completion handling ---
 
+// A log store can serve a finished job's log before all of it: a read the
+// reader's check finds incomplete is repeated after each delay in turn.
+export const INCOMPLETE_OUTPUT_RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000];
+
 const handleJobCompletion = async (state: JobState): Promise<void> => {
-  // Remove from active jobs immediately to prevent duplicate handling on next poll
-  activeJobs.delete(state.jobId);
+  // Polls can overlap while a completion waits to read again; the first to
+  // remove the job handles it.
+  if (!activeJobs.delete(state.jobId)) {
+    return;
+  }
   logger.info(`Job completed successfully: ${state.backendJobName}`);
 
   let logs: JobLogs = {};
   try {
-    logs = await backend.readLogs(state);
-    const { artifactJson, sourceFiles, commitHash } = parseJobResults(
-      logs.readerLog ?? "",
-    );
+    let results: ReturnType<typeof parseJobResults> | undefined;
+    for (let attempt = 0; results === undefined; attempt++) {
+      logs = await backend.readLogs(state);
+      try {
+        results = parseJobResults(logs.readerLog ?? "");
+      } catch (e) {
+        const delay = INCOMPLETE_OUTPUT_RETRY_DELAYS_MS[attempt];
+        if (!(e instanceof IncompleteJobOutput) || delay === undefined) {
+          throw e;
+        }
+        logger.warn(
+          `Incomplete output for jobId=${state.jobId} (${e.message}); reading it again in ${delay} ms`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
+    const { artifactJson, sourceFiles, commitHash } = results;
 
     await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
       jobId: state.jobId,
@@ -425,11 +449,15 @@ const handleJobCompletion = async (state: JobState): Promise<void> => {
       `Failed to read artifact for jobId=${state.jobId}: ${(e as Error).message}`,
     );
 
-    const failureStage = detectFailureStage({
-      compileLog: logs.compileLog,
-      readerLog: logs.readerLog,
-      fallbackStage: "SOURCE_EXTRACTION",
-    });
+    // A log that stayed incomplete is this service's failure, not the job's.
+    const failureStage =
+      e instanceof IncompleteJobOutput
+        ? "INTERNAL"
+        : detectFailureStage({
+            compileLog: logs.compileLog,
+            readerLog: logs.readerLog,
+            fallbackStage: "SOURCE_EXTRACTION",
+          });
 
     try {
       await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
@@ -440,7 +468,10 @@ const handleJobCompletion = async (state: JobState): Promise<void> => {
         aztecVersion: state.aztecVersion,
         error: summarizeFailure(failureStage),
         failureStage,
-        compileOutput: buildCompileOutput(logs),
+        compileOutput:
+          failureStage === "INTERNAL"
+            ? internalFailureOutput(state.jobId)
+            : buildCompileOutput(logs),
       });
     } catch (publishError) {
       logger.error(
@@ -451,8 +482,9 @@ const handleJobCompletion = async (state: JobState): Promise<void> => {
 };
 
 const handleJobFailure = async (state: JobState): Promise<void> => {
-  // Remove from active jobs immediately to prevent duplicate handling on next poll
-  activeJobs.delete(state.jobId);
+  if (!activeJobs.delete(state.jobId)) {
+    return;
+  }
   const reason = await backend.getFailureReason(state);
   const logs = await backend.readLogs(state);
   const failureStage = detectFailureStage({

@@ -1,4 +1,5 @@
 import { type SourceVerificationFailureStage } from "@chicmoz-pkg/types";
+import { createHash } from "crypto";
 import { z } from "zod";
 
 // A job's output can be long, so everything below is linear in its length:
@@ -230,6 +231,45 @@ const parseSourceRecord = (
   return record.data;
 };
 
+/** A finished job's output, as read, lacks part of what its reader wrote. */
+export class IncompleteJobOutput extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "IncompleteJobOutput";
+  }
+}
+
+const nonEmptyLines = (text: string) =>
+  text.split("\n").filter((line) => line.length > 0);
+
+/** The reader's check: its artifact's non-empty line count and their sha256, and its source record count. */
+const readerCheck = (readerLog: string) => {
+  const section = betweenLines(
+    readerLog,
+    "===READER_CHECK_START===",
+    "===READER_CHECK_END===",
+  );
+  const [lines, sha256, records, ...rest] = nonEmptyLines(section ?? "").map(
+    (line) => line.trim(),
+  );
+  if (
+    rest.length > 0 ||
+    !/^\d{1,9}$/.test(lines ?? "") ||
+    !/^[0-9a-f]{64}$/.test(sha256 ?? "") ||
+    !/^\d{1,9}$/.test(records ?? "")
+  ) {
+    throw new IncompleteJobOutput(
+      "Could not parse the reader's check from compile job logs",
+    );
+  }
+  return { lines: Number(lines), sha256, records: Number(records) };
+};
+
+/**
+ * The commit hash, artifact and source files a finished job's reader wrote.
+ * Throws IncompleteJobOutput when a section or the reader's check is missing,
+ * or the check does not match: the log was read before all of it could be.
+ */
 export const parseJobResults = (
   readerLog: string,
 ): {
@@ -241,7 +281,12 @@ export const parseJobResults = (
     readerLog,
     "===COMMIT_HASH_START===\n",
     "\n===COMMIT_HASH_END===",
-  )?.trim();
+  );
+  if (commitHash === undefined) {
+    throw new IncompleteJobOutput(
+      "Could not parse commit hash from compile job logs",
+    );
+  }
 
   const artifact = between(
     readerLog,
@@ -249,9 +294,10 @@ export const parseJobResults = (
     "\n===ARTIFACT_END===",
   );
   if (artifact === undefined) {
-    throw new Error("Could not parse artifact from compile job logs");
+    throw new IncompleteJobOutput(
+      "Could not parse artifact from compile job logs",
+    );
   }
-  const artifactJson = artifact.trim();
 
   // A result must carry every listed file, so an unreadable listing fails the job.
   const sources = betweenLines(
@@ -260,12 +306,31 @@ export const parseJobResults = (
     "===SOURCES_END===",
   );
   if (sources === undefined) {
-    throw new Error("Could not parse source files from compile job logs");
+    throw new IncompleteJobOutput(
+      "Could not parse source files from compile job logs",
+    );
   }
-  const sourceFiles = sources
-    .split("\n")
-    .filter(Boolean)
-    .map(parseSourceRecord);
+  const records = nonEmptyLines(sources);
 
-  return { artifactJson, sourceFiles, commitHash };
+  const check = readerCheck(readerLog);
+  const artifactLines = nonEmptyLines(artifact);
+  const hash = createHash("sha256");
+  for (const line of artifactLines) {
+    hash.update(line).update("\n");
+  }
+  if (
+    artifactLines.length !== check.lines ||
+    hash.digest("hex") !== check.sha256 ||
+    records.length !== check.records
+  ) {
+    throw new IncompleteJobOutput(
+      `Read ${artifactLines.length} of ${check.lines} artifact lines and ${records.length} of ${check.records} source records, or the artifact differs`,
+    );
+  }
+
+  return {
+    artifactJson: artifact.trim(),
+    sourceFiles: records.map(parseSourceRecord),
+    commitHash: commitHash.trim(),
+  };
 };

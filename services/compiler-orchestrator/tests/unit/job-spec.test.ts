@@ -3,7 +3,7 @@ import {
   type SubmitJobCommandInput,
 } from "@aws-sdk/client-batch";
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -551,6 +551,11 @@ describe("AWS Batch logs", () => {
       "===SOURCES_START===",
       '{"path":"src/main.nr","content":"x"}',
       "===SOURCES_END===",
+      "===READER_CHECK_START===",
+      "1",
+      createHash("sha256").update(`${artifact}\n`).digest("hex"),
+      "1",
+      "===READER_CHECK_END===",
     ];
     const events = [
       "===STAGE:COMPILE===",

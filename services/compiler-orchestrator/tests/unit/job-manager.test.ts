@@ -173,6 +173,12 @@ const readerOutput = (sourceLines: string[]) =>
     "===SOURCES_START===",
     ...sourceLines,
     "===SOURCES_END===",
+    // The reader's check: one artifact line, its hash, the listing's lines.
+    "===READER_CHECK_START===",
+    "1",
+    createHash("sha256").update(`${ARTIFACT_JSON}\n`).digest("hex"),
+    String(sourceLines.length),
+    "===READER_CHECK_END===",
     "",
   ].join("\n");
 
@@ -875,24 +881,95 @@ describe("job output reader", () => {
     );
   });
 
-  it("fails a job whose artifact section is cut off", async () => {
-    const full = readerOutput([
+  describe("a read missing the end of the job's log", () => {
+    const complete = readerOutput([
       sourceRecord("Nargo.toml", '[package]\nname = "token"'),
     ]);
-    // The artifact stops part-way and its end marker is gone; the sources are intact.
-    const cut = full.replace(
-      `${ARTIFACT_JSON}\n\n===ARTIFACT_END===`,
-      ARTIFACT_JSON.slice(0, 10),
-    );
-    expect(cut).not.toBe(full);
+    const incomplete = complete.split("===READER_CHECK_START===")[0];
 
-    const result = await finishJob({ compileLog: COMPILE_LOG, readerLog: cut });
+    /** Fakes the waits between reads too, starts the poller and runs every wait out. */
+    const runReads = async () => {
+      vi.useRealTimers();
+      vi.useFakeTimers({
+        toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"],
+      });
+      jobManager?.startJobPoller();
+      const delays = jobManager?.INCOMPLETE_OUTPUT_RETRY_DELAYS_MS ?? [];
+      await vi.advanceTimersByTimeAsync(
+        POLL_INTERVAL_MS + delays.reduce((sum, delay) => sum + delay, 0),
+      );
+      return delays;
+    };
 
-    expect(result).toMatchObject({
-      status: "compilation_failed",
-      failureStage: "SOURCE_EXTRACTION",
+    it("publishes what a later read returns", async () => {
+      const handler = await subscribedHandler();
+      await handler.cb(request(), noHeartbeat);
+      mocks.backend.checkStatus.mockResolvedValue("succeeded");
+      mocks.backend.readLogs
+        .mockResolvedValueOnce({ compileLog: COMPILE_LOG, readerLog: incomplete })
+        .mockResolvedValueOnce({ compileLog: COMPILE_LOG, readerLog: complete });
+
+      await runReads();
+
+      expect(publishedResults()).toEqual([
+        expect.objectContaining({ status: "success", artifactJson: ARTIFACT_JSON }),
+      ]);
+      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(2);
+      expect(loggedLines()).toContainEqual(
+        expect.stringMatching(/^Incomplete output for jobId=.* reading it again in 5000 ms$/),
+      );
     });
-    expect(result).not.toHaveProperty("artifactJson");
+
+    it("fails the job as an internal failure once every read was incomplete", async () => {
+      const handler = await subscribedHandler();
+      await handler.cb(request(), noHeartbeat);
+      mocks.backend.checkStatus.mockResolvedValue("succeeded");
+      mocks.backend.readLogs.mockResolvedValue({
+        compileLog: COMPILE_LOG,
+        readerLog: incomplete,
+      });
+
+      const delays = await runReads();
+
+      const [result] = publishedResults();
+      expect(publishedResults()).toHaveLength(1);
+      expect(result).toMatchObject({
+        status: "compilation_failed",
+        failureStage: "INTERNAL",
+        error: "Internal compilation error",
+        compileOutput: `The compile job failed because of an internal error (job id ${String(result?.jobId)}). Please try again later.`,
+      });
+      expect(result).not.toHaveProperty("artifactJson");
+      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(delays.length + 1);
+    });
+
+    it("handles each job once while polls overlap during a wait", async () => {
+      const handler = await subscribedHandler();
+      const waiting = request();
+      const other = request();
+      await handler.cb(waiting, noHeartbeat);
+      await handler.cb(other, noHeartbeat);
+      mocks.backend.checkStatus.mockResolvedValue("succeeded");
+      let waitingReads = 0;
+      mocks.backend.readLogs.mockImplementation((state: { jobId: string }) =>
+        Promise.resolve({
+          compileLog: COMPILE_LOG,
+          readerLog:
+            state.jobId === waiting.jobId && waitingReads++ === 0
+              ? incomplete
+              : complete,
+        }),
+      );
+
+      // The first poll waits on `waiting` before it reaches `other`, which the next poll handles.
+      await runReads();
+
+      expect(
+        publishedResults()
+          .map(({ jobId }) => jobId)
+          .sort(),
+      ).toEqual([waiting.jobId, other.jobId].sort());
+    });
   });
 
   it("keeps a source file whose content has tabs and carriage returns", async () => {
@@ -1013,10 +1090,6 @@ describe("job output reader", () => {
   );
 
   it.each([
-    [
-      "is cut off",
-      (lines: string[]) => readerOutput(lines).split("===SOURCES_END===")[0],
-    ],
     [
       "has a record split across lines",
       (lines: string[]) =>

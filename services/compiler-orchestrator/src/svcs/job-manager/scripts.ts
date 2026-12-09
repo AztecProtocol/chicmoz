@@ -126,7 +126,11 @@ export const buildCompileScript = (
 // break, a double quote, a backslash or a control character makes the reader
 // fail; a licence named so is skipped. printf, not echo: dash's echo
 // expands backslash escapes. The x stops $(…) from stripping the file's
-// trailing newlines. POSIX only: the k8s reader runs on Alpine.
+// trailing newlines. The check, last, is what tells a complete read of the
+// job's log from one missing lines (a log store can serve a job's last lines
+// before all of its earlier ones): the count of the artifact's non-empty lines,
+// the sha256 of those lines each ending in a newline, and the count of source
+// records. POSIX only: the k8s reader runs on Alpine.
 export const buildReaderScript = (): string => {
   return `set -e
 echo "===COMMIT_HASH_START==="
@@ -153,14 +157,21 @@ find . -type f \\( -name "*.nr" -o -name "Nargo.toml" \\) | sort | while read -r
   case "$clean_path" in *\\\\*|*\\"*|*[[:cntrl:]]*) echo "UNSAFE_SOURCE_PATH"; exit 1 ;; esac
   record "$clean_path" "$f"
 done
+RECORDS=$LINES
 if [ -d /output/licences ]; then
   cd /output/licences
   for f in *; do
     [ -f "$f" ] && [ ! -L "$f" ] || continue
     case "$f" in *\\\\*|*\\"*|*[[:cntrl:]]*) continue ;; esac
     record "__repo_root__/$f" "$f"
+    RECORDS=$((RECORDS + 1))
   done
 fi
 echo "===SOURCES_END==="
+echo "===READER_CHECK_START==="
+LC_ALL=C awk 'length($0) > 0 { n++ } END { print n + 0 }' "$ARTIFACT_FILE"
+LC_ALL=C awk 'length($0) > 0' "$ARTIFACT_FILE" | sha256sum | cut -d ' ' -f 1
+echo "$((RECORDS))"
+echo "===READER_CHECK_END==="
 `;
 };
