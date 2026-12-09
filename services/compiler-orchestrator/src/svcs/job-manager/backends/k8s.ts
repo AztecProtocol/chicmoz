@@ -15,7 +15,13 @@ import {
   MAX_CONCURRENT_JOBS,
   READER_POD_IMAGE,
 } from "../../../environment.js";
-import type { CompileBackend, JobLogs, JobScripts, JobState } from "../backend.js";
+import {
+  type CompileBackend,
+  type JobLogs,
+  type JobScripts,
+  type JobState,
+  MAX_JOB_LOG_BYTES,
+} from "../backend.js";
 import { jobName } from "../naming.js";
 
 let batchApi: k8s.BatchV1Api;
@@ -188,20 +194,23 @@ const readPodContainerLog = async ({
 }: {
   podName: string;
   container: string;
-}): Promise<string | undefined> => {
+}): Promise<{ log?: string; overLimit: boolean }> => {
   try {
     const logs = await coreApi.readNamespacedPodLog({
       name: podName,
       namespace: K8S_NAMESPACE,
       container,
+      // The kubelet may stop a little short of the limit it is given.
+      limitBytes: MAX_JOB_LOG_BYTES + 64 * 1024,
     });
 
-    return typeof logs === "string" ? logs : String(logs);
+    const log = typeof logs === "string" ? logs : String(logs);
+    return { log, overLimit: Buffer.byteLength(log) > MAX_JOB_LOG_BYTES };
   } catch (error) {
     logger.warn(
       `Failed to read ${container} logs for pod ${podName}: ${(error as Error).message}`,
     );
-    return undefined;
+    return { overLimit: false };
   }
 };
 
@@ -209,12 +218,17 @@ const readJobLogs = async (state: JobState): Promise<JobLogs> => {
   try {
     const podName = await getJobPodName(state);
 
-    const [compileLog, readerLog] = await Promise.all([
+    const [compiler, reader] = await Promise.all([
       readPodContainerLog({ podName, container: "compiler" }),
       readPodContainerLog({ podName, container: "reader" }),
     ]);
 
-    return { compileLog, readerLog };
+    // A compile log over the limit is only cut: the result is the reader's.
+    return {
+      compileLog: compiler.log,
+      readerLog: reader.log,
+      overLimit: reader.overLimit || undefined,
+    };
   } catch (error) {
     logger.warn(
       `Failed to read job logs for jobId=${state.jobId}: ${(error as Error).message}`,
@@ -225,7 +239,7 @@ const readJobLogs = async (state: JobState): Promise<JobLogs> => {
 
 const getPodFailureDiagnostics = async (
   state: JobState,
-): Promise<Pick<JobLogs, "diagnostics" | "outOfMemory">> => {
+): Promise<Pick<JobLogs, "diagnostics" | "outOfMemory" | "finishedAt">> => {
   try {
     const podName = await getJobPodName(state);
     const pod = await coreApi.readNamespacedPod({
@@ -260,7 +274,15 @@ const getPodFailureDiagnostics = async (
     const diagnostics = [...statusMessages, ...conditionMessages]
       .join("\n")
       .trim();
-    return { diagnostics: diagnostics || undefined, outOfMemory };
+    // The reader runs last, so its end is the job's.
+    const finishedAt = pod.status?.containerStatuses?.find(
+      ({ name }) => name === "reader",
+    )?.state?.terminated?.finishedAt;
+    return {
+      diagnostics: diagnostics || undefined,
+      outOfMemory,
+      finishedAt: finishedAt ? new Date(finishedAt) : undefined,
+    };
   } catch (error) {
     logger.warn(
       `Failed to read pod diagnostics for jobId=${state.jobId}: ${(error as Error).message}`,
@@ -342,7 +364,9 @@ const getJobFailureReason = async (state: JobState): Promise<string> => {
   }
 };
 
-const recoverActiveJobsFromK8s = async (): Promise<JobState[]> => {
+const recoverActiveJobsFromK8s = async (
+  finishedSince: Date,
+): Promise<JobState[]> => {
   const recoveredJobs: JobState[] = [];
   logger.info("Recovering active compile jobs from K8s...");
 
@@ -359,14 +383,17 @@ const recoverActiveJobsFromK8s = async (): Promise<JobState[]> => {
         continue;
       }
 
-      // Check if the job is still active (no Complete or Failed condition)
-      const conditions = job.status?.conditions ?? [];
-      const isFinished = conditions.some(
+      const finished = (job.status?.conditions ?? []).find(
         (c: k8s.V1JobCondition) =>
           (c.type === "Complete" || c.type === "Failed") && c.status === "True",
       );
+      const finishedBefore =
+        finished !== undefined &&
+        (finished.lastTransitionTime === undefined ||
+          new Date(finished.lastTransitionTime) < finishedSince);
 
-      if (!isFinished) {
+      if (!finishedBefore) {
+        const finishedAt = finished?.lastTransitionTime;
         const annotations = job.metadata?.annotations ?? {};
         const state: JobState = {
           jobId,
@@ -382,6 +409,7 @@ const recoverActiveJobsFromK8s = async (): Promise<JobState[]> => {
           createdAt: job.metadata?.creationTimestamp
             ? new Date(job.metadata.creationTimestamp)
             : new Date(),
+          finishedAt: finishedAt ? new Date(finishedAt) : undefined,
         };
         recoveredJobs.push(state);
         recovered++;
@@ -397,7 +425,6 @@ const recoverActiveJobsFromK8s = async (): Promise<JobState[]> => {
   }
   return recoveredJobs;
 };
-
 
 export const createK8sBackend = (): CompileBackend => ({
   name: "k8s",
@@ -415,7 +442,8 @@ export const createK8sBackend = (): CompileBackend => ({
     return { ...logs, ...podStatus };
   },
   getFailureReason: (state: JobState) => getJobFailureReason(state),
-  recoverActiveJobs: () => recoverActiveJobsFromK8s(),
+  recoverActiveJobs: (finishedSince: Date) =>
+    recoverActiveJobsFromK8s(finishedSince),
   getConfigStr: () =>
     `K8S_NAMESPACE=${K8S_NAMESPACE} MAX_CONCURRENT=${MAX_CONCURRENT_JOBS} COMPILER_IMAGE=${COMPILER_IMAGE}`,
 });

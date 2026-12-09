@@ -19,7 +19,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { type JobState } from "../../src/svcs/job-manager/backend.js";
+import {
+  type JobState,
+  MAX_JOB_LOG_BYTES,
+} from "../../src/svcs/job-manager/backend.js";
 import {
   BATCH_OVERRIDES_LIMIT,
   createAwsBatchBackend,
@@ -44,6 +47,7 @@ const mocks = vi.hoisted(() => {
     "arn:aws:iam::000000000000:role/compile";
   return {
     createNamespacedJob: vi.fn(),
+    listNamespacedJob: vi.fn(),
     listNamespacedPod: vi.fn(),
     readNamespacedPod: vi.fn(),
     readNamespacedPodLog: vi.fn(),
@@ -62,6 +66,7 @@ vi.mock("@kubernetes/client-node", () => ({
     makeApiClient() {
       return {
         createNamespacedJob: mocks.createNamespacedJob,
+        listNamespacedJob: mocks.listNamespacedJob,
         listNamespacedPod: mocks.listNamespacedPod,
         readNamespacedPod: mocks.readNamespacedPod,
         readNamespacedPodLog: mocks.readNamespacedPodLog,
@@ -536,9 +541,16 @@ describe("memory kill", () => {
 
 describe("AWS Batch logs", () => {
   it("selects the final reader block in a complete log", async () => {
+    const stoppedAt = Date.UTC(2026, 0, 1);
     stubBatch({
       DescribeJobsCommand: {
-        jobs: [{ status: "SUCCEEDED", container: { logStreamName: "stream" } }],
+        jobs: [
+          {
+            status: "SUCCEEDED",
+            stoppedAt,
+            container: { logStreamName: "stream" },
+          },
+        ],
       },
     });
     const source = '{"path":"src/main.nr","content":"x"}';
@@ -577,12 +589,187 @@ describe("AWS Batch logs", () => {
     const state = jobState();
     await backend.launch(state, scripts, running);
 
-    const { readerLog } = await backend.readLogs(state);
+    const { readerLog, finishedAt } = await backend.readLogs(state);
     expect(parseJobResults(readerLog ?? "").artifactJson).toBe(
       '{"block":"last"}',
     );
+    expect(finishedAt).toEqual(new Date(stoppedAt));
     expect(mocks.logger.info).toHaveBeenCalledWith(
       `Read ${events.length} log events in 3 pages for jobId=${state.jobId}`,
+    );
+  });
+});
+
+describe("job log size", () => {
+  const MiB = "x".repeat(1024 * 1024);
+
+  it("stops reading a Batch job's log past the limit, fetching no further page", async () => {
+    stubBatch({
+      DescribeJobsCommand: {
+        jobs: [{ status: "SUCCEEDED", container: { logStreamName: "stream" } }],
+      },
+    });
+    const pages = MAX_JOB_LOG_BYTES / MiB.length + 1;
+    mocks.logsSend.mockReset();
+    for (let page = 1; page <= pages; page++) {
+      mocks.logsSend.mockResolvedValueOnce({
+        events: [{ message: MiB }],
+        nextForwardToken: `t${page}`,
+      });
+    }
+    const backend = createAwsBatchBackend();
+    await backend.init();
+    const state = jobState();
+    await backend.launch(state, scripts, running);
+
+    expect(await backend.readLogs(state)).toMatchObject({ overLimit: true });
+    // With each event's overhead counted, the last full MiB no longer fits.
+    expect(mocks.logsSend).toHaveBeenCalledTimes(pages - 1);
+  });
+
+  it("stops a Batch read that keeps handing out tokens, as a failed read", async () => {
+    stubBatch({
+      DescribeJobsCommand: {
+        jobs: [{ status: "SUCCEEDED", container: { logStreamName: "stream" } }],
+      },
+    });
+    let token = 0;
+    mocks.logsSend
+      .mockReset()
+      .mockImplementation(() =>
+        Promise.resolve({ events: [], nextForwardToken: `t${++token}` }),
+      );
+    const backend = createAwsBatchBackend();
+    await backend.init();
+    const state = jobState();
+    await backend.launch(state, scripts, running);
+
+    expect(await backend.readLogs(state)).toEqual({});
+    expect(mocks.logsSend).toHaveBeenCalledTimes(200);
+  });
+
+  it("flags only a Kubernetes reader log over the limit, asking for a little more", async () => {
+    mocks.listNamespacedPod.mockResolvedValue({
+      items: [{ metadata: { name: "compile-pod" } }],
+    });
+    mocks.readNamespacedPod.mockResolvedValue({ status: {} });
+    const over = `${MiB.repeat(MAX_JOB_LOG_BYTES / MiB.length)}x`;
+    const readWithOver = async (overContainer: string) => {
+      mocks.readNamespacedPodLog
+        .mockReset()
+        .mockImplementation(({ container }: { container: string }) =>
+          Promise.resolve(container === overContainer ? over : ""),
+        );
+      const backend = createK8sBackend();
+      await backend.init();
+      return backend.readLogs(jobState());
+    };
+
+    expect((await readWithOver("compiler")).overLimit).toBeUndefined();
+    expect((await readWithOver("reader")).overLimit).toBe(true);
+    expect(mocks.readNamespacedPodLog).toHaveBeenCalledWith(
+      expect.objectContaining({ limitBytes: MAX_JOB_LOG_BYTES + 64 * 1024 }),
+    );
+  });
+});
+
+describe("restart recovery", () => {
+  const since = new Date(Date.UTC(2026, 0, 1, 12));
+  const before = since.getTime() - 1;
+
+  it("recovers the Batch jobs still active and those that finished since, on this network", async () => {
+    const summaries: Record<
+      string,
+      { jobId: string; stoppedAt?: number; createdAt?: number }[]
+    > = {
+      RUNNING: [{ jobId: "running" }],
+      SUCCEEDED: [
+        { jobId: "succeeded-since", stoppedAt: since.getTime() },
+        { jobId: "succeeded-before", stoppedAt: before },
+      ],
+      FAILED: [
+        { jobId: "failed-since", stoppedAt: since.getTime() + 1 },
+        { jobId: "failed-before", stoppedAt: before },
+        // Failed before it ran: no stop time.
+        { jobId: "failed-unstarted", createdAt: since.getTime() + 2 },
+      ],
+    };
+    mocks.batchSend
+      .mockReset()
+      .mockImplementation(
+        (command: {
+          constructor: { name: string };
+          input: { jobStatus?: string; jobs?: string[] };
+        }) => {
+          if (command.constructor.name === "ListJobsCommand") {
+            return Promise.resolve({
+              jobSummaryList: (
+                summaries[command.input.jobStatus ?? ""] ?? []
+              ).map((summary) => ({
+                ...summary,
+                jobName: `compile-${summary.jobId}`,
+              })),
+            });
+          }
+          return Promise.resolve({
+            jobs: (command.input.jobs ?? []).map((id) => ({
+              jobId: id,
+              jobName: `compile-${id}`,
+              tags: { "chicmoz-job-id": id, "chicmoz-l2-network": "sandbox" },
+            })),
+          });
+        },
+      );
+    const backend = createAwsBatchBackend();
+    await backend.init();
+
+    const recovered = await backend.recoverActiveJobs(since);
+
+    expect(
+      Object.fromEntries(
+        recovered.map(({ jobId, finishedAt }) => [
+          jobId,
+          finishedAt?.getTime(),
+        ]),
+      ),
+    ).toEqual({
+      running: undefined,
+      "succeeded-since": since.getTime(),
+      "failed-since": since.getTime() + 1,
+      "failed-unstarted": since.getTime() + 2,
+    });
+  });
+
+  it("recovers the Kubernetes jobs still active and those that finished since", async () => {
+    const job = (name: string, finishedAt?: number) => ({
+      metadata: { name, labels: { "chicmoz-job-id": name } },
+      status: {
+        conditions:
+          finishedAt === undefined
+            ? []
+            : [
+                {
+                  type: "Complete",
+                  status: "True",
+                  lastTransitionTime: new Date(finishedAt),
+                },
+              ],
+      },
+    });
+    mocks.listNamespacedJob.mockResolvedValue({
+      items: [
+        job("running"),
+        job("finished-since", since.getTime()),
+        job("finished-before", before),
+      ],
+    });
+    const backend = createK8sBackend();
+    await backend.init();
+
+    const recovered = await backend.recoverActiveJobs(since);
+
+    expect(recovered.map(({ jobId }) => jobId).sort()).toEqual(
+      ["finished-since", "running"].sort(),
     );
   });
 });

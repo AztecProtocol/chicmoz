@@ -19,7 +19,12 @@ import {
   MAX_CONCURRENT_JOBS,
 } from "../../environment.js";
 import { publishMessage } from "../message-bus/index.js";
-import type { CompileBackend, JobLogs, JobState } from "./backend.js";
+import {
+  type CompileBackend,
+  type JobLogs,
+  type JobState,
+  MAX_JOB_LOG_BYTES,
+} from "./backend.js";
 import { createAwsBatchBackend } from "./backends/aws-batch.js";
 import { createK8sBackend } from "./backends/k8s.js";
 import {
@@ -374,6 +379,8 @@ const buildCompileOutput = ({
 
 const OUT_OF_MEMORY_LINE = "The compile job ran out of memory.";
 
+const OVER_LIMIT_OUTPUT = `The compile job's output is larger than ${MAX_JOB_LOG_BYTES / (1024 * 1024)} MiB, the most this service reads.`;
+
 /**
  * A failed job's public output: its own logs, else the stage's fixed text
  * when the backend reported only diagnostics, which are never published.
@@ -398,15 +405,18 @@ const buildFailedJobOutput = (
 
 // --- Job completion handling ---
 
-// A log store can serve a finished job's log before all of it: a read the
-// reader's check finds incomplete is repeated after each delay in turn.
-export const INCOMPLETE_OUTPUT_RETRY_DELAYS_MS = [
-  5_000, 15_000, 30_000, 60_000,
-];
+// A log store can serve a batch of a finished job's events after later ones,
+// with no documented bound on the delay: a read the reader's check finds
+// incomplete is repeated, the delay doubling up to its cap, until this long
+// after the job finished. Restart recovery looks back as far.
+export const INCOMPLETE_OUTPUT_WAIT_MS = 10 * 60_000;
+export const INCOMPLETE_OUTPUT_FIRST_DELAY_MS = 5_000;
+export const INCOMPLETE_OUTPUT_MAX_DELAY_MS = 60_000;
 
 // Aborted on shutdown: a completion still waiting to read again reads once
-// more, at once, and publishes before the message bus closes. Each poll keeps
-// the signal it started with.
+// more, at once. It publishes a complete read before the message bus closes,
+// and leaves an incomplete one to the next start, which recovers the job. Each
+// poll keeps the signal it started with.
 let stopping = new AbortController();
 
 // How long shutdown waits for polls under way: a backend read or publication
@@ -435,22 +445,52 @@ const handleJobCompletion = async (
   logger.info(`Job completed successfully: ${state.backendJobName}`);
 
   let logs: JobLogs = {};
+  // The earliest finish time the backend gave, else this first read's.
+  let finishedAt = Math.min(
+    Date.now(),
+    state.finishedAt?.getTime() ?? Date.now(),
+  );
   try {
     let results: ReturnType<typeof parseJobResults> | undefined;
-    for (let attempt = 0; results === undefined; attempt++) {
+    for (let read = 1; results === undefined; read++) {
       logs = await backend.readLogs(state);
+      finishedAt = Math.min(
+        finishedAt,
+        logs.finishedAt?.getTime() ?? finishedAt,
+      );
+      const progress = `on read ${read}, ${Math.round((Date.now() - finishedAt) / 1000)} s after the job finished`;
+      if (logs.overLimit) {
+        throw new Error(`Output over ${MAX_JOB_LOG_BYTES} bytes ${progress}`);
+      }
       try {
         results = parseJobResults(logs.readerLog ?? "");
+        logger.info(
+          `Read complete output for jobId=${state.jobId} ${progress}`,
+        );
       } catch (e) {
-        const delay = stop.aborted
-          ? undefined
-          : INCOMPLETE_OUTPUT_RETRY_DELAYS_MS[attempt];
-        if (!(e instanceof IncompleteJobOutput) || delay === undefined) {
+        if (!(e instanceof IncompleteJobOutput)) {
           throw e;
         }
-        logger.warn(
-          `Incomplete output for jobId=${state.jobId} (${e.message}); reading it again in ${delay} ms`,
+        const left = finishedAt + INCOMPLETE_OUTPUT_WAIT_MS - Date.now();
+        if (left <= 0) {
+          throw new IncompleteJobOutput(`${e.message}; still ${progress}`);
+        }
+        if (stop.aborted) {
+          logger.warn(
+            `Incomplete output for jobId=${state.jobId} ${progress} (${e.message}); shutting down, so the next start reads it again`,
+          );
+          return;
+        }
+        const delay = Math.min(
+          INCOMPLETE_OUTPUT_FIRST_DELAY_MS * 2 ** (read - 1),
+          INCOMPLETE_OUTPUT_MAX_DELAY_MS,
+          left,
         );
+        logger.warn(
+          `Incomplete output for jobId=${state.jobId} ${progress} (${e.message}); reading it again in ${delay} ms`,
+        );
+        // Not held through the wait: a log can be megabytes.
+        logs = {};
         await wait(delay, stop);
       }
     }
@@ -479,11 +519,13 @@ const handleJobCompletion = async (
     const failureStage =
       e instanceof IncompleteJobOutput
         ? "INTERNAL"
-        : detectFailureStage({
-            compileLog: logs.compileLog,
-            readerLog: logs.readerLog,
-            fallbackStage: "SOURCE_EXTRACTION",
-          });
+        : logs.overLimit
+          ? "SOURCE_EXTRACTION"
+          : detectFailureStage({
+              compileLog: logs.compileLog,
+              readerLog: logs.readerLog,
+              fallbackStage: "SOURCE_EXTRACTION",
+            });
 
     try {
       await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
@@ -497,7 +539,9 @@ const handleJobCompletion = async (
         compileOutput:
           failureStage === "INTERNAL"
             ? internalFailureOutput(state.jobId)
-            : buildCompileOutput(logs),
+            : logs.overLimit
+              ? OVER_LIMIT_OUTPUT
+              : buildCompileOutput(logs),
       });
     } catch (publishError) {
       logger.error(
@@ -662,8 +706,13 @@ export const handleCompileRequest = async (
     );
     return;
   }
-  // A finishing job's compile is over: it only waits for its log.
-  if (activeJobs.size - finishingJobs.size >= MAX_CONCURRENT_JOBS) {
+  // A finishing job's compile is over: it only waits for its log. So is a job
+  // recovered after it finished, before a poll claims it.
+  const compiling = Array.from(activeJobs.values()).filter(
+    ({ jobId, finishedAt }) =>
+      !finishingJobs.has(jobId) && finishedAt === undefined,
+  ).length;
+  if (compiling >= MAX_CONCURRENT_JOBS) {
     logger.warn(
       `Max concurrent jobs (${MAX_CONCURRENT_JOBS}) reached, rejecting jobId=${event.jobId}`,
     );
@@ -790,7 +839,9 @@ export const handleCompileRequest = async (
 // --- Recovery ---
 
 export const recoverActiveJobs = async (): Promise<void> => {
-  const recovered = await backend.recoverActiveJobs();
+  const recovered = await backend.recoverActiveJobs(
+    new Date(Date.now() - INCOMPLETE_OUTPUT_WAIT_MS),
+  );
   for (const state of recovered) {
     activeJobs.set(state.jobId, state);
   }
