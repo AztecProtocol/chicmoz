@@ -25,7 +25,8 @@ const SIZE = 256 * 1024;
 const filled = (unit: string, head = "") =>
   head + unit.repeat(Math.floor((SIZE - head.length) / unit.length));
 
-const COMMIT_SECTION = "===COMMIT_HASH_START===\nabc\n===COMMIT_HASH_END===\n";
+const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+const COMMIT_SECTION = `===COMMIT_HASH_START===\n${COMMIT}\n===COMMIT_HASH_END===\n`;
 const ARTIFACT_SECTION = "===ARTIFACT_START===\n{}\n===ARTIFACT_END===\n";
 const SOURCES_SECTION = "===SOURCES_START===\n===SOURCES_END===\n";
 
@@ -74,16 +75,19 @@ describe("detectFailureStage", () => {
   });
 });
 
+const sha256OfLines = (lines: string[]) =>
+  createHash("sha256")
+    .update(lines.map((line) => `${line}\n`).join(""))
+    .digest("hex");
+
 /** The reader's check over an artifact and its source records, as the reader script computes it. */
 const checkOf = (artifact: string, records: string[]) => {
   const lines = artifact.split("\n").filter((line) => line.length > 0);
   return [
     "===READER_CHECK_START===",
     String(lines.length),
-    createHash("sha256")
-      .update(lines.map((line) => `${line}\n`).join(""))
-      .digest("hex"),
-    String(records.length),
+    sha256OfLines(lines),
+    sha256OfLines(records),
     "===READER_CHECK_END===",
   ];
 };
@@ -93,10 +97,10 @@ describe("parseJobResults", () => {
     const records = ['{"path":"a.nr","content":"x"}'];
     const readerLog = [
       "===COMMIT_HASH_START===",
-      "first",
+      COMMIT,
       "===COMMIT_HASH_END===",
       "===COMMIT_HASH_START===",
-      "second",
+      "f".repeat(40),
       "===COMMIT_HASH_END===",
       "===ARTIFACT_START===",
       '{"a":1}',
@@ -112,7 +116,7 @@ describe("parseJobResults", () => {
     ].join("\n");
 
     expect(parseJobResults(readerLog)).toEqual({
-      commitHash: "first",
+      commitHash: COMMIT,
       artifactJson: '{"a":1}',
       sourceFiles: [{ path: "a.nr", content: "x" }],
     });
@@ -129,10 +133,11 @@ describe("parseJobResults", () => {
     lines: string[] = artifact.split("\n"),
     sources = records,
     check = checkOf(artifact, records),
+    commit = [COMMIT],
   ) =>
     [
       "===COMMIT_HASH_START===",
-      "abc",
+      ...commit,
       "===COMMIT_HASH_END===",
       "===ARTIFACT_START===",
       ...lines,
@@ -146,7 +151,7 @@ describe("parseJobResults", () => {
 
   it("returns a read that matches the reader's check", () => {
     expect(parseJobResults(readerLog())).toEqual({
-      commitHash: "abc",
+      commitHash: COMMIT,
       artifactJson: artifact,
       sourceFiles: [
         { path: "a.nr", content: "x" },
@@ -156,35 +161,107 @@ describe("parseJobResults", () => {
   });
 
   // A log store serving a finished job's log before all of it drops whole runs of lines.
+  const differs = (read: number) =>
+    `Read ${read} of 6 artifact lines, or the artifact or source records differ from what the reader wrote`;
   it.each([
     [
-      "artifact lines that leave valid JSON",
+      "missing artifact lines that leave valid JSON",
       readerLog(["{", '  "a": 1', "}"]),
-      "Read 3 of 6 artifact lines and 2 of 2 source records, or the artifact differs",
+      differs(3),
     ],
     [
-      "a source record",
+      "missing a source record",
       readerLog(undefined, records.slice(1)),
-      "Read 6 of 6 artifact lines and 1 of 2 source records, or the artifact differs",
+      differs(6),
     ],
     [
-      "nothing, but a changed artifact line",
+      "with a source record in place of another",
+      readerLog(undefined, [records[0]!, records[0]!]),
+      differs(6),
+    ],
+    [
+      "with a changed artifact line",
       readerLog(artifact.replace("2", "3").split("\n")),
-      "Read 6 of 6 artifact lines and 2 of 2 source records, or the artifact differs",
+      differs(6),
     ],
     [
-      "the check",
+      "missing the check",
       readerLog(undefined, undefined, []),
       "Could not parse the reader's check from compile job logs",
     ],
-  ])("refuses a read missing %s as incomplete", (_, log, message) => {
+    [
+      "with the commit hash twice",
+      readerLog(undefined, undefined, undefined, [COMMIT, COMMIT]),
+      "Could not parse commit hash from compile job logs",
+    ],
+    [
+      "missing the commit hash",
+      readerLog(undefined, undefined, undefined, []),
+      "Could not parse commit hash from compile job logs",
+    ],
+  ])("refuses a read %s as incomplete", (_, log, message) => {
     expect(() => parseJobResults(log)).toThrow(
       new IncompleteJobOutput(message),
     );
     expect(() => parseJobResults(log)).toThrow(IncompleteJobOutput);
   });
 
-  // The host's /bin/sh, awk and sha256sum run the reader script, over a compiled artifact.
+  /**
+   * The reader script's output over a job output directory `setup` fills, run
+   * by the host's /bin/sh, awk, tr and sha256sum, decoded as UTF-8 with
+   * replacement characters, as a log store returns it.
+   */
+  const readerOutput = (setup: (output: string) => void) => {
+    const output = mkdtempSync(join(tmpdir(), "reader-output-"));
+    try {
+      mkdirSync(join(output, "artifact"));
+      mkdirSync(join(output, "source"));
+      writeFileSync(join(output, "commit_hash"), `${COMMIT}\n`);
+      setup(output);
+      // The script reads the job's fixed /output mount.
+      const run = spawnSync(
+        "/bin/sh",
+        ["-c", buildReaderScript().replaceAll("/output", output)],
+        { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+      );
+      expect(run.status, run.stderr).toBe(0);
+      return run.stdout;
+    } finally {
+      rmSync(output, { recursive: true, force: true });
+    }
+  };
+
+  it.skipIf(process.platform !== "linux")(
+    "returns a real read whose bytes that are not UTF-8 the log store replaced",
+    () => {
+      const stdout = readerOutput((output) => {
+        writeFileSync(
+          join(output, "artifact", "artifact.json"),
+          '{\n  "name": "Café"\n}\n',
+        );
+        writeFileSync(join(output, "source", "Nargo.toml"), "[package]\n");
+        mkdirSync(join(output, "licences"));
+        // A Latin-1 copyright sign.
+        writeFileSync(
+          join(output, "licences", "LICENSE"),
+          Buffer.from([0xa9, 0x20, 0x41, 0x0a]),
+        );
+      });
+
+      expect(parseJobResults(stdout)).toEqual({
+        commitHash: COMMIT,
+        artifactJson: '{\n  "name": "Café"\n}',
+        sourceFiles: [
+          { path: "Nargo.toml", content: "[package]\n" },
+          {
+            path: "__repo_root__/LICENSE",
+            content: `${String.fromCodePoint(0xfffd)} A\n`,
+          },
+        ],
+      });
+    },
+  );
+
   it.skipIf(process.platform !== "linux")(
     "refuses a real artifact read without a function's attributes, which still parses",
     () => {
@@ -194,45 +271,32 @@ describe("parseJobResults", () => {
           import.meta.url,
         ),
       );
-      const output = mkdtempSync(join(tmpdir(), "reader-output-"));
-      try {
-        mkdirSync(join(output, "artifact"));
-        mkdirSync(join(output, "source"));
+      const stdout = readerOutput((output) => {
         copyFileSync(artifactFile, join(output, "artifact", "artifact.json"));
         writeFileSync(join(output, "source", "Nargo.toml"), "[package]\n");
-        writeFileSync(join(output, "commit_hash"), "abc\n");
-        // The script reads the job's fixed /output mount.
-        const run = spawnSync(
-          "/bin/sh",
-          ["-c", buildReaderScript().replaceAll("/output", output)],
-          { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-        );
-        expect(run.status, run.stderr).toBe(0);
-        // As a log read missed them: a function's bytecode and attributes.
-        const lines = run.stdout.split("\n");
-        const from = lines.findIndex((line) =>
-          line.startsWith('      "bytecode": '),
-        );
-        expect(lines[from + 1]).toMatch(/^ {6}"custom_attributes": \[/);
-        const to = lines.findIndex(
-          (line, index) => index > from && line.endsWith("],"),
-        );
-        const missed = [...lines.slice(0, from), ...lines.slice(to + 1)].join(
-          "\n",
-        );
-        const missedArtifact =
-          /===ARTIFACT_START===\n([\s\S]*?)\n===ARTIFACT_END===/.exec(
-            missed,
-          )?.[1];
+      });
+      // As a log read missed them: a function's bytecode and attributes.
+      const lines = stdout.split("\n");
+      const from = lines.findIndex((line) =>
+        line.startsWith('      "bytecode": '),
+      );
+      expect(lines[from + 1]).toMatch(/^ {6}"custom_attributes": \[/);
+      const to = lines.findIndex(
+        (line, index) => index > from && line.endsWith("],"),
+      );
+      const missed = [...lines.slice(0, from), ...lines.slice(to + 1)].join(
+        "\n",
+      );
+      const missedArtifact =
+        /===ARTIFACT_START===\n([\s\S]*?)\n===ARTIFACT_END===/.exec(
+          missed,
+        )?.[1];
 
-        expect(parseJobResults(run.stdout).artifactJson).toBe(
-          readFileSync(artifactFile, "utf8").trim(),
-        );
-        expect(() => JSON.parse(missedArtifact ?? "") as unknown).not.toThrow();
-        expect(() => parseJobResults(missed)).toThrow(IncompleteJobOutput);
-      } finally {
-        rmSync(output, { recursive: true, force: true });
-      }
+      expect(parseJobResults(stdout).artifactJson).toBe(
+        readFileSync(artifactFile, "utf8").trim(),
+      );
+      expect(() => JSON.parse(missedArtifact ?? "") as unknown).not.toThrow();
+      expect(() => parseJobResults(missed)).toThrow(IncompleteJobOutput);
     },
   );
 });

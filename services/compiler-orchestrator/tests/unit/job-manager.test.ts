@@ -173,11 +173,13 @@ const readerOutput = (sourceLines: string[]) =>
     "===SOURCES_START===",
     ...sourceLines,
     "===SOURCES_END===",
-    // The reader's check: one artifact line, its hash, the listing's lines.
+    // The reader's check: one artifact line, its hash, the listing's hash.
     "===READER_CHECK_START===",
     "1",
     createHash("sha256").update(`${ARTIFACT_JSON}\n`).digest("hex"),
-    String(sourceLines.length),
+    createHash("sha256")
+      .update(sourceLines.map((line) => `${line}\n`).join(""))
+      .digest("hex"),
     "===READER_CHECK_END===",
     "",
   ].join("\n");
@@ -887,36 +889,102 @@ describe("job output reader", () => {
     ]);
     const incomplete = complete.split("===READER_CHECK_START===")[0];
 
-    /** Fakes the waits between reads too, starts the poller and runs every wait out. */
-    const runReads = async () => {
+    /** Fakes the waits between reads too, starts the poller and runs its first poll. */
+    const firstPoll = async () => {
       vi.useRealTimers();
       vi.useFakeTimers({
         toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"],
       });
       jobManager?.startJobPoller();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    };
+
+    /** Runs the first poll and every wait out. */
+    const runReads = async () => {
+      await firstPoll();
       const delays = jobManager?.INCOMPLETE_OUTPUT_RETRY_DELAYS_MS ?? [];
       await vi.advanceTimersByTimeAsync(
-        POLL_INTERVAL_MS + delays.reduce((sum, delay) => sum + delay, 0),
+        delays.reduce((sum, delay) => sum + delay, 0),
       );
       return delays;
     };
+
+    /** A started job the backend reports finished, whose first read is incomplete. */
+    const waitingJob = async () => {
+      const handler = await subscribedHandler();
+      const event = request();
+      await handler.cb(event, noHeartbeat);
+      mocks.backend.checkStatus.mockResolvedValue("succeeded");
+      mocks.backend.readLogs
+        .mockResolvedValueOnce({
+          compileLog: COMPILE_LOG,
+          readerLog: incomplete,
+        })
+        .mockResolvedValueOnce({
+          compileLog: COMPILE_LOG,
+          readerLog: complete,
+        });
+      await firstPoll();
+      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(1);
+      return { handler, event };
+    };
+
+    it("reads once more and publishes before shutting down during a wait", async () => {
+      await waitingJob();
+
+      await jobManager?.jobManagerService.shutdown();
+
+      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(2);
+      expect(publishedResults()).toEqual([
+        expect.objectContaining({
+          status: "success",
+          artifactJson: ARTIFACT_JSON,
+        }),
+      ]);
+    });
+
+    it("acknowledges a redelivered request whose finished job waits to read again", async () => {
+      const { handler, event } = await waitingJob();
+
+      await handler.cb(event, noHeartbeat);
+      await vi.advanceTimersByTimeAsync(
+        jobManager?.INCOMPLETE_OUTPUT_RETRY_DELAYS_MS[0] ?? 0,
+      );
+
+      expect(mocks.execFile).toHaveBeenCalledTimes(3);
+      expect(mocks.backend.launch).toHaveBeenCalledTimes(1);
+      expect(publishedResults()).toEqual([
+        expect.objectContaining({ jobId: event.jobId, status: "success" }),
+      ]);
+    });
 
     it("publishes what a later read returns", async () => {
       const handler = await subscribedHandler();
       await handler.cb(request(), noHeartbeat);
       mocks.backend.checkStatus.mockResolvedValue("succeeded");
       mocks.backend.readLogs
-        .mockResolvedValueOnce({ compileLog: COMPILE_LOG, readerLog: incomplete })
-        .mockResolvedValueOnce({ compileLog: COMPILE_LOG, readerLog: complete });
+        .mockResolvedValueOnce({
+          compileLog: COMPILE_LOG,
+          readerLog: incomplete,
+        })
+        .mockResolvedValueOnce({
+          compileLog: COMPILE_LOG,
+          readerLog: complete,
+        });
 
       await runReads();
 
       expect(publishedResults()).toEqual([
-        expect.objectContaining({ status: "success", artifactJson: ARTIFACT_JSON }),
+        expect.objectContaining({
+          status: "success",
+          artifactJson: ARTIFACT_JSON,
+        }),
       ]);
       expect(mocks.backend.readLogs).toHaveBeenCalledTimes(2);
       expect(loggedLines()).toContainEqual(
-        expect.stringMatching(/^Incomplete output for jobId=.* reading it again in 5000 ms$/),
+        expect.stringMatching(
+          /^Incomplete output for jobId=.* reading it again in 5000 ms$/,
+        ),
       );
     });
 
@@ -1056,38 +1124,35 @@ describe("job output reader", () => {
     { held: "a line break", name: "a\nb.nr" },
     { held: "a double quote", name: 'a"b.nr' },
     { held: "a backslash", name: "a\\b.nr" },
-  ])(
-    "fails rather than list a source name holding $held",
-    async ({ name }) => {
-      const output = await mkdtemp(path.join(tmpdir(), "reader-output-"));
-      try {
-        await mkdir(path.join(output, "source", "src"), { recursive: true });
-        await writeFile(path.join(output, "source", "src", name), "");
-        await mkdir(path.join(output, "artifact"));
-        await writeFile(
-          path.join(output, "artifact", "artifact.json"),
-          ARTIFACT_JSON,
+  ])("fails rather than list a source name holding $held", async ({ name }) => {
+    const output = await mkdtemp(path.join(tmpdir(), "reader-output-"));
+    try {
+      await mkdir(path.join(output, "source", "src"), { recursive: true });
+      await writeFile(path.join(output, "source", "src", name), "");
+      await mkdir(path.join(output, "artifact"));
+      await writeFile(
+        path.join(output, "artifact", "artifact.json"),
+        ARTIFACT_JSON,
+      );
+      const { execFile } =
+        await vi.importActual<typeof import("node:child_process")>(
+          "node:child_process",
         );
-        const { execFile } =
-          await vi.importActual<typeof import("node:child_process")>(
-            "node:child_process",
-          );
-        const run = promisify(execFile)("/bin/sh", [
-          "-c",
-          buildReaderScript().replaceAll("/output", output),
-        ]);
-        const failed: unknown = await run.then(
-          () => undefined,
-          (error: unknown) => error,
-        );
-        expect((failed as { stdout?: string } | undefined)?.stdout).toContain(
-          "UNSAFE_SOURCE_PATH",
-        );
-      } finally {
-        await rm(output, { recursive: true, force: true });
-      }
-    },
-  );
+      const run = promisify(execFile)("/bin/sh", [
+        "-c",
+        buildReaderScript().replaceAll("/output", output),
+      ]);
+      const failed: unknown = await run.then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect((failed as { stdout?: string } | undefined)?.stdout).toContain(
+        "UNSAFE_SOURCE_PATH",
+      );
+    } finally {
+      await rm(output, { recursive: true, force: true });
+    }
+  });
 
   it.each([
     [

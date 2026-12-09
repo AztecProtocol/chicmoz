@@ -541,20 +541,21 @@ describe("AWS Batch logs", () => {
         jobs: [{ status: "SUCCEEDED", container: { logStreamName: "stream" } }],
       },
     });
+    const source = '{"path":"src/main.nr","content":"x"}';
     const block = (artifact: string) => [
       "===COMMIT_HASH_START===",
-      "abc",
+      "0123456789abcdef0123456789abcdef01234567",
       "===COMMIT_HASH_END===",
       "===ARTIFACT_START===",
       artifact,
       "===ARTIFACT_END===",
       "===SOURCES_START===",
-      '{"path":"src/main.nr","content":"x"}',
+      source,
       "===SOURCES_END===",
       "===READER_CHECK_START===",
       "1",
       createHash("sha256").update(`${artifact}\n`).digest("hex"),
-      "1",
+      createHash("sha256").update(`${source}\n`).digest("hex"),
       "===READER_CHECK_END===",
     ];
     const events = [
@@ -565,7 +566,10 @@ describe("AWS Batch logs", () => {
     ].map((message) => ({ message }));
     // A page ends the read when it returns the token it was given.
     mocks.logsSend
-      .mockResolvedValueOnce({ events: events.slice(0, 7), nextForwardToken: "a" })
+      .mockResolvedValueOnce({
+        events: events.slice(0, 7),
+        nextForwardToken: "a",
+      })
       .mockResolvedValueOnce({ events: events.slice(7), nextForwardToken: "b" })
       .mockResolvedValueOnce({ events: [], nextForwardToken: "b" });
     const backend = createAwsBatchBackend();

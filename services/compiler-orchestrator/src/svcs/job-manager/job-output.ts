@@ -242,33 +242,47 @@ export class IncompleteJobOutput extends Error {
 const nonEmptyLines = (text: string) =>
   text.split("\n").filter((line) => line.length > 0);
 
-/** The reader's check: its artifact's non-empty line count and their sha256, and its source record count. */
+/**
+ * The sha256 of lines' ASCII characters, each line ending in a newline, as the
+ * reader computes it: a log store replaces bytes that are not valid UTF-8.
+ */
+const linesSha256 = (lines: string[]) => {
+  const hash = createHash("sha256");
+  for (const line of lines) {
+    hash.update(line.replace(/\P{ASCII}/gu, "")).update("\n");
+  }
+  return hash.digest("hex");
+};
+
+/** The reader's check: its artifact's non-empty line count and their sha256, and its source records' sha256. */
 const readerCheck = (readerLog: string) => {
   const section = betweenLines(
     readerLog,
     "===READER_CHECK_START===",
     "===READER_CHECK_END===",
   );
-  const [lines, sha256, records, ...rest] = nonEmptyLines(section ?? "").map(
-    (line) => line.trim(),
-  );
+  const [lines, artifactSha256, sourcesSha256, ...rest] = (section ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
   if (
     rest.length > 0 ||
     !/^\d{1,9}$/.test(lines ?? "") ||
-    !/^[0-9a-f]{64}$/.test(sha256 ?? "") ||
-    !/^\d{1,9}$/.test(records ?? "")
+    !/^[0-9a-f]{64}$/.test(artifactSha256 ?? "") ||
+    !/^[0-9a-f]{64}$/.test(sourcesSha256 ?? "")
   ) {
     throw new IncompleteJobOutput(
       "Could not parse the reader's check from compile job logs",
     );
   }
-  return { lines: Number(lines), sha256, records: Number(records) };
+  return { lines: Number(lines), artifactSha256, sourcesSha256 };
 };
 
 /**
  * The commit hash, artifact and source files a finished job's reader wrote.
  * Throws IncompleteJobOutput when a section or the reader's check is missing,
- * or the check does not match: the log was read before all of it could be.
+ * the commit hash is not one object id, or the check does not match: the log
+ * was read before all of it could be.
  */
 export const parseJobResults = (
   readerLog: string,
@@ -277,12 +291,20 @@ export const parseJobResults = (
   sourceFiles: Array<{ path: string; content: string }>;
   commitHash?: string;
 } => {
-  const commitHash = between(
-    readerLog,
-    "===COMMIT_HASH_START===\n",
-    "\n===COMMIT_HASH_END===",
-  );
-  if (commitHash === undefined) {
+  const commitLines = nonEmptyLines(
+    between(
+      readerLog,
+      "===COMMIT_HASH_START===\n",
+      "\n===COMMIT_HASH_END===",
+    ) ?? "",
+  ).map((line) => line.trim());
+  const [commitHash] = commitLines;
+  // A SHA-1 or SHA-256 repository's object id, which the compile script always writes.
+  if (
+    commitLines.length !== 1 ||
+    commitHash === undefined ||
+    !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commitHash)
+  ) {
     throw new IncompleteJobOutput(
       "Could not parse commit hash from compile job logs",
     );
@@ -314,23 +336,19 @@ export const parseJobResults = (
 
   const check = readerCheck(readerLog);
   const artifactLines = nonEmptyLines(artifact);
-  const hash = createHash("sha256");
-  for (const line of artifactLines) {
-    hash.update(line).update("\n");
-  }
   if (
     artifactLines.length !== check.lines ||
-    hash.digest("hex") !== check.sha256 ||
-    records.length !== check.records
+    linesSha256(artifactLines) !== check.artifactSha256 ||
+    linesSha256(records) !== check.sourcesSha256
   ) {
     throw new IncompleteJobOutput(
-      `Read ${artifactLines.length} of ${check.lines} artifact lines and ${records.length} of ${check.records} source records, or the artifact differs`,
+      `Read ${artifactLines.length} of ${check.lines} artifact lines, or the artifact or source records differ from what the reader wrote`,
     );
   }
 
   return {
     artifactJson: artifact.trim(),
     sourceFiles: records.map(parseSourceRecord),
-    commitHash: commitHash.trim(),
+    commitHash,
   };
 };
