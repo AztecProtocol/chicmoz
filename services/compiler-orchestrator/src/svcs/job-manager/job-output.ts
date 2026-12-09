@@ -282,10 +282,15 @@ const readerCheck = (readerLog: string) => {
     "===READER_CHECK_START===",
     "===READER_CHECK_END===",
   );
-  const [lines, artifactSha256, sourcesSha256, ...rest] = (section ?? "")
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
+  // Four fields are already one too many, however long the section.
+  const fields: string[] = [];
+  for (const line of nonEmptyLines(section ?? "")) {
+    const field = line.trim();
+    if (field.length > 0 && fields.push(field) > 3) {
+      break;
+    }
+  }
+  const [lines, artifactSha256, sourcesSha256, ...rest] = fields;
   if (
     rest.length > 0 ||
     !/^\d{1,9}$/.test(lines ?? "") ||

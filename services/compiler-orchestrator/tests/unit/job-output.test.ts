@@ -339,6 +339,16 @@ describe("job output of 256 KiB", () => {
           ),
         ),
     ],
+    [
+      "Could not parse the reader's check from compile job logs",
+      () =>
+        parseJobResults(
+          `${filled(
+            "a\n",
+            `${COMMIT_SECTION + ARTIFACT_SECTION + SOURCES_SECTION}===READER_CHECK_START===\n`,
+          )}===READER_CHECK_END===\n`,
+        ),
+    ],
   ])("settles with %s within 250 ms (%#)", (expected, run) => {
     const started = performance.now();
     const outcome = outcomeOf(run);

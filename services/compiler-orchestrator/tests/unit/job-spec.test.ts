@@ -26,6 +26,7 @@ import {
 import {
   BATCH_OVERRIDES_LIMIT,
   LOG_READ_DEADLINE_MS,
+  REQUEST_DEADLINE_MS,
   createAwsBatchBackend,
 } from "../../src/svcs/job-manager/backends/aws-batch.js";
 import { createK8sBackend } from "../../src/svcs/job-manager/backends/k8s.js";
@@ -645,7 +646,10 @@ describe("job log size", () => {
     mocks.logsSend
       .mockReset()
       .mockImplementation(() =>
-        Promise.resolve({ events: [], nextForwardToken: `t${++token}` }),
+        // Past the cap the mock fails, so a missing cap shows as one call too many.
+        ++token > 200
+          ? Promise.reject(new Error("read past the page cap"))
+          : Promise.resolve({ events: [], nextForwardToken: `t${token}` }),
       );
     const backend = createAwsBatchBackend();
     await backend.init();
@@ -656,8 +660,16 @@ describe("job log size", () => {
     expect(mocks.logsSend).toHaveBeenCalledTimes(200);
   });
 
-  it("ends a stalled Batch read at its deadline, keeping the job's stop time", async () => {
-    const stoppedAt = Date.UTC(2026, 0, 1, 12);
+  /** Settles only when its abort signal aborts, as a stalled request does. */
+  const stalled = (_command: unknown, options?: { abortSignal?: AbortSignal }) =>
+    new Promise((_resolve, reject) => {
+      options?.abortSignal?.addEventListener("abort", () =>
+        reject(new Error("aborted")),
+      );
+    });
+
+  /** A launched Batch job whose status read saw it stop at `stoppedAt`, then whose `stalls` call stalls. */
+  const stalledBatchJob = async (stalls: string, stoppedAt: number) => {
     stubBatch({
       DescribeJobsCommand: {
         jobs: [
@@ -669,45 +681,103 @@ describe("job log size", () => {
         ],
       },
     });
-    mocks.logsSend
-      .mockReset()
-      .mockImplementation(
-        (_command: unknown, { abortSignal }: { abortSignal: AbortSignal }) =>
-          new Promise((_resolve, reject) =>
-            abortSignal.addEventListener("abort", () =>
-              reject(abortSignal.reason as Error),
-            ),
-          ),
-      );
+    mocks.logsSend.mockReset().mockImplementation(stalled);
     mocks.awsClientConfigs.length = 0;
     const backend = createAwsBatchBackend();
     await backend.init();
     const state = jobState();
     await backend.launch(state, scripts, running);
+    expect(await backend.checkStatus(state)).toBe("succeeded");
+    if (stalls === "DescribeJobsCommand") {
+      const answer = mocks.batchSend.getMockImplementation() as
+        | ((command: unknown) => Promise<unknown>)
+        | undefined;
+      mocks.batchSend.mockImplementation(
+        (
+          command: { constructor: { name: string } },
+          options?: { abortSignal?: AbortSignal },
+        ) =>
+          command.constructor.name === stalls
+            ? stalled(command, options)
+            : answer?.(command),
+      );
+    }
+    return { backend, state };
+  };
+
+  /** Whether `promise` settles within `ms` of faked time, and only then. */
+  const settlesAfter = async (promise: Promise<unknown>, ms: number) => {
+    let settled = false;
+    void promise.finally(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(ms - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toBe(true);
+    return promise;
+  };
+
+  it.each([
+    ["a log page", "GetLogEventsCommand"],
+    ["the job's description", "DescribeJobsCommand"],
+  ])(
+    "ends a Batch log read whose %s stalls at its deadline, keeping the stop time a status read saw",
+    async (_, stalls) => {
+      const stoppedAt = Date.UTC(2026, 0, 1, 12);
+      const { backend, state } = await stalledBatchJob(stalls, stoppedAt);
+
+      vi.useFakeTimers();
+      try {
+        expect(
+          await settlesAfter(backend.readLogs(state), LOG_READ_DEADLINE_MS),
+        ).toEqual({ finishedAt: new Date(stoppedAt) });
+      } finally {
+        vi.useRealTimers();
+      }
+      // Writes get no request timeout: one retried after it was sent could
+      // submit a job twice.
+      expect(mocks.awsClientConfigs).toEqual([
+        { requestHandler: { connectionTimeout: 10_000 } },
+        { requestHandler: { connectionTimeout: 10_000 } },
+      ]);
+    },
+  );
+
+  it("leaves a Batch job running when its status read stalls past the deadline", async () => {
+    const { backend, state } = await stalledBatchJob(
+      "DescribeJobsCommand",
+      Date.now(),
+    );
 
     vi.useFakeTimers();
     try {
-      const read = backend.readLogs(state);
-      await vi.advanceTimersByTimeAsync(LOG_READ_DEADLINE_MS);
-      expect(await read).toEqual({ finishedAt: new Date(stoppedAt) });
+      expect(
+        await settlesAfter(backend.checkStatus(state), REQUEST_DEADLINE_MS),
+      ).toBe("running");
     } finally {
       vi.useRealTimers();
     }
-    // Each call is bounded too: the SDK's request timeout alone only warns.
-    expect(mocks.awsClientConfigs).toHaveLength(2);
-    for (const config of mocks.awsClientConfigs) {
-      const { requestHandler } = config as {
-        requestHandler: Record<string, unknown>;
-      };
-      expect(requestHandler.throwOnRequestTimeout).toBe(true);
-      for (const timeout of [
-        "connectionTimeout",
-        "requestTimeout",
-        "socketTimeout",
-      ]) {
-        expect(Number(requestHandler[timeout])).toBeGreaterThan(0);
-      }
-    }
+  });
+
+  it("reads a Kubernetes job's finish time from its reader container's end", async () => {
+    const finishedAt = new Date(Date.UTC(2026, 0, 1, 12));
+    mocks.listNamespacedPod.mockResolvedValue({
+      items: [{ metadata: { name: "compile-pod" } }],
+    });
+    mocks.readNamespacedPod.mockResolvedValue({
+      status: {
+        containerStatuses: [
+          { name: "compiler", state: { terminated: { finishedAt: new Date(0) } } },
+          { name: "reader", state: { terminated: { finishedAt } } },
+        ],
+      },
+    });
+    mocks.readNamespacedPodLog.mockReset().mockResolvedValue("");
+    const backend = createK8sBackend();
+    await backend.init();
+
+    expect((await backend.readLogs(jobState())).finishedAt).toEqual(finishedAt);
   });
 
   it("flags only a Kubernetes reader log over the limit, asking for a little more", async () => {
@@ -813,6 +883,42 @@ describe("restart recovery", () => {
       "failed-since": ["failed", since.getTime() + 1],
       "failed-unstarted": ["failed", since.getTime() + 2],
     });
+  });
+
+  it("recovers the Batch jobs other listings found when one status cannot be listed", async () => {
+    mocks.batchSend
+      .mockReset()
+      .mockImplementation(
+        (command: {
+          constructor: { name: string };
+          input: { jobStatus?: string; jobs?: string[] };
+        }) => {
+          if (command.constructor.name === "ListJobsCommand") {
+            return command.input.jobStatus === "SUCCEEDED"
+              ? Promise.reject(new Error("listing failed"))
+              : Promise.resolve({
+                  jobSummaryList:
+                    command.input.jobStatus === "RUNNING"
+                      ? [{ jobId: "running", jobName: "compile-running" }]
+                      : [],
+                });
+          }
+          return Promise.resolve({
+            jobs: (command.input.jobs ?? []).map((id) => ({
+              jobId: id,
+              jobName: `compile-${id}`,
+              status: "RUNNING",
+              tags: { "chicmoz-job-id": id, "chicmoz-l2-network": "sandbox" },
+            })),
+          });
+        },
+      );
+    const backend = createAwsBatchBackend();
+    await backend.init();
+
+    const recovered = await backend.recoverActiveJobs(since);
+
+    expect(recovered.map(({ jobId }) => jobId)).toEqual(["running"]);
   });
 
   it("recovers the Kubernetes jobs still active and those that finished since", async () => {

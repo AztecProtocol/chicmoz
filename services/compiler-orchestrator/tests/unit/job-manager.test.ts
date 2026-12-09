@@ -1158,7 +1158,8 @@ describe("job output reader", () => {
       expect(loggedDelays()).toEqual([5_000, 10_000, 15_000]);
     });
 
-    it("reads a recovered finished job by the status and time recovery saw, through failed reads", async () => {
+    /** Fakes timers and the clock, and recovers one finished job with `left` of its budget at the first poll's read. */
+    const recoveredFinishedJob = async (left: number) => {
       vi.useRealTimers();
       vi.useFakeTimers({
         toFake: [
@@ -1170,7 +1171,6 @@ describe("job output reader", () => {
         ],
       });
       jobManager = await import("../../src/svcs/job-manager/index.js");
-      const left = 30_000;
       const event = request();
       mocks.backend.recoverActiveJobs.mockResolvedValue([
         {
@@ -1181,7 +1181,6 @@ describe("job output reader", () => {
           createdAt: new Date(),
           finished: {
             status: "succeeded",
-            // As much budget left as `left` when the first poll reads it.
             at: new Date(
               Date.now() +
                 POLL_INTERVAL_MS -
@@ -1192,11 +1191,17 @@ describe("job output reader", () => {
         },
       ]);
       await jobManager.recoverActiveJobs();
+      return { manager: jobManager, event };
+    };
+
+    it("reads a recovered finished job by the status and time recovery saw, through failed reads", async () => {
+      const left = 30_000;
+      const { manager, event } = await recoveredFinishedJob(left);
       mocks.backend.checkStatus.mockResolvedValue("failed");
       // Every read fails, so no read gives a finish time.
       mocks.backend.readLogs.mockResolvedValue({});
 
-      jobManager.startJobPoller();
+      manager.startJobPoller();
       await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS + left);
 
       expect(mocks.backend.checkStatus).not.toHaveBeenCalled();
@@ -1207,6 +1212,26 @@ describe("job output reader", () => {
         }),
       ]);
       expect(loggedDelays()).toEqual([5_000, 10_000, 15_000]);
+    });
+
+    it("fails a job whose budget passed even when shutdown began during its read", async () => {
+      const { manager, event } = await recoveredFinishedJob(0);
+      let shutdown: Promise<void> | undefined;
+      mocks.backend.readLogs.mockImplementation(() => {
+        shutdown ??= manager.jobManagerService.shutdown();
+        return Promise.resolve({ readerLog: incomplete });
+      });
+
+      manager.startJobPoller();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+      await shutdown;
+
+      expect(publishedResults()).toEqual([
+        expect.objectContaining({
+          jobId: event.jobId,
+          failureStage: "INTERNAL",
+        }),
+      ]);
     });
 
     it("starts a new job while recovered finished jobs wait for a poll", async () => {

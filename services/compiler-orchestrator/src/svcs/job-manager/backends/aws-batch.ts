@@ -52,6 +52,36 @@ const ACTIVE_JOB_STATUSES: JobStatus[] = [
 ];
 const FINISHED_JOB_STATUSES: JobStatus[] = ["SUCCEEDED", "FAILED"];
 
+// The SDK sets no timeouts, and its request and socket timeouts end once a
+// response's headers arrive, so each read carries a deadline as an abort
+// signal. Writes get only a connection timeout: one cut off after it was sent
+// could be retried and submit a job twice.
+const CONNECTION_TIMEOUT_MS = 10_000;
+export const REQUEST_DEADLINE_MS = 30_000;
+// One log read: the job's description and every page.
+export const LOG_READ_DEADLINE_MS = 2 * 60_000;
+
+class DeadlinePassed extends Error {}
+
+/** Runs `read` with a signal that aborts after `ms`; a read it cuts off rejects with DeadlinePassed. */
+const withDeadline = async <T>(
+  ms: number,
+  what: string,
+  read: (abortSignal: AbortSignal) => Promise<T>,
+): Promise<T> => {
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), ms);
+  try {
+    return await read(deadline.signal);
+  } catch (e) {
+    throw deadline.signal.aborted
+      ? new DeadlinePassed(`${what} took over ${ms} ms`)
+      : e;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
 type BatchJobHandle = {
   batchJobId: string;
   logStreamName?: string;
@@ -136,11 +166,17 @@ const ensureJobDefinition = async (
 
   const definitionName = sanitizeDefinitionName(compilerImage);
 
-  const existing = await batchClient.send(
-    new DescribeJobDefinitionsCommand({
-      jobDefinitionName: definitionName,
-      status: "ACTIVE",
-    }),
+  const existing = await withDeadline(
+    REQUEST_DEADLINE_MS,
+    `Batch job definition read for ${definitionName}`,
+    (abortSignal) =>
+      batchClient.send(
+        new DescribeJobDefinitionsCommand({
+          jobDefinitionName: definitionName,
+          status: "ACTIVE",
+        }),
+        { abortSignal },
+      ),
   );
   const match = (existing.jobDefinitions ?? [])
     .sort((a, b) => (b.revision ?? 0) - (a.revision ?? 0))
@@ -271,6 +307,7 @@ const launch = async (
 
 const describeJob = async (
   state: JobState,
+  abortSignal: AbortSignal,
 ): Promise<{ handle: BatchJobHandle; status?: JobStatus } | undefined> => {
   const handle = jobHandles.get(state.jobId);
   if (!handle) {
@@ -279,6 +316,7 @@ const describeJob = async (
 
   const described = await batchClient.send(
     new DescribeJobsCommand({ jobs: [handle.batchJobId] }),
+    { abortSignal },
   );
   const job = described.jobs?.[0];
   if (!job) {
@@ -308,7 +346,11 @@ const checkStatus = async (
   state: JobState,
 ): Promise<"running" | "succeeded" | "failed"> => {
   try {
-    const described = await describeJob(state);
+    const described = await withDeadline(
+      REQUEST_DEADLINE_MS,
+      `Batch status read for jobId=${state.jobId}`,
+      (abortSignal) => describeJob(state, abortSignal),
+    );
     if (!described) {
       logger.error(
         `No Batch job handle for jobId=${state.jobId}; marking failed`,
@@ -324,6 +366,10 @@ const checkStatus = async (
     }
     return "running";
   } catch (e) {
+    if (e instanceof DeadlinePassed) {
+      logger.warn(`${e.message}; asking again at the next poll`);
+      return "running";
+    }
     logger.error(
       `Error checking Batch job status for ${state.backendJobName}: ${(e as Error).message}`,
     );
@@ -336,52 +382,19 @@ const READER_MARKER = "===COMMIT_HASH_START===";
 // What CloudWatch Logs counts for each event besides its message; counting it
 // also bounds how many events a read holds.
 const PER_EVENT_BYTES = 26;
-// A read within MAX_JOB_LOG_BYTES needs at most about 63 pages of 10,000
-// events; more means the stream keeps handing out new tokens.
+// Full pages of 10,000 events pass MAX_JOB_LOG_BYTES after about 65; pages can
+// be short or empty, so this bounds the work rather than what a read needs.
 const MAX_LOG_PAGES = 200;
-// The SDK sets no timeouts, and its request timeout only warns unless told to
-// throw and ends once headers arrive: a stalled call would keep its job
-// claimed.
-const REQUEST_HANDLER = {
-  connectionTimeout: 10_000,
-  requestTimeout: 30_000,
-  throwOnRequestTimeout: true,
-  socketTimeout: 30_000,
-};
-// One log read, every page included.
-export const LOG_READ_DEADLINE_MS = 2 * 60_000;
 
-type LogStreamRead = {
+const readLogStream = async (
+  logStreamName: string,
+  abortSignal: AbortSignal,
+): Promise<{
   text: string;
   events: number;
   pages: number;
   overLimit: boolean;
-};
-
-const readLogStream = async (
-  logStreamName: string,
-): Promise<LogStreamRead> => {
-  const deadline = new AbortController();
-  const timer = setTimeout(
-    () =>
-      deadline.abort(
-        new Error(
-          `Log stream ${logStreamName} took over ${LOG_READ_DEADLINE_MS} ms`,
-        ),
-      ),
-    LOG_READ_DEADLINE_MS,
-  );
-  try {
-    return await readLogPages(logStreamName, deadline.signal);
-  } finally {
-    clearTimeout(timer);
-  }
-};
-
-const readLogPages = async (
-  logStreamName: string,
-  abortSignal: AbortSignal,
-): Promise<LogStreamRead> => {
+}> => {
   const messages: string[] = [];
   let nextToken: string | undefined;
   let pages = 0;
@@ -445,7 +458,24 @@ const stoppedAt = (state: JobState): Date | undefined => {
 
 const readLogs = async (state: JobState): Promise<JobLogs> => {
   try {
-    const described = await describeJob(state);
+    return await withDeadline(
+      LOG_READ_DEADLINE_MS,
+      `Batch log read for jobId=${state.jobId}`,
+      (abortSignal) => readJobLogs(state, abortSignal),
+    );
+  } catch (error) {
+    logger.warn(
+      `Failed to read Batch job logs for jobId=${state.jobId}: ${(error as Error).message}`,
+    );
+    return { finishedAt: stoppedAt(state) };
+  }
+};
+
+const readJobLogs = async (
+  state: JobState,
+  abortSignal: AbortSignal,
+): Promise<JobLogs> => {
+  const described = await describeJob(state, abortSignal);
     const handle = described?.handle;
     if (!handle?.logStreamName) {
       return {
@@ -460,7 +490,7 @@ const readLogs = async (state: JobState): Promise<JobLogs> => {
       events,
       pages,
       overLimit,
-    } = await readLogStream(handle.logStreamName);
+    } = await readLogStream(handle.logStreamName, abortSignal);
     logger.info(
       `Read ${events} log events in ${pages} pages for jobId=${state.jobId}${overLimit ? `, stopping at ${MAX_JOB_LOG_BYTES} bytes` : ""}`,
     );
@@ -490,17 +520,15 @@ const readLogs = async (state: JobState): Promise<JobLogs> => {
       finishedAt: stoppedAt(state),
       overLimit: overLimit || undefined,
     };
-  } catch (error) {
-    logger.warn(
-      `Failed to read Batch job logs for jobId=${state.jobId}: ${(error as Error).message}`,
-    );
-    return { finishedAt: stoppedAt(state) };
-  }
 };
 
 const getFailureReason = async (state: JobState): Promise<string> => {
   try {
-    const described = await describeJob(state);
+    const described = await withDeadline(
+      REQUEST_DEADLINE_MS,
+      `Batch failure read for jobId=${state.jobId}`,
+      (abortSignal) => describeJob(state, abortSignal),
+    );
     const handle = described?.handle;
     if (!handle) {
       return "unable to read job status";
@@ -529,21 +557,28 @@ const recoverActiveJobsFromBatch = async (
   logger.info("Recovering active compile jobs from AWS Batch...");
   const recoveredJobs: JobState[] = [];
 
-  try {
-    // A job can change status between two listings.
-    const listedIds = new Set<string>();
-    for (const jobStatus of [
-      ...ACTIVE_JOB_STATUSES,
-      ...FINISHED_JOB_STATUSES,
-    ]) {
+  // A job can change status between two listings.
+  const listedIds = new Set<string>();
+  for (const jobStatus of [
+    ...ACTIVE_JOB_STATUSES,
+    ...FINISHED_JOB_STATUSES,
+  ]) {
+    // One status that cannot be listed leaves the jobs the others found.
+    try {
       let nextToken: string | undefined;
       do {
-        const listed = await batchClient.send(
-          new ListJobsCommand({
-            jobQueue: AWS_BATCH_JOB_QUEUE,
-            jobStatus,
-            nextToken,
-          }),
+        const listed = await withDeadline(
+          REQUEST_DEADLINE_MS,
+          `Batch ${jobStatus} job listing`,
+          (abortSignal) =>
+            batchClient.send(
+              new ListJobsCommand({
+                jobQueue: AWS_BATCH_JOB_QUEUE,
+                jobStatus,
+                nextToken,
+              }),
+              { abortSignal },
+            ),
         );
         for (const summary of listed.jobSummaryList ?? []) {
           if (!summary.jobId || !summary.jobName?.startsWith("compile-")) {
@@ -559,12 +594,24 @@ const recoverActiveJobsFromBatch = async (
         }
         nextToken = listed.nextToken;
       } while (nextToken);
+    } catch (e) {
+      logger.error(
+        `Failed to list ${jobStatus} Batch jobs: ${(e as Error).message}`,
+      );
     }
+  }
 
+  try {
     const ids = Array.from(listedIds);
     for (let i = 0; i < ids.length; i += 100) {
-      const described = await batchClient.send(
-        new DescribeJobsCommand({ jobs: ids.slice(i, i + 100) }),
+      const described = await withDeadline(
+        REQUEST_DEADLINE_MS,
+        "Batch recovery job description",
+        (abortSignal) =>
+          batchClient.send(
+            new DescribeJobsCommand({ jobs: ids.slice(i, i + 100) }),
+            { abortSignal },
+          ),
       );
       for (const job of described.jobs ?? []) {
         const tags = job.tags ?? {};
@@ -630,8 +677,9 @@ export const createAwsBatchBackend = (): CompileBackend => ({
         ),
       );
     }
-    batchClient = new BatchClient({ requestHandler: REQUEST_HANDLER });
-    logsClient = new CloudWatchLogsClient({ requestHandler: REQUEST_HANDLER });
+    const requestHandler = { connectionTimeout: CONNECTION_TIMEOUT_MS };
+    batchClient = new BatchClient({ requestHandler });
+    logsClient = new CloudWatchLogsClient({ requestHandler });
     logger.info("AWS Batch client initialized");
     return Promise.resolve();
   },

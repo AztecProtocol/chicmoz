@@ -408,7 +408,8 @@ const buildFailedJobOutput = (
 // A log store can serve a batch of a finished job's events after later ones,
 // with no documented bound on the delay: a read the reader's check finds
 // incomplete is repeated, the delay doubling up to its cap, until this long
-// after the job finished. Restart recovery looks back as far.
+// after the job finished (the last read starts by then). Restart recovery
+// looks back as far.
 export const INCOMPLETE_OUTPUT_WAIT_MS = 10 * 60_000;
 export const INCOMPLETE_OUTPUT_FIRST_DELAY_MS = 5_000;
 export const INCOMPLETE_OUTPUT_MAX_DELAY_MS = 60_000;
@@ -438,6 +439,14 @@ const wait = (ms: number, signal: AbortSignal): Promise<void> =>
     }
   });
 
+/** The earlier of `time` and `backendTime`, which may be missing or invalid. */
+const earliest = (time: number, backendTime?: Date): number => {
+  const backend = backendTime?.getTime();
+  return backend !== undefined && Number.isFinite(backend)
+    ? Math.min(time, backend)
+    : time;
+};
+
 const handleJobCompletion = async (
   state: JobState,
   stop: AbortSignal,
@@ -446,18 +455,12 @@ const handleJobCompletion = async (
 
   let logs: JobLogs = {};
   // The earliest finish time the backend gave, else this first read's.
-  let finishedAt = Math.min(
-    Date.now(),
-    state.finished?.at.getTime() ?? Date.now(),
-  );
+  let finishedAt = earliest(Date.now(), state.finished?.at);
   try {
     let results: ReturnType<typeof parseJobResults> | undefined;
     for (let read = 1; results === undefined; read++) {
       logs = await backend.readLogs(state);
-      finishedAt = Math.min(
-        finishedAt,
-        logs.finishedAt?.getTime() ?? finishedAt,
-      );
+      finishedAt = earliest(finishedAt, logs.finishedAt);
       const progress = `on read ${read}, ${Math.round((Date.now() - finishedAt) / 1000)} s after the job finished`;
       if (logs.overLimit) {
         throw new Error(`Output over ${MAX_JOB_LOG_BYTES} bytes ${progress}`);
