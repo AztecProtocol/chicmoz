@@ -442,6 +442,29 @@ const wait = (ms: number, signal: AbortSignal): Promise<void> =>
     }
   });
 
+// Finished jobs' logs are read, parsed and published one job at a time, across
+// every poll, so memory stays one read's worth however many jobs finish
+// together, as when recovery returns several after a restart.
+let logTurns: Promise<void> = Promise.resolve();
+
+// A turn held this long lets the next one go: a read or publication with no
+// deadline of its own (Kubernetes API calls have none) must not stop the rest.
+export const LOG_TURN_MAX_MS = 5 * 60_000;
+
+/** Resolves when no other finished job's log is being handled; call the returned function to let the next one go. */
+const takeLogTurn = async (): Promise<() => void> => {
+  const previous = logTurns;
+  const turn = Promise.withResolvers<void>();
+  logTurns = turn.promise;
+  await previous;
+  const timer = setTimeout(() => turn.resolve(), LOG_TURN_MAX_MS);
+  timer.unref();
+  return () => {
+    clearTimeout(timer);
+    turn.resolve();
+  };
+};
+
 /** The earlier of `time` and `backendTime`, which may be missing or invalid. */
 const earliest = (time: number, backendTime?: Date): number => {
   const backend = backendTime?.getTime();
@@ -459,9 +482,12 @@ const handleJobCompletion = async (
   let logs: JobLogs = {};
   // The earliest finish time the backend gave, else this first read's.
   let finishedAt = earliest(Date.now(), state.finished?.at);
+  // Held from each read until it is waited on again or its result published.
+  let releaseTurn: (() => void) | undefined;
   try {
     let results: ReturnType<typeof parseJobResults> | undefined;
     for (let read = 1; results === undefined; read++) {
+      releaseTurn = await takeLogTurn();
       logs = await backend.readLogs(state);
       finishedAt = earliest(finishedAt, logs.finishedAt);
       const progress = `on read ${read}, ${Math.round((Date.now() - finishedAt) / 1000)} s after the job finished`;
@@ -497,6 +523,7 @@ const handleJobCompletion = async (
         );
         // Not held through the wait: a log can be megabytes.
         logs = {};
+        releaseTurn();
         await wait(delay, stop);
       }
     }
@@ -554,10 +581,21 @@ const handleJobCompletion = async (
         `Failed to publish failure result for jobId=${state.jobId}: ${(publishError as Error).message}`,
       );
     }
+  } finally {
+    releaseTurn?.();
   }
 };
 
 const handleJobFailure = async (state: JobState): Promise<void> => {
+  const releaseTurn = await takeLogTurn();
+  try {
+    await publishJobFailure(state);
+  } finally {
+    releaseTurn();
+  }
+};
+
+const publishJobFailure = async (state: JobState): Promise<void> => {
   const reason = await backend.getFailureReason(state);
   const logs = await backend.readLogs(state);
   const failureStage = detectFailureStage({

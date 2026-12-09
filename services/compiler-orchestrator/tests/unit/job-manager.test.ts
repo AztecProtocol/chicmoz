@@ -1332,6 +1332,65 @@ describe("job output reader", () => {
       expect(mocks.backend.readLogs).toHaveBeenCalledTimes(1);
     });
 
+    it("reads one finished job's log at a time, across overlapping polls", async () => {
+      const handler = await subscribedHandler();
+      const succeeded = request();
+      const failed = request();
+      await handler.cb(succeeded, noHeartbeat);
+      await handler.cb(failed, noHeartbeat);
+      mocks.backend.checkStatus.mockImplementation((state: { jobId: string }) =>
+        Promise.resolve(state.jobId === failed.jobId ? "failed" : "succeeded"),
+      );
+      mocks.backend.getFailureReason.mockResolvedValue("exit code 1");
+      const firstRead = Promise.withResolvers<JobLogs>();
+      const firstPublication = Promise.withResolvers<undefined>();
+      mocks.backend.readLogs
+        .mockReturnValueOnce(firstRead.promise)
+        .mockResolvedValue({ compileLog: COMPILE_LOG });
+      mocks.publishMessage.mockReturnValueOnce(firstPublication.promise);
+
+      // The first poll holds on the first job; the next one reaches the other.
+      // Soft checks, so the stalled calls are always let go.
+      await firstPoll();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+      expect.soft(mocks.backend.readLogs).toHaveBeenCalledTimes(1);
+      firstRead.resolve({ compileLog: COMPILE_LOG, readerLog: complete });
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+      expect.soft(mocks.backend.readLogs).toHaveBeenCalledTimes(1);
+      firstPublication.resolve(undefined);
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+
+      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(2);
+      expect(publishedResults().map(({ jobId }) => jobId)).toEqual([
+        succeeded.jobId,
+        failed.jobId,
+      ]);
+    });
+
+    it("lets the next job's log be read once a read has held its turn too long", async () => {
+      const handler = await subscribedHandler();
+      const stalled = request();
+      const next = request();
+      await handler.cb(stalled, noHeartbeat);
+      await handler.cb(next, noHeartbeat);
+      mocks.backend.checkStatus.mockResolvedValue("succeeded");
+      const stalledRead = Promise.withResolvers<JobLogs>();
+      mocks.backend.readLogs
+        .mockReturnValueOnce(stalledRead.promise)
+        .mockResolvedValue({ compileLog: COMPILE_LOG, readerLog: complete });
+
+      await firstPoll();
+      await vi.advanceTimersByTimeAsync((jobManager?.LOG_TURN_MAX_MS ?? 0) - 1);
+      expect.soft(mocks.backend.readLogs).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect.soft(publishedResults().map(({ jobId }) => jobId)).toEqual([
+        next.jobId,
+      ]);
+      // Lets the poll settle, so shutdown does not wait for it.
+      stalledRead.resolve({ readerLog: complete });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
     it("handles each job once while polls overlap during a wait", async () => {
       const handler = await subscribedHandler();
       const waiting = request();
