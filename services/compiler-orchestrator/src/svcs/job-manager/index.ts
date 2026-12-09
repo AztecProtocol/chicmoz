@@ -408,7 +408,8 @@ const buildFailedJobOutput = (
 // A log store can serve a batch of a finished job's events after later ones,
 // with no documented bound on the delay: a read the reader's check finds
 // incomplete is repeated, the delay doubling up to its cap, until this long
-// after the job finished (the last read starts by then).
+// after the job finished (the last read is due by then, though it may wait for
+// its turn).
 export const INCOMPLETE_OUTPUT_WAIT_MS = 10 * 60_000;
 // Restart recovery looks back this much past the budget: a job left unpublished
 // at shutdown, or finished while the service was down, still gets one read and
@@ -422,6 +423,9 @@ export const INCOMPLETE_OUTPUT_MAX_DELAY_MS = 60_000;
 // and leaves an incomplete one to the next start, which recovers the job while
 // the backend keeps it. Each poll keeps the signal it started with.
 let stopping = new AbortController();
+// Set once shutdown stops waiting for polls: the message bus closes next, so a
+// job whose turn comes after that is left for the next start.
+let drainEnded = false;
 
 // How long shutdown waits for polls under way: a backend read or publication
 // can stall, and the message bus must still close before the process is killed.
@@ -444,12 +448,9 @@ const wait = (ms: number, signal: AbortSignal): Promise<void> =>
 
 // Finished jobs' logs are read, parsed and published one job at a time, across
 // every poll, so memory stays one read's worth however many jobs finish
-// together, as when recovery returns several after a restart.
+// together, as when recovery returns several after a restart. A turn lasts
+// until its holder's calls settle.
 let logTurns: Promise<void> = Promise.resolve();
-
-// A turn held this long lets the next one go: a read or publication with no
-// deadline of its own (Kubernetes API calls have none) must not stop the rest.
-export const LOG_TURN_MAX_MS = 5 * 60_000;
 
 /** Resolves when no other finished job's log is being handled; call the returned function to let the next one go. */
 const takeLogTurn = async (): Promise<() => void> => {
@@ -457,12 +458,17 @@ const takeLogTurn = async (): Promise<() => void> => {
   const turn = Promise.withResolvers<void>();
   logTurns = turn.promise;
   await previous;
-  const timer = setTimeout(() => turn.resolve(), LOG_TURN_MAX_MS);
-  timer.unref();
-  return () => {
-    clearTimeout(timer);
-    turn.resolve();
-  };
+  return () => turn.resolve();
+};
+
+/** Whether shutdown stopped waiting for polls before this job's turn came. */
+const leftAfterDrain = (state: JobState): boolean => {
+  if (drainEnded) {
+    logger.warn(
+      `Shut down before jobId=${state.jobId} was read; it is left for the next start to recover`,
+    );
+  }
+  return drainEnded;
 };
 
 /** The earlier of `time` and `backendTime`, which may be missing or invalid. */
@@ -480,7 +486,7 @@ const handleJobCompletion = async (
   logger.info(`Job completed successfully: ${state.backendJobName}`);
 
   let logs: JobLogs = {};
-  // The earliest finish time the backend gave, else this first read's.
+  // The earliest finish time the backend gave, else when its handling began.
   let finishedAt = earliest(Date.now(), state.finished?.at);
   // Held from each read until it is waited on again or its result published.
   let releaseTurn: (() => void) | undefined;
@@ -488,6 +494,9 @@ const handleJobCompletion = async (
     let results: ReturnType<typeof parseJobResults> | undefined;
     for (let read = 1; results === undefined; read++) {
       releaseTurn = await takeLogTurn();
+      if (leftAfterDrain(state)) {
+        return;
+      }
       logs = await backend.readLogs(state);
       finishedAt = earliest(finishedAt, logs.finishedAt);
       const progress = `on read ${read}, ${Math.round((Date.now() - finishedAt) / 1000)} s after the job finished`;
@@ -587,16 +596,22 @@ const handleJobCompletion = async (
 };
 
 const handleJobFailure = async (state: JobState): Promise<void> => {
+  // Before the turn: it reads no log, and a Kubernetes call has no deadline.
+  const reason = await backend.getFailureReason(state);
   const releaseTurn = await takeLogTurn();
   try {
-    await publishJobFailure(state);
+    if (!leftAfterDrain(state)) {
+      await publishJobFailure(state, reason);
+    }
   } finally {
     releaseTurn();
   }
 };
 
-const publishJobFailure = async (state: JobState): Promise<void> => {
-  const reason = await backend.getFailureReason(state);
+const publishJobFailure = async (
+  state: JobState,
+  reason: string,
+): Promise<void> => {
   const logs = await backend.readLogs(state);
   const failureStage = detectFailureStage({
     reason,
@@ -690,6 +705,7 @@ export const startJobPoller = (): void => {
   }
   if (stopping.signal.aborted) {
     stopping = new AbortController();
+    drainEnded = false;
   }
   pollIntervalHandle = setInterval(() => {
     const poll: Promise<void> = pollActiveJobs(stopping.signal)
@@ -914,6 +930,7 @@ export const jobManagerService: MicroserviceBaseSvc = {
       }),
     ]);
     clearTimeout(deadline);
+    drainEnded = true;
     if (!drained) {
       logger.warn(
         `Job manager shut down with polls still under way; unpublished finished jobs: ${Array.from(finishingJobs).join(", ") || "none"}`,

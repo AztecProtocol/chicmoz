@@ -408,51 +408,65 @@ const readLogStream = async (
   let nextToken: string | undefined;
   let pages = 0;
   let bytes = 0;
-
-  for (;;) {
-    pages += 1;
-    if (pages > MAX_LOG_PAGES) {
-      throw new Error(
-        `Log stream ${logStreamName} passed ${MAX_LOG_PAGES} pages`,
-      );
-    }
-    const response = await logsClient.send(
-      new GetLogEventsCommand({
-        logGroupName: AWS_BATCH_LOG_GROUP,
-        logStreamName,
-        startFromHead: true,
-        nextToken,
-      }),
-      { abortSignal },
-    );
-
-    for (const event of response.events ?? []) {
-      if (event.message !== undefined) {
-        bytes += Buffer.byteLength(event.message) + PER_EVENT_BYTES;
-        if (bytes > MAX_JOB_LOG_BYTES) {
-          return {
-            text: messages.join("\n"),
-            events: messages.length,
-            pages,
-            overLimit: true,
-          };
-        }
-        messages.push(event.message);
-      }
-    }
-
-    if (!response.nextForwardToken || response.nextForwardToken === nextToken) {
-      break;
-    }
-    nextToken = response.nextForwardToken;
-  }
-
-  return {
-    text: messages.join("\n"),
-    events: messages.length,
-    pages,
-    overLimit: false,
+  // Cut off at its deadline, a read holds nothing more: the SDK can keep a
+  // call going past the signal, and the next job's read may start meanwhile.
+  const drop = () => {
+    messages.length = 0;
   };
+  abortSignal.addEventListener("abort", drop);
+
+  try {
+    for (;;) {
+      pages += 1;
+      if (pages > MAX_LOG_PAGES) {
+        throw new Error(
+          `Log stream ${logStreamName} passed ${MAX_LOG_PAGES} pages`,
+        );
+      }
+      const response = await logsClient.send(
+        new GetLogEventsCommand({
+          logGroupName: AWS_BATCH_LOG_GROUP,
+          logStreamName,
+          startFromHead: true,
+          nextToken,
+        }),
+        { abortSignal },
+      );
+      abortSignal.throwIfAborted();
+
+      for (const event of response.events ?? []) {
+        if (event.message !== undefined) {
+          bytes += Buffer.byteLength(event.message) + PER_EVENT_BYTES;
+          if (bytes > MAX_JOB_LOG_BYTES) {
+            return {
+              text: messages.join("\n"),
+              events: messages.length,
+              pages,
+              overLimit: true,
+            };
+          }
+          messages.push(event.message);
+        }
+      }
+
+      if (
+        !response.nextForwardToken ||
+        response.nextForwardToken === nextToken
+      ) {
+        break;
+      }
+      nextToken = response.nextForwardToken;
+    }
+
+    return {
+      text: messages.join("\n"),
+      events: messages.length,
+      pages,
+      overLimit: false,
+    };
+  } finally {
+    abortSignal.removeEventListener("abort", drop);
+  }
 };
 
 // Batch's documented container reason for a memory kill.

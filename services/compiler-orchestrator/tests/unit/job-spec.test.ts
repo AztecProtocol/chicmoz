@@ -766,6 +766,34 @@ describe("job log size", () => {
     },
   );
 
+  it("goes no further with a Batch log read cut off at its deadline when its page comes late", async () => {
+    const late = Promise.withResolvers<unknown>();
+    const { backend, state } = await stalledBatchJob(
+      "GetLogEventsCommand",
+      Date.UTC(2026, 0, 1, 12),
+      () => {
+        // The first page comes at once; the second ignores the signal.
+        const call = mocks.logsSend.mock.calls.length;
+        return call === 1
+          ? Promise.resolve({ events: [{ message: "a" }], nextForwardToken: "t1" })
+          : call === 2
+            ? late.promise
+            : Promise.resolve({ events: [], nextForwardToken: `t${call}` });
+      },
+    );
+
+    vi.useFakeTimers();
+    try {
+      await settlesAfter(backend.readLogs(state), LOG_READ_DEADLINE_MS);
+    } finally {
+      vi.useRealTimers();
+    }
+    late.resolve({ events: [{ message: "b" }], nextForwardToken: "t2" });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(mocks.logsSend).toHaveBeenCalledTimes(2);
+  });
+
   it("leaves a Batch job running when its status read times out in the SDK", async () => {
     const { backend, state } = await stalledBatchJob(
       "DescribeJobsCommand",
