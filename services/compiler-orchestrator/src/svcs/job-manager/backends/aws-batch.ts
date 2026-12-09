@@ -31,6 +31,11 @@ import {
   type JobState,
   MAX_JOB_LOG_BYTES,
 } from "../backend.js";
+import {
+  DeadlinePassed,
+  LOG_READ_DEADLINE_MS,
+  withDeadline,
+} from "./deadline.js";
 
 // Same identifying metadata as the k8s backend's labels/annotations, carried
 // as Batch job tags so restart recovery can rebuild JobState.
@@ -57,36 +62,6 @@ const FINISHED_JOB_STATUSES: JobStatus[] = ["SUCCEEDED", "FAILED"];
 // was sent could be retried and submit a job twice.
 const CONNECTION_TIMEOUT_MS = 10_000;
 export const REQUEST_DEADLINE_MS = 30_000;
-// One log read: the job's description and every page.
-export const LOG_READ_DEADLINE_MS = 2 * 60_000;
-
-class DeadlinePassed extends Error {}
-
-/**
- * Runs `read` with a signal that aborts after `ms`, and rejects with
- * DeadlinePassed then even if `read` has not settled: the SDK awaits
- * credentials without the signal.
- */
-const withDeadline = async <T>(
-  ms: number,
-  what: string,
-  read: (abortSignal: AbortSignal) => Promise<T>,
-): Promise<T> => {
-  const deadline = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const passed = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      reject(new DeadlinePassed(`${what} took over ${ms} ms`));
-      deadline.abort();
-    }, ms);
-  });
-  try {
-    // The race also observes a late rejection of a read it cut off.
-    return await Promise.race([read(deadline.signal), passed]);
-  } finally {
-    clearTimeout(timer);
-  }
-};
 
 type BatchJobHandle = {
   batchJobId: string;

@@ -25,10 +25,10 @@ import {
 } from "../../src/svcs/job-manager/backend.js";
 import {
   BATCH_OVERRIDES_LIMIT,
-  LOG_READ_DEADLINE_MS,
   REQUEST_DEADLINE_MS,
   createAwsBatchBackend,
 } from "../../src/svcs/job-manager/backends/aws-batch.js";
+import { LOG_READ_DEADLINE_MS } from "../../src/svcs/job-manager/backends/deadline.js";
 import { createK8sBackend } from "../../src/svcs/job-manager/backends/k8s.js";
 import {
   MAX_GIT_REF_LENGTH,
@@ -847,6 +847,41 @@ describe("job log size", () => {
 
     expect((await backend.readLogs(jobState())).finishedAt).toEqual(finishedAt);
   });
+
+  it.each([
+    ["its pod lookup", "listNamespacedPod", mocks.readNamespacedPodLog],
+    ["a container log", "readNamespacedPodLog", mocks.readNamespacedPod],
+  ] as const)(
+    "ends a Kubernetes log read where %s comes late at its deadline, and starts nothing after it",
+    async (_, late, next) => {
+      const lateCall = Promise.withResolvers<unknown>();
+      mocks.listNamespacedPod.mockReset().mockResolvedValue({
+        items: [{ metadata: { name: "compile-pod" } }],
+      });
+      mocks.readNamespacedPodLog.mockReset().mockResolvedValue("");
+      mocks.readNamespacedPod.mockReset().mockResolvedValue({ status: {} });
+      mocks[late].mockImplementationOnce(() => lateCall.promise);
+      const backend = createK8sBackend();
+      await backend.init();
+
+      vi.useFakeTimers();
+      try {
+        expect(
+          await settlesAfter(backend.readLogs(jobState()), LOG_READ_DEADLINE_MS),
+        ).toEqual({});
+      } finally {
+        vi.useRealTimers();
+      }
+      lateCall.resolve(
+        late === "listNamespacedPod"
+          ? { items: [{ metadata: { name: "compile-pod" } }] }
+          : "",
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(next).not.toHaveBeenCalled();
+    },
+  );
 
   it("flags only a Kubernetes reader log over the limit, asking for a little more", async () => {
     mocks.listNamespacedPod.mockResolvedValue({

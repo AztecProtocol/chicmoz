@@ -10,7 +10,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type JobLogs } from "../../src/svcs/job-manager/backend.js";
+import {
+  type JobLogs,
+  type JobState,
+} from "../../src/svcs/job-manager/backend.js";
+import { LOG_READ_DEADLINE_MS } from "../../src/svcs/job-manager/backends/deadline.js";
 import {
   buildCompileScript,
   buildReaderScript,
@@ -41,6 +45,12 @@ const mocks = vi.hoisted(() => ({
     getConfigStr: vi.fn(),
   },
   execFile: vi.fn(),
+  /** The Kubernetes client, for the one test that runs the real Kubernetes backend. */
+  k8s: {
+    listNamespacedPod: vi.fn(),
+    readNamespacedPod: vi.fn(),
+    readNamespacedPodLog: vi.fn(),
+  },
   /** Every path the job manager resolves or stats. */
   lookedUp: vi.fn(),
   logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
@@ -62,6 +72,16 @@ vi.mock("@chicmoz-pkg/message-bus", () => ({
   startSubscribe: mocks.startSubscribe,
 }));
 vi.mock("child_process", () => ({ execFile: mocks.execFile }));
+vi.mock("@kubernetes/client-node", () => ({
+  BatchV1Api: class {},
+  CoreV1Api: class {},
+  KubeConfig: class {
+    loadFromDefault = vi.fn();
+    makeApiClient() {
+      return mocks.k8s;
+    }
+  },
+}));
 vi.mock("fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("fs/promises")>();
   return {
@@ -1427,6 +1447,44 @@ describe("job output reader", () => {
           `Shut down before jobId=${jobId} was read; it is left for the next start to recover`,
         );
       }
+    });
+
+    it("reads the next job once a Kubernetes log read that never settles reaches its deadline", async () => {
+      const { createK8sBackend } = await vi.importActual<
+        typeof import("../../src/svcs/job-manager/backends/k8s.js")
+      >("../../src/svcs/job-manager/backends/k8s.js");
+      const k8s = createK8sBackend();
+      await k8s.init();
+      mocks.backend.readLogs.mockImplementation((state: JobState) =>
+        k8s.readLogs(state),
+      );
+      const [hung, next] = await finishedJobs(2);
+      // Each job's pod is named after its job id.
+      mocks.k8s.listNamespacedPod.mockImplementation(
+        ({ labelSelector }: { labelSelector: string }) =>
+          Promise.resolve({
+            items: [{ metadata: { name: labelSelector.split("=")[1] } }],
+          }),
+      );
+      const hungRead = Promise.withResolvers<string>();
+      mocks.k8s.readNamespacedPodLog.mockImplementation(
+        ({ name }: { name: string }) =>
+          name === hung ? hungRead.promise : Promise.resolve(""),
+      );
+      mocks.k8s.readNamespacedPod.mockResolvedValue({ status: {} });
+      const podsRead = () =>
+        mocks.k8s.readNamespacedPodLog.mock.calls.map(
+          (call) => (call[0] as { name: string }).name,
+        );
+
+      // Soft checks, so the hung read is always let go.
+      await firstPoll();
+      await vi.advanceTimersByTimeAsync(LOG_READ_DEADLINE_MS - 1);
+      expect.soft(podsRead()).toEqual([hung, hung]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect.soft(podsRead()).toContain(next);
+      hungRead.resolve("");
+      await vi.advanceTimersByTimeAsync(0);
     });
 
     it("handles each job once while polls overlap during a wait", async () => {

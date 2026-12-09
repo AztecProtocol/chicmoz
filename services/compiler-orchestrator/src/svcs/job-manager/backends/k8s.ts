@@ -23,6 +23,7 @@ import {
   MAX_JOB_LOG_BYTES,
 } from "../backend.js";
 import { jobName } from "../naming.js";
+import { LOG_READ_DEADLINE_MS, withDeadline } from "./deadline.js";
 
 let batchApi: k8s.BatchV1Api;
 let coreApi: k8s.CoreV1Api;
@@ -214,9 +215,14 @@ const readPodContainerLog = async ({
   }
 };
 
-const readJobLogs = async (state: JobState): Promise<JobLogs> => {
+const readJobLogs = async (
+  state: JobState,
+  abortSignal: AbortSignal,
+): Promise<JobLogs> => {
   try {
     const podName = await getJobPodName(state);
+    // Past the deadline, a lookup that settles late starts no download.
+    abortSignal.throwIfAborted();
 
     const [compiler, reader] = await Promise.all([
       readPodContainerLog({ podName, container: "compiler" }),
@@ -442,9 +448,24 @@ export const createK8sBackend = (): CompileBackend => ({
     createCompileJob(state, scripts, signal),
   checkStatus: (state: JobState) => checkJobStatus(state),
   readLogs: async (state: JobState): Promise<JobLogs> => {
-    const logs = await readJobLogs(state);
-    const podStatus = await getPodFailureDiagnostics(state);
-    return { ...logs, ...podStatus };
+    try {
+      return await withDeadline(
+        LOG_READ_DEADLINE_MS,
+        `Kubernetes log read for jobId=${state.jobId}`,
+        async (abortSignal) => {
+          const logs = await readJobLogs(state, abortSignal);
+          // Logs read past the deadline are dropped here, not held further.
+          abortSignal.throwIfAborted();
+          const podStatus = await getPodFailureDiagnostics(state);
+          return { ...logs, ...podStatus };
+        },
+      );
+    } catch (error) {
+      logger.warn(
+        `Failed to read job logs for jobId=${state.jobId}: ${(error as Error).message}`,
+      );
+      return {};
+    }
   },
   getFailureReason: (state: JobState) => getJobFailureReason(state),
   recoverActiveJobs: (finishedSince: Date) =>
