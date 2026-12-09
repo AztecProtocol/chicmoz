@@ -9,10 +9,12 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type JobLogs,
   type JobState,
+  MAX_JOB_LOG_BYTES,
 } from "../../src/svcs/job-manager/backend.js";
 import { LOG_READ_DEADLINE_MS } from "../../src/svcs/job-manager/backends/deadline.js";
 import {
@@ -1329,14 +1331,39 @@ describe("job output reader", () => {
       ]);
     });
 
-    it("fails a job whose log is over the read limit at once, as too large", async () => {
+    const gzipped = gzipSync("x").toString("base64");
+    it.each([
+      [
+        "whose log is over the read limit",
+        { readerLog: incomplete, overLimit: true },
+      ],
+      [
+        "whose reader states an output over the bound",
+        {
+          readerLog: [
+            "===COMMIT_HASH_START===",
+            "a".repeat(40),
+            "===COMMIT_HASH_END===",
+            "===ARTIFACT_GZIP_BASE64_START===",
+            gzipped,
+            "===ARTIFACT_GZIP_BASE64_END===",
+            "===SOURCES_GZIP_BASE64_START===",
+            gzipped,
+            "===SOURCES_GZIP_BASE64_END===",
+            "===READER_CHECK_START===",
+            `${"0".repeat(64)} ${MAX_JOB_LOG_BYTES}`,
+            `${"0".repeat(64)} 1`,
+            "===READER_CHECK_END===",
+          ].join("\n"),
+        },
+      ],
+    ])("fails a job %s at once, as too large", async (_, logs: JobLogs) => {
       const handler = await subscribedHandler();
       await handler.cb(request(), noHeartbeat);
       mocks.backend.checkStatus.mockResolvedValue("succeeded");
       mocks.backend.readLogs.mockResolvedValue({
         compileLog: COMPILE_LOG,
-        readerLog: incomplete,
-        overLimit: true,
+        ...logs,
       });
 
       await firstPoll();

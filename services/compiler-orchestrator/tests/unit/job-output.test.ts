@@ -236,7 +236,7 @@ describe("parseJobResults", () => {
   };
 
   it.skipIf(process.platform !== "linux")(
-    "returns a real read whose bytes that are not UTF-8 the log store replaced",
+    "returns a real read, decoding bytes that are not UTF-8 with replacement characters",
     () => {
       const stdout = readerOutput((output) => {
         writeFileSync(
@@ -284,10 +284,11 @@ describe("parseJobResults", () => {
     });
 
   it.skipIf(process.platform !== "linux")(
-    "returns a real read of lines longer than a log store's, byte for byte",
+    "returns a real read of lines longer than a log store's whole",
     () => {
       expect(Buffer.byteLength(longSource)).toBeGreaterThan(256 * 1024);
 
+      // The hash covers the files' bytes; the artifact is published trimmed.
       expect(parseJobResults(longLinesOutput())).toEqual({
         commitHash: COMMIT,
         artifactJson: readFileSync(explorerShowcase, "utf8").trim(),
@@ -333,8 +334,9 @@ const storeRead = (output: Buffer): string => {
 describe("parseJobResults of gzipped output", () => {
   const sha256 = (bytes: Buffer) =>
     createHash("sha256").update(bytes).digest("hex");
-  const base64Lines = (bytes: Buffer) =>
-    gzipSync(bytes)
+  /** `bytes` gzipped, then `after`, in the reader's base64 lines. */
+  const base64Lines = (bytes: Buffer, after = Buffer.alloc(0)) =>
+    Buffer.concat([gzipSync(bytes), after])
       .toString("base64")
       .match(new RegExp(`.{1,${OUTPUT_LINE_LENGTH}}`, "g")) ?? [];
 
@@ -354,7 +356,9 @@ describe("parseJobResults of gzipped output", () => {
     const sections = {
       artifact: base64Lines(files.artifact),
       sources: base64Lines(files.listing),
-      check: [sha256(files.artifact), sha256(files.listing)],
+      check: [files.artifact, files.listing].map(
+        (bytes) => `${sha256(bytes)} ${bytes.length}`,
+      ),
     };
     edit(sections);
     return [
@@ -408,21 +412,85 @@ describe("parseJobResults of gzipped output", () => {
       readerLog(({ check }) => check.reverse()),
     ],
     [
-      "whose gzipped block is malformed, before a block of the earlier reader",
-      `${readerLog(({ artifact: lines }) => lines.splice(1, 1))}
+      "with lines joined into one longer than the reader prints",
+      readerLog(({ artifact: lines }) => {
+        const last = lines.pop() ?? "";
+        lines.push(`${lines.pop() ?? ""}${last}`);
+      }),
+    ],
+    [
+      "with padding before the last line",
+      readerLog(({ artifact: lines }) => {
+        lines[0] = `${lines[0]?.slice(0, -1) ?? ""}=`;
+      }),
+    ],
+    [
+      "with an empty section",
+      readerLog(({ artifact: lines }) => lines.splice(0)),
+    ],
+    [
+      "with a second gzip member after the artifact's",
+      readerLog(({ artifact: lines }) => {
+        lines.splice(
+          0,
+          lines.length,
+          ...base64Lines(artifact, gzipSync(Buffer.alloc(0))),
+        );
+      }),
+    ],
+    [
+      "with a third line in the check",
+      readerLog(({ check }) => check.push(check[0] ?? "")),
+    ],
+    [
+      // A log path that repeats a line can inflate past the bound before
+      // gzip's own check: the stated size, not the bound, catches it.
+      "with a line repeated, inflating past the bound",
+      readerLog(({ artifact: lines }) => lines.splice(1, 0, lines[1] ?? ""), {
+        artifact: Buffer.alloc(14 * 1024 * 1024, "A"),
+        listing,
+      }),
+    ],
+    [
+      "whose gzipped block is malformed, before a complete block of the earlier reader",
+      `${readerLog(({ artifact: lines }) => lines.splice(1, 1)).split("\n===READER_CHECK_START===")[0]}
 ===ARTIFACT_START===
 {}
 ===ARTIFACT_END===
 ===SOURCES_START===
 ===SOURCES_END===
-===READER_CHECK_START===
-1
-${"0".repeat(64)}
-${"0".repeat(64)}
-===READER_CHECK_END===`,
+${checkOf("{}", []).join("\n")}`,
     ],
   ])("refuses a read %s as incomplete", (_, log) => {
     expect(() => parseJobResults(log)).toThrow(IncompleteJobOutput);
+  });
+
+  it("reads the earlier reader's block past a gzip marker that does not end at a newline", () => {
+    expect(
+      parseJobResults(
+        `${COMMIT_SECTION}x\r===ARTIFACT_GZIP_BASE64_START===\r\n${ARTIFACT_SECTION}${SOURCES_SECTION}${checkOf("{}", []).join("\n")}`,
+      ),
+    ).toMatchObject({ artifactJson: "{}", sourceFiles: [] });
+  });
+
+  it("would read the complete block of the earlier reader on its own", () => {
+    // What the malformed-block case above must not fall back to.
+    expect(
+      parseJobResults(
+        `${COMMIT_SECTION}${ARTIFACT_SECTION}${SOURCES_SECTION}${checkOf("{}", []).join("\n")}`,
+      ),
+    ).toMatchObject({ artifactJson: "{}", sourceFiles: [] });
+  });
+
+  it("refuses source records over the bound once escaped for parsing, as too large", () => {
+    // Each control character is six characters escaped.
+    const content = "\u0001".repeat(MAX_JOB_LOG_BYTES / 5);
+    const log = readerLog(undefined, {
+      artifact,
+      listing: Buffer.from(`{"path":"a.nr","content":"${content}"}\n`),
+    });
+
+    expect(() => parseJobResults(log)).toThrow(JobOutputTooLarge);
   });
 
   it.each([
@@ -480,6 +548,16 @@ describe("job output of 256 KiB", () => {
           filled(
             "===READER_CHECK_START===\n",
             COMMIT_SECTION + ARTIFACT_SECTION + SOURCES_SECTION,
+          ),
+        ),
+    ],
+    [
+      "The artifact lines in compile job logs are not as the reader wrote them",
+      () =>
+        parseJobResults(
+          filled(
+            "QUJD\n",
+            `${COMMIT_SECTION}===ARTIFACT_GZIP_BASE64_START===\n`,
           ),
         ),
     ],

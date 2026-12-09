@@ -34,7 +34,10 @@ import {
   MAX_GIT_REF_LENGTH,
   MAX_SUB_PATH_LENGTH,
 } from "../../src/svcs/job-manager/inputs.js";
-import { parseJobResults } from "../../src/svcs/job-manager/job-output.js";
+import {
+  OUTPUT_LINE_LENGTH,
+  parseJobResults,
+} from "../../src/svcs/job-manager/job-output.js";
 import { jobName } from "../../src/svcs/job-manager/naming.js";
 import {
   buildCompileScript,
@@ -1302,7 +1305,7 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
     });
 
     it.each(READER_IMAGES)(
-      "prints ExplorerShowcase and a long source byte for byte in %s",
+      "prints ExplorerShowcase and a long source in short lines in %s",
       (image) => {
         // Read-only, as the k8s reader mounts the job's output.
         const run = docker([
@@ -1320,6 +1323,10 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
         ]);
         expect(run.status, run.stderr).toBe(0);
 
+        // No line a log path would split, whatever the files' own lines.
+        expect(
+          Math.max(...run.stdout.split("\n").map((line) => line.length)),
+        ).toBeLessThanOrEqual(OUTPUT_LINE_LENGTH);
         expect(parseJobResults(run.stdout)).toEqual({
           commitHash: "c".repeat(40),
           artifactJson: readFileSync(artifactFile, "utf8").trim(),

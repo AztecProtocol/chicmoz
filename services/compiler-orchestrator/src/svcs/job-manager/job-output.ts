@@ -64,16 +64,20 @@ const between = (
 };
 
 /** The index of the first line at or after `from` that is exactly `line`. */
-const indexOfLine = (text: string, line: string, from: number): number => {
+const indexOfLine = (
+  text: string,
+  line: string,
+  from: number,
+  ends: (char: string | undefined) => boolean = isLineTerminator,
+): number => {
   for (
     let at = text.indexOf(line, from);
     at !== -1;
     at = text.indexOf(line, at + 1)
   ) {
     if (
-      (at === 0 || isLineTerminator(text[at - 1])) &&
-      (at + line.length === text.length ||
-        isLineTerminator(text[at + line.length]))
+      (at === 0 || ends(text[at - 1])) &&
+      (at + line.length === text.length || ends(text[at + line.length]))
     ) {
       return at;
     }
@@ -207,6 +211,26 @@ export const detectFailureStage = ({
   return fallbackStage ?? "INTERNAL";
 };
 
+/**
+ * `text` with each control character as a JSON escape, done in slices: one
+ * replacement over a long line of them holds a part per character at once.
+ */
+const escapeControlCharacters = (text: string): string => {
+  // eslint-disable-next-line no-control-regex
+  if (!/[\u0000-\u001f]/.test(text)) {
+    return text;
+  }
+  let escaped = "";
+  for (let at = 0; at < text.length; at += 64 * 1024) {
+    escaped += text.slice(at, at + 64 * 1024).replace(
+      // eslint-disable-next-line no-control-regex
+      /[\u0000-\u001f]/g,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );
+  }
+  return escaped;
+};
+
 const sourceRecordSchema = z.object({
   path: z.string().min(1),
   content: z.string(),
@@ -221,13 +245,7 @@ const parseSourceRecord = (
 ): z.infer<typeof sourceRecordSchema> => {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(
-      line.replace(
-        // eslint-disable-next-line no-control-regex
-        /[\u0000-\u001f]/g,
-        (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-      ),
-    );
+    parsed = JSON.parse(escapeControlCharacters(line));
   } catch {
     parsed = undefined;
   }
@@ -323,19 +341,18 @@ const readerCheck = (readerLog: string) => {
 
 const ARTIFACT_GZIP_START = "===ARTIFACT_GZIP_BASE64_START===";
 const BASE64_LINE = /^[A-Za-z0-9+/]+={0,2}$/;
-const SHA256_LINE = /^[0-9a-f]{64}$/;
-const NO_LINE = /$^/;
+const CHECK_LINE = /^([0-9a-f]{64}) (\d{1,10})$/;
 
 /**
- * The lines `keep` matches up to the line `end`. Another line of the reader's
- * markers there, or no `end`, makes the read incomplete; any other line, as
- * one the reader wrote to stderr, is skipped.
+ * The lines up to the line `end` that `keep` keeps. Another line of the
+ * reader's markers there, or no `end`, makes the read incomplete; a line `keep`
+ * does not keep, as one the reader wrote to stderr, is skipped.
  */
 const readSection = (
   lines: Iterator<string, undefined>,
   end: string,
-  keep: RegExp,
   name: string,
+  keep: (line: string, kept: string[]) => boolean = () => false,
 ): string[] => {
   const kept: string[] = [];
   for (let next = lines.next(); !next.done; next = lines.next()) {
@@ -347,7 +364,7 @@ const readSection = (
         `Unexpected marker before the end of the ${name} in compile job logs`,
       );
     }
-    if (keep.test(next.value)) {
+    if (keep(next.value, kept)) {
       kept.push(next.value);
     }
   }
@@ -357,44 +374,65 @@ const readSection = (
 };
 
 /**
- * The bytes of a gzipped base64 section, at most `maxBytes` of them. Lines
- * shaped otherwise than the reader prints them (every line but the last
- * OUTPUT_LINE_LENGTH long, padding only at the very end), or bytes that do not
- * decompress, make the read incomplete.
+ * Keeps a base64 line, checked as it comes: only the last line of a section
+ * may be shorter than OUTPUT_LINE_LENGTH or padded, so at most one is held
+ * that is not the reader's.
  */
-const decodeSection = (
-  lines: string[],
-  maxBytes: number,
-  name: string,
-): Buffer => {
-  const last = lines.length - 1;
-  if (
-    last < 0 ||
-    lines.some((line, index) =>
-      index < last
-        ? line.length !== OUTPUT_LINE_LENGTH || line.endsWith("=")
-        : line.length % 4 !== 0,
-    )
-  ) {
-    throw new IncompleteJobOutput(
-      `The ${name} lines in compile job logs are not as the reader wrote them`,
-    );
-  }
-  try {
-    return gunzipSync(Buffer.from(lines.join(""), "base64"), {
-      maxOutputLength: maxBytes,
-      rejectGarbageAfterEnd: true,
-    });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE") {
-      throw new JobOutputTooLarge(
-        `The compile job's output is over ${MAX_JOB_LOG_BYTES} bytes decompressed`,
+const keepBase64Line =
+  (name: string) =>
+  (line: string, kept: string[]): boolean => {
+    if (!BASE64_LINE.test(line)) {
+      return false;
+    }
+    const previous = kept.at(-1);
+    if (
+      line.length > OUTPUT_LINE_LENGTH ||
+      (previous !== undefined &&
+        (previous.length !== OUTPUT_LINE_LENGTH || previous.endsWith("=")))
+    ) {
+      throw new IncompleteJobOutput(
+        `The ${name} lines in compile job logs are not as the reader wrote them`,
       );
     }
+    return true;
+  };
+
+/**
+ * The bytes of a gzipped base64 section the reader says are `size` long.
+ * Bytes that do not decompress to that size make the read incomplete: a log
+ * path that repeats a line can make them inflate past it.
+ */
+const decodeSection = (lines: string[], size: number, name: string): Buffer => {
+  const base64 = lines.join("");
+  let bytes: Buffer | undefined;
+  if (base64.length > 0 && base64.length % 4 === 0) {
+    try {
+      bytes = gunzipSync(Buffer.from(base64, "base64"), {
+        // Zero is no valid maxOutputLength.
+        maxOutputLength: Math.max(1, size),
+        rejectGarbageAfterEnd: true,
+      });
+    } catch {
+      bytes = undefined;
+    }
+  }
+  if (bytes?.length !== size) {
     throw new IncompleteJobOutput(
       `Could not decompress the ${name} from compile job logs`,
     );
   }
+  return bytes;
+};
+
+/** How many control characters but newlines `bytes` hold: JSON.parse needs each escaped. */
+const controlCharacters = (bytes: Buffer): number => {
+  let count = 0;
+  for (const byte of bytes) {
+    if (byte < 0x20 && byte !== 0x0a) {
+      count++;
+    }
+  }
+  return count;
 };
 
 const sha256 = (bytes: Buffer) =>
@@ -409,50 +447,74 @@ const readGzipOutput = (readerLog: string, from: number) => {
   const artifactLines = readSection(
     lines,
     "===ARTIFACT_GZIP_BASE64_END===",
-    BASE64_LINE,
     "artifact",
+    keepBase64Line("artifact"),
   );
-  readSection(
-    lines,
-    "===SOURCES_GZIP_BASE64_START===",
-    NO_LINE,
-    "source files",
-  );
+  readSection(lines, "===SOURCES_GZIP_BASE64_START===", "source files");
   const sourceLines = readSection(
     lines,
     "===SOURCES_GZIP_BASE64_END===",
-    BASE64_LINE,
     "source files",
+    keepBase64Line("source files"),
   );
-  readSection(lines, "===READER_CHECK_START===", NO_LINE, "reader's check");
+  readSection(lines, "===READER_CHECK_START===", "reader's check");
   const check = readSection(
     lines,
     "===READER_CHECK_END===",
-    SHA256_LINE,
     "reader's check",
+    (line, kept) => {
+      if (!CHECK_LINE.test(line)) {
+        return false;
+      }
+      if (kept.length === 2) {
+        throw new IncompleteJobOutput(
+          "Could not parse the reader's check from compile job logs",
+        );
+      }
+      return true;
+    },
   );
   if (check.length !== 2) {
     throw new IncompleteJobOutput(
       "Could not parse the reader's check from compile job logs",
     );
   }
-
-  const artifact = decodeSection(artifactLines, MAX_JOB_LOG_BYTES, "artifact");
-  // Together, not each, under the bound. Zero is no valid maxOutputLength.
-  const sources = decodeSection(
-    sourceLines,
-    Math.max(1, MAX_JOB_LOG_BYTES - artifact.length),
-    "source files",
-  );
-  if (artifact.length + sources.length > MAX_JOB_LOG_BYTES) {
+  const [artifactSha256, artifactSize] = (check[0] ?? "").split(" ");
+  const [sourcesSha256, sourcesSize] = (check[1] ?? "").split(" ");
+  // The sizes the reader states decide, before anything is inflated: a read
+  // the log path damaged is incomplete, never too large.
+  if (Number(artifactSize) + Number(sourcesSize) > MAX_JOB_LOG_BYTES) {
     throw new JobOutputTooLarge(
-      `The compile job's output is over ${MAX_JOB_LOG_BYTES} bytes decompressed`,
+      `The compile job's output is over ${MAX_JOB_LOG_BYTES} bytes`,
     );
   }
+
+  const artifact = decodeSection(
+    artifactLines,
+    Number(artifactSize),
+    "artifact",
+  );
+  const sources = decodeSection(
+    sourceLines,
+    Number(sourcesSize),
+    "source files",
+  );
   // Hashed as bytes: decoding replaces what is not UTF-8.
-  if (sha256(artifact) !== check[0] || sha256(sources) !== check[1]) {
+  if (
+    sha256(artifact) !== artifactSha256 ||
+    sha256(sources) !== sourcesSha256
+  ) {
     throw new IncompleteJobOutput(
       "The artifact or source records differ from what the reader wrote",
+    );
+  }
+  // Each escape for JSON.parse is five bytes more: they count too.
+  if (
+    artifact.length + sources.length + 5 * controlCharacters(sources) >
+    MAX_JOB_LOG_BYTES
+  ) {
+    throw new JobOutputTooLarge(
+      `The compile job's source files are over ${MAX_JOB_LOG_BYTES} bytes once escaped`,
     );
   }
 
@@ -500,16 +562,24 @@ export const parseJobResults = (
   }
 
   // The first artifact marker after the commit hash says which reader wrote
-  // the log; a malformed gzipped block is never read the earlier way.
+  // the log; a malformed gzipped block is never read the earlier way. Lines
+  // end at "\n" only here, as the gzipped sections are read.
   const commitEnd = readerLog.indexOf(
     "\n===COMMIT_HASH_END===",
     readerLog.indexOf("===COMMIT_HASH_START===\n"),
   );
-  const gzipAt = indexOfLine(readerLog, ARTIFACT_GZIP_START, commitEnd + 1);
+  const isNewline = (char: string | undefined) => char === "\n";
+  const gzipAt = indexOfLine(
+    readerLog,
+    ARTIFACT_GZIP_START,
+    commitEnd + 1,
+    isNewline,
+  );
   const earlierAt = indexOfLine(
     readerLog,
     "===ARTIFACT_START===",
     commitEnd + 1,
+    isNewline,
   );
   if (gzipAt !== -1 && (earlierAt === -1 || gzipAt < earlierAt)) {
     return {

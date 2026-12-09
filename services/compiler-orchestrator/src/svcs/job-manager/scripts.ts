@@ -131,9 +131,10 @@ export const buildCompileScript = (
 // trailing newlines. The artifact and that listing are printed gzipped, in
 // base64 lines of OUTPUT_LINE_LENGTH: no log path splits or rewrites a line
 // that short, whatever the files' own lines and bytes. The check, last, holds
-// each file's sha256: it tells a complete read of the job's log from one
+// each file's sha256, which tells a complete read of the job's log from one
 // missing lines (a log store can serve a batch of a stream's events after later
-// ones). Whatever can fail runs before the first section is printed. POSIX and
+// ones), and its size, so damaged bytes are never judged too large. The listing
+// and compression run before the artifact's section is printed. POSIX and
 // BusyBox only: the k8s reader runs on Alpine.
 export const buildReaderScript = (): string => {
   return `set -e
@@ -166,24 +167,24 @@ sources() {
     done
   fi
 }
-SOURCES_FILE=$(mktemp)
-ARTIFACT_GZ=$(mktemp)
-SOURCES_GZ=$(mktemp)
-trap 'rm -f "$SOURCES_FILE" "$ARTIFACT_GZ" "$SOURCES_GZ"' EXIT
-sources > "$SOURCES_FILE"
-gzip -c < "$ARTIFACT_FILE" > "$ARTIFACT_GZ"
-gzip -c < "$SOURCES_FILE" > "$SOURCES_GZ"
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+sources > "$WORK/sources"
+gzip -c < "$ARTIFACT_FILE" > "$WORK/artifact.gz"
+gzip -c < "$WORK/sources" > "$WORK/sources.gz"
 ARTIFACT_SHA256=$(sha256sum "$ARTIFACT_FILE")
-SOURCES_SHA256=$(sha256sum "$SOURCES_FILE")
+SOURCES_SHA256=$(sha256sum "$WORK/sources")
+ARTIFACT_SIZE=$(($(wc -c < "$ARTIFACT_FILE")))
+SOURCES_SIZE=$(($(wc -c < "$WORK/sources")))
 echo "===ARTIFACT_GZIP_BASE64_START==="
-base64 -w ${OUTPUT_LINE_LENGTH} "$ARTIFACT_GZ"
+base64 -w ${OUTPUT_LINE_LENGTH} "$WORK/artifact.gz"
 echo "===ARTIFACT_GZIP_BASE64_END==="
 echo "===SOURCES_GZIP_BASE64_START==="
-base64 -w ${OUTPUT_LINE_LENGTH} "$SOURCES_GZ"
+base64 -w ${OUTPUT_LINE_LENGTH} "$WORK/sources.gz"
 echo "===SOURCES_GZIP_BASE64_END==="
 echo "===READER_CHECK_START==="
-echo "\${ARTIFACT_SHA256%% *}"
-echo "\${SOURCES_SHA256%% *}"
+echo "\${ARTIFACT_SHA256%% *} $ARTIFACT_SIZE"
+echo "\${SOURCES_SHA256%% *} $SOURCES_SIZE"
 echo "===READER_CHECK_END==="
 `;
 };
