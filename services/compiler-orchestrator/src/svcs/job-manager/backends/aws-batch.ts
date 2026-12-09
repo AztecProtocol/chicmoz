@@ -80,11 +80,9 @@ const withDeadline = async <T>(
       deadline.abort();
     }, ms);
   });
-  const reading = read(deadline.signal);
-  // A read the deadline cut off can still reject.
-  reading.catch(() => undefined);
   try {
-    return await Promise.race([reading, passed]);
+    // The race also observes a late rejection of a read it cut off.
+    return await Promise.race([read(deadline.signal), passed]);
   } finally {
     clearTimeout(timer);
   }

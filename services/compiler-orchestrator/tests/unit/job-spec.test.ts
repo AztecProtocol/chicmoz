@@ -662,12 +662,15 @@ describe("job log size", () => {
   const stalled = (
     _command: unknown,
     options?: { abortSignal?: AbortSignal },
-  ) =>
-    new Promise((_resolve, reject) => {
+  ) => {
+    stallSignals.push(options?.abortSignal);
+    return new Promise((_resolve, reject) => {
       options?.abortSignal?.addEventListener("abort", () =>
         reject(new Error("aborted")),
       );
     });
+  };
+  const stallSignals: (AbortSignal | undefined)[] = [];
 
   /** Never settles, as a call stalled before it reaches the network does. */
   const hung = () => new Promise(() => undefined);
@@ -698,6 +701,7 @@ describe("job log size", () => {
     const state = jobState();
     await backend.launch(state, scripts, running);
     expect(await backend.checkStatus(state)).toBe("succeeded");
+    stallSignals.length = 0;
     if (stalls === "DescribeJobsCommand") {
       const answer = mocks.batchSend.getMockImplementation() as
         | ((command: unknown) => Promise<unknown>)
@@ -730,12 +734,12 @@ describe("job log size", () => {
   };
 
   it.each([
-    ["a log page stalls", "GetLogEventsCommand", stalled],
-    ["the job's description stalls", "DescribeJobsCommand", stalled],
-    ["a call ignores its abort signal", "GetLogEventsCommand", hung],
+    ["a log page stalls", "GetLogEventsCommand", stalled, [true]],
+    ["the job's description stalls", "DescribeJobsCommand", stalled, [true]],
+    ["a call ignores its abort signal", "GetLogEventsCommand", hung, []],
   ])(
     "ends a Batch log read where %s at its deadline, keeping the stop time a status read saw",
-    async (_, stalls, stall) => {
+    async (_, stalls, stall, aborted) => {
       const stoppedAt = Date.UTC(2026, 0, 1, 12);
       const { backend, state } = await stalledBatchJob(
         stalls,
@@ -751,6 +755,8 @@ describe("job log size", () => {
       } finally {
         vi.useRealTimers();
       }
+      // The stalled call was handed the deadline's signal, which aborted.
+      expect(stallSignals.map((signal) => signal?.aborted)).toEqual(aborted);
       // Writes get no request timeout: one retried after it was sent could
       // submit a job twice.
       expect(mocks.awsClientConfigs).toEqual([
@@ -956,6 +962,22 @@ describe("restart recovery", () => {
     const recovered = await backend.recoverActiveJobs(since);
 
     expect(recovered.map(({ jobId }) => jobId)).toEqual(["running"]);
+  });
+
+  it("leaves no deadline behind when a Batch read throws at once", async () => {
+    mocks.batchSend.mockReset().mockImplementation(() => {
+      throw new Error("middleware failed");
+    });
+    const backend = createAwsBatchBackend();
+    await backend.init();
+
+    vi.useFakeTimers();
+    try {
+      expect(await backend.recoverActiveJobs(since)).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("recovers the Kubernetes jobs still active and those that finished since", async () => {
