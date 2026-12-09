@@ -643,14 +643,12 @@ describe("job log size", () => {
       },
     });
     let token = 0;
-    mocks.logsSend
-      .mockReset()
-      .mockImplementation(() =>
-        // Past the cap the mock fails, so a missing cap shows as one call too many.
-        ++token > 200
-          ? Promise.reject(new Error("read past the page cap"))
-          : Promise.resolve({ events: [], nextForwardToken: `t${token}` }),
-      );
+    mocks.logsSend.mockReset().mockImplementation(() =>
+      // Past the cap the mock fails, so a missing cap shows as one call too many.
+      ++token > 200
+        ? Promise.reject(new Error("read past the page cap"))
+        : Promise.resolve({ events: [], nextForwardToken: `t${token}` }),
+    );
     const backend = createAwsBatchBackend();
     await backend.init();
     const state = jobState();
@@ -661,15 +659,25 @@ describe("job log size", () => {
   });
 
   /** Settles only when its abort signal aborts, as a stalled request does. */
-  const stalled = (_command: unknown, options?: { abortSignal?: AbortSignal }) =>
+  const stalled = (
+    _command: unknown,
+    options?: { abortSignal?: AbortSignal },
+  ) =>
     new Promise((_resolve, reject) => {
       options?.abortSignal?.addEventListener("abort", () =>
         reject(new Error("aborted")),
       );
     });
 
-  /** A launched Batch job whose status read saw it stop at `stoppedAt`, then whose `stalls` call stalls. */
-  const stalledBatchJob = async (stalls: string, stoppedAt: number) => {
+  /** Never settles, as a call stalled before it reaches the network does. */
+  const hung = () => new Promise(() => undefined);
+
+  /** A launched Batch job whose status read saw it stop at `stoppedAt`, then whose `stalls` call answers with `stall`. */
+  const stalledBatchJob = async (
+    stalls: string,
+    stoppedAt: number,
+    stall: typeof stalled = stalled,
+  ) => {
     stubBatch({
       DescribeJobsCommand: {
         jobs: [
@@ -681,7 +689,9 @@ describe("job log size", () => {
         ],
       },
     });
-    mocks.logsSend.mockReset().mockImplementation(stalled);
+    mocks.logsSend
+      .mockReset()
+      .mockImplementation(stalls === "GetLogEventsCommand" ? stall : stalled);
     mocks.awsClientConfigs.length = 0;
     const backend = createAwsBatchBackend();
     await backend.init();
@@ -698,7 +708,7 @@ describe("job log size", () => {
           options?: { abortSignal?: AbortSignal },
         ) =>
           command.constructor.name === stalls
-            ? stalled(command, options)
+            ? stall(command, options)
             : answer?.(command),
       );
     }
@@ -708,9 +718,10 @@ describe("job log size", () => {
   /** Whether `promise` settles within `ms` of faked time, and only then. */
   const settlesAfter = async (promise: Promise<unknown>, ms: number) => {
     let settled = false;
-    void promise.finally(() => {
+    const mark = () => {
       settled = true;
-    });
+    };
+    void promise.then(mark, mark);
     await vi.advanceTimersByTimeAsync(ms - 1);
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
@@ -719,13 +730,18 @@ describe("job log size", () => {
   };
 
   it.each([
-    ["a log page", "GetLogEventsCommand"],
-    ["the job's description", "DescribeJobsCommand"],
+    ["a log page stalls", "GetLogEventsCommand", stalled],
+    ["the job's description stalls", "DescribeJobsCommand", stalled],
+    ["a call ignores its abort signal", "GetLogEventsCommand", hung],
   ])(
-    "ends a Batch log read whose %s stalls at its deadline, keeping the stop time a status read saw",
-    async (_, stalls) => {
+    "ends a Batch log read where %s at its deadline, keeping the stop time a status read saw",
+    async (_, stalls, stall) => {
       const stoppedAt = Date.UTC(2026, 0, 1, 12);
-      const { backend, state } = await stalledBatchJob(stalls, stoppedAt);
+      const { backend, state } = await stalledBatchJob(
+        stalls,
+        stoppedAt,
+        stall,
+      );
 
       vi.useFakeTimers();
       try {
@@ -743,6 +759,21 @@ describe("job log size", () => {
       ]);
     },
   );
+
+  it("leaves a Batch job running when its status read times out in the SDK", async () => {
+    const { backend, state } = await stalledBatchJob(
+      "DescribeJobsCommand",
+      Date.now(),
+      () =>
+        Promise.reject(
+          Object.assign(new Error("connection timed out"), {
+            name: "TimeoutError",
+          }),
+        ),
+    );
+
+    expect(await backend.checkStatus(state)).toBe("running");
+  });
 
   it("leaves a Batch job running when its status read stalls past the deadline", async () => {
     const { backend, state } = await stalledBatchJob(
@@ -768,7 +799,10 @@ describe("job log size", () => {
     mocks.readNamespacedPod.mockResolvedValue({
       status: {
         containerStatuses: [
-          { name: "compiler", state: { terminated: { finishedAt: new Date(0) } } },
+          {
+            name: "compiler",
+            state: { terminated: { finishedAt: new Date(0) } },
+          },
           { name: "reader", state: { terminated: { finishedAt } } },
         ],
       },
@@ -848,7 +882,10 @@ describe("restart recovery", () => {
           if (command.constructor.name === "ListJobsCommand") {
             return Promise.resolve({
               jobSummaryList: (listed[command.input.jobStatus ?? ""] ?? []).map(
-                (summary) => ({ ...summary, jobName: `compile-${summary.jobId}` }),
+                (summary) => ({
+                  ...summary,
+                  jobName: `compile-${summary.jobId}`,
+                }),
               ),
             });
           }

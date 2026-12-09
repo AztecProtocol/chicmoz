@@ -52,10 +52,9 @@ const ACTIVE_JOB_STATUSES: JobStatus[] = [
 ];
 const FINISHED_JOB_STATUSES: JobStatus[] = ["SUCCEEDED", "FAILED"];
 
-// The SDK sets no timeouts, and its request and socket timeouts end once a
-// response's headers arrive, so each read carries a deadline as an abort
-// signal. Writes get only a connection timeout: one cut off after it was sent
-// could be retried and submit a job twice.
+// The SDK's handler timeouts do not bound a response body, so each read has
+// its own deadline. Writes get only a connection timeout: one cut off after it
+// was sent could be retried and submit a job twice.
 const CONNECTION_TIMEOUT_MS = 10_000;
 export const REQUEST_DEADLINE_MS = 30_000;
 // One log read: the job's description and every page.
@@ -63,20 +62,29 @@ export const LOG_READ_DEADLINE_MS = 2 * 60_000;
 
 class DeadlinePassed extends Error {}
 
-/** Runs `read` with a signal that aborts after `ms`; a read it cuts off rejects with DeadlinePassed. */
+/**
+ * Runs `read` with a signal that aborts after `ms`, and rejects with
+ * DeadlinePassed then even if `read` has not settled: the SDK awaits
+ * credentials without the signal.
+ */
 const withDeadline = async <T>(
   ms: number,
   what: string,
   read: (abortSignal: AbortSignal) => Promise<T>,
 ): Promise<T> => {
   const deadline = new AbortController();
-  const timer = setTimeout(() => deadline.abort(), ms);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const passed = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new DeadlinePassed(`${what} took over ${ms} ms`));
+      deadline.abort();
+    }, ms);
+  });
+  const reading = read(deadline.signal);
+  // A read the deadline cut off can still reject.
+  reading.catch(() => undefined);
   try {
-    return await read(deadline.signal);
-  } catch (e) {
-    throw deadline.signal.aborted
-      ? new DeadlinePassed(`${what} took over ${ms} ms`)
-      : e;
+    return await Promise.race([reading, passed]);
   } finally {
     clearTimeout(timer);
   }
@@ -366,8 +374,11 @@ const checkStatus = async (
     }
     return "running";
   } catch (e) {
-    if (e instanceof DeadlinePassed) {
-      logger.warn(`${e.message}; asking again at the next poll`);
+    // A timed-out read says nothing about the job.
+    if (e instanceof DeadlinePassed || (e as Error).name === "TimeoutError") {
+      logger.warn(
+        `Batch status read for jobId=${state.jobId} timed out (${(e as Error).message}); asking again at the next poll`,
+      );
       return "running";
     }
     logger.error(
@@ -476,50 +487,49 @@ const readJobLogs = async (
   abortSignal: AbortSignal,
 ): Promise<JobLogs> => {
   const described = await describeJob(state, abortSignal);
-    const handle = described?.handle;
-    if (!handle?.logStreamName) {
-      return {
-        diagnostics: handle?.statusReason,
-        outOfMemory: ranOutOfMemory(handle),
-        finishedAt: stoppedAt(state),
-      };
-    }
-
-    const {
-      text: fullLog,
-      events,
-      pages,
-      overLimit,
-    } = await readLogStream(handle.logStreamName, abortSignal);
-    logger.info(
-      `Read ${events} log events in ${pages} pages for jobId=${state.jobId}${overLimit ? `, stopping at ${MAX_JOB_LOG_BYTES} bytes` : ""}`,
-    );
-
-    // The compile and reader phases share one log stream, split as the k8s
-    // backend's are. The reader runs last: its block starts at the last line
-    // that is exactly its marker.
-    const markerLine = fullLog.lastIndexOf(`\n${READER_MARKER}\n`);
-    const markerIndex = markerLine >= 0 ? markerLine + 1 : -1;
-    const compileLog =
-      markerIndex >= 0 ? fullLog.slice(0, markerIndex) : fullLog;
-    const readerLog = markerIndex >= 0 ? fullLog.slice(markerIndex) : undefined;
-
-    const diagnostics = [
-      handle.statusReason,
-      handle.containerReason,
-      handle.exitCode !== undefined ? `exitCode=${handle.exitCode}` : undefined,
-    ]
-      .filter(Boolean)
-      .join("\n");
-
+  const handle = described?.handle;
+  if (!handle?.logStreamName) {
     return {
-      compileLog: compileLog.trim() || undefined,
-      readerLog,
-      diagnostics: diagnostics || undefined,
+      diagnostics: handle?.statusReason,
       outOfMemory: ranOutOfMemory(handle),
       finishedAt: stoppedAt(state),
-      overLimit: overLimit || undefined,
     };
+  }
+
+  const {
+    text: fullLog,
+    events,
+    pages,
+    overLimit,
+  } = await readLogStream(handle.logStreamName, abortSignal);
+  logger.info(
+    `Read ${events} log events in ${pages} pages for jobId=${state.jobId}${overLimit ? `, stopping at ${MAX_JOB_LOG_BYTES} bytes` : ""}`,
+  );
+
+  // The compile and reader phases share one log stream, split as the k8s
+  // backend's are. The reader runs last: its block starts at the last line
+  // that is exactly its marker.
+  const markerLine = fullLog.lastIndexOf(`\n${READER_MARKER}\n`);
+  const markerIndex = markerLine >= 0 ? markerLine + 1 : -1;
+  const compileLog = markerIndex >= 0 ? fullLog.slice(0, markerIndex) : fullLog;
+  const readerLog = markerIndex >= 0 ? fullLog.slice(markerIndex) : undefined;
+
+  const diagnostics = [
+    handle.statusReason,
+    handle.containerReason,
+    handle.exitCode !== undefined ? `exitCode=${handle.exitCode}` : undefined,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  return {
+    compileLog: compileLog.trim() || undefined,
+    readerLog,
+    diagnostics: diagnostics || undefined,
+    outOfMemory: ranOutOfMemory(handle),
+    finishedAt: stoppedAt(state),
+    overLimit: overLimit || undefined,
+  };
 };
 
 const getFailureReason = async (state: JobState): Promise<string> => {
@@ -559,10 +569,7 @@ const recoverActiveJobsFromBatch = async (
 
   // A job can change status between two listings.
   const listedIds = new Set<string>();
-  for (const jobStatus of [
-    ...ACTIVE_JOB_STATUSES,
-    ...FINISHED_JOB_STATUSES,
-  ]) {
+  for (const jobStatus of [...ACTIVE_JOB_STATUSES, ...FINISHED_JOB_STATUSES]) {
     // One status that cannot be listed leaves the jobs the others found.
     try {
       let nextToken: string | undefined;
