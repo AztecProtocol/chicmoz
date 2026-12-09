@@ -37,6 +37,7 @@ import {
 import {
   detectFailureStage,
   IncompleteJobOutput,
+  JobOutputTooLarge,
   parseJobResults,
 } from "./job-output.js";
 import {
@@ -557,11 +558,12 @@ const handleJobCompletion = async (
       `Failed to read artifact for jobId=${state.jobId}: ${(e as Error).message}`,
     );
 
+    const tooLarge = logs.overLimit === true || e instanceof JobOutputTooLarge;
     // A log that stayed incomplete is this service's failure, not the job's.
     const failureStage =
       e instanceof IncompleteJobOutput
         ? "INTERNAL"
-        : logs.overLimit
+        : tooLarge
           ? "SOURCE_EXTRACTION"
           : detectFailureStage({
               compileLog: logs.compileLog,
@@ -581,7 +583,7 @@ const handleJobCompletion = async (
         compileOutput:
           failureStage === "INTERNAL"
             ? internalFailureOutput(state.jobId)
-            : logs.overLimit
+            : tooLarge
               ? OVER_LIMIT_OUTPUT
               : buildCompileOutput(logs),
       });
@@ -688,8 +690,7 @@ const pollActiveJobs = async (stop: AbortSignal): Promise<void> => {
     ) {
       continue;
     }
-    const status =
-      state.finished?.status ?? (await backend.checkStatus(state));
+    const status = state.finished?.status ?? (await backend.checkStatus(state));
 
     if (status === "succeeded") {
       await finish(state, stop, handleJobCompletion);

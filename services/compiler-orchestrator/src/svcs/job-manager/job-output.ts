@@ -1,6 +1,15 @@
 import { type SourceVerificationFailureStage } from "@chicmoz-pkg/types";
 import { createHash } from "crypto";
+import { gunzipSync } from "zlib";
 import { z } from "zod";
+import { MAX_JOB_LOG_BYTES } from "./backend.js";
+
+/**
+ * The length of each base64 line the reader prints but the last: under half
+ * of the 16 KiB line buffer of container runtimes, the shortest limit a log
+ * path puts on a line.
+ */
+export const OUTPUT_LINE_LENGTH = 8192;
 
 // A job's output can be long, so everything below is linear in its length:
 // alternations of literals, repetitions that cannot overlap from one start to
@@ -239,18 +248,26 @@ export class IncompleteJobOutput extends Error {
   }
 }
 
+/** A finished job's output, decompressed, is over MAX_JOB_LOG_BYTES. */
+export class JobOutputTooLarge extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "JobOutputTooLarge";
+  }
+}
+
 /**
- * The non-empty lines of `text`, one at a time: an array of every line of a
- * log of short lines costs many times the log's size.
+ * The non-empty lines of `text` from `from` on, one at a time: an array of
+ * every line of a log of short lines costs many times the log's size.
  */
-function* nonEmptyLines(text: string): Generator<string, undefined> {
-  for (let from = 0; from < text.length; ) {
-    const end = text.indexOf("\n", from);
+function* nonEmptyLines(text: string, from = 0): Generator<string, undefined> {
+  for (let at = from; at < text.length; ) {
+    const end = text.indexOf("\n", at);
     const to = end === -1 ? text.length : end;
-    if (to > from) {
-      yield text.slice(from, to);
+    if (to > at) {
+      yield text.slice(at, to);
     }
-    from = to + 1;
+    at = to + 1;
   }
 }
 
@@ -304,11 +321,157 @@ const readerCheck = (readerLog: string) => {
   return { lines: Number(lines), artifactSha256, sourcesSha256 };
 };
 
+const ARTIFACT_GZIP_START = "===ARTIFACT_GZIP_BASE64_START===";
+const BASE64_LINE = /^[A-Za-z0-9+/]+={0,2}$/;
+const SHA256_LINE = /^[0-9a-f]{64}$/;
+const NO_LINE = /$^/;
+
+/**
+ * The lines `keep` matches up to the line `end`. Another line of the reader's
+ * markers there, or no `end`, makes the read incomplete; any other line, as
+ * one the reader wrote to stderr, is skipped.
+ */
+const readSection = (
+  lines: Iterator<string, undefined>,
+  end: string,
+  keep: RegExp,
+  name: string,
+): string[] => {
+  const kept: string[] = [];
+  for (let next = lines.next(); !next.done; next = lines.next()) {
+    if (next.value === end) {
+      return kept;
+    }
+    if (next.value.startsWith("===")) {
+      throw new IncompleteJobOutput(
+        `Unexpected marker before the end of the ${name} in compile job logs`,
+      );
+    }
+    if (keep.test(next.value)) {
+      kept.push(next.value);
+    }
+  }
+  throw new IncompleteJobOutput(
+    `Could not parse the ${name} from compile job logs`,
+  );
+};
+
+/**
+ * The bytes of a gzipped base64 section, at most `maxBytes` of them. Lines
+ * shaped otherwise than the reader prints them (every line but the last
+ * OUTPUT_LINE_LENGTH long, padding only at the very end), or bytes that do not
+ * decompress, make the read incomplete.
+ */
+const decodeSection = (
+  lines: string[],
+  maxBytes: number,
+  name: string,
+): Buffer => {
+  const last = lines.length - 1;
+  if (
+    last < 0 ||
+    lines.some((line, index) =>
+      index < last
+        ? line.length !== OUTPUT_LINE_LENGTH || line.endsWith("=")
+        : line.length % 4 !== 0,
+    )
+  ) {
+    throw new IncompleteJobOutput(
+      `The ${name} lines in compile job logs are not as the reader wrote them`,
+    );
+  }
+  try {
+    return gunzipSync(Buffer.from(lines.join(""), "base64"), {
+      maxOutputLength: maxBytes,
+      rejectGarbageAfterEnd: true,
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE") {
+      throw new JobOutputTooLarge(
+        `The compile job's output is over ${MAX_JOB_LOG_BYTES} bytes decompressed`,
+      );
+    }
+    throw new IncompleteJobOutput(
+      `Could not decompress the ${name} from compile job logs`,
+    );
+  }
+};
+
+const sha256 = (bytes: Buffer) =>
+  createHash("sha256").update(bytes).digest("hex");
+
+/**
+ * The artifact and source records of a reader that prints them gzipped, read
+ * from the line after its artifact marker at `from`.
+ */
+const readGzipOutput = (readerLog: string, from: number) => {
+  const lines = nonEmptyLines(readerLog, from);
+  const artifactLines = readSection(
+    lines,
+    "===ARTIFACT_GZIP_BASE64_END===",
+    BASE64_LINE,
+    "artifact",
+  );
+  readSection(
+    lines,
+    "===SOURCES_GZIP_BASE64_START===",
+    NO_LINE,
+    "source files",
+  );
+  const sourceLines = readSection(
+    lines,
+    "===SOURCES_GZIP_BASE64_END===",
+    BASE64_LINE,
+    "source files",
+  );
+  readSection(lines, "===READER_CHECK_START===", NO_LINE, "reader's check");
+  const check = readSection(
+    lines,
+    "===READER_CHECK_END===",
+    SHA256_LINE,
+    "reader's check",
+  );
+  if (check.length !== 2) {
+    throw new IncompleteJobOutput(
+      "Could not parse the reader's check from compile job logs",
+    );
+  }
+
+  const artifact = decodeSection(artifactLines, MAX_JOB_LOG_BYTES, "artifact");
+  // Together, not each, under the bound. Zero is no valid maxOutputLength.
+  const sources = decodeSection(
+    sourceLines,
+    Math.max(1, MAX_JOB_LOG_BYTES - artifact.length),
+    "source files",
+  );
+  if (artifact.length + sources.length > MAX_JOB_LOG_BYTES) {
+    throw new JobOutputTooLarge(
+      `The compile job's output is over ${MAX_JOB_LOG_BYTES} bytes decompressed`,
+    );
+  }
+  // Hashed as bytes: decoding replaces what is not UTF-8.
+  if (sha256(artifact) !== check[0] || sha256(sources) !== check[1]) {
+    throw new IncompleteJobOutput(
+      "The artifact or source records differ from what the reader wrote",
+    );
+  }
+
+  return {
+    artifactJson: artifact.toString("utf8").trim(),
+    sourceFiles: Array.from(
+      nonEmptyLines(sources.toString("utf8")),
+      parseSourceRecord,
+    ),
+  };
+};
+
 /**
  * The commit hash, artifact and source files a finished job's reader wrote.
- * Throws IncompleteJobOutput when a section or the reader's check is missing,
- * the commit hash is not one object id, or the check does not match: the log
- * was read before all of it could be.
+ * The reader prints them gzipped; a job started by the earlier reader prints
+ * them as they are, which is read too. Throws IncompleteJobOutput when a section
+ * or the reader's check is missing, the commit hash is not one object id, or
+ * the check does not match: the log was read before all of it could be; and
+ * JobOutputTooLarge when the output decompresses to more than MAX_JOB_LOG_BYTES.
  */
 export const parseJobResults = (
   readerLog: string,
@@ -334,6 +497,25 @@ export const parseJobResults = (
     throw new IncompleteJobOutput(
       "Could not parse commit hash from compile job logs",
     );
+  }
+
+  // The first artifact marker after the commit hash says which reader wrote
+  // the log; a malformed gzipped block is never read the earlier way.
+  const commitEnd = readerLog.indexOf(
+    "\n===COMMIT_HASH_END===",
+    readerLog.indexOf("===COMMIT_HASH_START===\n"),
+  );
+  const gzipAt = indexOfLine(readerLog, ARTIFACT_GZIP_START, commitEnd + 1);
+  const earlierAt = indexOfLine(
+    readerLog,
+    "===ARTIFACT_START===",
+    commitEnd + 1,
+  );
+  if (gzipAt !== -1 && (earlierAt === -1 || gzipAt < earlierAt)) {
+    return {
+      ...readGzipOutput(readerLog, gzipAt + ARTIFACT_GZIP_START.length),
+      commitHash,
+    };
   }
 
   const artifact = between(

@@ -1625,7 +1625,7 @@ describe("job output reader", () => {
         () => undefined,
         (error: unknown) => error,
       );
-      expect((failed as { stdout?: string } | undefined)?.stdout).toContain(
+      expect((failed as { stderr?: string } | undefined)?.stderr).toContain(
         "UNSAFE_SOURCE_PATH",
       );
     } finally {
