@@ -13,6 +13,8 @@ import {
   checkArtifactShape,
   loadArtifactJson,
   loadStoredArtifactJson,
+  MAX_NAME_LENGTH,
+  MAX_NAMED,
   QUOTE_HEAD,
   QUOTE_TAIL,
 } from "./load-artifact.js";
@@ -183,6 +185,81 @@ describe("artifact limits", () => {
     expect(reason).toContain(" ... ");
     expect(reason).toContain(
       '"path": [ "functions", 0, "parameters", 0, "type", "kind" ], "message": "Invalid discriminator value',
+    );
+  });
+
+  const reasonOf = (artifact: unknown) => {
+    try {
+      loadArtifactJson(JSON.stringify(artifact));
+    } catch (error) {
+      return (error as ArtifactRefusal).reason;
+    }
+    throw new Error("loaded");
+  };
+  const without = (value: object, key: string) => {
+    const copy: Record<string, unknown> = { ...value };
+    delete copy[key];
+    return copy;
+  };
+  type Fn = (typeof ecdsaKAccountArtifactJson.functions)[number];
+  const withFunctions = (edit: (fn: Fn, index: number) => object) => ({
+    ...ecdsaKAccountArtifactJson,
+    functions: ecdsaKAccountArtifactJson.functions.map(edit),
+  });
+
+  test.each([
+    [
+      "custom_attributes",
+      withFunctions((fn) => {
+        if (fn.name !== "entrypoint") {
+          return fn;
+        }
+        return without(fn, "custom_attributes");
+      }),
+      "; functions without custom_attributes (1): entrypoint",
+    ],
+    [
+      "the path of a struct first parameter",
+      withFunctions((fn) => {
+        if (fn.name !== "constructor") {
+          return fn;
+        }
+        const [first, ...others] = fn.abi.parameters;
+        const parameters = [
+          { ...first, type: without(first.type, "path") },
+          ...others,
+        ];
+        return { ...fn, abi: { ...fn.abi, parameters } };
+      }),
+      "; functions whose first parameter has no struct path (1): constructor",
+    ],
+  ])(
+    "names the functions missing %s, which the SDK reads unchecked",
+    (_, artifact, gap) => {
+      const reason = reasonOf(artifact);
+
+      expect(reason).toContain("TypeError: Cannot read properties of undefined");
+      expect(reason.endsWith(gap)).toBe(true);
+    },
+  );
+
+  test("names at most five of them, each cut and printable", () => {
+    const [first] = ecdsaKAccountArtifactJson.functions;
+    const bare = without(first, "custom_attributes");
+    const functions = Array.from({ length: 7 }, (_unused, i) => ({
+      ...bare,
+      name: `\u001b${"n".repeat(100)}${i}`,
+    }));
+    const reason = reasonOf({ ...ecdsaKAccountArtifactJson, functions });
+    const listed = reason.split(
+      "; functions without custom_attributes (7): ",
+    )[1];
+
+    expect(reason).toMatch(/^[ -~]*$/);
+    expect(listed?.split(", ")).toEqual(
+      Array.from({ length: MAX_NAMED }, () =>
+        `\\u001b${"n".repeat(MAX_NAME_LENGTH - 1)}`,
+      ),
     );
   });
 });

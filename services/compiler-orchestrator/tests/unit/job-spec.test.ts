@@ -552,14 +552,17 @@ describe("AWS Batch logs", () => {
       '{"path":"src/main.nr","content":"x"}',
       "===SOURCES_END===",
     ];
-    mocks.logsSend.mockResolvedValue({
-      events: [
-        "===STAGE:COMPILE===",
-        ...block('{"block":"first"}'),
-        "Done.",
-        ...block('{"block":"last"}'),
-      ].map((message) => ({ message })),
-    });
+    const events = [
+      "===STAGE:COMPILE===",
+      ...block('{"block":"first"}'),
+      "Done.",
+      ...block('{"block":"last"}'),
+    ].map((message) => ({ message }));
+    // A page ends the read when it returns the token it was given.
+    mocks.logsSend
+      .mockResolvedValueOnce({ events: events.slice(0, 7), nextForwardToken: "a" })
+      .mockResolvedValueOnce({ events: events.slice(7), nextForwardToken: "b" })
+      .mockResolvedValueOnce({ events: [], nextForwardToken: "b" });
     const backend = createAwsBatchBackend();
     await backend.init();
     const state = jobState();
@@ -568,6 +571,9 @@ describe("AWS Batch logs", () => {
     const { readerLog } = await backend.readLogs(state);
     expect(parseJobResults(readerLog ?? "").artifactJson).toBe(
       '{"block":"last"}',
+    );
+    expect(mocks.logger.info).toHaveBeenCalledWith(
+      `Read ${events.length} log events in 3 pages for jobId=${state.jobId}`,
     );
   });
 });

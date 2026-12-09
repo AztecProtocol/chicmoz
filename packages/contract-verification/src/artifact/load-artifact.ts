@@ -106,12 +106,61 @@ export const parseArtifactJson = (json: string): unknown => {
   }
 };
 
+export const MAX_NAMED = 5;
+export const MAX_NAME_LENGTH = 64;
+
+const named = (label: string, names: string[]) =>
+  names.length === 0
+    ? ""
+    : `; ${label} (${names.length}): ${names
+        .slice(0, MAX_NAMED)
+        .map((name) => printable(name.slice(0, MAX_NAME_LENGTH)))
+        .join(", ")}`;
+
+/**
+ * Names the functions missing a field the SDK reads before its schema check,
+ * where the gap surfaces as a TypeError that names no field: a function's
+ * `custom_attributes`, and the `path` of a struct first parameter.
+ */
+const uncheckedGaps = (parsed: unknown) => {
+  const functions = (parsed as { functions?: unknown } | null)?.functions;
+  if (!Array.isArray(functions)) {
+    return "";
+  }
+  const withoutAttributes: string[] = [];
+  const withoutPath: string[] = [];
+  for (const fn of functions as unknown[]) {
+    const { name, custom_attributes, abi } = (fn ?? {}) as {
+      name?: unknown;
+      custom_attributes?: unknown;
+      abi?: { parameters?: unknown };
+    };
+    const label = typeof name === "string" ? name : "(unnamed)";
+    if (!Array.isArray(custom_attributes)) {
+      withoutAttributes.push(label);
+    }
+    const parameters = abi?.parameters;
+    const first = (Array.isArray(parameters) ? parameters[0] : undefined) as
+      | { type?: { kind?: unknown; path?: unknown } }
+      | undefined;
+    if (first?.type?.kind === "struct" && typeof first.type.path !== "string") {
+      withoutPath.push(label);
+    }
+  }
+  return (
+    named("functions without custom_attributes", withoutAttributes) +
+    named("functions whose first parameter has no struct path", withoutPath)
+  );
+};
+
 // The SDK's own messages can quote the input, so they stay out of the public message.
 const loadParsed = (parsed: unknown): ContractArtifact => {
   try {
     return loadContractArtifact(parsed as NoirCompiledContract);
   } catch (error) {
-    throw refusal(`the SDK did not load it: ${quoted(error)}`);
+    throw refusal(
+      `the SDK did not load it: ${quoted(error)}${uncheckedGaps(parsed)}`,
+    );
   }
 };
 

@@ -3,7 +3,7 @@ import {
   type CompileSourceRequestEvent,
   generateL2TopicName,
 } from "@chicmoz-pkg/message-registry";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -869,6 +869,10 @@ describe("job output reader", () => {
       aztecVersion: "v6.1.0",
       sourceFiles: files,
     });
+    const sha256 = createHash("sha256").update(ARTIFACT_JSON).digest("hex");
+    expect(loggedLines()).toContain(
+      `Published success result for jobId=${String(result.jobId)}: artifact ${ARTIFACT_JSON.length} characters, sha256 ${sha256.slice(0, 16)}`,
+    );
   });
 
   it("fails a job whose artifact section is cut off", async () => {

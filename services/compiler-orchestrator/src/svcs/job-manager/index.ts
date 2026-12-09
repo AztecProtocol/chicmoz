@@ -5,6 +5,7 @@ import {
   type SourceVerificationFailureStage,
 } from "@chicmoz-pkg/types";
 import { execFile } from "child_process";
+import { createHash } from "crypto";
 import { constants } from "fs";
 import { mkdtemp, open, realpath, rm, stat } from "fs/promises";
 import os from "os";
@@ -416,7 +417,9 @@ const handleJobCompletion = async (state: JobState): Promise<void> => {
       commitHash,
     });
 
-    logger.info(`Published success result for jobId=${state.jobId}`);
+    logger.info(
+      `Published success result for jobId=${state.jobId}: artifact ${artifactJson.length} characters, sha256 ${createHash("sha256").update(artifactJson).digest("hex").slice(0, 16)}`,
+    );
   } catch (e) {
     logger.error(
       `Failed to read artifact for jobId=${state.jobId}: ${(e as Error).message}`,

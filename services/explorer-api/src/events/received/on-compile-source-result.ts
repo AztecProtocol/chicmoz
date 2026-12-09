@@ -9,6 +9,7 @@ import {
   generateL2TopicName,
   getConsumerGroupId,
 } from "@chicmoz-pkg/message-registry";
+import { createHash } from "node:crypto";
 import { SERVICE_NAME } from "../../constants.js";
 import { L2_NETWORK_ID } from "../../environment.js";
 import { logger } from "../../logger.js";
@@ -17,6 +18,10 @@ import {
   readClassWithArtifact,
   storeArtifactIfAbsent,
 } from "../../svcs/http-server/routes/controllers/contract-classes.js";
+
+// Matches the orchestrator's publish log line, so the two can be compared.
+const digest = (text: string) =>
+  `artifact ${text.length} characters, sha256 ${createHash("sha256").update(text).digest("hex").slice(0, 16)}`;
 
 const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
   const {
@@ -106,7 +111,7 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
           ? ` (${verifyError.reason})`
           : "";
       logger.error(
-        `Source verification job ${jobId} verification error: ${errorMsg}${reason}`,
+        `Source verification job ${jobId} verification error: ${errorMsg}${reason} [${digest(artifactJson)}]`,
       );
       await db.l2Contract.updateSourceVerificationJobStatus({
         jobId,
@@ -120,7 +125,7 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
     }
     if (!verification.isMatchingClassId) {
       logger.warn(
-        `Source verification job ${jobId} artifact does not match: ${verification.reason}`,
+        `Source verification job ${jobId} artifact does not match: ${verification.reason} [${digest(artifactJson)}]`,
       );
       await db.l2Contract.updateSourceVerificationJobStatus({
         jobId,
