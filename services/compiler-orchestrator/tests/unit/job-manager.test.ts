@@ -1293,6 +1293,13 @@ describe("job output reader", () => {
       jobManager.startJobPoller();
       await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
 
+      const [since] = mocks.backend.recoverActiveJobs.mock.calls[0] as [Date];
+      expect(since.getTime()).toBe(
+        Date.now() -
+          POLL_INTERVAL_MS -
+          jobManager.INCOMPLETE_OUTPUT_WAIT_MS -
+          jobManager.RECOVERY_RESTART_ALLOWANCE_MS,
+      );
       expect(mocks.backend.readLogs).toHaveBeenCalledTimes(reads + 1);
       expect(publishedResults()).toEqual([
         expect.objectContaining({
