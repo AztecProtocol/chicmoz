@@ -329,11 +329,15 @@ const checkStatus = async (
 
 const READER_MARKER = "===COMMIT_HASH_START===";
 
-const readLogStream = async (logStreamName: string): Promise<string> => {
+const readLogStream = async (
+  logStreamName: string,
+): Promise<{ text: string; events: number; pages: number }> => {
   const messages: string[] = [];
   let nextToken: string | undefined;
+  let pages = 0;
 
   for (;;) {
+    pages += 1;
     const response = await logsClient.send(
       new GetLogEventsCommand({
         logGroupName: AWS_BATCH_LOG_GROUP,
@@ -355,7 +359,7 @@ const readLogStream = async (logStreamName: string): Promise<string> => {
     nextToken = response.nextForwardToken;
   }
 
-  return messages.join("\n");
+  return { text: messages.join("\n"), events: messages.length, pages };
 };
 
 // Batch's documented container reason for a memory kill.
@@ -373,7 +377,14 @@ const readLogs = async (state: JobState): Promise<JobLogs> => {
       };
     }
 
-    const fullLog = await readLogStream(handle.logStreamName);
+    const {
+      text: fullLog,
+      events,
+      pages,
+    } = await readLogStream(handle.logStreamName);
+    logger.info(
+      `Read ${events} log events in ${pages} pages for jobId=${state.jobId}`,
+    );
 
     // The compile and reader phases share one log stream, split as the k8s
     // backend's are. The reader runs last: its block starts at the last line

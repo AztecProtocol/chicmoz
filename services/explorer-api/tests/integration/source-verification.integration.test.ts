@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   afterAll,
   afterEach,
@@ -84,6 +84,31 @@ describe("source verification results", () => {
       sourceCodeUrl: null,
       sourceCodeCommitHash: null,
     });
+  });
+
+  it("logs a refused artifact's reason, length and hash, and records only the public message", async () => {
+    const { logger } = await import("../../src/logger.js");
+    const error = vi.spyOn(logger, "error");
+    const seeded = await seedClass(rawArtifact("escrow_contract-Escrow"));
+    const job = await seedJob(seeded);
+    const text = "{";
+
+    await deliverCompileResult(compileResult(job, text));
+
+    expect(await readJob(job.jobId)).toMatchObject({
+      status: "FAILED",
+      failureStage: "ARTIFACT_VERIFICATION",
+      error: "Verification failed: Invalid or oversized artifact",
+    });
+    const sha256 = createHash("sha256").update(text).digest("hex");
+    expect(error.mock.calls.map(([line]) => String(line))).toContainEqual(
+      expect.stringMatching(
+        new RegExp(
+          `^Source verification job ${job.jobId} verification error: Invalid or oversized artifact \\(not JSON \\(1 characters\\): SyntaxError: .*\\) \\[artifact 1 characters, sha256 ${sha256.slice(0, 16)}\\]$`,
+        ),
+      ),
+    );
+    error.mockRestore();
   });
 
   it("verifies source and stores the artifact for a matching job", async () => {

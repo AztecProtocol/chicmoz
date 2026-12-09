@@ -3,7 +3,7 @@ import {
   type SubmitJobCommandInput,
 } from "@aws-sdk/client-batch";
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -541,25 +541,37 @@ describe("AWS Batch logs", () => {
         jobs: [{ status: "SUCCEEDED", container: { logStreamName: "stream" } }],
       },
     });
+    const source = '{"path":"src/main.nr","content":"x"}';
     const block = (artifact: string) => [
       "===COMMIT_HASH_START===",
-      "abc",
+      "0123456789abcdef0123456789abcdef01234567",
       "===COMMIT_HASH_END===",
       "===ARTIFACT_START===",
       artifact,
       "===ARTIFACT_END===",
       "===SOURCES_START===",
-      '{"path":"src/main.nr","content":"x"}',
+      source,
       "===SOURCES_END===",
+      "===READER_CHECK_START===",
+      "1",
+      createHash("sha256").update(`${artifact}\n`).digest("hex"),
+      createHash("sha256").update(`${source}\n`).digest("hex"),
+      "===READER_CHECK_END===",
     ];
-    mocks.logsSend.mockResolvedValue({
-      events: [
-        "===STAGE:COMPILE===",
-        ...block('{"block":"first"}'),
-        "Done.",
-        ...block('{"block":"last"}'),
-      ].map((message) => ({ message })),
-    });
+    const events = [
+      "===STAGE:COMPILE===",
+      ...block('{"block":"first"}'),
+      "Done.",
+      ...block('{"block":"last"}'),
+    ].map((message) => ({ message }));
+    // A page ends the read when it returns the token it was given.
+    mocks.logsSend
+      .mockResolvedValueOnce({
+        events: events.slice(0, 7),
+        nextForwardToken: "a",
+      })
+      .mockResolvedValueOnce({ events: events.slice(7), nextForwardToken: "b" })
+      .mockResolvedValueOnce({ events: [], nextForwardToken: "b" });
     const backend = createAwsBatchBackend();
     await backend.init();
     const state = jobState();
@@ -568,6 +580,9 @@ describe("AWS Batch logs", () => {
     const { readerLog } = await backend.readLogs(state);
     expect(parseJobResults(readerLog ?? "").artifactJson).toBe(
       '{"block":"last"}',
+    );
+    expect(mocks.logger.info).toHaveBeenCalledWith(
+      `Read ${events.length} log events in 3 pages for jobId=${state.jobId}`,
     );
   });
 });

@@ -3,7 +3,7 @@ import {
   type CompileSourceRequestEvent,
   generateL2TopicName,
 } from "@chicmoz-pkg/message-registry";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -173,6 +173,14 @@ const readerOutput = (sourceLines: string[]) =>
     "===SOURCES_START===",
     ...sourceLines,
     "===SOURCES_END===",
+    // The reader's check: one artifact line, its hash, the listing's hash.
+    "===READER_CHECK_START===",
+    "1",
+    createHash("sha256").update(`${ARTIFACT_JSON}\n`).digest("hex"),
+    createHash("sha256")
+      .update(sourceLines.map((line) => `${line}\n`).join(""))
+      .digest("hex"),
+    "===READER_CHECK_END===",
     "",
   ].join("\n");
 
@@ -869,26 +877,236 @@ describe("job output reader", () => {
       aztecVersion: "v6.1.0",
       sourceFiles: files,
     });
+    const sha256 = createHash("sha256").update(ARTIFACT_JSON).digest("hex");
+    expect(loggedLines()).toContain(
+      `Published success result for jobId=${String(result.jobId)}: artifact ${ARTIFACT_JSON.length} characters, sha256 ${sha256.slice(0, 16)}`,
+    );
   });
 
-  it("fails a job whose artifact section is cut off", async () => {
-    const full = readerOutput([
+  describe("a read missing the end of the job's log", () => {
+    const complete = readerOutput([
       sourceRecord("Nargo.toml", '[package]\nname = "token"'),
     ]);
-    // The artifact stops part-way and its end marker is gone; the sources are intact.
-    const cut = full.replace(
-      `${ARTIFACT_JSON}\n\n===ARTIFACT_END===`,
-      ARTIFACT_JSON.slice(0, 10),
-    );
-    expect(cut).not.toBe(full);
+    const incomplete = complete.split("===READER_CHECK_START===")[0];
 
-    const result = await finishJob({ compileLog: COMPILE_LOG, readerLog: cut });
+    /** Fakes the waits between reads too, starts the poller and runs its first poll. */
+    const firstPoll = async () => {
+      vi.useRealTimers();
+      vi.useFakeTimers({
+        toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"],
+      });
+      jobManager?.startJobPoller();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    };
 
-    expect(result).toMatchObject({
-      status: "compilation_failed",
-      failureStage: "SOURCE_EXTRACTION",
+    /** Runs the first poll and every wait out. */
+    const runReads = async () => {
+      await firstPoll();
+      const delays = jobManager?.INCOMPLETE_OUTPUT_RETRY_DELAYS_MS ?? [];
+      await vi.advanceTimersByTimeAsync(
+        delays.reduce((sum, delay) => sum + delay, 0),
+      );
+      return delays;
+    };
+
+    /** A started job the backend reports finished, whose first read is incomplete. */
+    const waitingJob = async () => {
+      const handler = await subscribedHandler();
+      const event = request();
+      await handler.cb(event, noHeartbeat);
+      mocks.backend.checkStatus.mockResolvedValue("succeeded");
+      mocks.backend.readLogs
+        .mockResolvedValueOnce({
+          compileLog: COMPILE_LOG,
+          readerLog: incomplete,
+        })
+        .mockResolvedValueOnce({
+          compileLog: COMPILE_LOG,
+          readerLog: complete,
+        });
+      await firstPoll();
+      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(1);
+      return { handler, event };
+    };
+
+    it("reads once more and publishes before shutting down during a wait", async () => {
+      await waitingJob();
+
+      await jobManager?.jobManagerService.shutdown();
+
+      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(2);
+      expect(publishedResults()).toEqual([
+        expect.objectContaining({
+          status: "success",
+          artifactJson: ARTIFACT_JSON,
+        }),
+      ]);
     });
-    expect(result).not.toHaveProperty("artifactJson");
+
+    it("publishes a job found finished once shutdown began, before shutdown resolves", async () => {
+      const handler = await subscribedHandler();
+      await handler.cb(request(), noHeartbeat);
+      const status = Promise.withResolvers<string>();
+      mocks.backend.checkStatus.mockReturnValue(status.promise);
+      mocks.backend.readLogs.mockResolvedValue({
+        compileLog: COMPILE_LOG,
+        readerLog: complete,
+      });
+      let shutDown = false;
+      const publishedAfterShutdown: boolean[] = [];
+      mocks.publishMessage.mockImplementation(() => {
+        publishedAfterShutdown.push(shutDown);
+        return Promise.resolve();
+      });
+      await firstPoll();
+
+      const shutdown = jobManager?.jobManagerService
+        .shutdown()
+        .then(() => (shutDown = true));
+      // The status arrives after shutdown had every chance to resolve.
+      await vi.advanceTimersByTimeAsync(0);
+      status.resolve("succeeded");
+      await shutdown;
+
+      expect(publishedAfterShutdown).toEqual([false]);
+      expect(publishedResults()).toEqual([
+        expect.objectContaining({ status: "success" }),
+      ]);
+    });
+
+    it("stops waiting for a stalled read once the drain limit passes", async () => {
+      const handler = await subscribedHandler();
+      const event = request();
+      await handler.cb(event, noHeartbeat);
+      mocks.backend.checkStatus.mockResolvedValue("succeeded");
+      const read = Promise.withResolvers<{ readerLog: string }>();
+      mocks.backend.readLogs.mockReturnValue(read.promise);
+      await firstPoll();
+      let shutDown = false;
+
+      const shutdown = jobManager?.jobManagerService
+        .shutdown()
+        .then(() => (shutDown = true));
+      await vi.advanceTimersByTimeAsync(
+        (jobManager?.SHUTDOWN_DRAIN_MS ?? 0) - 1,
+      );
+      expect(shutDown).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await shutdown;
+
+      expect(loggedLines()).toContain(
+        `Job manager shut down with polls still under way; unpublished finished jobs: ${event.jobId}`,
+      );
+      // Lets the poll settle, so the next shutdown does not wait for it.
+      read.resolve({ readerLog: complete });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    it("starts a new job while a finished one waits to read again", async () => {
+      vi.stubEnv("MAX_CONCURRENT_JOBS", "1");
+      const { handler } = await waitingJob();
+
+      await handler.cb(request(), noHeartbeat);
+
+      expect(mocks.backend.launch).toHaveBeenCalledTimes(2);
+      expect(publishedResults()).toEqual([]);
+    });
+
+    it("acknowledges a redelivered request whose finished job waits to read again", async () => {
+      const { handler, event } = await waitingJob();
+
+      await handler.cb(event, noHeartbeat);
+      await vi.advanceTimersByTimeAsync(
+        jobManager?.INCOMPLETE_OUTPUT_RETRY_DELAYS_MS[0] ?? 0,
+      );
+
+      expect(mocks.execFile).toHaveBeenCalledTimes(3);
+      expect(mocks.backend.launch).toHaveBeenCalledTimes(1);
+      expect(publishedResults()).toEqual([
+        expect.objectContaining({ jobId: event.jobId, status: "success" }),
+      ]);
+    });
+
+    it("publishes what a later read returns", async () => {
+      const handler = await subscribedHandler();
+      await handler.cb(request(), noHeartbeat);
+      mocks.backend.checkStatus.mockResolvedValue("succeeded");
+      mocks.backend.readLogs
+        .mockResolvedValueOnce({
+          compileLog: COMPILE_LOG,
+          readerLog: incomplete,
+        })
+        .mockResolvedValueOnce({
+          compileLog: COMPILE_LOG,
+          readerLog: complete,
+        });
+
+      await runReads();
+
+      expect(publishedResults()).toEqual([
+        expect.objectContaining({
+          status: "success",
+          artifactJson: ARTIFACT_JSON,
+        }),
+      ]);
+      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(2);
+      expect(loggedLines()).toContainEqual(
+        expect.stringMatching(
+          /^Incomplete output for jobId=.* reading it again in 5000 ms$/,
+        ),
+      );
+    });
+
+    it("fails the job as an internal failure once every read was incomplete", async () => {
+      const handler = await subscribedHandler();
+      await handler.cb(request(), noHeartbeat);
+      mocks.backend.checkStatus.mockResolvedValue("succeeded");
+      mocks.backend.readLogs.mockResolvedValue({
+        compileLog: COMPILE_LOG,
+        readerLog: incomplete,
+      });
+
+      const delays = await runReads();
+
+      const [result] = publishedResults();
+      expect(publishedResults()).toHaveLength(1);
+      expect(result).toMatchObject({
+        status: "compilation_failed",
+        failureStage: "INTERNAL",
+        error: "Internal compilation error",
+        compileOutput: `The compile job failed because of an internal error (job id ${String(result?.jobId)}). Please try again later.`,
+      });
+      expect(result).not.toHaveProperty("artifactJson");
+      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(delays.length + 1);
+    });
+
+    it("handles each job once while polls overlap during a wait", async () => {
+      const handler = await subscribedHandler();
+      const waiting = request();
+      const other = request();
+      await handler.cb(waiting, noHeartbeat);
+      await handler.cb(other, noHeartbeat);
+      mocks.backend.checkStatus.mockResolvedValue("succeeded");
+      let waitingReads = 0;
+      mocks.backend.readLogs.mockImplementation((state: { jobId: string }) =>
+        Promise.resolve({
+          compileLog: COMPILE_LOG,
+          readerLog:
+            state.jobId === waiting.jobId && waitingReads++ === 0
+              ? incomplete
+              : complete,
+        }),
+      );
+
+      // The first poll waits on `waiting` before it reaches `other`, which the next poll handles.
+      await runReads();
+
+      expect(
+        publishedResults()
+          .map(({ jobId }) => jobId)
+          .sort(),
+      ).toEqual([waiting.jobId, other.jobId].sort());
+    });
   });
 
   it("keeps a source file whose content has tabs and carriage returns", async () => {
@@ -975,44 +1193,37 @@ describe("job output reader", () => {
     { held: "a line break", name: "a\nb.nr" },
     { held: "a double quote", name: 'a"b.nr' },
     { held: "a backslash", name: "a\\b.nr" },
-  ])(
-    "fails rather than list a source name holding $held",
-    async ({ name }) => {
-      const output = await mkdtemp(path.join(tmpdir(), "reader-output-"));
-      try {
-        await mkdir(path.join(output, "source", "src"), { recursive: true });
-        await writeFile(path.join(output, "source", "src", name), "");
-        await mkdir(path.join(output, "artifact"));
-        await writeFile(
-          path.join(output, "artifact", "artifact.json"),
-          ARTIFACT_JSON,
+  ])("fails rather than list a source name holding $held", async ({ name }) => {
+    const output = await mkdtemp(path.join(tmpdir(), "reader-output-"));
+    try {
+      await mkdir(path.join(output, "source", "src"), { recursive: true });
+      await writeFile(path.join(output, "source", "src", name), "");
+      await mkdir(path.join(output, "artifact"));
+      await writeFile(
+        path.join(output, "artifact", "artifact.json"),
+        ARTIFACT_JSON,
+      );
+      const { execFile } =
+        await vi.importActual<typeof import("node:child_process")>(
+          "node:child_process",
         );
-        const { execFile } =
-          await vi.importActual<typeof import("node:child_process")>(
-            "node:child_process",
-          );
-        const run = promisify(execFile)("/bin/sh", [
-          "-c",
-          buildReaderScript().replaceAll("/output", output),
-        ]);
-        const failed: unknown = await run.then(
-          () => undefined,
-          (error: unknown) => error,
-        );
-        expect((failed as { stdout?: string } | undefined)?.stdout).toContain(
-          "UNSAFE_SOURCE_PATH",
-        );
-      } finally {
-        await rm(output, { recursive: true, force: true });
-      }
-    },
-  );
+      const run = promisify(execFile)("/bin/sh", [
+        "-c",
+        buildReaderScript().replaceAll("/output", output),
+      ]);
+      const failed: unknown = await run.then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect((failed as { stdout?: string } | undefined)?.stdout).toContain(
+        "UNSAFE_SOURCE_PATH",
+      );
+    } finally {
+      await rm(output, { recursive: true, force: true });
+    }
+  });
 
   it.each([
-    [
-      "is cut off",
-      (lines: string[]) => readerOutput(lines).split("===SOURCES_END===")[0],
-    ],
     [
       "has a record split across lines",
       (lines: string[]) =>

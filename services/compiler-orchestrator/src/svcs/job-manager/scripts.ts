@@ -126,7 +126,13 @@ export const buildCompileScript = (
 // break, a double quote, a backslash or a control character makes the reader
 // fail; a licence named so is skipped. printf, not echo: dash's echo
 // expands backslash escapes. The x stops $(…) from stripping the file's
-// trailing newlines. POSIX only: the k8s reader runs on Alpine.
+// trailing newlines. The check, last, is what tells a complete read of the
+// job's log from one missing lines (a log store can serve a job's last lines
+// before all of its earlier ones): the count of the artifact's non-empty lines,
+// the sha256 of those lines each ending in a newline, and the sha256 of the
+// source records, written again. The hashes cover ASCII bytes only: log stores
+// replace bytes that are not valid UTF-8. POSIX only: the k8s reader runs on
+// Alpine.
 export const buildReaderScript = (): string => {
   return `set -e
 echo "===COMMIT_HASH_START==="
@@ -138,29 +144,37 @@ echo "===ARTIFACT_START==="
 cat "$ARTIFACT_FILE"
 echo ""
 echo "===ARTIFACT_END==="
-echo "===SOURCES_START==="
 record() {
   content=$({ cat "$2"; printf x; } | sed 's/\\\\/\\\\\\\\/g' | sed 's/"/\\\\"/g' | sed ':a;N;$!ba;s/\\n/\\\\n/g')
   content=\${content%x}
   printf '{"path":"%s","content":"%s"}\\n' "$1" "$content"
 }
-cd /output/source
-LISTED=$(find . -type f \\( -name "*.nr" -o -name "Nargo.toml" \\) -print0 | tr -cd '\\000' | wc -c)
-LINES=$(find . -type f \\( -name "*.nr" -o -name "Nargo.toml" \\) | wc -l)
-if [ "$LISTED" -ne "$LINES" ]; then echo "UNSAFE_SOURCE_PATH"; exit 1; fi
-find . -type f \\( -name "*.nr" -o -name "Nargo.toml" \\) | sort | while read -r f; do
-  clean_path=\${f#./}
-  case "$clean_path" in *\\\\*|*\\"*|*[[:cntrl:]]*) echo "UNSAFE_SOURCE_PATH"; exit 1 ;; esac
-  record "$clean_path" "$f"
-done
-if [ -d /output/licences ]; then
-  cd /output/licences
-  for f in *; do
-    [ -f "$f" ] && [ ! -L "$f" ] || continue
-    case "$f" in *\\\\*|*\\"*|*[[:cntrl:]]*) continue ;; esac
-    record "__repo_root__/$f" "$f"
+sources() {
+  cd /output/source
+  LISTED=$(find . -type f \\( -name "*.nr" -o -name "Nargo.toml" \\) -print0 | tr -cd '\\000' | wc -c)
+  LINES=$(find . -type f \\( -name "*.nr" -o -name "Nargo.toml" \\) | wc -l)
+  if [ "$LISTED" -ne "$LINES" ]; then echo "UNSAFE_SOURCE_PATH"; exit 1; fi
+  find . -type f \\( -name "*.nr" -o -name "Nargo.toml" \\) | sort | while read -r f; do
+    clean_path=\${f#./}
+    case "$clean_path" in *\\\\*|*\\"*|*[[:cntrl:]]*) echo "UNSAFE_SOURCE_PATH"; exit 1 ;; esac
+    record "$clean_path" "$f"
   done
-fi
+  if [ -d /output/licences ]; then
+    cd /output/licences
+    for f in *; do
+      [ -f "$f" ] && [ ! -L "$f" ] || continue
+      case "$f" in *\\\\*|*\\"*|*[[:cntrl:]]*) continue ;; esac
+      record "__repo_root__/$f" "$f"
+    done
+  fi
+}
+echo "===SOURCES_START==="
+sources
 echo "===SOURCES_END==="
+echo "===READER_CHECK_START==="
+LC_ALL=C awk 'length($0) > 0 { n++ } END { print n + 0 }' "$ARTIFACT_FILE"
+LC_ALL=C awk 'length($0) > 0' "$ARTIFACT_FILE" | LC_ALL=C tr -cd '\\000-\\177' | sha256sum | cut -d ' ' -f 1
+sources | LC_ALL=C tr -cd '\\000-\\177' | sha256sum | cut -d ' ' -f 1
+echo "===READER_CHECK_END==="
 `;
 };

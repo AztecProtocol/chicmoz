@@ -1,4 +1,5 @@
 import { type SourceVerificationFailureStage } from "@chicmoz-pkg/types";
+import { createHash } from "crypto";
 import { z } from "zod";
 
 // A job's output can be long, so everything below is linear in its length:
@@ -230,6 +231,59 @@ const parseSourceRecord = (
   return record.data;
 };
 
+/** A finished job's output, as read, lacks part of what its reader wrote. */
+export class IncompleteJobOutput extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "IncompleteJobOutput";
+  }
+}
+
+const nonEmptyLines = (text: string) =>
+  text.split("\n").filter((line) => line.length > 0);
+
+/**
+ * The sha256 of lines' ASCII characters, each line ending in a newline, as the
+ * reader computes it: a log store replaces bytes that are not valid UTF-8.
+ */
+const linesSha256 = (lines: string[]) => {
+  const hash = createHash("sha256");
+  for (const line of lines) {
+    hash.update(line.replace(/\P{ASCII}/gu, "")).update("\n");
+  }
+  return hash.digest("hex");
+};
+
+/** The reader's check: its artifact's non-empty line count and their sha256, and its source records' sha256. */
+const readerCheck = (readerLog: string) => {
+  const section = betweenLines(
+    readerLog,
+    "===READER_CHECK_START===",
+    "===READER_CHECK_END===",
+  );
+  const [lines, artifactSha256, sourcesSha256, ...rest] = (section ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (
+    rest.length > 0 ||
+    !/^\d{1,9}$/.test(lines ?? "") ||
+    !/^[0-9a-f]{64}$/.test(artifactSha256 ?? "") ||
+    !/^[0-9a-f]{64}$/.test(sourcesSha256 ?? "")
+  ) {
+    throw new IncompleteJobOutput(
+      "Could not parse the reader's check from compile job logs",
+    );
+  }
+  return { lines: Number(lines), artifactSha256, sourcesSha256 };
+};
+
+/**
+ * The commit hash, artifact and source files a finished job's reader wrote.
+ * Throws IncompleteJobOutput when a section or the reader's check is missing,
+ * the commit hash is not one object id, or the check does not match: the log
+ * was read before all of it could be.
+ */
 export const parseJobResults = (
   readerLog: string,
 ): {
@@ -237,11 +291,24 @@ export const parseJobResults = (
   sourceFiles: Array<{ path: string; content: string }>;
   commitHash?: string;
 } => {
-  const commitHash = between(
-    readerLog,
-    "===COMMIT_HASH_START===\n",
-    "\n===COMMIT_HASH_END===",
-  )?.trim();
+  const commitLines = nonEmptyLines(
+    between(
+      readerLog,
+      "===COMMIT_HASH_START===\n",
+      "\n===COMMIT_HASH_END===",
+    ) ?? "",
+  ).map((line) => line.trim());
+  const [commitHash] = commitLines;
+  // A SHA-1 or SHA-256 repository's object id, which the compile script always writes.
+  if (
+    commitLines.length !== 1 ||
+    commitHash === undefined ||
+    !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commitHash)
+  ) {
+    throw new IncompleteJobOutput(
+      "Could not parse commit hash from compile job logs",
+    );
+  }
 
   const artifact = between(
     readerLog,
@@ -249,9 +316,10 @@ export const parseJobResults = (
     "\n===ARTIFACT_END===",
   );
   if (artifact === undefined) {
-    throw new Error("Could not parse artifact from compile job logs");
+    throw new IncompleteJobOutput(
+      "Could not parse artifact from compile job logs",
+    );
   }
-  const artifactJson = artifact.trim();
 
   // A result must carry every listed file, so an unreadable listing fails the job.
   const sources = betweenLines(
@@ -260,12 +328,27 @@ export const parseJobResults = (
     "===SOURCES_END===",
   );
   if (sources === undefined) {
-    throw new Error("Could not parse source files from compile job logs");
+    throw new IncompleteJobOutput(
+      "Could not parse source files from compile job logs",
+    );
   }
-  const sourceFiles = sources
-    .split("\n")
-    .filter(Boolean)
-    .map(parseSourceRecord);
+  const records = nonEmptyLines(sources);
 
-  return { artifactJson, sourceFiles, commitHash };
+  const check = readerCheck(readerLog);
+  const artifactLines = nonEmptyLines(artifact);
+  if (
+    artifactLines.length !== check.lines ||
+    linesSha256(artifactLines) !== check.artifactSha256 ||
+    linesSha256(records) !== check.sourcesSha256
+  ) {
+    throw new IncompleteJobOutput(
+      `Read ${artifactLines.length} of ${check.lines} artifact lines, or the artifact or source records differ from what the reader wrote`,
+    );
+  }
+
+  return {
+    artifactJson: artifact.trim(),
+    sourceFiles: records.map(parseSourceRecord),
+    commitHash,
+  };
 };
