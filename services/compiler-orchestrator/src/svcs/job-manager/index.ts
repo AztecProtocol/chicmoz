@@ -405,8 +405,13 @@ export const INCOMPLETE_OUTPUT_RETRY_DELAYS_MS = [
 ];
 
 // Aborted on shutdown: a completion still waiting to read again reads once
-// more, at once, and publishes before the message bus closes.
+// more, at once, and publishes before the message bus closes. Each poll keeps
+// the signal it started with.
 let stopping = new AbortController();
+
+// How long shutdown waits for polls under way: a backend read or publication
+// can stall, and the message bus must still close before the process is killed.
+export const SHUTDOWN_DRAIN_MS = 8_000;
 
 /** Resolves after `ms`, or at once when `signal` aborts. */
 const wait = (ms: number, signal: AbortSignal): Promise<void> =>
@@ -423,7 +428,10 @@ const wait = (ms: number, signal: AbortSignal): Promise<void> =>
     }
   });
 
-const handleJobCompletion = async (state: JobState): Promise<void> => {
+const handleJobCompletion = async (
+  state: JobState,
+  stop: AbortSignal,
+): Promise<void> => {
   logger.info(`Job completed successfully: ${state.backendJobName}`);
 
   let logs: JobLogs = {};
@@ -434,7 +442,7 @@ const handleJobCompletion = async (state: JobState): Promise<void> => {
       try {
         results = parseJobResults(logs.readerLog ?? "");
       } catch (e) {
-        const delay = stopping.signal.aborted
+        const delay = stop.aborted
           ? undefined
           : INCOMPLETE_OUTPUT_RETRY_DELAYS_MS[attempt];
         if (!(e instanceof IncompleteJobOutput) || delay === undefined) {
@@ -443,7 +451,7 @@ const handleJobCompletion = async (state: JobState): Promise<void> => {
         logger.warn(
           `Incomplete output for jobId=${state.jobId} (${e.message}); reading it again in ${delay} ms`,
         );
-        await wait(delay, stopping.signal);
+        await wait(delay, stop);
       }
     }
     const { artifactJson, sourceFiles, commitHash } = results;
@@ -545,35 +553,33 @@ let pollIntervalHandle: ReturnType<typeof setInterval> | null = null;
 // then, so a redelivered request is acknowledged rather than launched again,
 // and overlapping polls (one can wait minutes to read a log again) skip them.
 const finishingJobs = new Set<string>();
-const finishing = new Set<Promise<void>>();
+// Polls under way, which shutdown waits for.
+const polls = new Set<Promise<void>>();
 
 const finish = async (
   state: JobState,
-  handle: (state: JobState) => Promise<void>,
+  stop: AbortSignal,
+  handle: (state: JobState, stop: AbortSignal) => Promise<void>,
 ): Promise<void> => {
   // Another poll may have claimed it while this one waited for its status.
   if (!activeJobs.has(state.jobId) || finishingJobs.has(state.jobId)) {
     return;
   }
   finishingJobs.add(state.jobId);
-  const done = handle(state).finally(() => {
+  try {
+    await handle(state, stop);
+  } finally {
     activeJobs.delete(state.jobId);
     finishingJobs.delete(state.jobId);
-  });
-  finishing.add(done);
-  try {
-    await done;
-  } finally {
-    finishing.delete(done);
   }
 };
 
-const pollActiveJobs = async (): Promise<void> => {
+const pollActiveJobs = async (stop: AbortSignal): Promise<void> => {
   const jobs = Array.from(activeJobs.values());
 
   for (const state of jobs) {
     if (
-      stopping.signal.aborted ||
+      stop.aborted ||
       !activeJobs.has(state.jobId) ||
       finishingJobs.has(state.jobId)
     ) {
@@ -582,9 +588,9 @@ const pollActiveJobs = async (): Promise<void> => {
     const status = await backend.checkStatus(state);
 
     if (status === "succeeded") {
-      await finish(state, handleJobCompletion);
+      await finish(state, stop, handleJobCompletion);
     } else if (status === "failed") {
-      await finish(state, handleJobFailure);
+      await finish(state, stop, handleJobFailure);
     }
     // "running" -> do nothing, check again next poll
   }
@@ -597,9 +603,12 @@ export const startJobPoller = (): void => {
     stopping = new AbortController();
   }
   pollIntervalHandle = setInterval(() => {
-    pollActiveJobs().catch((e) => {
-      logger.error(`Job poll error: ${(e as Error).message}`);
-    });
+    const poll: Promise<void> = pollActiveJobs(stopping.signal)
+      .catch((e) => {
+        logger.error(`Job poll error: ${(e as Error).message}`);
+      })
+      .finally(() => polls.delete(poll));
+    polls.add(poll);
   }, JOB_POLL_INTERVAL_MS);
   logger.info(`Job poller started (interval: ${JOB_POLL_INTERVAL_MS}ms)`);
 };
@@ -653,7 +662,8 @@ export const handleCompileRequest = async (
     );
     return;
   }
-  if (activeJobs.size >= MAX_CONCURRENT_JOBS) {
+  // A finishing job's compile is over: it only waits for its log.
+  if (activeJobs.size - finishingJobs.size >= MAX_CONCURRENT_JOBS) {
     logger.warn(
       `Max concurrent jobs (${MAX_CONCURRENT_JOBS}) reached, rejecting jobId=${event.jobId}`,
     );
@@ -796,9 +806,22 @@ export const jobManagerService: MicroserviceBaseSvc = {
   health: () => true,
   shutdown: async (): Promise<void> => {
     stopJobPoller();
-    // The message bus shuts down after this service: let finishing jobs publish.
+    // The message bus shuts down after this service: let polls under way
+    // publish what they found finished.
     stopping.abort();
-    await Promise.allSettled(Array.from(finishing));
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    const drained = await Promise.race([
+      Promise.allSettled(Array.from(polls)).then(() => true),
+      new Promise<false>((resolve) => {
+        deadline = setTimeout(() => resolve(false), SHUTDOWN_DRAIN_MS);
+      }),
+    ]);
+    clearTimeout(deadline);
+    if (!drained) {
+      logger.warn(
+        `Job manager shut down with polls still under way; unpublished finished jobs: ${Array.from(finishingJobs).join(", ") || "none"}`,
+      );
+    }
     logger.info("Job manager shut down");
   },
 };

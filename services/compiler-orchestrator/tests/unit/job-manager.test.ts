@@ -943,6 +943,75 @@ describe("job output reader", () => {
       ]);
     });
 
+    it("publishes a job found finished once shutdown began, before shutdown resolves", async () => {
+      const handler = await subscribedHandler();
+      await handler.cb(request(), noHeartbeat);
+      const status = Promise.withResolvers<string>();
+      mocks.backend.checkStatus.mockReturnValue(status.promise);
+      mocks.backend.readLogs.mockResolvedValue({
+        compileLog: COMPILE_LOG,
+        readerLog: complete,
+      });
+      let shutDown = false;
+      const publishedAfterShutdown: boolean[] = [];
+      mocks.publishMessage.mockImplementation(() => {
+        publishedAfterShutdown.push(shutDown);
+        return Promise.resolve();
+      });
+      await firstPoll();
+
+      const shutdown = jobManager?.jobManagerService
+        .shutdown()
+        .then(() => (shutDown = true));
+      // The status arrives after shutdown had every chance to resolve.
+      await vi.advanceTimersByTimeAsync(0);
+      status.resolve("succeeded");
+      await shutdown;
+
+      expect(publishedAfterShutdown).toEqual([false]);
+      expect(publishedResults()).toEqual([
+        expect.objectContaining({ status: "success" }),
+      ]);
+    });
+
+    it("stops waiting for a stalled read once the drain limit passes", async () => {
+      const handler = await subscribedHandler();
+      const event = request();
+      await handler.cb(event, noHeartbeat);
+      mocks.backend.checkStatus.mockResolvedValue("succeeded");
+      const read = Promise.withResolvers<{ readerLog: string }>();
+      mocks.backend.readLogs.mockReturnValue(read.promise);
+      await firstPoll();
+      let shutDown = false;
+
+      const shutdown = jobManager?.jobManagerService
+        .shutdown()
+        .then(() => (shutDown = true));
+      await vi.advanceTimersByTimeAsync(
+        (jobManager?.SHUTDOWN_DRAIN_MS ?? 0) - 1,
+      );
+      expect(shutDown).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await shutdown;
+
+      expect(loggedLines()).toContain(
+        `Job manager shut down with polls still under way; unpublished finished jobs: ${event.jobId}`,
+      );
+      // Lets the poll settle, so the next shutdown does not wait for it.
+      read.resolve({ readerLog: complete });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    it("starts a new job while a finished one waits to read again", async () => {
+      vi.stubEnv("MAX_CONCURRENT_JOBS", "1");
+      const { handler } = await waitingJob();
+
+      await handler.cb(request(), noHeartbeat);
+
+      expect(mocks.backend.launch).toHaveBeenCalledTimes(2);
+      expect(publishedResults()).toEqual([]);
+    });
+
     it("acknowledges a redelivered request whose finished job waits to read again", async () => {
       const { handler, event } = await waitingJob();
 
