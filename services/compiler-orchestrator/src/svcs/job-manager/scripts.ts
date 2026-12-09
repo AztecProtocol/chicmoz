@@ -131,11 +131,11 @@ export const buildCompileScript = (
 // trailing newlines. The artifact and that listing are printed gzipped, in
 // base64 lines of OUTPUT_LINE_LENGTH: no log path splits or rewrites a line
 // that short, whatever the files' own lines and bytes. The check, last, holds
-// each file's sha256, which tells a complete read of the job's log from one
-// missing lines (a log store can serve a batch of a stream's events after later
-// ones), and its size, so damaged bytes are never judged too large. The listing
-// and compression run before the artifact's section is printed. POSIX and
-// BusyBox only: the k8s reader runs on Alpine.
+// a line per file, in order: its name, its sha256, which tells a complete read
+// of the job's log from one missing lines (a log store can serve a batch of a
+// stream's events after later ones), and its size, so a damaged read is never
+// judged too large. The listing and compression run before the artifact's
+// section is printed. POSIX and BusyBox only: the k8s reader runs on Alpine.
 export const buildReaderScript = (): string => {
   return `set -e
 echo "===COMMIT_HASH_START==="
@@ -183,8 +183,8 @@ echo "===SOURCES_GZIP_BASE64_START==="
 base64 -w ${OUTPUT_LINE_LENGTH} "$WORK/sources.gz"
 echo "===SOURCES_GZIP_BASE64_END==="
 echo "===READER_CHECK_START==="
-echo "\${ARTIFACT_SHA256%% *} $ARTIFACT_SIZE"
-echo "\${SOURCES_SHA256%% *} $SOURCES_SIZE"
+echo "artifact \${ARTIFACT_SHA256%% *} $ARTIFACT_SIZE"
+echo "sources \${SOURCES_SHA256%% *} $SOURCES_SIZE"
 echo "===READER_CHECK_END==="
 `;
 };

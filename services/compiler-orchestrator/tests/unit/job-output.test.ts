@@ -356,9 +356,10 @@ describe("parseJobResults of gzipped output", () => {
     const sections = {
       artifact: base64Lines(files.artifact),
       sources: base64Lines(files.listing),
-      check: [files.artifact, files.listing].map(
-        (bytes) => `${sha256(bytes)} ${bytes.length}`,
-      ),
+      check: [
+        `artifact ${sha256(files.artifact)} ${files.artifact.length}`,
+        `sources ${sha256(files.listing)} ${files.listing.length}`,
+      ],
     };
     edit(sections);
     return [
@@ -409,19 +410,30 @@ describe("parseJobResults of gzipped output", () => {
     ["missing a hash of the check", readerLog(({ check }) => check.pop())],
     [
       "whose bytes differ from the check",
-      readerLog(({ check }) => check.reverse()),
+      readerLog(({ check }) => {
+        check[0] = `artifact ${"0".repeat(64)} ${artifact.length}`;
+      }),
+    ],
+    [
+      // Read by size alone, the repeated line would make it too large.
+      "whose check lost the artifact's line and repeated the sources'",
+      readerLog(
+        ({ check }) => {
+          check[0] = check[1] ?? "";
+        },
+        {
+          artifact,
+          listing: Buffer.from(
+            `{"path":"a.nr","content":"${"x".repeat(MAX_JOB_LOG_BYTES / 2)}"}\n`,
+          ),
+        },
+      ),
     ],
     [
       "with lines joined into one longer than the reader prints",
       readerLog(({ artifact: lines }) => {
         const last = lines.pop() ?? "";
         lines.push(`${lines.pop() ?? ""}${last}`);
-      }),
-    ],
-    [
-      "with padding before the last line",
-      readerLog(({ artifact: lines }) => {
-        lines[0] = `${lines[0]?.slice(0, -1) ?? ""}=`;
       }),
     ],
     [
@@ -465,6 +477,20 @@ ${checkOf("{}", []).join("\n")}`,
     expect(() => parseJobResults(log)).toThrow(IncompleteJobOutput);
   });
 
+  it("refuses padding before the last line by its shape, before inflating", () => {
+    expect(() =>
+      parseJobResults(
+        readerLog(({ artifact: lines }) => {
+          lines[0] = `${lines[0]?.slice(0, -1) ?? ""}=`;
+        }),
+      ),
+    ).toThrow(
+      new IncompleteJobOutput(
+        "The artifact lines in compile job logs are not as the reader wrote them",
+      ),
+    );
+  });
+
   it("reads the earlier reader's block past a gzip marker that does not end at a newline", () => {
     expect(
       parseJobResults(
@@ -489,6 +515,23 @@ ${checkOf("{}", []).join("\n")}`,
       artifact,
       listing: Buffer.from(`{"path":"a.nr","content":"${content}"}\n`),
     });
+
+    expect(() => parseJobResults(log)).toThrow(JobOutputTooLarge);
+  });
+
+  it("refuses a file the reader states is 10 GB, as too large", () => {
+    const log = readerLog(({ check }) => {
+      check[0] = `artifact ${sha256(artifact)} ${10 ** 10}`;
+    });
+
+    expect(() => parseJobResults(log)).toThrow(JobOutputTooLarge);
+  });
+
+  it("refuses records of the earlier reader over the bound once escaped, as too large", () => {
+    const records = [
+      `{"path":"a.nr","content":"${"\u0001".repeat(MAX_JOB_LOG_BYTES / 5)}"}`,
+    ];
+    const log = `${COMMIT_SECTION}${ARTIFACT_SECTION}===SOURCES_START===\n${records.join("\n")}\n===SOURCES_END===\n${checkOf("{}", records).join("\n")}`;
 
     expect(() => parseJobResults(log)).toThrow(JobOutputTooLarge);
   });

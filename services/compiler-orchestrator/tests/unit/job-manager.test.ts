@@ -17,6 +17,7 @@ import {
   MAX_JOB_LOG_BYTES,
 } from "../../src/svcs/job-manager/backend.js";
 import { LOG_READ_DEADLINE_MS } from "../../src/svcs/job-manager/backends/deadline.js";
+import { OUTPUT_LINE_LENGTH } from "../../src/svcs/job-manager/job-output.js";
 import {
   buildCompileScript,
   buildReaderScript,
@@ -1331,30 +1332,43 @@ describe("job output reader", () => {
       ]);
     });
 
-    const gzipped = gzipSync("x").toString("base64");
+    /** The gzipped reader's output of an artifact and listing whose bytes are `bytes`. */
+    const gzippedReaderOutput = (artifact: Buffer, listing: Buffer) => {
+      const section = (bytes: Buffer) =>
+        gzipSync(bytes)
+          .toString("base64")
+          .match(new RegExp(`.{1,${OUTPUT_LINE_LENGTH}}`, "g")) ?? [];
+      const sha256 = (bytes: Buffer) =>
+        createHash("sha256").update(bytes).digest("hex");
+      return [
+        "===COMMIT_HASH_START===",
+        COMMIT_HASH,
+        "===COMMIT_HASH_END===",
+        "===ARTIFACT_GZIP_BASE64_START===",
+        ...section(artifact),
+        "===ARTIFACT_GZIP_BASE64_END===",
+        "===SOURCES_GZIP_BASE64_START===",
+        ...section(listing),
+        "===SOURCES_GZIP_BASE64_END===",
+        "===READER_CHECK_START===",
+        `artifact ${sha256(artifact)} ${artifact.length}`,
+        `sources ${sha256(listing)} ${listing.length}`,
+        "===READER_CHECK_END===",
+      ].join("\n");
+    };
+
     it.each([
       [
         "whose log is over the read limit",
         { readerLog: incomplete, overLimit: true },
       ],
       [
-        "whose reader states an output over the bound",
+        "whose output is over the bound once decompressed",
         {
-          readerLog: [
-            "===COMMIT_HASH_START===",
-            "a".repeat(40),
-            "===COMMIT_HASH_END===",
-            "===ARTIFACT_GZIP_BASE64_START===",
-            gzipped,
-            "===ARTIFACT_GZIP_BASE64_END===",
-            "===SOURCES_GZIP_BASE64_START===",
-            gzipped,
-            "===SOURCES_GZIP_BASE64_END===",
-            "===READER_CHECK_START===",
-            `${"0".repeat(64)} ${MAX_JOB_LOG_BYTES}`,
-            `${"0".repeat(64)} 1`,
-            "===READER_CHECK_END===",
-          ].join("\n"),
+          readerLog: gzippedReaderOutput(
+            Buffer.alloc(MAX_JOB_LOG_BYTES, " "),
+            Buffer.from(`${sourceRecord("Nargo.toml", "[package]")}\n`),
+          ),
         },
       ],
     ])("fails a job %s at once, as too large", async (_, logs: JobLogs) => {

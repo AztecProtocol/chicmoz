@@ -266,7 +266,7 @@ export class IncompleteJobOutput extends Error {
   }
 }
 
-/** A finished job's output, decompressed, is over MAX_JOB_LOG_BYTES. */
+/** A finished job's output, decompressed and escaped for parsing, is over MAX_JOB_LOG_BYTES. */
 export class JobOutputTooLarge extends Error {
   constructor(message: string) {
     super(message);
@@ -341,7 +341,8 @@ const readerCheck = (readerLog: string) => {
 
 const ARTIFACT_GZIP_START = "===ARTIFACT_GZIP_BASE64_START===";
 const BASE64_LINE = /^[A-Za-z0-9+/]+={0,2}$/;
-const CHECK_LINE = /^([0-9a-f]{64}) (\d{1,10})$/;
+const CHECK_LINE = /^(artifact|sources) [0-9a-f]{64} \d{1,15}$/;
+const CHECK_FILES = ["artifact", "sources"];
 
 /**
  * The lines up to the line `end` that `keep` keeps. Another line of the
@@ -424,16 +425,74 @@ const decodeSection = (lines: string[], size: number, name: string): Buffer => {
   return bytes;
 };
 
-/** How many control characters but newlines `bytes` hold: JSON.parse needs each escaped. */
-const controlCharacters = (bytes: Buffer): number => {
+/** A control character but LF, which JSON.parse needs escaped in a record. */
+const isControl = (unit: number) => unit < 0x20 && unit !== 0x0a;
+
+const controlBytes = (bytes: Buffer): number => {
   let count = 0;
   for (const byte of bytes) {
-    if (byte < 0x20 && byte !== 0x0a) {
+    if (isControl(byte)) {
       count++;
     }
   }
   return count;
 };
+
+const controlCharacters = (text: string): number => {
+  let count = 0;
+  for (let at = 0; at < text.length; at++) {
+    if (isControl(text.charCodeAt(at))) {
+      count++;
+    }
+  }
+  return count;
+};
+
+/** Each control character escaped for JSON.parse is five bytes more: they count toward the bound. */
+const assertWithinBoundEscaped = (size: number, controls: number) => {
+  if (size + 5 * controls > MAX_JOB_LOG_BYTES) {
+    throw new JobOutputTooLarge(
+      `The compile job's source files are over ${MAX_JOB_LOG_BYTES} bytes once escaped`,
+    );
+  }
+};
+
+const HEX_DIGITS = Buffer.from("0123456789abcdef", "latin1");
+
+/**
+ * `bytes` with each of its `controls` control characters as a JSON escape.
+ * Done on bytes, so no string of the whole listing, nor an escaped copy of
+ * one, is ever held.
+ */
+const escapeControlBytes = (bytes: Buffer, controls: number): Buffer => {
+  if (controls === 0) {
+    return bytes;
+  }
+  const escaped = Buffer.allocUnsafe(bytes.length + 5 * controls);
+  let to = 0;
+  for (const byte of bytes) {
+    if (isControl(byte)) {
+      to += escaped.write("\\u00", to, "latin1");
+      escaped[to++] = HEX_DIGITS[byte >> 4];
+      escaped[to++] = HEX_DIGITS[byte & 0xf];
+    } else {
+      escaped[to++] = byte;
+    }
+  }
+  return escaped;
+};
+
+/** The records of a listing, one per LF-terminated line, each decoded on its own. */
+function* listingRecords(listing: Buffer): Generator<string, undefined> {
+  for (let at = 0; at < listing.length; ) {
+    const end = listing.indexOf(0x0a, at);
+    const to = end === -1 ? listing.length : end;
+    if (to > at) {
+      yield listing.toString("utf8", at, to);
+    }
+    at = to + 1;
+  }
+}
 
 const sha256 = (bytes: Buffer) =>
   createHash("sha256").update(bytes).digest("hex");
@@ -462,11 +521,13 @@ const readGzipOutput = (readerLog: string, from: number) => {
     lines,
     "===READER_CHECK_END===",
     "reader's check",
+    // In the reader's order: a log path that loses one line and repeats
+    // another must not pass off one file's size as the other's.
     (line, kept) => {
       if (!CHECK_LINE.test(line)) {
         return false;
       }
-      if (kept.length === 2) {
+      if (!line.startsWith(`${CHECK_FILES[kept.length]} `)) {
         throw new IncompleteJobOutput(
           "Could not parse the reader's check from compile job logs",
         );
@@ -474,13 +535,13 @@ const readGzipOutput = (readerLog: string, from: number) => {
       return true;
     },
   );
-  if (check.length !== 2) {
+  if (check.length !== CHECK_FILES.length) {
     throw new IncompleteJobOutput(
       "Could not parse the reader's check from compile job logs",
     );
   }
-  const [artifactSha256, artifactSize] = (check[0] ?? "").split(" ");
-  const [sourcesSha256, sourcesSize] = (check[1] ?? "").split(" ");
+  const [, artifactSha256, artifactSize] = (check[0] ?? "").split(" ");
+  const [, sourcesSha256, sourcesSize] = (check[1] ?? "").split(" ");
   // The sizes the reader states decide, before anything is inflated: a read
   // the log path damaged is incomplete, never too large.
   if (Number(artifactSize) + Number(sourcesSize) > MAX_JOB_LOG_BYTES) {
@@ -508,20 +569,13 @@ const readGzipOutput = (readerLog: string, from: number) => {
       "The artifact or source records differ from what the reader wrote",
     );
   }
-  // Each escape for JSON.parse is five bytes more: they count too.
-  if (
-    artifact.length + sources.length + 5 * controlCharacters(sources) >
-    MAX_JOB_LOG_BYTES
-  ) {
-    throw new JobOutputTooLarge(
-      `The compile job's source files are over ${MAX_JOB_LOG_BYTES} bytes once escaped`,
-    );
-  }
+  const controls = controlBytes(sources);
+  assertWithinBoundEscaped(artifact.length + sources.length, controls);
 
   return {
     artifactJson: artifact.toString("utf8").trim(),
     sourceFiles: Array.from(
-      nonEmptyLines(sources.toString("utf8")),
+      listingRecords(escapeControlBytes(sources, controls)),
       parseSourceRecord,
     ),
   };
@@ -533,7 +587,8 @@ const readGzipOutput = (readerLog: string, from: number) => {
  * them as they are, which is read too. Throws IncompleteJobOutput when a section
  * or the reader's check is missing, the commit hash is not one object id, or
  * the check does not match: the log was read before all of it could be; and
- * JobOutputTooLarge when the output decompresses to more than MAX_JOB_LOG_BYTES.
+ * JobOutputTooLarge when the output, decompressed and escaped for parsing, is
+ * over MAX_JOB_LOG_BYTES.
  */
 export const parseJobResults = (
   readerLog: string,
@@ -622,6 +677,10 @@ export const parseJobResults = (
       `Read ${artifactRead.lines} of ${check.lines} artifact lines, or the artifact or source records differ from what the reader wrote`,
     );
   }
+  assertWithinBoundEscaped(
+    artifact.length + sources.length,
+    controlCharacters(sources),
+  );
 
   return {
     artifactJson: artifact.trim(),
