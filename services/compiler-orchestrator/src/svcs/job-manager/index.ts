@@ -408,9 +408,12 @@ const buildFailedJobOutput = (
 // A log store can serve a batch of a finished job's events after later ones,
 // with no documented bound on the delay: a read the reader's check finds
 // incomplete is repeated, the delay doubling up to its cap, until this long
-// after the job finished (the last read starts by then). Restart recovery
-// looks back as far.
+// after the job finished (the last read starts by then).
 export const INCOMPLETE_OUTPUT_WAIT_MS = 10 * 60_000;
+// Restart recovery looks back this much past the budget: a job left unpublished
+// at shutdown, or finished while the service was down, still gets one read and
+// a result when the restart outlasts what was left of its budget.
+export const RECOVERY_RESTART_ALLOWANCE_MS = 30 * 60_000;
 export const INCOMPLETE_OUTPUT_FIRST_DELAY_MS = 5_000;
 export const INCOMPLETE_OUTPUT_MAX_DELAY_MS = 60_000;
 
@@ -843,7 +846,9 @@ export const handleCompileRequest = async (
 
 export const recoverActiveJobs = async (): Promise<void> => {
   const recovered = await backend.recoverActiveJobs(
-    new Date(Date.now() - INCOMPLETE_OUTPUT_WAIT_MS),
+    new Date(
+      Date.now() - INCOMPLETE_OUTPUT_WAIT_MS - RECOVERY_RESTART_ALLOWANCE_MS,
+    ),
   );
   for (const state of recovered) {
     activeJobs.set(state.jobId, state);

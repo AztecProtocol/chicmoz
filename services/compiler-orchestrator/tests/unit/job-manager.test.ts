@@ -1250,17 +1250,56 @@ describe("job output reader", () => {
       expect(publishedResults()).toEqual([]);
     });
 
-    it("recovers the jobs that finished within the wait budget", async () => {
+    it("publishes a job left at shutdown with 5 s of its budget, on a start 2 minutes later", async () => {
+      const handler = await subscribedHandler();
+      const event = request();
+      await handler.cb(event, noHeartbeat);
+      mocks.backend.checkStatus.mockResolvedValue("succeeded");
+      let finishedAt: Date | undefined;
+      mocks.backend.readLogs.mockImplementation(() =>
+        Promise.resolve({
+          readerLog: incomplete,
+          // Fixed at the first read: the clock is faked from here on.
+          finishedAt: (finishedAt ??= new Date(
+            Date.now() - (jobManager?.INCOMPLETE_OUTPUT_WAIT_MS ?? 0) + 5_000,
+          )),
+        }),
+      );
+      await firstPoll();
+      await jobManager?.jobManagerService.shutdown();
+      expect(publishedResults()).toEqual([]);
+      const reads = mocks.backend.readLogs.mock.calls.length;
+
+      vi.setSystemTime(Date.now() + 2 * 60_000);
+      vi.resetModules();
       jobManager = await import("../../src/svcs/job-manager/index.js");
-      mocks.backend.recoverActiveJobs.mockResolvedValue([]);
-      const budget = jobManager.INCOMPLETE_OUTPUT_WAIT_MS;
-      const before = Date.now();
-
+      mocks.backend.recoverActiveJobs.mockImplementation((since: Date) =>
+        Promise.resolve(
+          finishedAt && finishedAt >= since
+            ? [
+                {
+                  ...event,
+                  backendJobName: `compile-${event.jobId}`,
+                  aztecVersion: "v6.0.0",
+                  compilerImage: "contract-compiler:6.0.0",
+                  createdAt: finishedAt,
+                  finished: { status: "succeeded", at: finishedAt },
+                },
+              ]
+            : [],
+        ),
+      );
       await jobManager.recoverActiveJobs();
+      jobManager.startJobPoller();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
 
-      const [since] = mocks.backend.recoverActiveJobs.mock.calls[0] as [Date];
-      expect(since.getTime()).toBeGreaterThanOrEqual(before - budget);
-      expect(since.getTime()).toBeLessThanOrEqual(Date.now() - budget);
+      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(reads + 1);
+      expect(publishedResults()).toEqual([
+        expect.objectContaining({
+          jobId: event.jobId,
+          failureStage: "INTERNAL",
+        }),
+      ]);
     });
 
     it("fails a job whose log is over the read limit at once, as too large", async () => {
