@@ -339,17 +339,49 @@ const PER_EVENT_BYTES = 26;
 // A read within MAX_JOB_LOG_BYTES needs at most about 63 pages of 10,000
 // events; more means the stream keeps handing out new tokens.
 const MAX_LOG_PAGES = 200;
-// The clients set none: a stalled call would keep its job claimed.
-const REQUEST_TIMEOUT_MS = 30_000;
+// The SDK sets no timeouts, and its request timeout only warns unless told to
+// throw and ends once headers arrive: a stalled call would keep its job
+// claimed.
+const REQUEST_HANDLER = {
+  connectionTimeout: 10_000,
+  requestTimeout: 30_000,
+  throwOnRequestTimeout: true,
+  socketTimeout: 30_000,
+};
+// One log read, every page included.
+export const LOG_READ_DEADLINE_MS = 2 * 60_000;
 
-const readLogStream = async (
-  logStreamName: string,
-): Promise<{
+type LogStreamRead = {
   text: string;
   events: number;
   pages: number;
   overLimit: boolean;
-}> => {
+};
+
+const readLogStream = async (
+  logStreamName: string,
+): Promise<LogStreamRead> => {
+  const deadline = new AbortController();
+  const timer = setTimeout(
+    () =>
+      deadline.abort(
+        new Error(
+          `Log stream ${logStreamName} took over ${LOG_READ_DEADLINE_MS} ms`,
+        ),
+      ),
+    LOG_READ_DEADLINE_MS,
+  );
+  try {
+    return await readLogPages(logStreamName, deadline.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const readLogPages = async (
+  logStreamName: string,
+  abortSignal: AbortSignal,
+): Promise<LogStreamRead> => {
   const messages: string[] = [];
   let nextToken: string | undefined;
   let pages = 0;
@@ -369,6 +401,7 @@ const readLogStream = async (
         startFromHead: true,
         nextToken,
       }),
+      { abortSignal },
     );
 
     for (const event of response.events ?? []) {
@@ -404,6 +437,12 @@ const readLogStream = async (
 const ranOutOfMemory = (handle?: BatchJobHandle): boolean =>
   handle?.containerReason?.startsWith("OutOfMemoryError") === true;
 
+// When a status call last saw the job stop, kept through failed reads.
+const stoppedAt = (state: JobState): Date | undefined => {
+  const at = jobHandles.get(state.jobId)?.stoppedAt;
+  return at === undefined ? undefined : new Date(at);
+};
+
 const readLogs = async (state: JobState): Promise<JobLogs> => {
   try {
     const described = await describeJob(state);
@@ -412,6 +451,7 @@ const readLogs = async (state: JobState): Promise<JobLogs> => {
       return {
         diagnostics: handle?.statusReason,
         outOfMemory: ranOutOfMemory(handle),
+        finishedAt: stoppedAt(state),
       };
     }
 
@@ -447,15 +487,14 @@ const readLogs = async (state: JobState): Promise<JobLogs> => {
       readerLog,
       diagnostics: diagnostics || undefined,
       outOfMemory: ranOutOfMemory(handle),
-      finishedAt:
-        handle.stoppedAt !== undefined ? new Date(handle.stoppedAt) : undefined,
+      finishedAt: stoppedAt(state),
       overLimit: overLimit || undefined,
     };
   } catch (error) {
     logger.warn(
       `Failed to read Batch job logs for jobId=${state.jobId}: ${(error as Error).message}`,
     );
-    return {};
+    return { finishedAt: stoppedAt(state) };
   }
 };
 
@@ -480,6 +519,10 @@ const getFailureReason = async (state: JobState): Promise<string> => {
   }
 };
 
+// A job that failed before it ran has no stop time.
+const stoppedAtOf = (job: { stoppedAt?: number; createdAt?: number }) =>
+  job.stoppedAt ?? job.createdAt ?? 0;
+
 const recoverActiveJobsFromBatch = async (
   finishedSince: Date,
 ): Promise<JobState[]> => {
@@ -487,8 +530,8 @@ const recoverActiveJobsFromBatch = async (
   const recoveredJobs: JobState[] = [];
 
   try {
-    const activeIds: string[] = [];
-    const finishedAt = new Map<string, number>();
+    // A job can change status between two listings.
+    const listedIds = new Set<string>();
     for (const jobStatus of [
       ...ACTIVE_JOB_STATUSES,
       ...FINISHED_JOB_STATUSES,
@@ -506,23 +549,22 @@ const recoverActiveJobsFromBatch = async (
           if (!summary.jobId || !summary.jobName?.startsWith("compile-")) {
             continue;
           }
-          if (FINISHED_JOB_STATUSES.includes(jobStatus)) {
-            // A job that failed before it ran has no stop time.
-            const stoppedAt = summary.stoppedAt ?? summary.createdAt ?? 0;
-            if (stoppedAt < finishedSince.getTime()) {
-              continue;
-            }
-            finishedAt.set(summary.jobId, stoppedAt);
+          if (
+            FINISHED_JOB_STATUSES.includes(jobStatus) &&
+            stoppedAtOf(summary) < finishedSince.getTime()
+          ) {
+            continue;
           }
-          activeIds.push(summary.jobId);
+          listedIds.add(summary.jobId);
         }
         nextToken = listed.nextToken;
       } while (nextToken);
     }
 
-    for (let i = 0; i < activeIds.length; i += 100) {
+    const ids = Array.from(listedIds);
+    for (let i = 0; i < ids.length; i += 100) {
       const described = await batchClient.send(
-        new DescribeJobsCommand({ jobs: activeIds.slice(i, i + 100) }),
+        new DescribeJobsCommand({ jobs: ids.slice(i, i + 100) }),
       );
       for (const job of described.jobs ?? []) {
         const tags = job.tags ?? {};
@@ -535,7 +577,6 @@ const recoverActiveJobsFromBatch = async (
           continue;
         }
 
-        const stoppedAt = finishedAt.get(job.jobId);
         const state: JobState = {
           jobId,
           backendJobName: job.jobName ?? `compile-${jobId}`,
@@ -545,7 +586,14 @@ const recoverActiveJobsFromBatch = async (
           aztecVersion: tags[TAG_AZTEC_VERSION] ?? "unknown-recovery",
           compilerImage: tags[TAG_COMPILER_IMAGE] ?? "unknown-recovery",
           createdAt: job.createdAt ? new Date(job.createdAt) : new Date(),
-          finishedAt: stoppedAt === undefined ? undefined : new Date(stoppedAt),
+          // Described after it was listed, so it may have finished since.
+          finished:
+            job.status === "SUCCEEDED" || job.status === "FAILED"
+              ? {
+                  status: job.status === "SUCCEEDED" ? "succeeded" : "failed",
+                  at: new Date(stoppedAtOf(job)),
+                }
+              : undefined,
         };
         jobHandles.set(jobId, { batchJobId: job.jobId });
         recoveredJobs.push(state);
@@ -582,12 +630,8 @@ export const createAwsBatchBackend = (): CompileBackend => ({
         ),
       );
     }
-    batchClient = new BatchClient({
-      requestHandler: { requestTimeout: REQUEST_TIMEOUT_MS },
-    });
-    logsClient = new CloudWatchLogsClient({
-      requestHandler: { requestTimeout: REQUEST_TIMEOUT_MS },
-    });
+    batchClient = new BatchClient({ requestHandler: REQUEST_HANDLER });
+    logsClient = new CloudWatchLogsClient({ requestHandler: REQUEST_HANDLER });
     logger.info("AWS Batch client initialized");
     return Promise.resolve();
   },

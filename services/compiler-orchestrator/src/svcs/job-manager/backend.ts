@@ -9,8 +9,8 @@ export type JobState = {
   aztecVersion: string;
   compilerImage: string;
   createdAt: Date;
-  /** Set by recovery on a job that had already finished: when the backend recorded its end. */
-  finishedAt?: Date;
+  /** Set by recovery on a job that had already finished: how and when the backend recorded its end. */
+  finished?: { status: "succeeded" | "failed"; at: Date };
 };
 
 export type JobScripts = {

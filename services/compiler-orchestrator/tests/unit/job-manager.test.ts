@@ -967,7 +967,7 @@ describe("job output reader", () => {
       expect(mocks.backend.readLogs).toHaveBeenCalledTimes(1);
       expect(publishedResults()).toEqual([]);
       expect(loggedLines()).toContainEqual(
-        expect.stringMatching(/so the next start reads it again$/),
+        expect.stringMatching(/so it is left for the next start to recover$/),
       );
     });
 
@@ -1158,12 +1158,63 @@ describe("job output reader", () => {
       expect(loggedDelays()).toEqual([5_000, 10_000, 15_000]);
     });
 
+    it("reads a recovered finished job by the status and time recovery saw, through failed reads", async () => {
+      vi.useRealTimers();
+      vi.useFakeTimers({
+        toFake: [
+          "setInterval",
+          "clearInterval",
+          "setTimeout",
+          "clearTimeout",
+          "Date",
+        ],
+      });
+      jobManager = await import("../../src/svcs/job-manager/index.js");
+      const left = 30_000;
+      const event = request();
+      mocks.backend.recoverActiveJobs.mockResolvedValue([
+        {
+          ...event,
+          backendJobName: `compile-${event.jobId}`,
+          aztecVersion: "v6.0.0",
+          compilerImage: "contract-compiler:6.0.0",
+          createdAt: new Date(),
+          finished: {
+            status: "succeeded",
+            // As much budget left as `left` when the first poll reads it.
+            at: new Date(
+              Date.now() +
+                POLL_INTERVAL_MS -
+                jobManager.INCOMPLETE_OUTPUT_WAIT_MS +
+                left,
+            ),
+          },
+        },
+      ]);
+      await jobManager.recoverActiveJobs();
+      mocks.backend.checkStatus.mockResolvedValue("failed");
+      // Every read fails, so no read gives a finish time.
+      mocks.backend.readLogs.mockResolvedValue({});
+
+      jobManager.startJobPoller();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS + left);
+
+      expect(mocks.backend.checkStatus).not.toHaveBeenCalled();
+      expect(publishedResults()).toEqual([
+        expect.objectContaining({
+          jobId: event.jobId,
+          failureStage: "INTERNAL",
+        }),
+      ]);
+      expect(loggedDelays()).toEqual([5_000, 10_000, 15_000]);
+    });
+
     it("starts a new job while recovered finished jobs wait for a poll", async () => {
       const handler = await subscribedHandler();
       mocks.backend.recoverActiveJobs.mockResolvedValue(
         ["a", "b", "c"].map((jobId) => ({
           jobId,
-          finishedAt: new Date(),
+          finished: { status: "succeeded", at: new Date() },
         })),
       );
       await jobManager?.recoverActiveJobs();

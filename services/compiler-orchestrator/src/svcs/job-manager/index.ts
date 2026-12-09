@@ -415,8 +415,8 @@ export const INCOMPLETE_OUTPUT_MAX_DELAY_MS = 60_000;
 
 // Aborted on shutdown: a completion still waiting to read again reads once
 // more, at once. It publishes a complete read before the message bus closes,
-// and leaves an incomplete one to the next start, which recovers the job. Each
-// poll keeps the signal it started with.
+// and leaves an incomplete one to the next start, which recovers the job while
+// the backend keeps it. Each poll keeps the signal it started with.
 let stopping = new AbortController();
 
 // How long shutdown waits for polls under way: a backend read or publication
@@ -448,7 +448,7 @@ const handleJobCompletion = async (
   // The earliest finish time the backend gave, else this first read's.
   let finishedAt = Math.min(
     Date.now(),
-    state.finishedAt?.getTime() ?? Date.now(),
+    state.finished?.at.getTime() ?? Date.now(),
   );
   try {
     let results: ReturnType<typeof parseJobResults> | undefined;
@@ -477,7 +477,7 @@ const handleJobCompletion = async (
         }
         if (stop.aborted) {
           logger.warn(
-            `Incomplete output for jobId=${state.jobId} ${progress} (${e.message}); shutting down, so the next start reads it again`,
+            `Incomplete output for jobId=${state.jobId} ${progress} (${e.message}); shutting down, so it is left for the next start to recover`,
           );
           return;
         }
@@ -629,7 +629,8 @@ const pollActiveJobs = async (stop: AbortSignal): Promise<void> => {
     ) {
       continue;
     }
-    const status = await backend.checkStatus(state);
+    const status =
+      state.finished?.status ?? (await backend.checkStatus(state));
 
     if (status === "succeeded") {
       await finish(state, stop, handleJobCompletion);
@@ -709,8 +710,7 @@ export const handleCompileRequest = async (
   // A finishing job's compile is over: it only waits for its log. So is a job
   // recovered after it finished, before a poll claims it.
   const compiling = Array.from(activeJobs.values()).filter(
-    ({ jobId, finishedAt }) =>
-      !finishingJobs.has(jobId) && finishedAt === undefined,
+    ({ jobId, finished }) => !finishingJobs.has(jobId) && !finished,
   ).length;
   if (compiling >= MAX_CONCURRENT_JOBS) {
     logger.warn(

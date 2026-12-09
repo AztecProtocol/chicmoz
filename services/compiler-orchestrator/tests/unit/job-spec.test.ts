@@ -25,6 +25,7 @@ import {
 } from "../../src/svcs/job-manager/backend.js";
 import {
   BATCH_OVERRIDES_LIMIT,
+  LOG_READ_DEADLINE_MS,
   createAwsBatchBackend,
 } from "../../src/svcs/job-manager/backends/aws-batch.js";
 import { createK8sBackend } from "../../src/svcs/job-manager/backends/k8s.js";
@@ -53,6 +54,7 @@ const mocks = vi.hoisted(() => {
     readNamespacedPodLog: vi.fn(),
     batchSend: vi.fn(),
     logsSend: vi.fn(),
+    awsClientConfigs: [] as unknown[],
     logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
   };
 });
@@ -80,6 +82,9 @@ vi.mock("@aws-sdk/client-batch", () => {
   }
   return {
     BatchClient: class {
+      constructor(config: unknown) {
+        mocks.awsClientConfigs.push(config);
+      }
       send = mocks.batchSend;
     },
     DescribeJobDefinitionsCommand: class DescribeJobDefinitionsCommand extends Command {},
@@ -91,6 +96,9 @@ vi.mock("@aws-sdk/client-batch", () => {
 });
 vi.mock("@aws-sdk/client-cloudwatch-logs", () => ({
   CloudWatchLogsClient: class {
+    constructor(config: unknown) {
+      mocks.awsClientConfigs.push(config);
+    }
     send = mocks.logsSend;
   },
   GetLogEventsCommand: class {},
@@ -648,6 +656,60 @@ describe("job log size", () => {
     expect(mocks.logsSend).toHaveBeenCalledTimes(200);
   });
 
+  it("ends a stalled Batch read at its deadline, keeping the job's stop time", async () => {
+    const stoppedAt = Date.UTC(2026, 0, 1, 12);
+    stubBatch({
+      DescribeJobsCommand: {
+        jobs: [
+          {
+            status: "SUCCEEDED",
+            stoppedAt,
+            container: { logStreamName: "stream" },
+          },
+        ],
+      },
+    });
+    mocks.logsSend
+      .mockReset()
+      .mockImplementation(
+        (_command: unknown, { abortSignal }: { abortSignal: AbortSignal }) =>
+          new Promise((_resolve, reject) =>
+            abortSignal.addEventListener("abort", () =>
+              reject(abortSignal.reason as Error),
+            ),
+          ),
+      );
+    mocks.awsClientConfigs.length = 0;
+    const backend = createAwsBatchBackend();
+    await backend.init();
+    const state = jobState();
+    await backend.launch(state, scripts, running);
+
+    vi.useFakeTimers();
+    try {
+      const read = backend.readLogs(state);
+      await vi.advanceTimersByTimeAsync(LOG_READ_DEADLINE_MS);
+      expect(await read).toEqual({ finishedAt: new Date(stoppedAt) });
+    } finally {
+      vi.useRealTimers();
+    }
+    // Each call is bounded too: the SDK's request timeout alone only warns.
+    expect(mocks.awsClientConfigs).toHaveLength(2);
+    for (const config of mocks.awsClientConfigs) {
+      const { requestHandler } = config as {
+        requestHandler: Record<string, unknown>;
+      };
+      expect(requestHandler.throwOnRequestTimeout).toBe(true);
+      for (const timeout of [
+        "connectionTimeout",
+        "requestTimeout",
+        "socketTimeout",
+      ]) {
+        expect(Number(requestHandler[timeout])).toBeGreaterThan(0);
+      }
+    }
+  });
+
   it("flags only a Kubernetes reader log over the limit, asking for a little more", async () => {
     mocks.listNamespacedPod.mockResolvedValue({
       items: [{ metadata: { name: "compile-pod" } }],
@@ -678,11 +740,14 @@ describe("restart recovery", () => {
   const before = since.getTime() - 1;
 
   it("recovers the Batch jobs still active and those that finished since, on this network", async () => {
-    const summaries: Record<
-      string,
-      { jobId: string; stoppedAt?: number; createdAt?: number }[]
-    > = {
-      RUNNING: [{ jobId: "running" }],
+    type Summary = { jobId: string; stoppedAt?: number; createdAt?: number };
+    const listed: Record<string, Summary[]> = {
+      // "succeeded-since" finished between the two listings.
+      RUNNING: [
+        { jobId: "running" },
+        { jobId: "finishing" },
+        { jobId: "succeeded-since" },
+      ],
       SUCCEEDED: [
         { jobId: "succeeded-since", stoppedAt: since.getTime() },
         { jobId: "succeeded-before", stoppedAt: before },
@@ -694,6 +759,15 @@ describe("restart recovery", () => {
         { jobId: "failed-unstarted", createdAt: since.getTime() + 2 },
       ],
     };
+    // "finishing" finished after it was listed, before it was described.
+    const details: Record<string, Record<string, unknown>> = {
+      running: { status: "RUNNING" },
+      finishing: { status: "SUCCEEDED", stoppedAt: since.getTime() + 3 },
+      "succeeded-since": { status: "SUCCEEDED", stoppedAt: since.getTime() },
+      "failed-since": { status: "FAILED", stoppedAt: since.getTime() + 1 },
+      "failed-unstarted": { status: "FAILED", createdAt: since.getTime() + 2 },
+    };
+    const described: string[] = [];
     mocks.batchSend
       .mockReset()
       .mockImplementation(
@@ -703,19 +777,18 @@ describe("restart recovery", () => {
         }) => {
           if (command.constructor.name === "ListJobsCommand") {
             return Promise.resolve({
-              jobSummaryList: (
-                summaries[command.input.jobStatus ?? ""] ?? []
-              ).map((summary) => ({
-                ...summary,
-                jobName: `compile-${summary.jobId}`,
-              })),
+              jobSummaryList: (listed[command.input.jobStatus ?? ""] ?? []).map(
+                (summary) => ({ ...summary, jobName: `compile-${summary.jobId}` }),
+              ),
             });
           }
+          described.push(...(command.input.jobs ?? []));
           return Promise.resolve({
             jobs: (command.input.jobs ?? []).map((id) => ({
               jobId: id,
               jobName: `compile-${id}`,
               tags: { "chicmoz-job-id": id, "chicmoz-l2-network": "sandbox" },
+              ...details[id],
             })),
           });
         },
@@ -725,23 +798,25 @@ describe("restart recovery", () => {
 
     const recovered = await backend.recoverActiveJobs(since);
 
+    expect(described.length).toBe(new Set(described).size);
     expect(
       Object.fromEntries(
-        recovered.map(({ jobId, finishedAt }) => [
+        recovered.map(({ jobId, finished }) => [
           jobId,
-          finishedAt?.getTime(),
+          finished && [finished.status, finished.at.getTime()],
         ]),
       ),
     ).toEqual({
       running: undefined,
-      "succeeded-since": since.getTime(),
-      "failed-since": since.getTime() + 1,
-      "failed-unstarted": since.getTime() + 2,
+      finishing: ["succeeded", since.getTime() + 3],
+      "succeeded-since": ["succeeded", since.getTime()],
+      "failed-since": ["failed", since.getTime() + 1],
+      "failed-unstarted": ["failed", since.getTime() + 2],
     });
   });
 
   it("recovers the Kubernetes jobs still active and those that finished since", async () => {
-    const job = (name: string, finishedAt?: number) => ({
+    const job = (name: string, type?: string, finishedAt?: number) => ({
       metadata: { name, labels: { "chicmoz-job-id": name } },
       status: {
         conditions:
@@ -749,7 +824,7 @@ describe("restart recovery", () => {
             ? []
             : [
                 {
-                  type: "Complete",
+                  type,
                   status: "True",
                   lastTransitionTime: new Date(finishedAt),
                 },
@@ -759,8 +834,9 @@ describe("restart recovery", () => {
     mocks.listNamespacedJob.mockResolvedValue({
       items: [
         job("running"),
-        job("finished-since", since.getTime()),
-        job("finished-before", before),
+        job("complete-since", "Complete", since.getTime()),
+        job("failed-since", "Failed", since.getTime() + 1),
+        job("complete-before", "Complete", before),
       ],
     });
     const backend = createK8sBackend();
@@ -768,9 +844,18 @@ describe("restart recovery", () => {
 
     const recovered = await backend.recoverActiveJobs(since);
 
-    expect(recovered.map(({ jobId }) => jobId).sort()).toEqual(
-      ["finished-since", "running"].sort(),
-    );
+    expect(
+      Object.fromEntries(
+        recovered.map(({ jobId, finished }) => [
+          jobId,
+          finished && [finished.status, finished.at.getTime()],
+        ]),
+      ),
+    ).toEqual({
+      running: undefined,
+      "complete-since": ["succeeded", since.getTime()],
+      "failed-since": ["failed", since.getTime() + 1],
+    });
   });
 });
 

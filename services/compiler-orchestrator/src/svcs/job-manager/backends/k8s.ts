@@ -383,17 +383,22 @@ const recoverActiveJobsFromK8s = async (
         continue;
       }
 
-      const finished = (job.status?.conditions ?? []).find(
+      // The same conditions checkJobStatus reads.
+      const terminal = (job.status?.conditions ?? []).find(
         (c: k8s.V1JobCondition) =>
           (c.type === "Complete" || c.type === "Failed") && c.status === "True",
       );
-      const finishedBefore =
-        finished !== undefined &&
-        (finished.lastTransitionTime === undefined ||
-          new Date(finished.lastTransitionTime) < finishedSince);
+      const finished = terminal?.lastTransitionTime
+        ? {
+            status:
+              terminal.type === "Complete"
+                ? ("succeeded" as const)
+                : ("failed" as const),
+            at: new Date(terminal.lastTransitionTime),
+          }
+        : undefined;
 
-      if (!finishedBefore) {
-        const finishedAt = finished?.lastTransitionTime;
+      if (terminal === undefined || (finished && finished.at >= finishedSince)) {
         const annotations = job.metadata?.annotations ?? {};
         const state: JobState = {
           jobId,
@@ -409,7 +414,7 @@ const recoverActiveJobsFromK8s = async (
           createdAt: job.metadata?.creationTimestamp
             ? new Date(job.metadata.creationTimestamp)
             : new Date(),
-          finishedAt: finishedAt ? new Date(finishedAt) : undefined,
+          finished,
         };
         recoveredJobs.push(state);
         recovered++;
