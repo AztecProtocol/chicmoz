@@ -527,11 +527,15 @@ ${checkOf("{}", []).join("\n")}`,
     expect(() => parseJobResults(log)).toThrow(JobOutputTooLarge);
   });
 
-  it("refuses records of the earlier reader over the bound once escaped, as too large", () => {
-    const records = [
-      `{"path":"a.nr","content":"${"\u0001".repeat(MAX_JOB_LOG_BYTES / 5)}"}`,
-    ];
-    const log = `${COMMIT_SECTION}${ARTIFACT_SECTION}===SOURCES_START===\n${records.join("\n")}\n===SOURCES_END===\n${checkOf("{}", records).join("\n")}`;
+  it.each([
+    ["once escaped", "\u0001".repeat(MAX_JOB_LOG_BYTES / 5)],
+    // Half the bound in characters, over it in UTF-8 bytes.
+    ["in UTF-8 bytes", "ж".repeat(MAX_JOB_LOG_BYTES / 2 + 1)],
+  ])("refuses records of the earlier reader over the bound %s, as too large", (_, content) => {
+    const records = [`{"path":"a.nr","content":"${content}"}`];
+    // The earlier reader hashed the ASCII characters only.
+    const ascii = records.map((record) => record.replace(/\P{ASCII}/gu, ""));
+    const log = `${COMMIT_SECTION}${ARTIFACT_SECTION}===SOURCES_START===\n${records.join("\n")}\n===SOURCES_END===\n${checkOf("{}", ascii).join("\n")}`;
 
     expect(() => parseJobResults(log)).toThrow(JobOutputTooLarge);
   });

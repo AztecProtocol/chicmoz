@@ -133,9 +133,10 @@ export const buildCompileScript = (
 // that short, whatever the files' own lines and bytes. The check, last, holds
 // a line per file, in order: its name, its sha256, which tells a complete read
 // of the job's log from one missing lines (a log store can serve a batch of a
-// stream's events after later ones), and its size, so a damaged read is never
-// judged too large. The listing and compression run before the artifact's
-// section is printed. POSIX and BusyBox only: the k8s reader runs on Alpine.
+// stream's events after later ones), and its size, so a read that lost or
+// repeated lines is never judged too large. The listing and compression run
+// before the artifact's section is printed. POSIX and BusyBox only: the k8s
+// reader runs on Alpine.
 export const buildReaderScript = (): string => {
   return `set -e
 echo "===COMMIT_HASH_START==="

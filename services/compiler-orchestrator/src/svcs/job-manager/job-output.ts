@@ -543,7 +543,7 @@ const readGzipOutput = (readerLog: string, from: number) => {
   const [, artifactSha256, artifactSize] = (check[0] ?? "").split(" ");
   const [, sourcesSha256, sourcesSize] = (check[1] ?? "").split(" ");
   // The sizes the reader states decide, before anything is inflated: a read
-  // the log path damaged is incomplete, never too large.
+  // that lost or repeated lines is incomplete, never too large.
   if (Number(artifactSize) + Number(sourcesSize) > MAX_JOB_LOG_BYTES) {
     throw new JobOutputTooLarge(
       `The compile job's output is over ${MAX_JOB_LOG_BYTES} bytes`,
@@ -678,7 +678,7 @@ export const parseJobResults = (
     );
   }
   assertWithinBoundEscaped(
-    artifact.length + sources.length,
+    Buffer.byteLength(artifact) + Buffer.byteLength(sources),
     controlCharacters(sources),
   );
 
