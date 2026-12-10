@@ -1288,6 +1288,20 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
     );
     // Over 256 KiB on one line once listed.
     const longSource = "fn f() {} // 😀\r\n".repeat(16_000);
+    // Quotes, backslashes, line breaks, control characters and bytes that
+    // are not valid UTF-8: the bytes an escaping step can get wrong.
+    const awkward = (text: string) =>
+      Buffer.concat([
+        Buffer.from(`${text} "a\\"b\\\\c" \\n\r\n\t\u0000\u0001\u001b\u007f\n`),
+        Buffer.from([0xff, 0xc3, 0x28, 0x80]),
+        Buffer.from(` "\\\n\n\\`),
+      ]);
+    const awkwardSource = awkward("fn main() {}");
+    const awkwardLicence = awkward("Licence");
+    const awkwardOutput = mkdtempSync(join(tmpdir(), "reader-output-"));
+    // U+0085 and U+2028: not ASCII controls, but [[:cntrl:]] in a UTF-8 locale.
+    const unicodeName = "src/next\u0085line\u2028separator.nr";
+    const unicodeNameOutput = mkdtempSync(join(tmpdir(), "reader-output-"));
 
     beforeAll(() => {
       mkdirSync(join(output, "artifact"));
@@ -1298,40 +1312,102 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
         readFileSync(artifactFile),
       );
       writeFileSync(join(output, "source", "long.nr"), longSource);
+
+      mkdirSync(join(awkwardOutput, "artifact"));
+      mkdirSync(join(awkwardOutput, "source", "src"), { recursive: true });
+      mkdirSync(join(awkwardOutput, "licences"));
+      writeFileSync(join(awkwardOutput, "commit_hash"), `${"c".repeat(40)}\n`);
+      writeFileSync(join(awkwardOutput, "artifact", "artifact.json"), "{}");
+      writeFileSync(join(awkwardOutput, "source", "Nargo.toml"), "");
+      writeFileSync(
+        join(awkwardOutput, "source", "src", "main.nr"),
+        awkwardSource,
+      );
+      writeFileSync(join(awkwardOutput, "licences", "LICENSE"), awkwardLicence);
+
+      mkdirSync(join(unicodeNameOutput, "artifact"));
+      mkdirSync(join(unicodeNameOutput, "source", "src"), { recursive: true });
+      writeFileSync(
+        join(unicodeNameOutput, "commit_hash"),
+        `${"c".repeat(40)}\n`,
+      );
+      writeFileSync(join(unicodeNameOutput, "artifact", "artifact.json"), "{}");
+      writeFileSync(join(unicodeNameOutput, "source", unicodeName), "x");
     });
 
     afterAll(() => {
       rmSync(output, { recursive: true, force: true });
+      rmSync(awkwardOutput, { recursive: true, force: true });
+      rmSync(unicodeNameOutput, { recursive: true, force: true });
     });
+
+    // Read-only, as the k8s reader mounts the job's output.
+    const runReader = (image: string, outputDir: string) => {
+      const run = docker([
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--volume",
+        `${outputDir}:/output:ro`,
+        "--entrypoint",
+        "/bin/sh",
+        image,
+        "-c",
+        buildReaderScript(),
+      ]);
+      expect(run.status, run.stderr).toBe(0);
+      return run.stdout;
+    };
 
     it.each(READER_IMAGES)(
       "prints ExplorerShowcase and a long source in short lines in %s",
       (image) => {
-        // Read-only, as the k8s reader mounts the job's output.
-        const run = docker([
-          "run",
-          "--rm",
-          "--network",
-          "none",
-          "--volume",
-          `${output}:/output:ro`,
-          "--entrypoint",
-          "/bin/sh",
-          image,
-          "-c",
-          buildReaderScript(),
-        ]);
-        expect(run.status, run.stderr).toBe(0);
+        const stdout = runReader(image, output);
 
         // No line a log path would split, whatever the files' own lines.
         expect(
-          Math.max(...run.stdout.split("\n").map((line) => line.length)),
+          Math.max(...stdout.split("\n").map((line) => line.length)),
         ).toBeLessThanOrEqual(OUTPUT_LINE_LENGTH);
-        expect(parseJobResults(run.stdout)).toEqual({
+        expect(parseJobResults(stdout)).toEqual({
           commitHash: "c".repeat(40),
           artifactJson: readFileSync(artifactFile, "utf8").trim(),
           sourceFiles: [{ path: "long.nr", content: longSource }],
         });
+      },
+      120_000,
+    );
+
+    // Each file's text is its exact bytes decoded as UTF-8: a byte that is
+    // not valid UTF-8 comes back as U+FFFD, every other byte as it is. In both
+    // images, as only the images' own tools show how they treat these bytes.
+    it.each(READER_IMAGES)(
+      "records a file that is not valid UTF-8 byte for byte in %s",
+      (image) => {
+        expect(parseJobResults(runReader(image, awkwardOutput))).toEqual({
+          commitHash: "c".repeat(40),
+          artifactJson: "{}",
+          sourceFiles: [
+            { path: "Nargo.toml", content: "" },
+            { path: "src/main.nr", content: awkwardSource.toString("utf8") },
+            {
+              path: "__repo_root__/LICENSE",
+              content: awkwardLicence.toString("utf8"),
+            },
+          ],
+        });
+      },
+      120_000,
+    );
+
+    // The path checks must refuse the same names in both images, whatever
+    // locale each defaults to.
+    it.each(READER_IMAGES)(
+      "lists a source whose name holds a Unicode control character in %s",
+      (image) => {
+        expect(
+          parseJobResults(runReader(image, unicodeNameOutput)).sourceFiles,
+        ).toEqual([{ path: unicodeName, content: "x" }]);
       },
       120_000,
     );

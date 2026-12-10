@@ -231,18 +231,34 @@ const escapeControlCharacters = (text: string): string => {
   return escaped;
 };
 
-const sourceRecordSchema = z.object({
-  path: z.string().min(1),
-  content: z.string(),
-});
+// Strict, so a record holding both contents matches neither.
+const sourceRecordSchema = z.union([
+  z.strictObject({
+    path: z.string().min(1),
+    content: z.string(),
+  }),
+  z
+    .strictObject({
+      path: z.string().min(1),
+      contentBase64: z
+        .string()
+        .regex(/^[A-Za-z0-9+/]*={0,2}$/)
+        .refine((base64) => base64.length % 4 === 0),
+    })
+    .transform(({ path, contentBase64 }) => ({
+      path,
+      content: Buffer.from(contentBase64, "base64").toString("utf8"),
+    })),
+]);
 
 /**
- * One reader-script line. The script escapes only backslashes, double quotes
- * and newlines; JSON forbids the other control characters raw.
+ * One reader-script line. The reader gives the content in base64; the earlier
+ * one escaped only backslashes, double quotes and newlines, and JSON forbids
+ * the other control characters raw.
  */
 const parseSourceRecord = (
   line: string,
-): z.infer<typeof sourceRecordSchema> => {
+): z.output<typeof sourceRecordSchema> => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(escapeControlCharacters(line));
