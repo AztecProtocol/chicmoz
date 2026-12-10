@@ -5,7 +5,14 @@ export type JobState = {
   version: number;
   githubUrl: string;
   gitRef?: string;
+  /** Repository-relative real path of the compile directory, or undefined for the repository root. */
   subPath?: string;
+  /**
+   * The commit the orchestrator resolved from the request, which the job checks
+   * out and whose sources a success publishes. Absent on a job recovered
+   * without one, launched by an earlier version: it is failed as internal.
+   */
+  commitHash?: string;
   aztecVersion: string;
   compilerImage: string;
   createdAt: Date;
@@ -14,14 +21,23 @@ export type JobState = {
   /**
    * Drawn for each launch and given to the reader alone: each of the reader's
    * marker lines carries it, and only lines carrying it are read as markers.
-   * Absent on a job an earlier version launched, whose output is read as it
-   * was then.
+   * Absent on a job an earlier version launched: it is failed as internal.
    */
   readerNonce?: string;
 };
 
-/** The environment variable that carries JobState.readerNonce to the reader. */
+/** The environment variables that carry JobState.readerNonce to the reader, and commitHash and subPath to the compile. */
 export const READER_NONCE_ENV = "READER_NONCE";
+export const GIT_COMMIT_ENV = "GIT_COMMIT";
+export const SUB_PATH_ENV = "SUB_PATH";
+
+/** The non-empty value of `name` in a container's recorded environment. */
+export const valueOf = (
+  environment: { name?: string; value?: string }[],
+  name: string,
+): string | undefined =>
+  environment.find((variable) => variable.name === name && variable.value)
+    ?.value;
 
 export type JobScripts = {
   compileScript: string;
@@ -70,7 +86,8 @@ export interface CompileBackend {
   checkStatus(state: JobState): Promise<"running" | "succeeded" | "failed">;
   /**
    * Raw logs after the job reached a terminal state. On success, readerLog
-   * holds the reader's output, its markers carrying the job's readerNonce.
+   * holds the reader's printed artifact, its markers carrying the job's
+   * readerNonce.
    */
   readLogs(state: JobState): Promise<JobLogs>;
   /** Human-readable failure reason; the literal "timeout" on deadline kills. */

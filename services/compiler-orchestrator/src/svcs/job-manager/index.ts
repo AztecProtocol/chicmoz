@@ -38,7 +38,7 @@ import {
   detectFailureStage,
   IncompleteJobOutput,
   JobOutputTooLarge,
-  parseJobResults,
+  parseArtifactLog,
 } from "./job-output.js";
 import {
   extractAztecVersionFromNargoToml,
@@ -46,6 +46,12 @@ import {
 } from "./manifest.js";
 import { jobName } from "./naming.js";
 import { buildCompileScript, buildReaderScript } from "./scripts.js";
+import {
+  CommitUnavailable,
+  GIT_COMMAND_TIMEOUT_MS,
+  listSourcesAt,
+  SourceListingRefused,
+} from "./source-listing.js";
 
 const backend: CompileBackend =
   EXECUTION_BACKEND === "aws-batch"
@@ -57,7 +63,6 @@ const backend: CompileBackend =
 const activeJobs = new Map<string, JobState>();
 
 const MAX_COMPILE_OUTPUT_CHARS = 16 * 1024;
-const GIT_COMMAND_TIMEOUT_MS = 30_000;
 const execFileAsync = promisify(execFile);
 
 // --- Helpers ---
@@ -272,10 +277,18 @@ const readManifest = async (
   }
 };
 
+type ResolvedInputs = {
+  aztecVersion: string;
+  compilerImage: string;
+  commitHash: string;
+  /** The sub-path's real path relative to the checkout's, undefined for its root. */
+  subPath?: string;
+};
+
 const resolveCompileInputs = async (
   event: CompileSourceRequestEvent,
   signal: AbortSignal,
-): Promise<{ aztecVersion: string; compilerImage: string }> => {
+): Promise<ResolvedInputs> => {
   if (event.gitRef && !isValidGitRef(event.gitRef)) {
     throw createResolveCompileInputsError(
       "INPUT_VALIDATION",
@@ -318,7 +331,25 @@ const resolveCompileInputs = async (
       }
     }
 
+    const commitHash = (
+      await runGit(["rev-parse", "HEAD"], signal, tempDir)
+    ).stdout.trim();
+    // Only SHA-1 object ids: the job and the listing compare 40 characters.
+    if (!/^[0-9a-f]{40}$/.test(commitHash)) {
+      throw createResolveCompileInputsError(
+        "CHECKOUT",
+        "Only repositories with SHA-1 commit ids are supported",
+      );
+    }
+
     const repoPath = await enterSubPath(tempDir, event.subPath);
+    // Its real path: the listing reads the commit's tree, where a link in the
+    // path does not resolve.
+    const subPath =
+      path.relative(await realpath(tempDir), repoPath) || undefined;
+    if (subPath !== undefined && !isValidSubPath(subPath)) {
+      throw cannotEnter(event.subPath ?? subPath);
+    }
     const nargoPath = path.join(repoPath, "Nargo.toml");
 
     let nargoToml: string;
@@ -350,7 +381,7 @@ const resolveCompileInputs = async (
 
     const compilerImage = buildCompilerImage(aztecVersion);
 
-    return { aztecVersion, compilerImage };
+    return { aztecVersion, compilerImage, commitHash, subPath };
   } finally {
     // Logged only: a leftover checkout must not change the request's outcome.
     await rm(tempDir, {
@@ -428,9 +459,10 @@ export const INCOMPLETE_OUTPUT_MAX_DELAY_MS = 60_000;
 // and leaves an incomplete one to the next start, which recovers the job while
 // the backend keeps it. Each poll keeps the signal it started with.
 let stopping = new AbortController();
-// Set once shutdown stops waiting for polls: the message bus closes next, so a
-// job whose turn comes after that is left for the next start.
-let drainEnded = false;
+// Aborted once shutdown stops waiting for polls: the message bus closes next,
+// so a job whose turn comes after that, or whose sources are still being
+// listed, is left for the next start.
+let drainEnd = new AbortController();
 
 // How long shutdown waits for polls under way: a backend read or publication
 // can stall, and the message bus must still close before the process is killed.
@@ -466,14 +498,14 @@ const takeLogTurn = async (): Promise<() => void> => {
   return () => turn.resolve();
 };
 
-/** Whether shutdown stopped waiting for polls before this job's turn came. */
+/** Whether shutdown stopped waiting for polls before this job was published. */
 const leftAfterDrain = (state: JobState): boolean => {
-  if (drainEnded) {
+  if (drainEnd.signal.aborted) {
     logger.warn(
-      `Shut down before jobId=${state.jobId} was read; it is left for the next start to recover`,
+      `Shut down before jobId=${state.jobId} was published; it is left for the next start to recover`,
     );
   }
-  return drainEnded;
+  return drainEnd.signal.aborted;
 };
 
 /** The earlier of `time` and `backendTime`, which may be missing or invalid. */
@@ -484,35 +516,74 @@ const earliest = (time: number, backendTime?: Date): number => {
     : time;
 };
 
+/** Publishes a failure for a job that succeeded but whose result could not be read or published. */
+const publishCompletionFailure = async (
+  state: JobState,
+  failureStage: SourceVerificationFailureStage,
+  compileOutput: string,
+): Promise<void> => {
+  try {
+    await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
+      jobId: state.jobId,
+      contractClassId: state.contractClassId,
+      version: state.version,
+      status: "compilation_failed",
+      aztecVersion: state.aztecVersion,
+      error: summarizeFailure(failureStage),
+      failureStage,
+      compileOutput,
+    });
+  } catch (publishError) {
+    logger.error(
+      `Failed to publish failure result for jobId=${state.jobId}: ${(publishError as Error).message}`,
+    );
+  }
+};
+
 const handleJobCompletion = async (
   state: JobState,
   stop: AbortSignal,
 ): Promise<void> => {
   logger.info(`Job completed successfully: ${state.backendJobName}`);
 
-  let logs: JobLogs = {};
+  const { commitHash, readerNonce } = state;
   // The earliest finish time the backend gave, else when its handling began.
   let finishedAt = earliest(Date.now(), state.finished?.at);
   // Held from each read until it is waited on again or its result published.
   let releaseTurn: (() => void) | undefined;
   try {
-    let results: ReturnType<typeof parseJobResults> | undefined;
-    for (let read = 1; results === undefined; read++) {
+    if (commitHash === undefined || readerNonce === undefined) {
+      releaseTurn = await takeLogTurn();
+      logger.error(
+        `jobId=${state.jobId} has no pinned commit or reader nonce, so an earlier version launched it; failing it as internal`,
+      );
+      if (!leftAfterDrain(state)) {
+        await publishCompletionFailure(
+          state,
+          "INTERNAL",
+          internalFailureOutput(state.jobId),
+        );
+      }
+      return;
+    }
+
+    let artifact: Buffer | undefined;
+    for (let read = 1; artifact === undefined; read++) {
       releaseTurn = await takeLogTurn();
       if (leftAfterDrain(state)) {
         return;
       }
-      logs = await backend.readLogs(state);
+      const logs = await backend.readLogs(state);
       finishedAt = earliest(finishedAt, logs.finishedAt);
       const progress = `on read ${read}, ${Math.round((Date.now() - finishedAt) / 1000)} s after the job finished`;
       if (logs.overLimit) {
-        throw new Error(`Output over ${MAX_JOB_LOG_BYTES} bytes ${progress}`);
+        throw new JobOutputTooLarge(
+          `Output over ${MAX_JOB_LOG_BYTES} bytes ${progress}`,
+        );
       }
       try {
-        results = parseJobResults(logs.readerLog ?? "", state.readerNonce);
-        logger.info(
-          `Read complete output for jobId=${state.jobId} ${progress}`,
-        );
+        artifact = parseArtifactLog(logs.readerLog ?? "", readerNonce);
+        logger.info(`Read the artifact of jobId=${state.jobId} ${progress}`);
       } catch (e) {
         if (!(e instanceof IncompleteJobOutput)) {
           throw e;
@@ -536,12 +607,22 @@ const handleJobCompletion = async (
           `Incomplete output for jobId=${state.jobId} ${progress} (${e.message}); reading it again in ${delay} ms`,
         );
         // Not held through the wait: a log can be megabytes.
-        logs = {};
         releaseTurn();
         await wait(delay, stop);
       }
     }
-    const { artifactJson, sourceFiles, commitHash } = results;
+
+    const sourceFiles = await listSourcesAt({
+      githubUrl: state.githubUrl,
+      commitHash,
+      subPath: state.subPath,
+      budgetBytes: MAX_JOB_LOG_BYTES - artifact.length,
+      signal: drainEnd.signal,
+    });
+    if (leftAfterDrain(state)) {
+      return;
+    }
+    const artifactJson = artifact.toString("utf8").trim();
 
     await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
       jobId: state.jobId,
@@ -555,45 +636,36 @@ const handleJobCompletion = async (
     });
 
     logger.info(
-      `Published success result for jobId=${state.jobId}: artifact ${artifactJson.length} characters, sha256 ${createHash("sha256").update(artifactJson).digest("hex").slice(0, 16)}`,
+      `Published success result for jobId=${state.jobId}: commit ${commitHash}, ${sourceFiles.length} source files, artifact ${artifactJson.length} characters, sha256 ${createHash("sha256").update(artifactJson).digest("hex").slice(0, 16)}`,
     );
   } catch (e) {
+    if (leftAfterDrain(state)) {
+      return;
+    }
     logger.error(
-      `Failed to read artifact for jobId=${state.jobId}: ${(e as Error).message}`,
+      `Failed to publish the result of jobId=${state.jobId}: ${(e as Error).message}`,
     );
-
-    const tooLarge = logs.overLimit === true || e instanceof JobOutputTooLarge;
-    // A log that stayed incomplete is this service's failure, not the job's.
-    const failureStage =
-      e instanceof IncompleteJobOutput
-        ? "INTERNAL"
-        : tooLarge
-          ? "SOURCE_EXTRACTION"
-          : detectFailureStage({
-              compileLog: logs.compileLog,
-              readerLog: logs.readerLog,
-              fallbackStage: "SOURCE_EXTRACTION",
-            });
-
-    try {
-      await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
-        jobId: state.jobId,
-        contractClassId: state.contractClassId,
-        version: state.version,
-        status: "compilation_failed",
-        aztecVersion: state.aztecVersion,
-        error: summarizeFailure(failureStage),
-        failureStage,
-        compileOutput:
-          failureStage === "INTERNAL"
-            ? internalFailureOutput(state.jobId)
-            : tooLarge
-              ? OVER_LIMIT_OUTPUT
-              : buildCompileOutput(logs, state),
-      });
-    } catch (publishError) {
-      logger.error(
-        `Failed to publish failure result for jobId=${state.jobId}: ${(publishError as Error).message}`,
+    if (e instanceof JobOutputTooLarge) {
+      await publishCompletionFailure(
+        state,
+        "SOURCE_EXTRACTION",
+        OVER_LIMIT_OUTPUT,
+      );
+    } else if (e instanceof SourceListingRefused) {
+      await publishCompletionFailure(state, "SOURCE_EXTRACTION", e.message);
+    } else if (e instanceof CommitUnavailable) {
+      await publishCompletionFailure(
+        state,
+        "CHECKOUT",
+        `Could not fetch commit ${commitHash} again to list its sources`,
+      );
+    } else {
+      // A read that stayed incomplete, a failed listing or publication: this
+      // service's failure, not the job's.
+      await publishCompletionFailure(
+        state,
+        "INTERNAL",
+        internalFailureOutput(state.jobId),
       );
     }
   } finally {
@@ -710,7 +782,7 @@ export const startJobPoller = (): void => {
   }
   if (stopping.signal.aborted) {
     stopping = new AbortController();
-    drainEnded = false;
+    drainEnd = new AbortController();
   }
   pollIntervalHandle = setInterval(() => {
     const poll: Promise<void> = pollActiveJobs(stopping.signal)
@@ -820,7 +892,7 @@ export const handleCompileRequest = async (
 
   const jName = jobName(event.jobId);
 
-  let resolvedInputs: { aztecVersion: string; compilerImage: string };
+  let resolvedInputs: ResolvedInputs;
 
   try {
     resolvedInputs = await resolveCompileInputs(event, signal);
@@ -854,7 +926,7 @@ export const handleCompileRequest = async (
   }
 
   logger.info(
-    `Resolved compile inputs for jobId=${event.jobId}: aztecVersion=${resolvedInputs.aztecVersion} compilerImage=${resolvedInputs.compilerImage}`,
+    `Resolved compile inputs for jobId=${event.jobId}: commit=${resolvedInputs.commitHash} subPath=${resolvedInputs.subPath ?? "(repo root)"} aztecVersion=${resolvedInputs.aztecVersion} compilerImage=${resolvedInputs.compilerImage}`,
   );
 
   const state: JobState = {
@@ -864,7 +936,8 @@ export const handleCompileRequest = async (
     version: event.version,
     githubUrl: event.githubUrl,
     gitRef: event.gitRef,
-    subPath: event.subPath,
+    subPath: resolvedInputs.subPath,
+    commitHash: resolvedInputs.commitHash,
     aztecVersion: resolvedInputs.aztecVersion,
     compilerImage: resolvedInputs.compilerImage,
     createdAt: new Date(),
@@ -876,7 +949,7 @@ export const handleCompileRequest = async (
     await backend.launch(
       state,
       {
-        compileScript: buildCompileScript(state.gitRef, state.subPath),
+        compileScript: buildCompileScript(state.subPath),
         readerScript: buildReaderScript(),
       },
       signal,
@@ -936,7 +1009,7 @@ export const jobManagerService: MicroserviceBaseSvc = {
       }),
     ]);
     clearTimeout(deadline);
-    drainEnded = true;
+    drainEnd.abort();
     if (!drained) {
       logger.warn(
         `Job manager shut down with polls still under way; unpublished finished jobs: ${Array.from(finishingJobs).join(", ") || "none"}`,

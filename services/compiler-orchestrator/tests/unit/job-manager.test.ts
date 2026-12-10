@@ -9,7 +9,6 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type JobLogs,
@@ -17,11 +16,11 @@ import {
   MAX_JOB_LOG_BYTES,
 } from "../../src/svcs/job-manager/backend.js";
 import { LOG_READ_DEADLINE_MS } from "../../src/svcs/job-manager/backends/deadline.js";
-import { OUTPUT_LINE_LENGTH } from "../../src/svcs/job-manager/job-output.js";
 import {
   buildCompileScript,
   buildReaderScript,
 } from "../../src/svcs/job-manager/scripts.js";
+import { readerBlock } from "./reader-output.js";
 
 const nargoToml = (aztecTag: string) => `[package]
 name = "token"
@@ -56,6 +55,8 @@ const mocks = vi.hoisted(() => ({
   },
   /** Every path the job manager resolves or stats. */
   lookedUp: vi.fn(),
+  /** Only the completion handler joins the job's artifact with this listing. */
+  listSourcesAt: vi.fn(),
   logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
   publishMessage: vi.fn(),
   randomBytes: vi.fn(),
@@ -76,6 +77,15 @@ vi.mock("@chicmoz-pkg/message-bus", () => ({
   startSubscribe: mocks.startSubscribe,
 }));
 vi.mock("child_process", () => ({ execFile: mocks.execFile }));
+vi.mock(
+  "../../src/svcs/job-manager/source-listing.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("../../src/svcs/job-manager/source-listing.js")
+    >()),
+    listSourcesAt: mocks.listSourcesAt,
+  }),
+);
 // Each job's reader nonce is NONCE, so a test can write the reader's output first.
 vi.mock("crypto", async (importOriginal) => ({
   ...(await importOriginal<typeof import("crypto")>()),
@@ -175,62 +185,28 @@ const finishJob = async (
   return results[0];
 };
 
-const COMPILE_LOG =
-  "===STAGE:COMPILE===\nCompiling contract...\n===STAGE:SOURCE_EXTRACTION===\nDone.";
+const COMPILE_LOG = "===STAGE:COMPILE===\nCompiling contract...\nDone.";
 const COMMIT_HASH = "0123456789abcdef0123456789abcdef01234567";
 const ARTIFACT_JSON = JSON.stringify({
   name: "Token",
   transpiled: true,
   functions: [],
 });
-
-/** One source record per line, as the reader script writes them: JSON with raw tabs and CRs. */
-const sourceRecord = (path: string, content: string) =>
-  JSON.stringify({ path, content })
-    .replaceAll("\\t", "\t")
-    .replaceAll("\\r", "\r");
+const SOURCE_FILES = [
+  { path: "Nargo.toml", content: '[package]\nname = "token"\n' },
+  { path: "src/main.nr", content: "contract Token {\r\n\tfn f() {}\r\n}" },
+];
 
 const NONCE = "ab".repeat(16);
 const marker = (name: string) => `===${name}:${NONCE}===`;
 
-/** The reader's output of an artifact and listing whose bytes are `bytes`, its markers carrying NONCE. */
-const gzippedReaderOutput = (
-  artifact: Buffer,
-  listing: Buffer,
-  markerOf = marker,
-) => {
-  const section = (bytes: Buffer) =>
-    gzipSync(bytes)
-      .toString("base64")
-      .match(new RegExp(`.{1,${OUTPUT_LINE_LENGTH}}`, "g")) ?? [];
-  const sha256 = (bytes: Buffer) =>
-    createHash("sha256").update(bytes).digest("hex");
-  return [
-    markerOf("COMMIT_HASH_START"),
-    COMMIT_HASH,
-    markerOf("COMMIT_HASH_END"),
-    markerOf("ARTIFACT_GZIP_BASE64_START"),
-    ...section(artifact),
-    markerOf("ARTIFACT_GZIP_BASE64_END"),
-    markerOf("SOURCES_GZIP_BASE64_START"),
-    ...section(listing),
-    markerOf("SOURCES_GZIP_BASE64_END"),
-    markerOf("READER_CHECK_START"),
-    `artifact ${sha256(artifact)} ${artifact.length}`,
-    `sources ${sha256(listing)} ${listing.length}`,
-    markerOf("READER_CHECK_END"),
-  ].join("\n");
-};
+/** The reader's output of `artifact`, its markers carrying NONCE. */
+const readerOutput = (artifact = Buffer.from(`${ARTIFACT_JSON}\n`)) =>
+  readerBlock(artifact, NONCE).join("\n");
 
 /** The reader's output up to its check, as a reader that failed there leaves it. */
 const incompleteReaderOutput = () =>
-  readerOutput([]).split(marker("READER_CHECK_START"))[0];
-
-const readerOutput = (sourceLines: string[]) =>
-  gzippedReaderOutput(
-    Buffer.from(`${ARTIFACT_JSON}\n`),
-    Buffer.from(sourceLines.map((line) => `${line}\n`).join("")),
-  );
+  readerOutput().split(marker("READER_CHECK_START"))[0];
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
@@ -242,7 +218,10 @@ beforeEach(() => {
       callback: GitCallback,
     ) => {
       if (args[0] !== "clone") {
-        callback(null, { stdout: "", stderr: "" });
+        callback(null, {
+          stdout: args[0] === "rev-parse" ? `${COMMIT_HASH}\n` : "",
+          stderr: "",
+        });
         return;
       }
       // A clone with one contract at its root and another, on a later Aztec version, under contracts/main.
@@ -259,6 +238,7 @@ beforeEach(() => {
     },
   );
   mocks.backend.launch.mockResolvedValue(undefined);
+  mocks.listSourcesAt.mockResolvedValue(SOURCE_FILES);
   mocks.publishMessage.mockResolvedValue(undefined);
   mocks.randomBytes.mockImplementation((size: number) =>
     Buffer.alloc(size, 0xab),
@@ -295,11 +275,12 @@ describe("compile request handler", () => {
         githubUrl: event.githubUrl,
         gitRef: event.gitRef,
         subPath: event.subPath,
+        commitHash: COMMIT_HASH,
         aztecVersion: "v6.1.0",
         compilerImage: "contract-compiler:6.1.0",
       }),
       {
-        compileScript: buildCompileScript(event.gitRef, event.subPath),
+        compileScript: buildCompileScript(event.subPath),
         readerScript: buildReaderScript(),
       },
       expect.any(AbortSignal),
@@ -343,7 +324,7 @@ describe("compile request handler", () => {
     await handler.cb(event, noHeartbeat);
     await handler.cb(event, noHeartbeat);
 
-    expect(mocks.execFile).toHaveBeenCalledTimes(3);
+    expect(mocks.execFile).toHaveBeenCalledTimes(4);
     expect(mocks.backend.launch).toHaveBeenCalledTimes(1);
     expect(mocks.publishMessage).not.toHaveBeenCalled();
   });
@@ -357,7 +338,12 @@ describe("compile request handler", () => {
     const gitCalls = mocks.execFile.mock.calls.map(
       ([file, args]) => [file, args] as [string, string[]],
     );
-    expect(gitCalls.map(([file]) => file)).toEqual(["git", "git", "git"]);
+    expect(gitCalls.map(([file]) => file)).toEqual([
+      "git",
+      "git",
+      "git",
+      "git",
+    ]);
     expect(gitCalls[0][1]).toEqual([
       "clone",
       "--depth",
@@ -374,6 +360,83 @@ describe("compile request handler", () => {
       event.gitRef,
     ]);
     expect(gitCalls[2][1]).toEqual(["checkout", "--detach", "FETCH_HEAD"]);
+    expect(gitCalls[3][1]).toEqual(["rev-parse", "HEAD"]);
+  });
+
+  it("launches the job at the commit its fetched ref resolved to, in the sub-path's real path", async () => {
+    mocks.execFile.mockImplementationOnce(
+      (
+        _file: string,
+        args: string[],
+        _options: unknown,
+        callback: GitCallback,
+      ) => {
+        // A sub-path through a link that stays inside the checkout.
+        const dir = args[args.length - 1];
+        mkdir(`${dir}/contracts/main`, { recursive: true })
+          .then(() =>
+            writeFile(`${dir}/contracts/main/Nargo.toml`, nargoToml("v6.1.0")),
+          )
+          .then(() => symlink("contracts", `${dir}/linked`))
+          .then(
+            () => callback(null, { stdout: "", stderr: "" }),
+            (error: Error) => callback(error),
+          );
+      },
+    );
+    const handler = await subscribedHandler();
+    const event = request({ subPath: "linked/./main" });
+
+    await handler.cb(event, noHeartbeat);
+
+    const [clone, , checkout, revParse] = mocks.execFile.mock.calls as [
+      string,
+      string[],
+      { cwd?: string },
+    ][];
+    // Resolved where the ref was checked out, after it was.
+    expect(checkout?.[1][0]).toBe("checkout");
+    expect(revParse?.[1]).toEqual(["rev-parse", "HEAD"]);
+    expect(revParse?.[2].cwd).toBe(clone?.[1].at(-1));
+    expect(mocks.backend.launch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        commitHash: COMMIT_HASH,
+        subPath: "contracts/main",
+      }),
+      {
+        compileScript: buildCompileScript("contracts/main"),
+        readerScript: buildReaderScript(),
+      },
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("fails at CHECKOUT a repository whose commit ids are not SHA-1, starting no job", async () => {
+    const git = mocks.execFile.getMockImplementation()!;
+    mocks.execFile.mockImplementation(
+      (
+        file: string,
+        args: string[],
+        options: unknown,
+        callback: GitCallback,
+      ) =>
+        args[0] === "rev-parse"
+          ? callback(null, { stdout: `${"a".repeat(64)}\n`, stderr: "" })
+          : (git(file, args, options, callback) as unknown),
+    );
+    const handler = await subscribedHandler();
+    const event = request();
+
+    await handler.cb(event, noHeartbeat);
+
+    expect(publishedResults()).toEqual([
+      expect.objectContaining({
+        jobId: event.jobId,
+        failureStage: "CHECKOUT",
+        compileOutput: "Only repositories with SHA-1 commit ids are supported",
+      }),
+    ]);
+    expect(mocks.backend.launch).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -584,21 +647,22 @@ describe("compile request handler", () => {
           ),
         () => Promise.resolve(),
       ];
-      for (const lay of layouts) {
-        mocks.execFile.mockImplementationOnce(
-          (
-            _file: string,
-            args: string[],
-            _options: unknown,
-            callback: GitCallback,
-          ) => {
-            lay(args[args.length - 1]).then(
-              () => callback(null, { stdout: "", stderr: "" }),
-              (error: Error) => callback(error),
-            );
-          },
-        );
-      }
+      const git = mocks.execFile.getMockImplementation()!;
+      let clones = 0;
+      mocks.execFile.mockImplementation(
+        (
+          file: string,
+          args: string[],
+          options: unknown,
+          callback: GitCallback,
+        ) =>
+          args[0] === "clone"
+            ? layouts[clones++](args[args.length - 1]).then(
+                () => callback(null, { stdout: "", stderr: "" }),
+                (error: Error) => callback(error),
+              )
+            : (git(file, args, options, callback) as unknown),
+      );
       const handler = await subscribedHandler();
       const events = layouts.map(() => request({ gitRef: undefined }));
 
@@ -727,7 +791,7 @@ describe("compile request handler", () => {
         callback: GitCallback,
       ) => {
         // The last git step succeeds as the membership is lost.
-        if (args[0] === "checkout") {
+        if (args[0] === "rev-parse") {
           membership.abort(lost);
         }
         return git(file, args, options, callback) as unknown;
@@ -741,7 +805,7 @@ describe("compile request handler", () => {
     const steps = mocks.execFile.mock.calls.map(
       (call) => (call as [string, string[]])[1][0],
     );
-    expect(steps).toEqual(["clone", "fetch", "checkout"]);
+    expect(steps).toEqual(["clone", "fetch", "checkout", "rev-parse"]);
     expect(mocks.backend.launch).not.toHaveBeenCalled();
     expect(mocks.publishMessage).not.toHaveBeenCalled();
   });
@@ -927,20 +991,21 @@ describe("compile request handler", () => {
 });
 
 describe("job output reader", () => {
-  it("parses the source files of a finished job", async () => {
-    const files = [
-      { path: "Nargo.toml", content: '[package]\nname = "token"' },
-      {
-        path: "src/main.nr",
-        content: 'contract Token {\n    // "quoted" \\ backslash\n}',
-      },
-    ];
+  it("publishes the resolved commit and the git listing although the compile log carries another commit and listing", async () => {
+    // What a compile can print: a block of the earlier reader, carrying the
+    // job's nonce, with its own commit and listing.
+    const printed = [
+      marker("COMMIT_HASH_START"),
+      "f".repeat(40),
+      marker("COMMIT_HASH_END"),
+      marker("SOURCES_GZIP_BASE64_START"),
+      Buffer.from('{"path":"src/other.nr","content":"x"}\n').toString("base64"),
+      marker("SOURCES_GZIP_BASE64_END"),
+    ].join("\n");
 
     const result = await finishJob({
-      compileLog: COMPILE_LOG,
-      readerLog: readerOutput(
-        files.map((file) => sourceRecord(file.path, file.content)),
-      ),
+      compileLog: `${COMPILE_LOG}\n${printed}`,
+      readerLog: `${printed}\n${readerOutput()}`,
     });
 
     expect(result).toMatchObject({
@@ -948,27 +1013,32 @@ describe("job output reader", () => {
       artifactJson: ARTIFACT_JSON,
       commitHash: COMMIT_HASH,
       aztecVersion: "v6.1.0",
-      sourceFiles: files,
+      sourceFiles: SOURCE_FILES,
+    });
+    expect(mocks.listSourcesAt).toHaveBeenCalledWith({
+      githubUrl: "https://github.com/example/aztec-token",
+      commitHash: COMMIT_HASH,
+      subPath: "contracts/main",
+      budgetBytes: MAX_JOB_LOG_BYTES - Buffer.byteLength(`${ARTIFACT_JSON}\n`),
+      signal: expect.any(AbortSignal) as unknown,
     });
     const sha256 = createHash("sha256").update(ARTIFACT_JSON).digest("hex");
     expect(loggedLines()).toContain(
-      `Published success result for jobId=${String(result.jobId)}: artifact ${ARTIFACT_JSON.length} characters, sha256 ${sha256.slice(0, 16)}`,
+      `Published success result for jobId=${String(result.jobId)}: commit ${COMMIT_HASH}, 2 source files, artifact ${ARTIFACT_JSON.length} characters, sha256 ${sha256.slice(0, 16)}`,
     );
   });
 
-  it("publishes the output carrying the job's nonce, not another complete output in its log", async () => {
-    const listing = Buffer.from(
-      `${sourceRecord("Nargo.toml", '[package]\nname = "token"')}\n`,
-    );
-    const other = (markerOf: (name: string) => string) =>
-      gzippedReaderOutput(Buffer.from('{"block":"other"}'), listing, markerOf);
+  it("publishes the artifact carrying the job's nonce, not another complete one in its log", async () => {
+    const other = Buffer.from('{"block":"other"}');
 
     const result = await finishJob({
       compileLog: COMPILE_LOG,
       readerLog: [
-        other((name) => `===${name}===`),
-        other((name) => `===${name}:${"cd".repeat(16)}===`),
-        gzippedReaderOutput(Buffer.from(ARTIFACT_JSON), listing),
+        ...readerBlock(other, NONCE).map((line) =>
+          line.replace(`:${NONCE}===`, "==="),
+        ),
+        ...readerBlock(other, "cd".repeat(16)),
+        readerOutput(),
       ].join("\n"),
     });
 
@@ -984,15 +1054,112 @@ describe("job output reader", () => {
       "failed",
     );
 
-    expect(result.compileOutput).toContain("===COMMIT_HASH_START:===");
+    expect(result.compileOutput).toContain("===ARTIFACT_GZIP_BASE64_START:===");
     expect(result.compileOutput).not.toContain(NONCE);
   });
 
+  it("fails a recovered job without a pinned commit or reader nonce as INTERNAL, reading nothing", async () => {
+    jobManager = await import("../../src/svcs/job-manager/index.js");
+    const recovered = (overrides: Partial<JobState>): JobState => {
+      const jobId = randomUUID();
+      return {
+        ...request({ jobId }),
+        backendJobName: `compile-${jobId}`,
+        aztecVersion: "v6.0.0",
+        compilerImage: "contract-compiler:6.0.0",
+        createdAt: new Date(),
+        commitHash: COMMIT_HASH,
+        readerNonce: NONCE,
+        finished: { status: "succeeded", at: new Date() },
+        ...overrides,
+      };
+    };
+    const jobs = [
+      recovered({ commitHash: undefined }),
+      recovered({ readerNonce: undefined }),
+    ];
+    mocks.backend.recoverActiveJobs.mockResolvedValue(jobs);
+    await jobManager.recoverActiveJobs();
+
+    jobManager.startJobPoller();
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+
+    expect(publishedResults()).toEqual(
+      jobs.map(({ jobId }): unknown =>
+        expect.objectContaining({
+          jobId,
+          status: "compilation_failed",
+          failureStage: "INTERNAL",
+          compileOutput: expect.stringContaining(jobId) as unknown,
+        }),
+      ),
+    );
+    expect(mocks.backend.readLogs).not.toHaveBeenCalled();
+    expect(mocks.listSourcesAt).not.toHaveBeenCalled();
+  });
+
+  // Imported per test: each test's job manager loads these modules afresh.
+  const listing = () => import("../../src/svcs/job-manager/source-listing.js");
+  it.each([
+    {
+      failure: "the remote no longer serves the commit",
+      error: async () => new (await listing()).CommitUnavailable("not served"),
+      failureStage: "CHECKOUT",
+      compileOutput: `Could not fetch commit ${COMMIT_HASH} again to list its sources`,
+    },
+    {
+      failure: "the listing refuses a path",
+      error: async () =>
+        new (await listing()).SourceListingRefused(
+          "A source file's path holds a backslash.",
+        ),
+      failureStage: "SOURCE_EXTRACTION",
+      compileOutput: "A source file's path holds a backslash.",
+    },
+    {
+      failure: "the sources pass what is left of the bound",
+      error: async () =>
+        new (
+          await import("../../src/svcs/job-manager/job-output.js")
+        ).JobOutputTooLarge("over"),
+      failureStage: "SOURCE_EXTRACTION",
+      compileOutput:
+        "The compile job's output is larger than 16 MiB, the most this service reads.",
+    },
+    {
+      failure: "the fetch fails otherwise",
+      error: () =>
+        Promise.resolve(
+          new Error("git fetch exited with 128: synthetic-internal-marker"),
+        ),
+      failureStage: "INTERNAL",
+      compileOutput: undefined,
+    },
+  ])(
+    "fails a succeeded job at $failureStage when $failure",
+    async ({ error, failureStage, compileOutput }) => {
+      mocks.listSourcesAt.mockRejectedValue(await error());
+
+      const result = await finishJob({
+        compileLog: COMPILE_LOG,
+        readerLog: readerOutput(),
+      });
+
+      expect(result).toMatchObject({
+        status: "compilation_failed",
+        failureStage,
+      });
+      expect(result).not.toHaveProperty("sourceFiles");
+      expect(result.compileOutput).toBe(
+        compileOutput ??
+          `The compile job failed because of an internal error (job id ${String(result.jobId)}). Please try again later.`,
+      );
+    },
+  );
+
   describe("a read missing the end of the job's log", () => {
-    const complete = readerOutput([
-      sourceRecord("Nargo.toml", '[package]\nname = "token"'),
-    ]);
-    const incomplete = complete.split(marker("READER_CHECK_START"))[0];
+    const complete = readerOutput();
+    const incomplete = incompleteReaderOutput();
 
     /** Fakes the waits between reads and the clock too, starts the poller and runs its first poll. */
     const firstPoll = async () => {
@@ -1135,6 +1302,62 @@ describe("job output reader", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
 
+    /** A started job the backend reports succeeded, whose sources `list` lists. */
+    const listingJob = async (
+      list: (args: { signal: AbortSignal }) => unknown,
+    ) => {
+      const handler = await subscribedHandler();
+      await handler.cb(request(), noHeartbeat);
+      mocks.backend.checkStatus.mockResolvedValue("succeeded");
+      mocks.backend.readLogs.mockResolvedValue({
+        compileLog: COMPILE_LOG,
+        readerLog: complete,
+      });
+      mocks.listSourcesAt.mockImplementation(list);
+      await firstPoll();
+      expect(mocks.listSourcesAt).toHaveBeenCalledTimes(1);
+    };
+
+    it("finishes a listing under way once shutdown begins, publishing before shutdown resolves", async () => {
+      const listing = Promise.withResolvers<typeof SOURCE_FILES>();
+      await listingJob(() => listing.promise);
+
+      const shutdown = jobManager?.jobManagerService.shutdown();
+      await vi.advanceTimersByTimeAsync(
+        (jobManager?.SHUTDOWN_DRAIN_MS ?? 0) - 1,
+      );
+      listing.resolve(SOURCE_FILES);
+      await shutdown;
+
+      expect(publishedResults()).toEqual([
+        expect.objectContaining({
+          status: "success",
+          sourceFiles: SOURCE_FILES,
+        }),
+      ]);
+    });
+
+    it("leaves a job for the next start when the drain ends while its sources are listed", async () => {
+      await listingJob(
+        ({ signal }) =>
+          new Promise((_, reject) => {
+            signal.addEventListener("abort", () =>
+              reject(signal.reason as Error),
+            );
+          }),
+      );
+
+      const shutdown = jobManager?.jobManagerService.shutdown();
+      await vi.advanceTimersByTimeAsync(jobManager?.SHUTDOWN_DRAIN_MS ?? 0);
+      await shutdown;
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(publishedResults()).toEqual([]);
+      expect(loggedLines()).toContainEqual(
+        expect.stringMatching(/it is left for the next start to recover$/),
+      );
+    });
+
     it("starts a new job while a finished one waits to read again", async () => {
       vi.stubEnv("MAX_CONCURRENT_JOBS", "1");
       const { handler } = await waitingJob();
@@ -1153,7 +1376,7 @@ describe("job output reader", () => {
         jobManager?.INCOMPLETE_OUTPUT_FIRST_DELAY_MS ?? 0,
       );
 
-      expect(mocks.execFile).toHaveBeenCalledTimes(3);
+      expect(mocks.execFile).toHaveBeenCalledTimes(4);
       expect(mocks.backend.launch).toHaveBeenCalledTimes(1);
       expect(publishedResults()).toEqual([
         expect.objectContaining({ jobId: event.jobId, status: "success" }),
@@ -1189,7 +1412,7 @@ describe("job output reader", () => {
             /^Incomplete output for jobId=\S+ on read 1, 0 s after the job finished \(.+\); reading it again in 5000 ms$/,
           ),
           expect.stringMatching(
-            /^Read complete output for jobId=\S+ on read 2, 5 s after the job finished$/,
+            /^Read the artifact of jobId=\S+ on read 2, 5 s after the job finished$/,
           ),
         ]),
       );
@@ -1284,6 +1507,8 @@ describe("job output reader", () => {
           aztecVersion: "v6.0.0",
           compilerImage: "contract-compiler:6.0.0",
           createdAt: new Date(),
+          commitHash: COMMIT_HASH,
+          readerNonce: NONCE,
           finished: {
             status: "succeeded",
             at: new Date(
@@ -1388,6 +1613,8 @@ describe("job output reader", () => {
                   aztecVersion: "v6.0.0",
                   compilerImage: "contract-compiler:6.0.0",
                   createdAt: finishedAt,
+                  commitHash: COMMIT_HASH,
+                  readerNonce: NONCE,
                   finished: { status: "succeeded", at: finishedAt },
                 },
               ]
@@ -1420,13 +1647,8 @@ describe("job output reader", () => {
         { readerLog: incomplete, overLimit: true },
       ],
       [
-        "whose output is over the bound once decompressed",
-        {
-          readerLog: gzippedReaderOutput(
-            Buffer.alloc(MAX_JOB_LOG_BYTES, " "),
-            Buffer.from(`${sourceRecord("Nargo.toml", "[package]")}\n`),
-          ),
-        },
+        "whose artifact is over the bound once decompressed",
+        { readerLog: readerOutput(Buffer.alloc(MAX_JOB_LOG_BYTES + 1, " ")) },
       ],
     ])("fails a job %s at once, as too large", async (_, logs: JobLogs) => {
       const handler = await subscribedHandler();
@@ -1526,7 +1748,7 @@ describe("job output reader", () => {
       ]);
     });
 
-    it("reads no job whose turn comes after shutdown stopped waiting", async () => {
+    it("reads no job whose turn comes after shutdown stopped waiting, and publishes none after it", async () => {
       const [held, failed, last] = await finishedJobs(3, 1);
       const heldRead = Promise.withResolvers<JobLogs>();
       mocks.backend.readLogs.mockReturnValueOnce(heldRead.promise);
@@ -1540,10 +1762,10 @@ describe("job output reader", () => {
       await vi.advanceTimersByTimeAsync(0);
 
       expect(mocks.backend.readLogs).toHaveBeenCalledTimes(1);
-      expect(publishedResults().map(({ jobId }) => jobId)).toEqual([held]);
-      for (const jobId of [failed, last]) {
+      expect(publishedResults()).toEqual([]);
+      for (const jobId of [held, failed, last]) {
         expect(loggedLines()).toContain(
-          `Shut down before jobId=${jobId} was read; it is left for the next start to recover`,
+          `Shut down before jobId=${jobId} was published; it is left for the next start to recover`,
         );
       }
     });
@@ -1616,150 +1838,5 @@ describe("job output reader", () => {
           .sort(),
       ).toEqual([waiting.jobId, other.jobId].sort());
     });
-  });
-
-  it("keeps a source file whose content has tabs and carriage returns", async () => {
-    const file = {
-      path: "src/main.nr",
-      content: "contract Token {\r\n\tfn f() {}\r\n}",
-    };
-
-    const result = await finishJob({
-      compileLog: COMPILE_LOG,
-      readerLog: readerOutput([sourceRecord(file.path, file.content)]),
-    });
-
-    expect(result).toMatchObject({ status: "success", sourceFiles: [file] });
-  });
-
-  // The host's /bin/sh and coreutils run the script (dash and GNU on CI), not the job's image.
-  it.skipIf(process.platform !== "linux")(
-    "reads back every file the reader script lists, byte for byte",
-    async () => {
-      const output = await mkdtemp(path.join(tmpdir(), "reader-output-"));
-      try {
-        const files = [
-          { path: "Nargo.toml", content: '[package]\nname = "token"\n' },
-          {
-            path: "src/main.nr",
-            content:
-              'contract Token {\r\n\tfn f() -> str<2> { "\\\\n" }\n}\n\n',
-          },
-          { path: "src/empty.nr", content: "" },
-          { path: "examples/café (v2)/main.nr", content: "" },
-          { path: "__repo_root__/LICENSE", content: "MIT" },
-          { path: "__repo_root__/LICENSE.MIT (English)", content: "MIT" },
-        ];
-        for (const file of [
-          ...files,
-          { path: "README.md", content: "not listed" },
-        ]) {
-          // Licences are copied apart and listed under __repo_root__/.
-          const onDisk = file.path.startsWith("__repo_root__/")
-            ? path.join(output, "licences", file.path.slice(14))
-            : path.join(output, "source", file.path);
-          await mkdir(path.dirname(onDisk), { recursive: true });
-          await writeFile(onDisk, file.content);
-        }
-        await mkdir(path.join(output, "artifact"));
-        await writeFile(
-          path.join(output, "artifact", "artifact.json"),
-          ARTIFACT_JSON,
-        );
-        await writeFile(path.join(output, "commit_hash"), `${COMMIT_HASH}\n`);
-        const { execFile } =
-          await vi.importActual<typeof import("node:child_process")>(
-            "node:child_process",
-          );
-        // The script reads the job's fixed /output mount.
-        const { stdout } = await promisify(execFile)(
-          "/bin/sh",
-          ["-c", buildReaderScript().replaceAll("/output", output)],
-          { env: { ...process.env, READER_NONCE: NONCE } },
-        );
-
-        const result = await finishJob({
-          compileLog: COMPILE_LOG,
-          readerLog: stdout,
-        });
-
-        const byPath = (a: { path: string }, b: { path: string }) =>
-          a.path.localeCompare(b.path);
-        expect(result).toMatchObject({
-          status: "success",
-          artifactJson: ARTIFACT_JSON,
-          commitHash: COMMIT_HASH,
-        });
-        expect([...(result.sourceFiles as typeof files)].sort(byPath)).toEqual(
-          [...files].sort(byPath),
-        );
-      } finally {
-        await rm(output, { recursive: true, force: true });
-      }
-    },
-  );
-
-  it.skipIf(process.platform !== "linux").each([
-    { held: "a line break", name: "a\nb.nr" },
-    { held: "a double quote", name: 'a"b.nr' },
-    { held: "a backslash", name: "a\\b.nr" },
-  ])("fails rather than list a source name holding $held", async ({ name }) => {
-    const output = await mkdtemp(path.join(tmpdir(), "reader-output-"));
-    try {
-      await mkdir(path.join(output, "source", "src"), { recursive: true });
-      await writeFile(path.join(output, "source", "src", name), "");
-      await mkdir(path.join(output, "artifact"));
-      await writeFile(
-        path.join(output, "artifact", "artifact.json"),
-        ARTIFACT_JSON,
-      );
-      const { execFile } =
-        await vi.importActual<typeof import("node:child_process")>(
-          "node:child_process",
-        );
-      const run = promisify(execFile)("/bin/sh", [
-        "-c",
-        buildReaderScript().replaceAll("/output", output),
-      ]);
-      const failed: unknown = await run.then(
-        () => undefined,
-        (error: unknown) => error,
-      );
-      expect((failed as { stderr?: string } | undefined)?.stderr).toContain(
-        "UNSAFE_SOURCE_PATH",
-      );
-    } finally {
-      await rm(output, { recursive: true, force: true });
-    }
-  });
-
-  it.each([
-    [
-      "has a record split across lines",
-      (lines: string[]) =>
-        readerOutput([
-          ...lines,
-          '{"path":"src/lib.nr","content":"fn a() {}',
-          'fn b() {}"}',
-        ]),
-    ],
-    [
-      "has a record without content",
-      (lines: string[]) => readerOutput([...lines, '{"path":"src/lib.nr"}']),
-    ],
-  ])("fails a job whose source listing %s", async (_, readerLog) => {
-    const result = await finishJob({
-      compileLog: COMPILE_LOG,
-      readerLog: readerLog([
-        sourceRecord("Nargo.toml", '[package]\nname = "token"'),
-      ]),
-    });
-
-    expect(result).toMatchObject({
-      status: "compilation_failed",
-      failureStage: "SOURCE_EXTRACTION",
-    });
-    expect(result).not.toHaveProperty("sourceFiles");
-    expect(result.compileOutput).not.toContain(NONCE);
   });
 });

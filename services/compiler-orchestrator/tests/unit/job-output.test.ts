@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,9 +20,10 @@ import {
   IncompleteJobOutput,
   JobOutputTooLarge,
   OUTPUT_LINE_LENGTH,
-  parseJobResults,
+  parseArtifactLog,
 } from "../../src/svcs/job-manager/job-output.js";
 import { buildReaderScript } from "../../src/svcs/job-manager/scripts.js";
+import { base64Lines, readerBlock } from "./reader-output.js";
 
 const SIZE = 256 * 1024;
 
@@ -29,11 +31,8 @@ const SIZE = 256 * 1024;
 const filled = (unit: string, head = "") =>
   head + unit.repeat(Math.floor((SIZE - head.length) / unit.length));
 
-const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const NONCE = randomBytes(16).toString("hex");
-const COMMIT_SECTION = `===COMMIT_HASH_START===\n${COMMIT}\n===COMMIT_HASH_END===\n`;
-const ARTIFACT_SECTION = "===ARTIFACT_START===\n{}\n===ARTIFACT_END===\n";
-const SOURCES_SECTION = "===SOURCES_START===\n===SOURCES_END===\n";
+const marker = (name: string, nonce = NONCE) => `===${name}:${nonce}===`;
 
 const outcomeOf = (run: () => unknown): unknown => {
   try {
@@ -75,248 +74,14 @@ describe("detectFailureStage", () => {
       "INTERNAL",
       "thread '<unnamed>' panicked at src/main.rs:1\ntranspile",
     ],
+    [
+      "a commit no branch or tag holds",
+      "CHECKOUT",
+      "===STAGE:CLONE===\nCommit 0123456789abcdef0123456789abcdef01234567 is not on a branch or tag of the repository",
+    ],
   ])("reads %s as %s", (_, stage, compileLog) => {
     expect(detectFailureStage({ compileLog })).toBe(stage);
   });
-});
-
-const sha256OfLines = (lines: string[]) =>
-  createHash("sha256")
-    .update(lines.map((line) => `${line}\n`).join(""))
-    .digest("hex");
-
-/** The reader's check over an artifact and its source records, as the reader script computes it. */
-const checkOf = (artifact: string, records: string[]) => {
-  const lines = artifact.split("\n").filter((line) => line.length > 0);
-  return [
-    "===READER_CHECK_START===",
-    String(lines.length),
-    sha256OfLines(lines),
-    sha256OfLines(records),
-    "===READER_CHECK_END===",
-  ];
-};
-
-describe("parseJobResults", () => {
-  it("takes the first commit hash and source listing, the listing's markers on lines of their own", () => {
-    const records = ['{"path":"a.nr","content":"x"}'];
-    const readerLog = [
-      "===COMMIT_HASH_START===",
-      COMMIT,
-      "===COMMIT_HASH_END===",
-      "===COMMIT_HASH_START===",
-      "f".repeat(40),
-      "===COMMIT_HASH_END===",
-      "===ARTIFACT_START===",
-      '{"a":1}',
-      "===ARTIFACT_END===",
-      "x===SOURCES_START===",
-      "===SOURCES_START===",
-      ...records,
-      "===SOURCES_END===",
-      "===SOURCES_START===",
-      '{"path":"b.nr","content":"y"}',
-      "===SOURCES_END===",
-      ...checkOf('{"a":1}', records),
-    ].join("\n");
-
-    expect(parseJobResults(readerLog)).toEqual({
-      commitHash: COMMIT,
-      artifactJson: '{"a":1}',
-      sourceFiles: [{ path: "a.nr", content: "x" }],
-    });
-  });
-
-  const artifact = ["{", '  "a": 1,', '  "b": [', "    2", "  ]", "}"].join(
-    "\n",
-  );
-  const records = [
-    '{"path":"a.nr","content":"x"}',
-    '{"path":"b.nr","content":"y"}',
-  ];
-  const readerLog = (
-    lines: string[] = artifact.split("\n"),
-    sources = records,
-    check = checkOf(artifact, records),
-    commit = [COMMIT],
-  ) =>
-    [
-      "===COMMIT_HASH_START===",
-      ...commit,
-      "===COMMIT_HASH_END===",
-      "===ARTIFACT_START===",
-      ...lines,
-      "",
-      "===ARTIFACT_END===",
-      "===SOURCES_START===",
-      ...sources,
-      "===SOURCES_END===",
-      ...check,
-    ].join("\n");
-
-  it("returns a read that matches the reader's check", () => {
-    expect(parseJobResults(readerLog())).toEqual({
-      commitHash: COMMIT,
-      artifactJson: artifact,
-      sourceFiles: [
-        { path: "a.nr", content: "x" },
-        { path: "b.nr", content: "y" },
-      ],
-    });
-  });
-
-  // A log store serving a finished job's log before all of it drops whole runs of lines.
-  const differs = (read: number) =>
-    `Read ${read} of 6 artifact lines, or the artifact or source records differ from what the reader wrote`;
-  it.each([
-    [
-      "missing artifact lines that leave valid JSON",
-      readerLog(["{", '  "a": 1', "}"]),
-      differs(3),
-    ],
-    [
-      "missing a source record",
-      readerLog(undefined, records.slice(1)),
-      differs(6),
-    ],
-    [
-      "with a source record in place of another",
-      readerLog(undefined, [records[0]!, records[0]!]),
-      differs(6),
-    ],
-    [
-      "with a changed artifact line",
-      readerLog(artifact.replace("2", "3").split("\n")),
-      differs(6),
-    ],
-    [
-      "missing the check",
-      readerLog(undefined, undefined, []),
-      "Could not parse the reader's check from compile job logs",
-    ],
-    [
-      "with the commit hash twice",
-      readerLog(undefined, undefined, undefined, [COMMIT, COMMIT]),
-      "Could not parse commit hash from compile job logs",
-    ],
-    [
-      "missing the commit hash",
-      readerLog(undefined, undefined, undefined, []),
-      "Could not parse commit hash from compile job logs",
-    ],
-  ])("refuses a read %s as incomplete", (_, log, message) => {
-    expect(() => parseJobResults(log)).toThrow(
-      new IncompleteJobOutput(message),
-    );
-    expect(() => parseJobResults(log)).toThrow(IncompleteJobOutput);
-  });
-
-  /**
-   * The reader script's output over a job output directory `setup` fills, run
-   * by the host's /bin/sh, gzip, base64 and sha256sum, as a log store returns
-   * it.
-   */
-  const readerOutput = (setup: (output: string) => void) => {
-    const output = mkdtempSync(join(tmpdir(), "reader-output-"));
-    try {
-      mkdirSync(join(output, "artifact"));
-      mkdirSync(join(output, "source"));
-      writeFileSync(join(output, "commit_hash"), `${COMMIT}\n`);
-      setup(output);
-      // The script reads the job's fixed /output mount.
-      const run = spawnSync(
-        "/bin/sh",
-        ["-c", buildReaderScript().replaceAll("/output", output)],
-        {
-          env: { ...process.env, READER_NONCE: NONCE },
-          maxBuffer: 64 * 1024 * 1024,
-        },
-      );
-      expect(run.status, run.stderr.toString()).toBe(0);
-      return storeRead(run.stdout);
-    } finally {
-      rmSync(output, { recursive: true, force: true });
-    }
-  };
-
-  it.skipIf(process.platform !== "linux")(
-    "returns a real read, decoding bytes that are not UTF-8 with replacement characters",
-    () => {
-      const stdout = readerOutput((output) => {
-        writeFileSync(
-          join(output, "artifact", "artifact.json"),
-          '{\n  "name": "Café"\n}\n',
-        );
-        writeFileSync(join(output, "source", "Nargo.toml"), "[package]\n");
-        mkdirSync(join(output, "licences"));
-        // A Latin-1 copyright sign.
-        writeFileSync(
-          join(output, "licences", "LICENSE"),
-          Buffer.from([0xa9, 0x20, 0x41, 0x0a]),
-        );
-      });
-
-      expect(parseJobResults(stdout, NONCE)).toEqual({
-        commitHash: COMMIT,
-        artifactJson: '{\n  "name": "Café"\n}',
-        sourceFiles: [
-          { path: "Nargo.toml", content: "[package]\n" },
-          {
-            path: "__repo_root__/LICENSE",
-            content: `${String.fromCodePoint(0xfffd)} A\n`,
-          },
-        ],
-      });
-    },
-  );
-
-  const explorerShowcase = fileURLToPath(
-    new URL(
-      "../../../event-cannon/src/contract-projects/ExplorerShowcase/target/explorer_showcase-ExplorerShowcase.json",
-      import.meta.url,
-    ),
-  );
-  // Over 256 KiB on one line once listed: ASCII, 4-byte characters and CRLF.
-  const longSource = `${"fn f() {} // ascii 😀𝄞\r\n".repeat(12_000)}`;
-
-  /** The real reader's output over ExplorerShowcase, which has a 195 KiB line, and a long source file. */
-  const longLinesOutput = () =>
-    readerOutput((output) => {
-      copyFileSync(explorerShowcase, join(output, "artifact", "artifact.json"));
-      writeFileSync(join(output, "source", "Nargo.toml"), "[package]\n");
-      writeFileSync(join(output, "source", "long.nr"), longSource);
-    });
-
-  it.skipIf(process.platform !== "linux")(
-    "returns a real read of lines longer than a log store's whole",
-    () => {
-      expect(Buffer.byteLength(longSource)).toBeGreaterThan(256 * 1024);
-
-      // The hash covers the files' bytes; the artifact is published trimmed.
-      expect(parseJobResults(longLinesOutput(), NONCE)).toEqual({
-        commitHash: COMMIT,
-        artifactJson: readFileSync(explorerShowcase, "utf8").trim(),
-        sourceFiles: [
-          { path: "Nargo.toml", content: "[package]\n" },
-          { path: "long.nr", content: longSource },
-        ],
-      });
-    },
-  );
-
-  it.skipIf(process.platform !== "linux")(
-    "refuses a real read missing one line of the artifact, as incomplete",
-    () => {
-      const lines = longLinesOutput().split("\n");
-      const start = lines.indexOf(`===ARTIFACT_GZIP_BASE64_START:${NONCE}===`);
-      expect(lines[start + 2]).toHaveLength(OUTPUT_LINE_LENGTH);
-      lines.splice(start + 2, 1);
-
-      expect(() => parseJobResults(lines.join("\n"), NONCE)).toThrow(
-        IncompleteJobOutput,
-      );
-    },
-  );
 });
 
 /** A log store's read of `output`: a line over 16 KiB becomes several events, each decoded as UTF-8 with replacement characters. */
@@ -335,61 +100,20 @@ const storeRead = (output: Buffer): string => {
   return events.join("\n");
 };
 
-describe("parseJobResults of gzipped output", () => {
-  const sha256 = (bytes: Buffer) =>
-    createHash("sha256").update(bytes).digest("hex");
-  /** `bytes` gzipped, then `after`, in the reader's base64 lines. */
-  const base64Lines = (bytes: Buffer, after = Buffer.alloc(0)) =>
-    Buffer.concat([gzipSync(bytes), after])
-      .toString("base64")
-      .match(new RegExp(`.{1,${OUTPUT_LINE_LENGTH}}`, "g")) ?? [];
-
+describe("parseArtifactLog", () => {
   // Random bytes do not compress, so the artifact spans several lines.
   const artifact = randomBytes(3 * OUTPUT_LINE_LENGTH);
-  const listing = Buffer.from('{"path":"a.nr","content":"x"}\n');
-
-  /** The gzipped reader's output, its sections passed through `edit` first. */
   const readerLog = (
-    edit: (sections: {
-      artifact: string[];
-      sources: string[];
-      check: string[];
-    }) => void = () => undefined,
-    files = { artifact, listing },
-  ) => {
-    const sections = {
-      artifact: base64Lines(files.artifact),
-      sources: base64Lines(files.listing),
-      check: [
-        `artifact ${sha256(files.artifact)} ${files.artifact.length}`,
-        `sources ${sha256(files.listing)} ${files.listing.length}`,
-      ],
-    };
-    edit(sections);
-    return [
-      COMMIT_SECTION.trimEnd(),
-      "===ARTIFACT_GZIP_BASE64_START===",
-      ...sections.artifact,
-      "===ARTIFACT_GZIP_BASE64_END===",
-      "===SOURCES_GZIP_BASE64_START===",
-      ...sections.sources,
-      "===SOURCES_GZIP_BASE64_END===",
-      "===READER_CHECK_START===",
-      ...sections.check,
-      "===READER_CHECK_END===",
-    ].join("\n");
-  };
+    edit?: Parameters<typeof readerBlock>[2],
+    bytes = artifact,
+  ) => readerBlock(bytes, NONCE, edit).join("\n");
 
-  it("returns a read that matches the reader's check, skipping a stray line", () => {
+  it("returns the artifact's bytes when they match the reader's check, skipping a stray line", () => {
     const log = readerLog(({ artifact: lines }) => {
       lines.splice(1, 0, "sh: a line the reader wrote to stderr");
     });
 
-    expect(parseJobResults(log)).toEqual({
-      commitHash: COMMIT,
-      artifactJson: artifact.toString("utf8").trim(),
-      sourceFiles: [{ path: "a.nr", content: "x" }],
-    });
+    expect(parseArtifactLog(log, NONCE)).toEqual(artifact);
   });
 
   it.each([
@@ -406,32 +130,17 @@ describe("parseJobResults of gzipped output", () => {
       readerLog(({ artifact: lines }) => lines.splice(1, 0, "INFO")),
     ],
     [
-      "with a marker inside a section",
+      "with one of its markers inside a section",
       readerLog(({ artifact: lines }) =>
-        lines.splice(1, 0, "===SOURCES_GZIP_BASE64_START==="),
+        lines.splice(1, 0, marker("READER_CHECK_START")),
       ),
     ],
-    ["missing a hash of the check", readerLog(({ check }) => check.pop())],
+    ["missing its check", readerLog(({ check }) => check.pop())],
     [
       "whose bytes differ from the check",
       readerLog(({ check }) => {
         check[0] = `artifact ${"0".repeat(64)} ${artifact.length}`;
       }),
-    ],
-    [
-      // Read by size alone, the repeated line would make it too large.
-      "whose check lost the artifact's line and repeated the sources'",
-      readerLog(
-        ({ check }) => {
-          check[0] = check[1] ?? "";
-        },
-        {
-          artifact,
-          listing: Buffer.from(
-            `{"path":"a.nr","content":"${"x".repeat(MAX_JOB_LOG_BYTES / 2)}"}\n`,
-          ),
-        },
-      ),
     ],
     [
       "with lines joined into one longer than the reader prints",
@@ -455,38 +164,29 @@ describe("parseJobResults of gzipped output", () => {
       }),
     ],
     [
-      "with a third line in the check",
+      "with a second line in the check",
       readerLog(({ check }) => check.push(check[0] ?? "")),
     ],
     [
       // A log path that repeats a line can inflate past the bound before
       // gzip's own check: the stated size, not the bound, catches it.
       "with a line repeated, inflating past the bound",
-      readerLog(({ artifact: lines }) => lines.splice(1, 0, lines[1] ?? ""), {
-        artifact: Buffer.alloc(14 * 1024 * 1024, "A"),
-        listing,
-      }),
-    ],
-    [
-      "whose gzipped block is malformed, before a complete block of the earlier reader",
-      `${readerLog(({ artifact: lines }) => lines.splice(1, 1)).split("\n===READER_CHECK_START===")[0]}
-===ARTIFACT_START===
-{}
-===ARTIFACT_END===
-===SOURCES_START===
-===SOURCES_END===
-${checkOf("{}", []).join("\n")}`,
+      readerLog(
+        ({ artifact: lines }) => lines.splice(1, 0, lines[1] ?? ""),
+        Buffer.alloc(14 * 1024 * 1024, "A"),
+      ),
     ],
   ])("refuses a read %s as incomplete", (_, log) => {
-    expect(() => parseJobResults(log)).toThrow(IncompleteJobOutput);
+    expect(() => parseArtifactLog(log, NONCE)).toThrow(IncompleteJobOutput);
   });
 
   it("refuses padding before the last line by its shape, before inflating", () => {
     expect(() =>
-      parseJobResults(
+      parseArtifactLog(
         readerLog(({ artifact: lines }) => {
           lines[0] = `${lines[0]?.slice(0, -1) ?? ""}=`;
         }),
+        NONCE,
       ),
     ).toThrow(
       new IncompleteJobOutput(
@@ -495,170 +195,153 @@ ${checkOf("{}", []).join("\n")}`,
     );
   });
 
-  it("reads the earlier reader's block past a gzip marker that does not end at a newline", () => {
-    expect(
-      parseJobResults(
-        `${COMMIT_SECTION}x\r===ARTIFACT_GZIP_BASE64_START===\r\n${ARTIFACT_SECTION}${SOURCES_SECTION}${checkOf("{}", []).join("\n")}`,
-      ),
-    ).toMatchObject({ artifactJson: "{}", sourceFiles: [] });
-  });
-
-  it("would read the complete block of the earlier reader on its own", () => {
-    // What the malformed-block case above must not fall back to.
-    expect(
-      parseJobResults(
-        `${COMMIT_SECTION}${ARTIFACT_SECTION}${SOURCES_SECTION}${checkOf("{}", []).join("\n")}`,
-      ),
-    ).toMatchObject({ artifactJson: "{}", sourceFiles: [] });
-  });
-
-  it("refuses source records over the bound once escaped for parsing, as too large", () => {
-    // Each control character is six characters escaped.
-    const content = "\u0001".repeat(MAX_JOB_LOG_BYTES / 5);
-    const log = readerLog(undefined, {
-      artifact,
-      listing: Buffer.from(`{"path":"a.nr","content":"${content}"}\n`),
-    });
-
-    expect(() => parseJobResults(log)).toThrow(JobOutputTooLarge);
-  });
-
-  it("refuses a file the reader states is 10 GB, as too large", () => {
-    const log = readerLog(({ check }) => {
-      check[0] = `artifact ${sha256(artifact)} ${10 ** 10}`;
-    });
-
-    expect(() => parseJobResults(log)).toThrow(JobOutputTooLarge);
-  });
-
   it.each([
-    ["once escaped", "\u0001".repeat(MAX_JOB_LOG_BYTES / 5)],
-    // Half the bound in characters, over it in UTF-8 bytes.
-    ["in UTF-8 bytes", "ж".repeat(MAX_JOB_LOG_BYTES / 2 + 1)],
-  ])(
-    "refuses records of the earlier reader over the bound %s, as too large",
-    (_, content) => {
-      const records = [`{"path":"a.nr","content":"${content}"}`];
-      // The earlier reader hashed the ASCII characters only.
-      const ascii = records.map((record) => record.replace(/\P{ASCII}/gu, ""));
-      const log = `${COMMIT_SECTION}${ARTIFACT_SECTION}===SOURCES_START===\n${records.join("\n")}\n===SOURCES_END===\n${checkOf("{}", ascii).join("\n")}`;
-
-      expect(() => parseJobResults(log)).toThrow(JobOutputTooLarge);
-    },
-  );
-
-  it.each([
-    ["an artifact", MAX_JOB_LOG_BYTES + 1, 0],
     [
-      "an artifact and source records together",
-      MAX_JOB_LOG_BYTES / 2,
-      MAX_JOB_LOG_BYTES / 2 + 1,
+      "states it is 10 GB",
+      readerLog(({ check }) => {
+        check[0] = `${check[0]?.split(" ").slice(0, 2).join(" ")} ${10 ** 10}`;
+      }),
     ],
-  ])(
-    "refuses %s over the bound once decompressed, as too large",
-    (_, artifactBytes, listingBytes) => {
-      const log = readerLog(undefined, {
-        artifact: Buffer.alloc(artifactBytes),
-        listing: Buffer.alloc(listingBytes),
-      });
-
-      expect(() => parseJobResults(log)).toThrow(JobOutputTooLarge);
-    },
-  );
+    [
+      "is over the bound once decompressed",
+      readerLog(undefined, Buffer.alloc(MAX_JOB_LOG_BYTES + 1)),
+    ],
+  ])("refuses an artifact that %s, as too large", (_, log) => {
+    expect(() => parseArtifactLog(log, NONCE)).toThrow(JobOutputTooLarge);
+  });
 });
 
-describe("parseJobResults of a reader whose markers carry the job's nonce", () => {
-  const sha256 = (bytes: Buffer) =>
-    createHash("sha256").update(bytes).digest("hex");
-  const base64Lines = (bytes: Buffer) =>
-    gzipSync(bytes)
-      .toString("base64")
-      .match(new RegExp(`.{1,${OUTPUT_LINE_LENGTH}}`, "g")) ?? [];
-  const listing = Buffer.from('{"path":"a.nr","content":"x"}\n');
-
-  /** The reader's output of `artifact`, its markers carrying `nonce`, or none when undefined. */
-  const block = (artifact: string, nonce?: string) => {
-    const marker = (name: string) =>
-      nonce === undefined ? `===${name}===` : `===${name}:${nonce}===`;
-    const bytes = Buffer.from(artifact);
-    return [
-      marker("COMMIT_HASH_START"),
-      COMMIT,
-      marker("COMMIT_HASH_END"),
-      marker("ARTIFACT_GZIP_BASE64_START"),
-      ...base64Lines(bytes),
-      marker("ARTIFACT_GZIP_BASE64_END"),
-      marker("SOURCES_GZIP_BASE64_START"),
-      ...base64Lines(listing),
-      marker("SOURCES_GZIP_BASE64_END"),
-      marker("READER_CHECK_START"),
-      `artifact ${sha256(bytes)} ${bytes.length}`,
-      `sources ${sha256(listing)} ${listing.length}`,
-      marker("READER_CHECK_END"),
-    ];
-  };
+describe("parseArtifactLog of a log holding other blocks", () => {
+  const block = (artifact: string, nonce: string) =>
+    readerBlock(Buffer.from(artifact), nonce);
+  /** Complete blocks whose markers carry no value or another job's. */
   const others = [
-    ...block('{"block":"unmarked"}'),
+    ...block('{"block":"unmarked"}', NONCE).map((line) =>
+      line.replace(`:${NONCE}===`, "==="),
+    ),
     ...block('{"block":"other"}', randomBytes(16).toString("hex")),
   ];
 
   it("reads the block carrying the nonce, skipping other complete blocks and marker lines around and inside it", () => {
     const own = block('{"block":"own"}', NONCE);
-    // Inside its commit and artifact sections, and between two of its sections.
-    own.splice(4, 0, "===READER_CHECK_END===");
-    own.splice(1, 0, "===COMMIT_HASH_END===");
+    // Inside its artifact section, and between two of its sections.
+    own.splice(1, 0, "===READER_CHECK_END===");
     own.splice(
-      own.indexOf(`===SOURCES_GZIP_BASE64_START:${NONCE}===`),
+      own.indexOf(marker("READER_CHECK_START")),
       0,
       ...others.filter((line) => line.startsWith("===")),
     );
 
     expect(
-      parseJobResults([...others, ...own, ...others].join("\n"), NONCE),
-    ).toEqual({
-      commitHash: COMMIT,
-      artifactJson: '{"block":"own"}',
-      sourceFiles: [{ path: "a.nr", content: "x" }],
-    });
+      parseArtifactLog([...others, ...own, ...others].join("\n"), NONCE),
+    ).toEqual(Buffer.from('{"block":"own"}'));
   });
 
   it.each([
     ["has not arrived", []],
     ["lacks its last part", block('{"block":"own"}', NONCE).slice(0, -1)],
     [
-      "holds a second commit line",
-      block('{"block":"own"}', NONCE).toSpliced(1, 0, COMMIT),
-    ],
-    [
       "holds one of its markers out of order",
       block('{"block":"own"}', NONCE).toSpliced(
-        4,
+        1,
         0,
-        `===SOURCES_GZIP_BASE64_START:${NONCE}===`,
+        marker("READER_CHECK_END"),
       ),
     ],
   ])(
     "waits, rather than read another complete block, while the block carrying the nonce %s",
     (_, own) => {
       expect(() =>
-        parseJobResults([...others, ...own].join("\n"), NONCE),
+        parseArtifactLog([...others, ...own].join("\n"), NONCE),
       ).toThrow(IncompleteJobOutput);
     },
   );
+});
 
-  it("reads a job without a nonce by the earlier markers alone", () => {
-    expect(
-      parseJobResults(
-        [
-          ...block('{"block":"unmarked"}'),
-          ...block('{"block":"other"}', NONCE),
-        ].join("\n"),
-      ).artifactJson,
-    ).toBe('{"block":"unmarked"}');
+// The host's /bin/sh, gzip, base64 and sha256sum, as a log store returns their output.
+describe.skipIf(process.platform !== "linux")("reader script", () => {
+  const explorerShowcase = fileURLToPath(
+    new URL(
+      "../../../event-cannon/src/contract-projects/ExplorerShowcase/target/explorer_showcase-ExplorerShowcase.json",
+      import.meta.url,
+    ),
+  );
+
+  /**
+   * The reader's run over a job output directory, laid out by `setup` under
+   * a temporary directory that stands for the job's fixed /output mount.
+   */
+  const runReader = (setup: (root: string) => string) => {
+    const root = mkdtempSync(join(tmpdir(), "reader-output-"));
+    try {
+      const output = setup(root);
+      return spawnSync(
+        "/bin/sh",
+        ["-c", buildReaderScript().replaceAll("/output", output)],
+        {
+          env: { ...process.env, READER_NONCE: NONCE },
+          maxBuffer: 64 * 1024 * 1024,
+        },
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+  const showcaseOutput = (root: string) => {
+    mkdirSync(join(root, "artifact"));
+    copyFileSync(explorerShowcase, join(root, "artifact", "artifact.json"));
+    return root;
+  };
+
+  it("prints ExplorerShowcase, which has a 195 KiB line, so that its exact bytes are read back", () => {
+    const run = runReader(showcaseOutput);
+
+    expect(run.status, run.stderr.toString()).toBe(0);
+    expect(parseArtifactLog(storeRead(run.stdout), NONCE)).toEqual(
+      readFileSync(explorerShowcase),
+    );
+  });
+
+  it("prints an output that read back without one line of the artifact is incomplete", () => {
+    const lines = storeRead(runReader(showcaseOutput).stdout).split("\n");
+    const start = lines.indexOf(marker("ARTIFACT_GZIP_BASE64_START"));
+    expect(lines[start + 2]).toHaveLength(OUTPUT_LINE_LENGTH);
+    lines.splice(start + 2, 1);
+
+    expect(() => parseArtifactLog(lines.join("\n"), NONCE)).toThrow(
+      IncompleteJobOutput,
+    );
+  });
+
+  it.each([
+    [
+      "the artifact file",
+      (root: string) => {
+        mkdirSync(join(root, "artifact"));
+        writeFileSync(join(root, "elsewhere.json"), "{}");
+        symlinkSync("../elsewhere.json", join(root, "artifact/artifact.json"));
+        return root;
+      },
+    ],
+    [
+      "the output directory",
+      (root: string) => {
+        mkdirSync(join(root, "real"));
+        showcaseOutput(join(root, "real"));
+        symlinkSync("real", join(root, "linked"));
+        return join(root, "linked");
+      },
+    ],
+  ])("refuses an artifact reached through a link to %s", (_, setup) => {
+    const run = runReader(setup);
+
+    expect(run.status).toBe(1);
+    expect(run.stdout.toString()).toBe("NO_ARTIFACT_FOUND\n");
   });
 });
 
 describe("job output of 256 KiB", () => {
+  const start = marker("ARTIFACT_GZIP_BASE64_START");
   it.each([
     [
       "INTERNAL",
@@ -672,48 +355,22 @@ describe("job output of 256 KiB", () => {
         }),
     ],
     [
-      "Could not parse commit hash from compile job logs",
-      () => parseJobResults(filled("===COMMIT_HASH_START===\n")),
-    ],
-    [
-      "Could not parse artifact from compile job logs",
-      () => parseJobResults(filled("===ARTIFACT_START===\n", COMMIT_SECTION)),
-    ],
-    [
-      "Could not parse source files from compile job logs",
-      () =>
-        parseJobResults(
-          filled("===SOURCES_START===\n", COMMIT_SECTION + ARTIFACT_SECTION),
-        ),
-    ],
-    [
-      "Could not parse the reader's check from compile job logs",
-      () =>
-        parseJobResults(
-          filled(
-            "===READER_CHECK_START===\n",
-            COMMIT_SECTION + ARTIFACT_SECTION + SOURCES_SECTION,
-          ),
-        ),
+      "Could not find the artifact in compile job logs",
+      () => parseArtifactLog(filled(`${start}x\n`), NONCE),
     ],
     [
       "The artifact lines in compile job logs are not as the reader wrote them",
-      () =>
-        parseJobResults(
-          filled(
-            "QUJD\n",
-            `${COMMIT_SECTION}===ARTIFACT_GZIP_BASE64_START===\n`,
-          ),
-        ),
+      () => parseArtifactLog(filled("QUJD\n", `${start}\n`), NONCE),
     ],
     [
       "Could not parse the reader's check from compile job logs",
       () =>
-        parseJobResults(
-          `${filled(
+        parseArtifactLog(
+          filled(
             "a\n",
-            `${COMMIT_SECTION + ARTIFACT_SECTION + SOURCES_SECTION}===READER_CHECK_START===\n`,
-          )}===READER_CHECK_END===\n`,
+            `${start}\nQUJD\n${marker("ARTIFACT_GZIP_BASE64_END")}\n${marker("READER_CHECK_START")}\n`,
+          ),
+          NONCE,
         ),
     ],
   ])("settles with %s within 250 ms (%#)", (expected, run) => {
