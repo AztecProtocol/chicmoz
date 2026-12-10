@@ -346,8 +346,6 @@ export const listSourcesAt = async ({
       }
       throw error;
     }
-    // No `--` before the tree-ish: in ls-tree it would start the pathspecs. A
-    // 40-hex commit id never reads as an option.
     const listTree = async (treeish: string, recursive: boolean) => {
       try {
         return parseTree(
@@ -357,6 +355,7 @@ export const listSourcesAt = async ({
               ...(recursive ? ["-r", "-t"] : []),
               "-l",
               "-z",
+              "--",
               treeish,
             ],
             dir,

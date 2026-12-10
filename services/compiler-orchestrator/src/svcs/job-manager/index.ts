@@ -337,13 +337,11 @@ const resolveCompileInputs = async (
         await runGit(["rev-parse", "HEAD"], signal, tempDir)
       ).stdout.trim();
     } catch (error) {
-      if (
-        signal.aborted ||
-        (error as { failureStage?: unknown }).failureStage
-      ) {
+      // Only git exiting non-zero, as for a repository with no commit, which
+      // clones without error; not a timeout, an abort or a failed spawn.
+      if (typeof (error as { code?: unknown }).code !== "number") {
         throw error;
       }
-      // A repository with no commit clones without error.
       throw createResolveCompileInputsError(
         "CHECKOUT",
         "The repository has no commit to check out",
@@ -531,7 +529,6 @@ const earliest = (time: number, backendTime?: Date): number => {
     : time;
 };
 
-/** Publishes a failure for a job that succeeded but whose result could not be read or published. */
 const publishCompletionFailure = async (
   state: JobState,
   failureStage: SourceVerificationFailureStage,

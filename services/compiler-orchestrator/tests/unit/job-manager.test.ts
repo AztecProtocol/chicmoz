@@ -411,25 +411,36 @@ describe("compile request handler", () => {
   });
 
   it.each([
-    [
-      "whose commit ids are not SHA-1",
-      (callback: GitCallback) =>
+    {
+      repository: "whose commit ids are not SHA-1",
+      revParse: (callback: GitCallback) =>
         callback(null, { stdout: `${"a".repeat(64)}\n`, stderr: "" }),
-      "Only repositories with SHA-1 commit ids are supported",
-    ],
-    [
-      "with no commit",
-      (callback: GitCallback) =>
+      failureStage: "CHECKOUT",
+      compileOutput: "Only repositories with SHA-1 commit ids are supported",
+    },
+    {
+      repository: "with no commit",
+      revParse: (callback: GitCallback) =>
         callback(
           Object.assign(new Error("fatal: ambiguous argument 'HEAD'"), {
             code: 128,
           }),
         ),
-      "The repository has no commit to check out",
-    ],
+      failureStage: "CHECKOUT",
+      compileOutput: "The repository has no commit to check out",
+    },
+    {
+      repository: "whose commit git could not be started to read",
+      revParse: (callback: GitCallback) =>
+        callback(
+          Object.assign(new Error("spawn git EAGAIN"), { code: "EAGAIN" }),
+        ),
+      failureStage: "INTERNAL",
+      compileOutput: expect.any(String) as unknown,
+    },
   ])(
-    "fails at CHECKOUT a repository %s, starting no job",
-    async (_, revParse, compileOutput) => {
+    "fails a repository $repository at $failureStage, starting no job",
+    async ({ revParse, failureStage, compileOutput }) => {
       const git = mocks.execFile.getMockImplementation()!;
       mocks.execFile.mockImplementation(
         (
@@ -450,7 +461,7 @@ describe("compile request handler", () => {
       expect(publishedResults()).toEqual([
         expect.objectContaining({
           jobId: event.jobId,
-          failureStage: "CHECKOUT",
+          failureStage,
           compileOutput,
         }),
       ]);

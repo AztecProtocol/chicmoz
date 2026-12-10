@@ -304,10 +304,14 @@ describe("source listing from git objects", () => {
       );
     } finally {
       vi.unstubAllEnvs();
-      try {
-        process.kill(helperPid(), "SIGKILL");
-      } catch {
-        // Already gone.
+      // Never 0 or less: that would signal this process's own group.
+      const pid = helperPid();
+      if (Number.isInteger(pid) && pid > 0) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // Already gone.
+        }
       }
       rmSync(bin, { recursive: true, force: true });
     }
