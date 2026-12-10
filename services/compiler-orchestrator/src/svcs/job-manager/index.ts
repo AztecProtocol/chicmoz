@@ -331,9 +331,24 @@ const resolveCompileInputs = async (
       }
     }
 
-    const commitHash = (
-      await runGit(["rev-parse", "HEAD"], signal, tempDir)
-    ).stdout.trim();
+    let commitHash: string;
+    try {
+      commitHash = (
+        await runGit(["rev-parse", "HEAD"], signal, tempDir)
+      ).stdout.trim();
+    } catch (error) {
+      if (
+        signal.aborted ||
+        (error as { failureStage?: unknown }).failureStage
+      ) {
+        throw error;
+      }
+      // A repository with no commit clones without error.
+      throw createResolveCompileInputsError(
+        "CHECKOUT",
+        "The repository has no commit to check out",
+      );
+    }
     // Only SHA-1 object ids: the job and the listing compare 40 characters.
     if (!/^[0-9a-f]{40}$/.test(commitHash)) {
       throw createResolveCompileInputsError(
@@ -540,8 +555,32 @@ const publishCompletionFailure = async (
   }
 };
 
+type PinnedJobState = JobState & { commitHash: string; readerNonce: string };
+
+const isPinned = (state: JobState): state is PinnedJobState =>
+  state.commitHash !== undefined && state.readerNonce !== undefined;
+
+/** A finished job an earlier version launched, whichever way it ended: none of its output is read. */
+const failUnpinnedJob = async (state: JobState): Promise<void> => {
+  const releaseTurn = await takeLogTurn();
+  try {
+    logger.error(
+      `jobId=${state.jobId} has no pinned commit or reader nonce, so an earlier version launched it; failing it as internal`,
+    );
+    if (!leftAfterDrain(state)) {
+      await publishCompletionFailure(
+        state,
+        "INTERNAL",
+        internalFailureOutput(state.jobId),
+      );
+    }
+  } finally {
+    releaseTurn();
+  }
+};
+
 const handleJobCompletion = async (
-  state: JobState,
+  state: PinnedJobState,
   stop: AbortSignal,
 ): Promise<void> => {
   logger.info(`Job completed successfully: ${state.backendJobName}`);
@@ -552,21 +591,6 @@ const handleJobCompletion = async (
   // Held from each read until it is waited on again or its result published.
   let releaseTurn: (() => void) | undefined;
   try {
-    if (commitHash === undefined || readerNonce === undefined) {
-      releaseTurn = await takeLogTurn();
-      logger.error(
-        `jobId=${state.jobId} has no pinned commit or reader nonce, so an earlier version launched it; failing it as internal`,
-      );
-      if (!leftAfterDrain(state)) {
-        await publishCompletionFailure(
-          state,
-          "INTERNAL",
-          internalFailureOutput(state.jobId),
-        );
-      }
-      return;
-    }
-
     let artifact: Buffer | undefined;
     for (let read = 1; artifact === undefined; read++) {
       releaseTurn = await takeLogTurn();
@@ -691,6 +715,9 @@ const publishJobFailure = async (
   reason: string,
 ): Promise<void> => {
   const logs = await backend.readLogs(state);
+  if (leftAfterDrain(state)) {
+    return;
+  }
   const failureStage = detectFailureStage({
     reason,
     compileLog: logs.compileLog,
@@ -737,10 +764,10 @@ const finishingJobs = new Set<string>();
 // Polls under way, which shutdown waits for.
 const polls = new Set<Promise<void>>();
 
-const finish = async (
-  state: JobState,
+const finish = async <S extends JobState>(
+  state: S,
   stop: AbortSignal,
-  handle: (state: JobState, stop: AbortSignal) => Promise<void>,
+  handle: (state: S, stop: AbortSignal) => Promise<void>,
 ): Promise<void> => {
   // Another poll may have claimed it while this one waited for its status.
   if (!activeJobs.has(state.jobId) || finishingJobs.has(state.jobId)) {
@@ -768,12 +795,16 @@ const pollActiveJobs = async (stop: AbortSignal): Promise<void> => {
     }
     const status = state.finished?.status ?? (await backend.checkStatus(state));
 
-    if (status === "succeeded") {
+    if (status === "running") {
+      continue;
+    }
+    if (!isPinned(state)) {
+      await finish(state, stop, failUnpinnedJob);
+    } else if (status === "succeeded") {
       await finish(state, stop, handleJobCompletion);
-    } else if (status === "failed") {
+    } else {
       await finish(state, stop, handleJobFailure);
     }
-    // "running" -> do nothing, check again next poll
   }
 };
 export const startJobPoller = (): void => {

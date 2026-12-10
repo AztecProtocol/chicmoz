@@ -55,7 +55,6 @@ const mocks = vi.hoisted(() => ({
   },
   /** Every path the job manager resolves or stats. */
   lookedUp: vi.fn(),
-  /** Only the completion handler joins the job's artifact with this listing. */
   listSourcesAt: vi.fn(),
   logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
   publishMessage: vi.fn(),
@@ -411,33 +410,53 @@ describe("compile request handler", () => {
     );
   });
 
-  it("fails at CHECKOUT a repository whose commit ids are not SHA-1, starting no job", async () => {
-    const git = mocks.execFile.getMockImplementation()!;
-    mocks.execFile.mockImplementation(
-      (
-        file: string,
-        args: string[],
-        options: unknown,
-        callback: GitCallback,
-      ) =>
-        args[0] === "rev-parse"
-          ? callback(null, { stdout: `${"a".repeat(64)}\n`, stderr: "" })
-          : (git(file, args, options, callback) as unknown),
-    );
-    const handler = await subscribedHandler();
-    const event = request();
+  it.each([
+    [
+      "whose commit ids are not SHA-1",
+      (callback: GitCallback) =>
+        callback(null, { stdout: `${"a".repeat(64)}\n`, stderr: "" }),
+      "Only repositories with SHA-1 commit ids are supported",
+    ],
+    [
+      "with no commit",
+      (callback: GitCallback) =>
+        callback(
+          Object.assign(new Error("fatal: ambiguous argument 'HEAD'"), {
+            code: 128,
+          }),
+        ),
+      "The repository has no commit to check out",
+    ],
+  ])(
+    "fails at CHECKOUT a repository %s, starting no job",
+    async (_, revParse, compileOutput) => {
+      const git = mocks.execFile.getMockImplementation()!;
+      mocks.execFile.mockImplementation(
+        (
+          file: string,
+          args: string[],
+          options: unknown,
+          callback: GitCallback,
+        ) =>
+          args[0] === "rev-parse"
+            ? revParse(callback)
+            : (git(file, args, options, callback) as unknown),
+      );
+      const handler = await subscribedHandler();
+      const event = request();
 
-    await handler.cb(event, noHeartbeat);
+      await handler.cb(event, noHeartbeat);
 
-    expect(publishedResults()).toEqual([
-      expect.objectContaining({
-        jobId: event.jobId,
-        failureStage: "CHECKOUT",
-        compileOutput: "Only repositories with SHA-1 commit ids are supported",
-      }),
-    ]);
-    expect(mocks.backend.launch).not.toHaveBeenCalled();
-  });
+      expect(publishedResults()).toEqual([
+        expect.objectContaining({
+          jobId: event.jobId,
+          failureStage: "CHECKOUT",
+          compileOutput,
+        }),
+      ]);
+      expect(mocks.backend.launch).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     [
@@ -991,9 +1010,7 @@ describe("compile request handler", () => {
 });
 
 describe("job output reader", () => {
-  it("publishes the resolved commit and the git listing although the compile log carries another commit and listing", async () => {
-    // What a compile can print: a block of the earlier reader, carrying the
-    // job's nonce, with its own commit and listing.
+  it("publishes the resolved commit, the git listing and the reader log's artifact although the compile log carries another commit, listing and artifact", async () => {
     const printed = [
       marker("COMMIT_HASH_START"),
       "f".repeat(40),
@@ -1004,7 +1021,7 @@ describe("job output reader", () => {
     ].join("\n");
 
     const result = await finishJob({
-      compileLog: `${COMPILE_LOG}\n${printed}`,
+      compileLog: `${COMPILE_LOG}\n${printed}\n${readerOutput(Buffer.from('{"other":true}\n'))}`,
       readerLog: `${printed}\n${readerOutput()}`,
     });
 
@@ -1058,7 +1075,7 @@ describe("job output reader", () => {
     expect(result.compileOutput).not.toContain(NONCE);
   });
 
-  it("fails a recovered job without a pinned commit or reader nonce as INTERNAL, reading nothing", async () => {
+  it("fails a recovered job without a pinned commit or reader nonce as INTERNAL, succeeded or failed, reading nothing", async () => {
     jobManager = await import("../../src/svcs/job-manager/index.js");
     const recovered = (overrides: Partial<JobState>): JobState => {
       const jobId = randomUUID();
@@ -1077,6 +1094,11 @@ describe("job output reader", () => {
     const jobs = [
       recovered({ commitHash: undefined }),
       recovered({ readerNonce: undefined }),
+      recovered({
+        commitHash: undefined,
+        readerNonce: undefined,
+        finished: { status: "failed", at: new Date() },
+      }),
     ];
     mocks.backend.recoverActiveJobs.mockResolvedValue(jobs);
     await jobManager.recoverActiveJobs();
@@ -1095,6 +1117,7 @@ describe("job output reader", () => {
       ),
     );
     expect(mocks.backend.readLogs).not.toHaveBeenCalled();
+    expect(mocks.backend.getFailureReason).not.toHaveBeenCalled();
     expect(mocks.listSourcesAt).not.toHaveBeenCalled();
   });
 
@@ -1320,12 +1343,17 @@ describe("job output reader", () => {
 
     it("finishes a listing under way once shutdown begins, publishing before shutdown resolves", async () => {
       const listing = Promise.withResolvers<typeof SOURCE_FILES>();
-      await listingJob(() => listing.promise);
+      let listingSignal: AbortSignal | undefined;
+      await listingJob(({ signal }) => {
+        listingSignal = signal;
+        return listing.promise;
+      });
 
       const shutdown = jobManager?.jobManagerService.shutdown();
       await vi.advanceTimersByTimeAsync(
         (jobManager?.SHUTDOWN_DRAIN_MS ?? 0) - 1,
       );
+      expect(listingSignal?.aborted).toBe(false);
       listing.resolve(SOURCE_FILES);
       await shutdown;
 
@@ -1350,6 +1378,28 @@ describe("job output reader", () => {
       const shutdown = jobManager?.jobManagerService.shutdown();
       await vi.advanceTimersByTimeAsync(jobManager?.SHUTDOWN_DRAIN_MS ?? 0);
       await shutdown;
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(publishedResults()).toEqual([]);
+      expect(loggedLines()).toContainEqual(
+        expect.stringMatching(/it is left for the next start to recover$/),
+      );
+    });
+
+    it("publishes nothing for a failed job whose log read ends after the drain", async () => {
+      const handler = await subscribedHandler();
+      await handler.cb(request(), noHeartbeat);
+      mocks.backend.checkStatus.mockResolvedValue("failed");
+      mocks.backend.getFailureReason.mockResolvedValue("exit code 1");
+      const read = Promise.withResolvers<{ compileLog: string }>();
+      mocks.backend.readLogs.mockReturnValue(read.promise);
+      await firstPoll();
+      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(1);
+
+      const shutdown = jobManager?.jobManagerService.shutdown();
+      await vi.advanceTimersByTimeAsync(jobManager?.SHUTDOWN_DRAIN_MS ?? 0);
+      await shutdown;
+      read.resolve({ compileLog: COMPILE_LOG });
       await vi.advanceTimersByTimeAsync(0);
 
       expect(publishedResults()).toEqual([]);
