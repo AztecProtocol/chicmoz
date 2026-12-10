@@ -122,13 +122,12 @@ export const buildCompileScript = (
   ].join(" && ");
 };
 
-// One line per source file, {"path":…,"content":…}, with backslashes, double
-// quotes and newlines escaped in the content; the licences copied from the
-// repository root follow as __repo_root__/<name>. A source path holding a line
-// break, a double quote, a backslash or a control character makes the reader
-// fail; a licence named so is skipped. printf, not echo: dash's echo
-// expands backslash escapes. The x stops $(…) from stripping the file's
-// trailing newlines. The artifact and that listing are printed gzipped, in
+// One line per source file, {"path":…,"contentBase64":…}, the file's bytes in
+// base64 rather than escaped with sed: BusyBox sed misses matches in a line
+// that is not valid UTF-8. The licences copied from the repository root follow
+// as __repo_root__/<name>. A source path holding a line break, a double quote,
+// a backslash or a control character makes the reader fail; a licence named so
+// is skipped. The artifact and that listing are printed gzipped, in
 // base64 lines of OUTPUT_LINE_LENGTH: no log path splits or rewrites a line
 // that short, whatever the files' own lines and bytes. The check, last, holds
 // a line per file, in order: its name, its sha256, which tells a complete read
@@ -145,9 +144,9 @@ echo "===COMMIT_HASH_END==="
 ARTIFACT_FILE=${ARTIFACT_FILE}
 if [ ! -f "$ARTIFACT_FILE" ] || [ -L "$ARTIFACT_FILE" ]; then echo "NO_ARTIFACT_FOUND"; exit 1; fi
 record() {
-  content=$({ cat "$2"; printf x; } | sed 's/\\\\/\\\\\\\\/g' | sed 's/"/\\\\"/g' | sed ':a;N;$!ba;s/\\n/\\\\n/g')
-  content=\${content%x}
-  printf '{"path":"%s","content":"%s"}\\n' "$1" "$content"
+  printf '{"path":"%s","contentBase64":"' "$1"
+  base64 -w 0 < "$2"
+  printf '"}\\n'
 }
 sources() {
   cd /output/source
