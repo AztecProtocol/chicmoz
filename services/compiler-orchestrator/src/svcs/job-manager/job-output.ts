@@ -231,13 +231,14 @@ const escapeControlCharacters = (text: string): string => {
   return escaped;
 };
 
+// Strict, so a record holding both contents matches neither.
 const sourceRecordSchema = z.union([
-  z.object({
+  z.strictObject({
     path: z.string().min(1),
     content: z.string(),
   }),
   z
-    .object({
+    .strictObject({
       path: z.string().min(1),
       contentBase64: z
         .string()
