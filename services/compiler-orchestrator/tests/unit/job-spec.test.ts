@@ -1299,6 +1299,9 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
     const awkwardSource = awkward("fn main() {}");
     const awkwardLicence = awkward("Licence");
     const awkwardOutput = mkdtempSync(join(tmpdir(), "reader-output-"));
+    // U+0085 and U+2028: not ASCII controls, but [[:cntrl:]] in a UTF-8 locale.
+    const unicodeName = "src/next\u0085line\u2028separator.nr";
+    const unicodeNameOutput = mkdtempSync(join(tmpdir(), "reader-output-"));
 
     beforeAll(() => {
       mkdirSync(join(output, "artifact"));
@@ -1321,11 +1324,21 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
         awkwardSource,
       );
       writeFileSync(join(awkwardOutput, "licences", "LICENSE"), awkwardLicence);
+
+      mkdirSync(join(unicodeNameOutput, "artifact"));
+      mkdirSync(join(unicodeNameOutput, "source", "src"), { recursive: true });
+      writeFileSync(
+        join(unicodeNameOutput, "commit_hash"),
+        `${"c".repeat(40)}\n`,
+      );
+      writeFileSync(join(unicodeNameOutput, "artifact", "artifact.json"), "{}");
+      writeFileSync(join(unicodeNameOutput, "source", unicodeName), "x");
     });
 
     afterAll(() => {
       rmSync(output, { recursive: true, force: true });
       rmSync(awkwardOutput, { recursive: true, force: true });
+      rmSync(unicodeNameOutput, { recursive: true, force: true });
     });
 
     // Read-only, as the k8s reader mounts the job's output.
@@ -1383,6 +1396,18 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
             },
           ],
         });
+      },
+      120_000,
+    );
+
+    // The path checks must refuse the same names in both images, whatever
+    // locale each defaults to.
+    it.each(READER_IMAGES)(
+      "lists a source whose name holds a Unicode control character in %s",
+      (image) => {
+        expect(
+          parseJobResults(runReader(image, unicodeNameOutput)).sourceFiles,
+        ).toEqual([{ path: unicodeName, content: "x" }]);
       },
       120_000,
     );

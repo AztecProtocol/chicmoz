@@ -135,9 +135,11 @@ export const buildCompileScript = (
 // stream's events after later ones), and its size, so a read that lost or
 // repeated lines is never judged too large. The listing and compression run
 // before the artifact's section is printed. POSIX and BusyBox only: the k8s
-// reader runs on Alpine.
+// reader runs on Alpine, whose default locale is C.UTF-8, where [[:cntrl:]]
+// also matches Unicode controls; LC_ALL=C makes both images match bytes.
 export const buildReaderScript = (): string => {
   return `set -e
+export LC_ALL=C
 echo "===COMMIT_HASH_START==="
 cat /output/commit_hash 2>/dev/null || echo ""
 echo "===COMMIT_HASH_END==="
