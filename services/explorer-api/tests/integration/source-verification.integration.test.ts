@@ -137,6 +137,31 @@ describe("source verification results", () => {
     });
   });
 
+  it("verifies a source file holding NUL bytes and stores its text without them", async () => {
+    const file = "token_contract-Token";
+    const seeded = await seedClass(rawArtifact(file));
+    const job = await seedJob(seeded);
+    const nul = String.fromCharCode(0);
+    // A UTF-16 licence: each ASCII letter is followed by a zero byte.
+    const utf16 = Array.from("MIT License", (c) => `${c}${nul}`).join("");
+    const result = compileResult(job, rawJson(file), {
+      sourceFiles: [
+        { path: "src/main.nr", content: `// ${job.jobId}` },
+        { path: "LICENSE", content: utf16 },
+      ],
+    });
+
+    await deliverCompileResult(result);
+
+    expect(await readJob(job.jobId)).toMatchObject({ status: "VERIFIED" });
+    expect(await readClassRow(seeded)).toMatchObject({
+      sourceCode: [
+        { path: "src/main.nr", content: `// ${job.jobId}` },
+        { path: "LICENSE", content: "MIT License" },
+      ],
+    });
+  });
+
   it("keeps the first verified source when two results match (two jobs)", async () => {
     const file = "price_feed_contract-PriceFeed";
     const seeded = await seedClass(rawArtifact(file));
