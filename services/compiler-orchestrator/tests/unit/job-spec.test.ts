@@ -901,6 +901,59 @@ describe("job log size", () => {
     },
   );
 
+  it.each([
+    [
+      "its pod's status",
+      () => {
+        mocks.readNamespacedPod.mockReset().mockRejectedValue(new Error("socket hang up"));
+      },
+      { compileLog: "compiled", readerLog: "read" },
+      "pod diagnostics",
+    ],
+    [
+      "its compiler log",
+      () => {
+        mocks.readNamespacedPodLog.mockImplementation(
+          ({ container }: { container: string }) =>
+            container === "compiler"
+              ? Promise.reject(new Error("socket hang up"))
+              : Promise.resolve("read"),
+        );
+      },
+      { readerLog: "read", diagnostics: "OOMKilled", outOfMemory: true },
+      "compiler logs",
+    ],
+  ] as const)(
+    "keeps the rest of a Kubernetes log read when %s fails before its deadline, with a warning",
+    async (_, fail, kept, warning) => {
+      mocks.listNamespacedPod.mockReset().mockResolvedValue({
+        items: [{ metadata: { name: "compile-pod" } }],
+      });
+      mocks.readNamespacedPod.mockReset().mockResolvedValue({
+        status: {
+          containerStatuses: [
+            { name: "compiler", state: { terminated: { reason: "OOMKilled" } } },
+          ],
+        },
+      });
+      mocks.readNamespacedPodLog
+        .mockReset()
+        .mockImplementation(({ container }: { container: string }) =>
+          Promise.resolve(container === "compiler" ? "compiled" : "read"),
+        );
+      fail();
+      mocks.logger.warn.mockClear();
+      const backend = createK8sBackend();
+      await backend.init();
+
+      expect(await backend.readLogs(jobState())).toEqual(kept);
+      expect(mocks.logger.warn).toHaveBeenCalledTimes(1);
+      expect(mocks.logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(warning),
+      );
+    },
+  );
+
   it("flags only a Kubernetes reader log over the limit, asking for a little more", async () => {
     mocks.listNamespacedPod.mockResolvedValue({
       items: [{ metadata: { name: "compile-pod" } }],
