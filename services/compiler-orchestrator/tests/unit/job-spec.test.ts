@@ -1122,24 +1122,26 @@ describe("restart recovery", () => {
     };
     // "finishing" finished after it was listed, before it was described.
     const readerNonce = nonce();
+    // The shape DescribeJobs returned for finished jobs: the override
+    // variables, the job definition declaring none.
+    const container = {
+      environment: [
+        { name: "NARGO_HOME", value: "/root/nargo" },
+        { name: "GIT_URL", value: githubUrl },
+        { name: "AZTEC_VERSION", value: "v6.0.0" },
+        { name: "GIT_COMMIT", value: commitHash },
+        { name: "SUB_PATH", value: subPath },
+        { name: "READER_NONCE", value: readerNonce },
+      ],
+    };
     const details: Record<string, Record<string, unknown>> = {
-      running: {
-        status: "RUNNING",
-        // The shape DescribeJobs returned for finished jobs: the override
-        // variables, the job definition declaring none.
-        container: {
-          environment: [
-            { name: "NARGO_HOME", value: "/root/nargo" },
-            { name: "GIT_URL", value: githubUrl },
-            { name: "AZTEC_VERSION", value: "v6.0.0" },
-            { name: "GIT_COMMIT", value: commitHash },
-            { name: "SUB_PATH", value: subPath },
-            { name: "READER_NONCE", value: readerNonce },
-          ],
-        },
-      },
+      running: { status: "RUNNING", container },
       finishing: { status: "SUCCEEDED", stoppedAt: since.getTime() + 3 },
-      "succeeded-since": { status: "SUCCEEDED", stoppedAt: since.getTime() },
+      "succeeded-since": {
+        status: "SUCCEEDED",
+        stoppedAt: since.getTime(),
+        container,
+      },
       "failed-since": { status: "FAILED", stoppedAt: since.getTime() + 1 },
       "failed-unstarted": { status: "FAILED", createdAt: since.getTime() + 2 },
     };
@@ -1192,7 +1194,7 @@ describe("restart recovery", () => {
       "failed-since": ["failed", since.getTime() + 1],
       "failed-unstarted": ["failed", since.getTime() + 2],
     });
-    // Only "running" was launched with these variables; the others predate them.
+    // The others predate these variables.
     expect(
       Object.fromEntries(
         recovered.map((job) => [
@@ -1203,7 +1205,7 @@ describe("restart recovery", () => {
     ).toEqual({
       running: [commitHash, subPath, readerNonce],
       finishing: [undefined, undefined, undefined],
-      "succeeded-since": [undefined, undefined, undefined],
+      "succeeded-since": [commitHash, subPath, readerNonce],
       "failed-since": [undefined, undefined, undefined],
       "failed-unstarted": [undefined, undefined, undefined],
     });

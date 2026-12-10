@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MAX_JOB_LOG_BYTES } from "../../src/svcs/job-manager/backend.js";
 import {
   detectFailureStage,
@@ -24,6 +24,13 @@ import {
 } from "../../src/svcs/job-manager/job-output.js";
 import { buildReaderScript } from "../../src/svcs/job-manager/scripts.js";
 import { base64Lines, readerBlock } from "./reader-output.js";
+
+const zlib = vi.hoisted(() => ({ gunzipSync: vi.fn() }));
+vi.mock("zlib", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("zlib")>();
+  zlib.gunzipSync.mockImplementation(actual.gunzipSync);
+  return { ...actual, gunzipSync: zlib.gunzipSync };
+});
 
 const SIZE = 256 * 1024;
 
@@ -178,6 +185,16 @@ describe("parseArtifactLog", () => {
     ],
   ])("refuses a read %s as incomplete", (_, log) => {
     expect(() => parseArtifactLog(log, NONCE)).toThrow(IncompleteJobOutput);
+  });
+
+  it("inflates no further than the size the reader stated", () => {
+    zlib.gunzipSync.mockClear();
+
+    expect(parseArtifactLog(readerLog(), NONCE)).toEqual(artifact);
+    expect(zlib.gunzipSync).toHaveBeenCalledWith(
+      expect.any(Buffer),
+      expect.objectContaining({ maxOutputLength: artifact.length }),
+    );
   });
 
   it("refuses padding before the last line by its shape, before inflating", () => {

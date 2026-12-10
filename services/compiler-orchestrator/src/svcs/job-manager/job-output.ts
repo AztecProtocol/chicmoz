@@ -263,7 +263,6 @@ const keepBase64Line = (line: string, kept: string[]): boolean => {
   return true;
 };
 
-/** One check line, the first: a second already refuses the read. */
 const keepCheckLine = (line: string, kept: string[]): boolean => {
   if (!CHECK_LINE.test(line)) {
     return false;

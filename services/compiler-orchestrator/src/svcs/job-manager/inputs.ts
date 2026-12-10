@@ -1,6 +1,6 @@
-/** Upper bounds on a request's git ref and sub-path. Both, and the Aztec
- * version, travel in an AWS Batch job's container overrides, which Batch caps
- * at 8192 characters; the job-spec test proves the overrides fit at these
+/** Upper bounds on a request's git ref and sub-path. The sub-path and the
+ * Aztec version travel in an AWS Batch job's container overrides, which Batch
+ * caps at 8192 characters; the job-spec test proves the overrides fit at these
  * bounds. */
 export const MAX_GIT_REF_LENGTH = 255;
 export const MAX_SUB_PATH_LENGTH = 1024;

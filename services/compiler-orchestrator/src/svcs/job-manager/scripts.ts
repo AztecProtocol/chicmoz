@@ -65,9 +65,8 @@ export const buildCompileScript = (subPath?: string): string => {
     `cd /workspace/repo`,
     `echo "===STAGE:CHECKOUT==="`,
     `echo "Checking out commit: $GIT_COMMIT"`,
-    // Ancestry, not object presence: a clone can hold objects no branch
-    // reaches. A source is credited to the repository only for a commit its
-    // own branches or tags hold, never one only a pull request or fork carries.
+    // Ancestry, not object presence: a clone can hold commits that no branch
+    // or tag of the repository contains.
     `if [ -z "$(git for-each-ref --count=1 --contains "$GIT_COMMIT" refs/remotes/origin refs/tags 2>/dev/null)" ]; then echo "Commit $GIT_COMMIT is not on a branch or tag of the repository"; exit 1; fi`,
     `git checkout --detach "$GIT_COMMIT"`,
     `if [ "$(git rev-parse HEAD)" != "$GIT_COMMIT" ]; then echo "The checked-out commit is not $GIT_COMMIT"; exit 1; fi`,

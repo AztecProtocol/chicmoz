@@ -26,12 +26,10 @@ export type JobState = {
   readerNonce?: string;
 };
 
-/** The environment variables that carry JobState.readerNonce to the reader, and commitHash and subPath to the compile. */
 export const READER_NONCE_ENV = "READER_NONCE";
 export const GIT_COMMIT_ENV = "GIT_COMMIT";
 export const SUB_PATH_ENV = "SUB_PATH";
 
-/** The non-empty value of `name` in a container's recorded environment. */
 export const valueOf = (
   environment: { name?: string; value?: string }[],
   name: string,
