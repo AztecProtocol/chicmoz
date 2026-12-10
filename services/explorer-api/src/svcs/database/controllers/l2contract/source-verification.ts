@@ -120,10 +120,14 @@ export const updateSourceVerificationJobStatus = async ({
   return { updated: updated.length > 0 };
 };
 
+const NUL = String.fromCharCode(0);
+
 /**
  * Stores a class's verified source and marks its job VERIFIED, both or
  * neither: nothing is written when the class already has source or the job
- * has finished. Database errors propagate.
+ * has finished. NUL characters are dropped from each file's content, since a
+ * jsonb value cannot hold U+0000 (a UTF-16 text file has one after every
+ * ASCII letter). Database errors propagate.
  */
 export const storeVerifiedSource = async ({
   jobId,
@@ -147,7 +151,10 @@ export const storeVerifiedSource = async ({
       const stored = await tx
         .update(l2ContractClassRegistered)
         .set({
-          sourceCode,
+          sourceCode: sourceCode.map(({ path, content }) => ({
+            path,
+            content: content.replaceAll(NUL, ""),
+          })),
           sourceCodeUrl,
           sourceCodeCommitHash: sourceCodeCommitHash ?? null,
         })
