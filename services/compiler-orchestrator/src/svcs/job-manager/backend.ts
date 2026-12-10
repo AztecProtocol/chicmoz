@@ -9,6 +9,8 @@ export type JobState = {
   aztecVersion: string;
   compilerImage: string;
   createdAt: Date;
+  /** Set by recovery on a job that had already finished: how and when the backend recorded its end. */
+  finished?: { status: "succeeded" | "failed"; at: Date };
 };
 
 export type JobScripts = {
@@ -23,7 +25,17 @@ export type JobLogs = {
   diagnostics?: string;
   /** The backend's structured record says a container of the job was killed for memory. */
   outOfMemory?: boolean;
+  /** When the backend recorded the job's end. */
+  finishedAt?: Date;
+  /** A container's log passed MAX_JOB_LOG_BYTES; only its start was read. */
+  overLimit?: boolean;
 };
+
+/**
+ * The most of one container's log a backend reads: one read's memory stays
+ * bounded, and a result this large would not fit a message on the bus.
+ */
+export const MAX_JOB_LOG_BYTES = 16 * 1024 * 1024;
 
 /**
  * Where compile jobs execute. The job manager owns input resolution, output
@@ -53,7 +65,11 @@ export interface CompileBackend {
   readLogs(state: JobState): Promise<JobLogs>;
   /** Human-readable failure reason; the literal "timeout" on deadline kills. */
   getFailureReason(state: JobState): Promise<string>;
-  /** Rediscover jobs still running after an orchestrator restart. */
-  recoverActiveJobs(): Promise<JobState[]>;
+  /**
+   * After an orchestrator restart, rediscover the jobs still running and those
+   * that finished at or after `finishedSince`, whose result may not have been
+   * published.
+   */
+  recoverActiveJobs(finishedSince: Date): Promise<JobState[]>;
   getConfigStr(): string;
 }

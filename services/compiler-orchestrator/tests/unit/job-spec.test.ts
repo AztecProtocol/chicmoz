@@ -19,11 +19,16 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { type JobState } from "../../src/svcs/job-manager/backend.js";
+import {
+  type JobState,
+  MAX_JOB_LOG_BYTES,
+} from "../../src/svcs/job-manager/backend.js";
 import {
   BATCH_OVERRIDES_LIMIT,
+  REQUEST_DEADLINE_MS,
   createAwsBatchBackend,
 } from "../../src/svcs/job-manager/backends/aws-batch.js";
+import { LOG_READ_DEADLINE_MS } from "../../src/svcs/job-manager/backends/deadline.js";
 import { createK8sBackend } from "../../src/svcs/job-manager/backends/k8s.js";
 import {
   MAX_GIT_REF_LENGTH,
@@ -44,11 +49,13 @@ const mocks = vi.hoisted(() => {
     "arn:aws:iam::000000000000:role/compile";
   return {
     createNamespacedJob: vi.fn(),
+    listNamespacedJob: vi.fn(),
     listNamespacedPod: vi.fn(),
     readNamespacedPod: vi.fn(),
     readNamespacedPodLog: vi.fn(),
     batchSend: vi.fn(),
     logsSend: vi.fn(),
+    awsClientConfigs: [] as unknown[],
     logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
   };
 });
@@ -62,6 +69,7 @@ vi.mock("@kubernetes/client-node", () => ({
     makeApiClient() {
       return {
         createNamespacedJob: mocks.createNamespacedJob,
+        listNamespacedJob: mocks.listNamespacedJob,
         listNamespacedPod: mocks.listNamespacedPod,
         readNamespacedPod: mocks.readNamespacedPod,
         readNamespacedPodLog: mocks.readNamespacedPodLog,
@@ -75,6 +83,9 @@ vi.mock("@aws-sdk/client-batch", () => {
   }
   return {
     BatchClient: class {
+      constructor(config: unknown) {
+        mocks.awsClientConfigs.push(config);
+      }
       send = mocks.batchSend;
     },
     DescribeJobDefinitionsCommand: class DescribeJobDefinitionsCommand extends Command {},
@@ -86,6 +97,9 @@ vi.mock("@aws-sdk/client-batch", () => {
 });
 vi.mock("@aws-sdk/client-cloudwatch-logs", () => ({
   CloudWatchLogsClient: class {
+    constructor(config: unknown) {
+      mocks.awsClientConfigs.push(config);
+    }
     send = mocks.logsSend;
   },
   GetLogEventsCommand: class {},
@@ -536,9 +550,16 @@ describe("memory kill", () => {
 
 describe("AWS Batch logs", () => {
   it("selects the final reader block in a complete log", async () => {
+    const stoppedAt = Date.UTC(2026, 0, 1);
     stubBatch({
       DescribeJobsCommand: {
-        jobs: [{ status: "SUCCEEDED", container: { logStreamName: "stream" } }],
+        jobs: [
+          {
+            status: "SUCCEEDED",
+            stoppedAt,
+            container: { logStreamName: "stream" },
+          },
+        ],
       },
     });
     const source = '{"path":"src/main.nr","content":"x"}';
@@ -577,13 +598,563 @@ describe("AWS Batch logs", () => {
     const state = jobState();
     await backend.launch(state, scripts, running);
 
-    const { readerLog } = await backend.readLogs(state);
+    const { readerLog, finishedAt } = await backend.readLogs(state);
     expect(parseJobResults(readerLog ?? "").artifactJson).toBe(
       '{"block":"last"}',
     );
+    expect(finishedAt).toEqual(new Date(stoppedAt));
     expect(mocks.logger.info).toHaveBeenCalledWith(
       `Read ${events.length} log events in 3 pages for jobId=${state.jobId}`,
     );
+  });
+});
+
+describe("job log size", () => {
+  const MiB = "x".repeat(1024 * 1024);
+
+  it("stops reading a Batch job's log past the limit, fetching no further page", async () => {
+    stubBatch({
+      DescribeJobsCommand: {
+        jobs: [{ status: "SUCCEEDED", container: { logStreamName: "stream" } }],
+      },
+    });
+    const pages = MAX_JOB_LOG_BYTES / MiB.length + 1;
+    mocks.logsSend.mockReset();
+    for (let page = 1; page <= pages; page++) {
+      mocks.logsSend.mockResolvedValueOnce({
+        events: [{ message: MiB }],
+        nextForwardToken: `t${page}`,
+      });
+    }
+    const backend = createAwsBatchBackend();
+    await backend.init();
+    const state = jobState();
+    await backend.launch(state, scripts, running);
+
+    expect(await backend.readLogs(state)).toMatchObject({ overLimit: true });
+    // With each event's overhead counted, the last full MiB no longer fits.
+    expect(mocks.logsSend).toHaveBeenCalledTimes(pages - 1);
+  });
+
+  it("stops a Batch read that keeps handing out tokens, as a failed read", async () => {
+    stubBatch({
+      DescribeJobsCommand: {
+        jobs: [{ status: "SUCCEEDED", container: { logStreamName: "stream" } }],
+      },
+    });
+    let token = 0;
+    mocks.logsSend.mockReset().mockImplementation(() =>
+      // Past the cap the mock fails, so a missing cap shows as one call too many.
+      ++token > 200
+        ? Promise.reject(new Error("read past the page cap"))
+        : Promise.resolve({ events: [], nextForwardToken: `t${token}` }),
+    );
+    const backend = createAwsBatchBackend();
+    await backend.init();
+    const state = jobState();
+    await backend.launch(state, scripts, running);
+
+    expect(await backend.readLogs(state)).toEqual({});
+    expect(mocks.logsSend).toHaveBeenCalledTimes(200);
+  });
+
+  /** Settles only when its abort signal aborts, as a stalled request does. */
+  const stalled = (
+    _command: unknown,
+    options?: { abortSignal?: AbortSignal },
+  ) => {
+    stallSignals.push(options?.abortSignal);
+    return new Promise((_resolve, reject) => {
+      options?.abortSignal?.addEventListener("abort", () =>
+        reject(new Error("aborted")),
+      );
+    });
+  };
+  const stallSignals: (AbortSignal | undefined)[] = [];
+
+  /** Never settles, as a call stalled before it reaches the network does. */
+  const hung = () => new Promise(() => undefined);
+
+  /** A launched Batch job whose status read saw it stop at `stoppedAt`, then whose `stalls` call answers with `stall`. */
+  const stalledBatchJob = async (
+    stalls: string,
+    stoppedAt: number,
+    stall: typeof stalled = stalled,
+  ) => {
+    stubBatch({
+      DescribeJobsCommand: {
+        jobs: [
+          {
+            status: "SUCCEEDED",
+            stoppedAt,
+            container: { logStreamName: "stream" },
+          },
+        ],
+      },
+    });
+    mocks.logsSend
+      .mockReset()
+      .mockImplementation(stalls === "GetLogEventsCommand" ? stall : stalled);
+    mocks.awsClientConfigs.length = 0;
+    const backend = createAwsBatchBackend();
+    await backend.init();
+    const state = jobState();
+    await backend.launch(state, scripts, running);
+    expect(await backend.checkStatus(state)).toBe("succeeded");
+    stallSignals.length = 0;
+    if (stalls === "DescribeJobsCommand") {
+      const answer = mocks.batchSend.getMockImplementation() as
+        | ((command: unknown) => Promise<unknown>)
+        | undefined;
+      mocks.batchSend.mockImplementation(
+        (
+          command: { constructor: { name: string } },
+          options?: { abortSignal?: AbortSignal },
+        ) =>
+          command.constructor.name === stalls
+            ? stall(command, options)
+            : answer?.(command),
+      );
+    }
+    return { backend, state };
+  };
+
+  /** Whether `promise` settles within `ms` of faked time, and only then. */
+  const settlesAfter = async (promise: Promise<unknown>, ms: number) => {
+    let settled = false;
+    const mark = () => {
+      settled = true;
+    };
+    void promise.then(mark, mark);
+    await vi.advanceTimersByTimeAsync(ms - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toBe(true);
+    return promise;
+  };
+
+  it.each([
+    ["a log page stalls", "GetLogEventsCommand", stalled, [true]],
+    ["the job's description stalls", "DescribeJobsCommand", stalled, [true]],
+    ["a call ignores its abort signal", "GetLogEventsCommand", hung, []],
+  ])(
+    "ends a Batch log read where %s at its deadline, keeping the stop time a status read saw",
+    async (_, stalls, stall, aborted) => {
+      const stoppedAt = Date.UTC(2026, 0, 1, 12);
+      const { backend, state } = await stalledBatchJob(
+        stalls,
+        stoppedAt,
+        stall,
+      );
+
+      vi.useFakeTimers();
+      try {
+        expect(
+          await settlesAfter(backend.readLogs(state), LOG_READ_DEADLINE_MS),
+        ).toEqual({ finishedAt: new Date(stoppedAt) });
+      } finally {
+        vi.useRealTimers();
+      }
+      // The stalled call was handed the deadline's signal, which aborted.
+      expect(stallSignals.map((signal) => signal?.aborted)).toEqual(aborted);
+      // Writes get no request timeout: one retried after it was sent could
+      // submit a job twice.
+      expect(mocks.awsClientConfigs).toEqual([
+        { requestHandler: { connectionTimeout: 10_000 } },
+        { requestHandler: { connectionTimeout: 10_000 } },
+      ]);
+    },
+  );
+
+  it("goes no further with a Batch log read cut off at its deadline when its page comes late", async () => {
+    const late = Promise.withResolvers<unknown>();
+    const { backend, state } = await stalledBatchJob(
+      "GetLogEventsCommand",
+      Date.UTC(2026, 0, 1, 12),
+      () => {
+        // The first page comes at once; the second ignores the signal.
+        const call = mocks.logsSend.mock.calls.length;
+        return call === 1
+          ? Promise.resolve({ events: [{ message: "a" }], nextForwardToken: "t1" })
+          : call === 2
+            ? late.promise
+            : Promise.resolve({ events: [], nextForwardToken: `t${call}` });
+      },
+    );
+
+    vi.useFakeTimers();
+    try {
+      await settlesAfter(backend.readLogs(state), LOG_READ_DEADLINE_MS);
+    } finally {
+      vi.useRealTimers();
+    }
+    late.resolve({ events: [{ message: "b" }], nextForwardToken: "t2" });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(mocks.logsSend).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves a Batch job running when its status read times out in the SDK", async () => {
+    const { backend, state } = await stalledBatchJob(
+      "DescribeJobsCommand",
+      Date.now(),
+      () =>
+        Promise.reject(
+          Object.assign(new Error("connection timed out"), {
+            name: "TimeoutError",
+          }),
+        ),
+    );
+
+    expect(await backend.checkStatus(state)).toBe("running");
+  });
+
+  it("leaves a Batch job running when its status read stalls past the deadline", async () => {
+    const { backend, state } = await stalledBatchJob(
+      "DescribeJobsCommand",
+      Date.now(),
+    );
+
+    vi.useFakeTimers();
+    try {
+      expect(
+        await settlesAfter(backend.checkStatus(state), REQUEST_DEADLINE_MS),
+      ).toBe("running");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads a Kubernetes job's finish time from its reader container's end", async () => {
+    const finishedAt = new Date(Date.UTC(2026, 0, 1, 12));
+    mocks.listNamespacedPod.mockResolvedValue({
+      items: [{ metadata: { name: "compile-pod" } }],
+    });
+    mocks.readNamespacedPod.mockResolvedValue({
+      status: {
+        containerStatuses: [
+          {
+            name: "compiler",
+            state: { terminated: { finishedAt: new Date(0) } },
+          },
+          { name: "reader", state: { terminated: { finishedAt } } },
+        ],
+      },
+    });
+    mocks.readNamespacedPodLog.mockReset().mockResolvedValue("");
+    const backend = createK8sBackend();
+    await backend.init();
+
+    expect((await backend.readLogs(jobState())).finishedAt).toEqual(finishedAt);
+  });
+
+  it.each([
+    [
+      "its pod lookup comes",
+      "listNamespacedPod",
+      () => Promise.resolve({ items: [{ metadata: { name: "compile-pod" } }] }),
+      [mocks.readNamespacedPod, mocks.readNamespacedPodLog],
+    ],
+    [
+      "its pod's status fails",
+      "readNamespacedPod",
+      () => Promise.reject(new Error("socket hang up")),
+      [mocks.readNamespacedPodLog],
+    ],
+    [
+      "a container log fails",
+      "readNamespacedPodLog",
+      () => Promise.reject(new Error("socket hang up")),
+      [],
+    ],
+  ] as const)(
+    "ends a Kubernetes log read where %s late at its deadline, starting and logging nothing after it",
+    async (_, late, settle, notStarted) => {
+      const lateCall = Promise.withResolvers<unknown>();
+      mocks.listNamespacedPod.mockReset().mockResolvedValue({
+        items: [{ metadata: { name: "compile-pod" } }],
+      });
+      mocks.readNamespacedPodLog.mockReset().mockResolvedValue("");
+      mocks.readNamespacedPod.mockReset().mockResolvedValue({ status: {} });
+      mocks[late].mockImplementationOnce(() => lateCall.promise);
+      mocks.logger.warn.mockClear();
+      const backend = createK8sBackend();
+      await backend.init();
+
+      vi.useFakeTimers();
+      try {
+        expect(
+          await settlesAfter(backend.readLogs(jobState()), LOG_READ_DEADLINE_MS),
+        ).toEqual({});
+      } finally {
+        vi.useRealTimers();
+      }
+      lateCall.resolve(settle());
+      await new Promise((resolve) => setImmediate(resolve));
+
+      for (const call of notStarted) {
+        expect(call).not.toHaveBeenCalled();
+      }
+      // One pod lookup per read, and one warning: the deadline's.
+      expect(mocks.listNamespacedPod).toHaveBeenCalledTimes(1);
+      expect(mocks.logger.warn).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([
+    [
+      "its pod's status",
+      () => {
+        mocks.readNamespacedPod.mockReset().mockRejectedValue(new Error("socket hang up"));
+      },
+      { compileLog: "compiled", readerLog: "read" },
+      "pod diagnostics",
+    ],
+    [
+      "its compiler log",
+      () => {
+        mocks.readNamespacedPodLog.mockImplementation(
+          ({ container }: { container: string }) =>
+            container === "compiler"
+              ? Promise.reject(new Error("socket hang up"))
+              : Promise.resolve("read"),
+        );
+      },
+      { readerLog: "read", diagnostics: "OOMKilled", outOfMemory: true },
+      "compiler logs",
+    ],
+  ] as const)(
+    "keeps the rest of a Kubernetes log read when %s fails before its deadline, with a warning",
+    async (_, fail, kept, warning) => {
+      mocks.listNamespacedPod.mockReset().mockResolvedValue({
+        items: [{ metadata: { name: "compile-pod" } }],
+      });
+      mocks.readNamespacedPod.mockReset().mockResolvedValue({
+        status: {
+          containerStatuses: [
+            { name: "compiler", state: { terminated: { reason: "OOMKilled" } } },
+          ],
+        },
+      });
+      mocks.readNamespacedPodLog
+        .mockReset()
+        .mockImplementation(({ container }: { container: string }) =>
+          Promise.resolve(container === "compiler" ? "compiled" : "read"),
+        );
+      fail();
+      mocks.logger.warn.mockClear();
+      const backend = createK8sBackend();
+      await backend.init();
+
+      expect(await backend.readLogs(jobState())).toEqual(kept);
+      expect(mocks.logger.warn).toHaveBeenCalledTimes(1);
+      expect(mocks.logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(warning),
+      );
+    },
+  );
+
+  it("flags only a Kubernetes reader log over the limit, asking for a little more", async () => {
+    mocks.listNamespacedPod.mockResolvedValue({
+      items: [{ metadata: { name: "compile-pod" } }],
+    });
+    mocks.readNamespacedPod.mockResolvedValue({ status: {} });
+    const over = `${MiB.repeat(MAX_JOB_LOG_BYTES / MiB.length)}x`;
+    const readWithOver = async (overContainer: string) => {
+      mocks.readNamespacedPodLog
+        .mockReset()
+        .mockImplementation(({ container }: { container: string }) =>
+          Promise.resolve(container === overContainer ? over : ""),
+        );
+      const backend = createK8sBackend();
+      await backend.init();
+      return backend.readLogs(jobState());
+    };
+
+    expect((await readWithOver("compiler")).overLimit).toBeUndefined();
+    expect((await readWithOver("reader")).overLimit).toBe(true);
+    expect(mocks.readNamespacedPodLog).toHaveBeenCalledWith(
+      expect.objectContaining({ limitBytes: MAX_JOB_LOG_BYTES + 64 * 1024 }),
+    );
+  });
+});
+
+describe("restart recovery", () => {
+  const since = new Date(Date.UTC(2026, 0, 1, 12));
+  const before = since.getTime() - 1;
+
+  it("recovers the Batch jobs still active and those that finished since, on this network", async () => {
+    type Summary = { jobId: string; stoppedAt?: number; createdAt?: number };
+    const listed: Record<string, Summary[]> = {
+      // "succeeded-since" finished between the two listings.
+      RUNNING: [
+        { jobId: "running" },
+        { jobId: "finishing" },
+        { jobId: "succeeded-since" },
+      ],
+      SUCCEEDED: [
+        { jobId: "succeeded-since", stoppedAt: since.getTime() },
+        { jobId: "succeeded-before", stoppedAt: before },
+      ],
+      FAILED: [
+        { jobId: "failed-since", stoppedAt: since.getTime() + 1 },
+        { jobId: "failed-before", stoppedAt: before },
+        // Failed before it ran: no stop time.
+        { jobId: "failed-unstarted", createdAt: since.getTime() + 2 },
+      ],
+    };
+    // "finishing" finished after it was listed, before it was described.
+    const details: Record<string, Record<string, unknown>> = {
+      running: { status: "RUNNING" },
+      finishing: { status: "SUCCEEDED", stoppedAt: since.getTime() + 3 },
+      "succeeded-since": { status: "SUCCEEDED", stoppedAt: since.getTime() },
+      "failed-since": { status: "FAILED", stoppedAt: since.getTime() + 1 },
+      "failed-unstarted": { status: "FAILED", createdAt: since.getTime() + 2 },
+    };
+    const described: string[] = [];
+    mocks.batchSend
+      .mockReset()
+      .mockImplementation(
+        (command: {
+          constructor: { name: string };
+          input: { jobStatus?: string; jobs?: string[] };
+        }) => {
+          if (command.constructor.name === "ListJobsCommand") {
+            return Promise.resolve({
+              jobSummaryList: (listed[command.input.jobStatus ?? ""] ?? []).map(
+                (summary) => ({
+                  ...summary,
+                  jobName: `compile-${summary.jobId}`,
+                }),
+              ),
+            });
+          }
+          described.push(...(command.input.jobs ?? []));
+          return Promise.resolve({
+            jobs: (command.input.jobs ?? []).map((id) => ({
+              jobId: id,
+              jobName: `compile-${id}`,
+              tags: { "chicmoz-job-id": id, "chicmoz-l2-network": "sandbox" },
+              ...details[id],
+            })),
+          });
+        },
+      );
+    const backend = createAwsBatchBackend();
+    await backend.init();
+
+    const recovered = await backend.recoverActiveJobs(since);
+
+    expect(described.length).toBe(new Set(described).size);
+    expect(
+      Object.fromEntries(
+        recovered.map(({ jobId, finished }) => [
+          jobId,
+          finished && [finished.status, finished.at.getTime()],
+        ]),
+      ),
+    ).toEqual({
+      running: undefined,
+      finishing: ["succeeded", since.getTime() + 3],
+      "succeeded-since": ["succeeded", since.getTime()],
+      "failed-since": ["failed", since.getTime() + 1],
+      "failed-unstarted": ["failed", since.getTime() + 2],
+    });
+  });
+
+  it("recovers the Batch jobs other listings found when one status cannot be listed", async () => {
+    mocks.batchSend
+      .mockReset()
+      .mockImplementation(
+        (command: {
+          constructor: { name: string };
+          input: { jobStatus?: string; jobs?: string[] };
+        }) => {
+          if (command.constructor.name === "ListJobsCommand") {
+            return command.input.jobStatus === "SUCCEEDED"
+              ? Promise.reject(new Error("listing failed"))
+              : Promise.resolve({
+                  jobSummaryList:
+                    command.input.jobStatus === "RUNNING"
+                      ? [{ jobId: "running", jobName: "compile-running" }]
+                      : [],
+                });
+          }
+          return Promise.resolve({
+            jobs: (command.input.jobs ?? []).map((id) => ({
+              jobId: id,
+              jobName: `compile-${id}`,
+              status: "RUNNING",
+              tags: { "chicmoz-job-id": id, "chicmoz-l2-network": "sandbox" },
+            })),
+          });
+        },
+      );
+    const backend = createAwsBatchBackend();
+    await backend.init();
+
+    const recovered = await backend.recoverActiveJobs(since);
+
+    expect(recovered.map(({ jobId }) => jobId)).toEqual(["running"]);
+  });
+
+  it("leaves no deadline behind when a Batch read throws at once", async () => {
+    mocks.batchSend.mockReset().mockImplementation(() => {
+      throw new Error("middleware failed");
+    });
+    const backend = createAwsBatchBackend();
+    await backend.init();
+
+    vi.useFakeTimers();
+    try {
+      expect(await backend.recoverActiveJobs(since)).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("recovers the Kubernetes jobs still active and those that finished since", async () => {
+    const job = (name: string, type?: string, finishedAt?: number) => ({
+      metadata: { name, labels: { "chicmoz-job-id": name } },
+      status: {
+        conditions:
+          finishedAt === undefined
+            ? []
+            : [
+                {
+                  type,
+                  status: "True",
+                  lastTransitionTime: new Date(finishedAt),
+                },
+              ],
+      },
+    });
+    mocks.listNamespacedJob.mockResolvedValue({
+      items: [
+        job("running"),
+        job("complete-since", "Complete", since.getTime()),
+        job("failed-since", "Failed", since.getTime() + 1),
+        job("complete-before", "Complete", before),
+      ],
+    });
+    const backend = createK8sBackend();
+    await backend.init();
+
+    const recovered = await backend.recoverActiveJobs(since);
+
+    expect(
+      Object.fromEntries(
+        recovered.map(({ jobId, finished }) => [
+          jobId,
+          finished && [finished.status, finished.at.getTime()],
+        ]),
+      ),
+    ).toEqual({
+      running: undefined,
+      "complete-since": ["succeeded", since.getTime()],
+      "failed-since": ["failed", since.getTime() + 1],
+    });
   });
 });
 

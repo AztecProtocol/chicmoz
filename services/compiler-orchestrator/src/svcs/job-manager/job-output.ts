@@ -239,19 +239,40 @@ export class IncompleteJobOutput extends Error {
   }
 }
 
-const nonEmptyLines = (text: string) =>
-  text.split("\n").filter((line) => line.length > 0);
+/**
+ * The non-empty lines of `text`, one at a time: an array of every line of a
+ * log of short lines costs many times the log's size.
+ */
+function* nonEmptyLines(text: string): Generator<string, undefined> {
+  for (let from = 0; from < text.length; ) {
+    const end = text.indexOf("\n", from);
+    const to = end === -1 ? text.length : end;
+    if (to > from) {
+      yield text.slice(from, to);
+    }
+    from = to + 1;
+  }
+}
 
 /**
- * The sha256 of lines' ASCII characters, each line ending in a newline, as the
- * reader computes it: a log store replaces bytes that are not valid UTF-8.
+ * How many non-empty lines `text` has, and the sha256 of their ASCII
+ * characters, each line ending in a newline, as the reader computes it: a log
+ * store replaces bytes that are not valid UTF-8.
  */
-const linesSha256 = (lines: string[]) => {
+const linesSha256 = (text: string) => {
   const hash = createHash("sha256");
-  for (const line of lines) {
-    hash.update(line.replace(/\P{ASCII}/gu, "")).update("\n");
+  let lines = 0;
+  // Hashed in chunks: one update per short line costs far more.
+  let chunk = "";
+  for (const line of nonEmptyLines(text)) {
+    chunk += `${line.replace(/\P{ASCII}/gu, "")}\n`;
+    if (chunk.length >= 64 * 1024) {
+      hash.update(chunk);
+      chunk = "";
+    }
+    lines++;
   }
-  return hash.digest("hex");
+  return { lines, sha256: hash.update(chunk).digest("hex") };
 };
 
 /** The reader's check: its artifact's non-empty line count and their sha256, and its source records' sha256. */
@@ -261,10 +282,15 @@ const readerCheck = (readerLog: string) => {
     "===READER_CHECK_START===",
     "===READER_CHECK_END===",
   );
-  const [lines, artifactSha256, sourcesSha256, ...rest] = (section ?? "")
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
+  // Four fields are already one too many, however long the section.
+  const fields: string[] = [];
+  for (const line of nonEmptyLines(section ?? "")) {
+    const field = line.trim();
+    if (field.length > 0 && fields.push(field) > 3) {
+      break;
+    }
+  }
+  const [lines, artifactSha256, sourcesSha256, ...rest] = fields;
   if (
     rest.length > 0 ||
     !/^\d{1,9}$/.test(lines ?? "") ||
@@ -297,11 +323,11 @@ export const parseJobResults = (
       "===COMMIT_HASH_START===\n",
       "\n===COMMIT_HASH_END===",
     ) ?? "",
-  ).map((line) => line.trim());
-  const [commitHash] = commitLines;
+  );
+  const commitHash = commitLines.next().value?.trim();
   // A SHA-1 or SHA-256 repository's object id, which the compile script always writes.
   if (
-    commitLines.length !== 1 ||
+    !commitLines.next().done ||
     commitHash === undefined ||
     !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commitHash)
   ) {
@@ -332,23 +358,22 @@ export const parseJobResults = (
       "Could not parse source files from compile job logs",
     );
   }
-  const records = nonEmptyLines(sources);
 
   const check = readerCheck(readerLog);
-  const artifactLines = nonEmptyLines(artifact);
+  const artifactRead = linesSha256(artifact);
   if (
-    artifactLines.length !== check.lines ||
-    linesSha256(artifactLines) !== check.artifactSha256 ||
-    linesSha256(records) !== check.sourcesSha256
+    artifactRead.lines !== check.lines ||
+    artifactRead.sha256 !== check.artifactSha256 ||
+    linesSha256(sources).sha256 !== check.sourcesSha256
   ) {
     throw new IncompleteJobOutput(
-      `Read ${artifactLines.length} of ${check.lines} artifact lines, or the artifact or source records differ from what the reader wrote`,
+      `Read ${artifactRead.lines} of ${check.lines} artifact lines, or the artifact or source records differ from what the reader wrote`,
     );
   }
 
   return {
     artifactJson: artifact.trim(),
-    sourceFiles: records.map(parseSourceRecord),
+    sourceFiles: Array.from(nonEmptyLines(sources), parseSourceRecord),
     commitHash,
   };
 };
