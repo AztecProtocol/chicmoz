@@ -5,7 +5,7 @@ import {
   type SourceVerificationFailureStage,
 } from "@chicmoz-pkg/types";
 import { execFile } from "child_process";
-import { createHash } from "crypto";
+import { createHash, randomBytes } from "crypto";
 import { constants } from "fs";
 import { mkdtemp, open, realpath, rm, stat } from "fs/promises";
 import os from "os";
@@ -366,16 +366,20 @@ const resolveCompileInputs = async (
   }
 };
 
-const buildCompileOutput = ({
-  compileLog,
-  readerLog,
-}: JobLogs): string | undefined => {
+const buildCompileOutput = (
+  { compileLog, readerLog }: JobLogs,
+  { readerNonce }: JobState,
+): string | undefined => {
   const sections = [
     compileLog ? `=== compiler log ===\n${compileLog.trim()}` : undefined,
     readerLog ? `=== reader log ===\n${readerLog.trim()}` : undefined,
   ].filter(Boolean);
+  const output = sections.join("\n\n");
 
-  return trimCompileOutput(sections.join("\n\n"));
+  // The reader's markers carry the job's nonce, which is never published.
+  return trimCompileOutput(
+    readerNonce ? output.replaceAll(readerNonce, "") : output,
+  );
 };
 
 const OUT_OF_MEMORY_LINE = "The compile job ran out of memory.";
@@ -391,7 +395,7 @@ const buildFailedJobOutput = (
   logs: JobLogs,
   failureStage: SourceVerificationFailureStage,
 ): string | undefined => {
-  let output = buildCompileOutput(logs);
+  let output = buildCompileOutput(logs, state);
   if (!output && logs.diagnostics) {
     output =
       failureStage === "INTERNAL"
@@ -505,7 +509,7 @@ const handleJobCompletion = async (
         throw new Error(`Output over ${MAX_JOB_LOG_BYTES} bytes ${progress}`);
       }
       try {
-        results = parseJobResults(logs.readerLog ?? "");
+        results = parseJobResults(logs.readerLog ?? "", state.readerNonce);
         logger.info(
           `Read complete output for jobId=${state.jobId} ${progress}`,
         );
@@ -585,7 +589,7 @@ const handleJobCompletion = async (
             ? internalFailureOutput(state.jobId)
             : tooLarge
               ? OVER_LIMIT_OUTPUT
-              : buildCompileOutput(logs),
+              : buildCompileOutput(logs, state),
       });
     } catch (publishError) {
       logger.error(
@@ -864,6 +868,7 @@ export const handleCompileRequest = async (
     aztecVersion: resolvedInputs.aztecVersion,
     compilerImage: resolvedInputs.compilerImage,
     createdAt: new Date(),
+    readerNonce: randomBytes(16).toString("hex"),
   };
 
   signal.throwIfAborted();

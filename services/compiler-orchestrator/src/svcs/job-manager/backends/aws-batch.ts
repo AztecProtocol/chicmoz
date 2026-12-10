@@ -30,7 +30,9 @@ import {
   type JobScripts,
   type JobState,
   MAX_JOB_LOG_BYTES,
+  READER_NONCE_ENV,
 } from "../backend.js";
+import { readerMarker } from "../job-output.js";
 import {
   DeadlinePassed,
   LOG_READ_DEADLINE_MS,
@@ -212,11 +214,16 @@ const ensureJobDefinition = async (
 const buildCombinedScript = (scripts: JobScripts): string =>
   [
     "set -e",
+    // Kept in a variable the shell does not export, so no process the compile
+    // starts inherits the reader's nonce in its environment.
+    `reader_nonce="$${READER_NONCE_ENV}"`,
+    `unset ${READER_NONCE_ENV}`,
     // The k8s backend provides /output as a volume; on Fargate the compile
     // and reader phases share one container filesystem instead.
     "mkdir -p /output /workspace",
     // The reader runs only after the whole compile script succeeded.
     `${scripts.compileScript} || exit 1`,
+    `${READER_NONCE_ENV}="$reader_nonce"`,
     scripts.readerScript,
   ].join("\n");
 
@@ -271,6 +278,9 @@ const launch = async (
           ...(state.gitRef ? [{ name: "GIT_REF", value: state.gitRef }] : []),
           ...(state.subPath
             ? [{ name: "SUB_PATH", value: state.subPath }]
+            : []),
+          ...(state.readerNonce
+            ? [{ name: READER_NONCE_ENV, value: state.readerNonce }]
             : []),
         ],
       },
@@ -360,8 +370,6 @@ const checkStatus = async (
     return "failed";
   }
 };
-
-const READER_MARKER = "===COMMIT_HASH_START===";
 
 // What CloudWatch Logs counts for each event besides its message; counting it
 // also bounds how many events a read holds.
@@ -496,8 +504,15 @@ const readJobLogs = async (
   // The compile and reader phases share one log stream, split as the k8s
   // backend's are. The reader runs last: its block starts at the last line
   // that is exactly its marker.
-  const markerLine = fullLog.lastIndexOf(`\n${READER_MARKER}\n`);
-  const markerIndex = markerLine >= 0 ? markerLine + 1 : -1;
+  const readerStart = readerMarker("COMMIT_HASH_START", state.readerNonce);
+  const markerLine = fullLog.lastIndexOf(`\n${readerStart}\n`);
+  // A read can start at the reader's first line, its earlier events not yet served.
+  const markerIndex =
+    markerLine >= 0
+      ? markerLine + 1
+      : state.readerNonce && fullLog.startsWith(`${readerStart}\n`)
+        ? 0
+        : -1;
   const compileLog = markerIndex >= 0 ? fullLog.slice(0, markerIndex) : fullLog;
   const readerLog = markerIndex >= 0 ? fullLog.slice(markerIndex) : undefined;
 
@@ -627,6 +642,11 @@ const recoverActiveJobsFromBatch = async (
           aztecVersion: tags[TAG_AZTEC_VERSION] ?? "unknown-recovery",
           compilerImage: tags[TAG_COMPILER_IMAGE] ?? "unknown-recovery",
           createdAt: job.createdAt ? new Date(job.createdAt) : new Date(),
+          // Batch returns the job's override environment, which only this
+          // service sets: a job without the variable predates it.
+          readerNonce: job.container?.environment?.find(
+            ({ name, value }) => name === READER_NONCE_ENV && value,
+          )?.value,
           // Described after it was listed, so it may have finished since.
           finished:
             job.status === "SUCCEEDED" || job.status === "FAILED"
