@@ -849,11 +849,27 @@ describe("job log size", () => {
   });
 
   it.each([
-    ["its pod lookup", "listNamespacedPod", mocks.readNamespacedPodLog],
-    ["a container log", "readNamespacedPodLog", mocks.readNamespacedPod],
+    [
+      "its pod lookup comes",
+      "listNamespacedPod",
+      () => Promise.resolve({ items: [{ metadata: { name: "compile-pod" } }] }),
+      [mocks.readNamespacedPod, mocks.readNamespacedPodLog],
+    ],
+    [
+      "its pod's status fails",
+      "readNamespacedPod",
+      () => Promise.reject(new Error("socket hang up")),
+      [mocks.readNamespacedPodLog],
+    ],
+    [
+      "a container log fails",
+      "readNamespacedPodLog",
+      () => Promise.reject(new Error("socket hang up")),
+      [],
+    ],
   ] as const)(
-    "ends a Kubernetes log read where %s comes late at its deadline, and starts nothing after it",
-    async (_, late, next) => {
+    "ends a Kubernetes log read where %s late at its deadline, starting and logging nothing after it",
+    async (_, late, settle, notStarted) => {
       const lateCall = Promise.withResolvers<unknown>();
       mocks.listNamespacedPod.mockReset().mockResolvedValue({
         items: [{ metadata: { name: "compile-pod" } }],
@@ -861,6 +877,7 @@ describe("job log size", () => {
       mocks.readNamespacedPodLog.mockReset().mockResolvedValue("");
       mocks.readNamespacedPod.mockReset().mockResolvedValue({ status: {} });
       mocks[late].mockImplementationOnce(() => lateCall.promise);
+      mocks.logger.warn.mockClear();
       const backend = createK8sBackend();
       await backend.init();
 
@@ -872,14 +889,15 @@ describe("job log size", () => {
       } finally {
         vi.useRealTimers();
       }
-      lateCall.resolve(
-        late === "listNamespacedPod"
-          ? { items: [{ metadata: { name: "compile-pod" } }] }
-          : "",
-      );
+      lateCall.resolve(settle());
       await new Promise((resolve) => setImmediate(resolve));
 
-      expect(next).not.toHaveBeenCalled();
+      for (const call of notStarted) {
+        expect(call).not.toHaveBeenCalled();
+      }
+      // One pod lookup per read, and one warning: the deadline's.
+      expect(mocks.listNamespacedPod).toHaveBeenCalledTimes(1);
+      expect(mocks.logger.warn).toHaveBeenCalledTimes(1);
     },
   );
 

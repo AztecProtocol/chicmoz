@@ -1468,8 +1468,10 @@ describe("job output reader", () => {
       );
       const hungRead = Promise.withResolvers<string>();
       mocks.k8s.readNamespacedPodLog.mockImplementation(
-        ({ name }: { name: string }) =>
-          name === hung ? hungRead.promise : Promise.resolve(""),
+        ({ name, container }: { name: string; container: string }) =>
+          name === hung
+            ? hungRead.promise
+            : Promise.resolve(container === "reader" ? complete : ""),
       );
       mocks.k8s.readNamespacedPod.mockResolvedValue({ status: {} });
       const podsRead = () =>
@@ -1483,6 +1485,7 @@ describe("job output reader", () => {
       expect.soft(podsRead()).toEqual([hung, hung]);
       await vi.advanceTimersByTimeAsync(1);
       expect.soft(podsRead()).toContain(next);
+      expect.soft(publishedResults().map(({ jobId }) => jobId)).toEqual([next]);
       hungRead.resolve("");
       await vi.advanceTimersByTimeAsync(0);
     });

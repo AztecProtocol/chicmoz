@@ -192,9 +192,11 @@ const getJobPodName = async (state: JobState): Promise<string> => {
 const readPodContainerLog = async ({
   podName,
   container,
+  abortSignal,
 }: {
   podName: string;
   container: string;
+  abortSignal: AbortSignal;
 }): Promise<{ log?: string; overLimit: boolean }> => {
   try {
     const logs = await coreApi.readNamespacedPodLog({
@@ -208,46 +210,73 @@ const readPodContainerLog = async ({
     const log = typeof logs === "string" ? logs : String(logs);
     return { log, overLimit: Buffer.byteLength(log) > MAX_JOB_LOG_BYTES };
   } catch (error) {
-    logger.warn(
-      `Failed to read ${container} logs for pod ${podName}: ${(error as Error).message}`,
-    );
+    if (!abortSignal.aborted) {
+      logger.warn(
+        `Failed to read ${container} logs for pod ${podName}: ${(error as Error).message}`,
+      );
+    }
     return { overLimit: false };
   }
 };
 
+/**
+ * A finished job's container logs and pod diagnostics, from one pod lookup.
+ * The client takes no abort signal: past the deadline, a call that settles
+ * late starts nothing further, and what it returns is dropped, not held.
+ */
 const readJobLogs = async (
   state: JobState,
   abortSignal: AbortSignal,
 ): Promise<JobLogs> => {
+  const podName = await getJobPodName(state);
+  abortSignal.throwIfAborted();
+  // Before the logs, so nothing is awaited while they are held.
+  const podStatus = await getPodFailureDiagnostics(state, podName, abortSignal);
+  abortSignal.throwIfAborted();
+
+  // A log is kept only while the read is live, so one container's log is not
+  // held while the other's never comes.
+  const logs: Partial<
+    Record<"compiler" | "reader", { log?: string; overLimit: boolean }>
+  > = {};
+  const drop = () => {
+    logs.compiler = undefined;
+    logs.reader = undefined;
+  };
+  abortSignal.addEventListener("abort", drop);
   try {
-    const podName = await getJobPodName(state);
-    // Past the deadline, a lookup that settles late starts no download.
-    abortSignal.throwIfAborted();
-
-    const [compiler, reader] = await Promise.all([
-      readPodContainerLog({ podName, container: "compiler" }),
-      readPodContainerLog({ podName, container: "reader" }),
-    ]);
-
-    // A compile log over the limit is only cut: the result is the reader's.
-    return {
-      compileLog: compiler.log,
-      readerLog: reader.log,
-      overLimit: reader.overLimit || undefined,
-    };
-  } catch (error) {
-    logger.warn(
-      `Failed to read job logs for jobId=${state.jobId}: ${(error as Error).message}`,
+    await Promise.all(
+      (["compiler", "reader"] as const).map(async (container) => {
+        const read = await readPodContainerLog({
+          podName,
+          container,
+          abortSignal,
+        });
+        if (!abortSignal.aborted) {
+          logs[container] = read;
+        }
+      }),
     );
-    return {};
+  } finally {
+    abortSignal.removeEventListener("abort", drop);
   }
+  abortSignal.throwIfAborted();
+
+  // A compile log over the limit is only cut: the result is the reader's.
+  return {
+    compileLog: logs.compiler?.log,
+    readerLog: logs.reader?.log,
+    overLimit: logs.reader?.overLimit === true ? true : undefined,
+    ...podStatus,
+  };
 };
 
 const getPodFailureDiagnostics = async (
   state: JobState,
+  podName: string,
+  abortSignal: AbortSignal,
 ): Promise<Pick<JobLogs, "diagnostics" | "outOfMemory" | "finishedAt">> => {
   try {
-    const podName = await getJobPodName(state);
     const pod = await coreApi.readNamespacedPod({
       name: podName,
       namespace: K8S_NAMESPACE,
@@ -290,9 +319,11 @@ const getPodFailureDiagnostics = async (
       finishedAt: finishedAt ? new Date(finishedAt) : undefined,
     };
   } catch (error) {
-    logger.warn(
-      `Failed to read pod diagnostics for jobId=${state.jobId}: ${(error as Error).message}`,
-    );
+    if (!abortSignal.aborted) {
+      logger.warn(
+        `Failed to read pod diagnostics for jobId=${state.jobId}: ${(error as Error).message}`,
+      );
+    }
     return {};
   }
 };
@@ -452,13 +483,7 @@ export const createK8sBackend = (): CompileBackend => ({
       return await withDeadline(
         LOG_READ_DEADLINE_MS,
         `Kubernetes log read for jobId=${state.jobId}`,
-        async (abortSignal) => {
-          const logs = await readJobLogs(state, abortSignal);
-          // Logs read past the deadline are dropped here, not held further.
-          abortSignal.throwIfAborted();
-          const podStatus = await getPodFailureDiagnostics(state);
-          return { ...logs, ...podStatus };
-        },
+        (abortSignal) => readJobLogs(state, abortSignal),
       );
     } catch (error) {
       logger.warn(
