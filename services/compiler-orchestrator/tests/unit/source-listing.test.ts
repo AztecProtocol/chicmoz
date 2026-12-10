@@ -1,6 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -126,7 +132,7 @@ describe("source listing from git objects", () => {
     const sha = commit([
       { path: "LICENSE", content: awkward("Licence") },
       { path: "LICENSE.MIT (English)", content: "MIT" },
-      { path: "LICENSE\u0001", content: "skipped, as the reader skipped it" },
+      { path: "LICENSE.\u0001", content: "skipped, as the reader skipped it" },
       { path: "README.md", content: "not listed" },
       { path: "contracts/other/main.nr", content: "outside the sub-path" },
       {
@@ -263,6 +269,49 @@ describe("source listing from git objects", () => {
     expect(unreachable).not.toBeInstanceOf(CommitUnavailable);
     expect(unreachable).not.toBeInstanceOf(SourceListingRefused);
   });
+
+  it("stops a fetch and the helper holding its pipes when the signal aborts", async () => {
+    const realGit = spawnSync("sh", ["-c", "command -v git"])
+      .stdout.toString()
+      .trim();
+    const bin = mkdtempSync(join(tmpdir(), "listing-bin-"));
+    const pidFile = join(bin, "helper.pid");
+    // A fetch whose helper inherits the pipes and outlives git, as git's own
+    // transport helper can.
+    writeFileSync(
+      join(bin, "git"),
+      `#!/bin/sh\nif [ "$1" = fetch ]; then sleep 600 & echo $! > "${pidFile}"; wait; fi\nexec "${realGit}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+    const helperPid = () =>
+      existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8")) : 0;
+    try {
+      const controller = new AbortController();
+      const listing = listSourcesAt({
+        githubUrl: remote,
+        commitHash: "0".repeat(40),
+        budgetBytes: MAX_JOB_LOG_BYTES,
+        signal: controller.signal,
+      });
+      await vi.waitFor(() => expect(helperPid()).toBeGreaterThan(0));
+      controller.abort(new Error("drain ended"));
+
+      await expect(listing).rejects.toThrow("drain ended");
+      await vi.waitFor(
+        () => expect(() => process.kill(helperPid(), 0)).toThrow(),
+        { timeout: 5_000 },
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      try {
+        process.kill(helperPid(), "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+      rmSync(bin, { recursive: true, force: true });
+    }
+  }, 15_000);
 });
 
 // Read-only network: GitHub must serve a commit no branch or tag points at by

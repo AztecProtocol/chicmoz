@@ -56,7 +56,7 @@ class StdoutCapPassed extends Error {}
  * Runs git in `cwd` with no configuration but its own and no prompt, writing
  * `input` to its stdin while reading its stdout, so neither pipe blocks the
  * other. Stdout past `maxStdout` bytes, GIT_COMMAND_TIMEOUT_MS or `signal`
- * kills git and rejects.
+ * kills git with the processes it started, and rejects.
  */
 const runGit = (
   args: string[],
@@ -67,6 +67,9 @@ const runGit = (
 ): Promise<Buffer> =>
   new Promise((resolve, reject) => {
     signal.throwIfAborted();
+    // In its own process group: a fetch's transport helper and index-pack
+    // inherit the pipes, and `close` waits for every holder, so stopping must
+    // reach them too.
     const child = spawn("git", args, {
       cwd,
       env: {
@@ -75,6 +78,7 @@ const runGit = (
         GIT_CONFIG_GLOBAL: "/dev/null",
         GIT_TERMINAL_PROMPT: "0",
       },
+      detached: true,
     });
     const chunks: Buffer[] = [];
     let length = 0;
@@ -82,7 +86,16 @@ const runGit = (
     let failure: unknown;
     const stop = (reason: unknown) => {
       failure ??= reason;
-      child.kill("SIGKILL");
+      if (child.pid !== undefined) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          // The group has already exited.
+        }
+      }
+      // A holder outside the group must not keep the call open either.
+      child.stdout.destroy();
+      child.stderr.destroy();
     };
     const timer = setTimeout(
       () =>
@@ -143,7 +156,6 @@ type TreeEntry = {
 const TREE_ENTRY_HEADER =
   /^(\d{6}) (blob|tree|commit) ([0-9a-f]{40}) +(-|\d+)$/;
 
-/** The entries of `ls-tree -l -z` output. */
 const parseTree = (listing: Buffer): TreeEntry[] => {
   const entries: TreeEntry[] = [];
   for (let at = 0; at < listing.length; ) {
@@ -225,7 +237,7 @@ const selectSources = (entries: TreeEntry[]): TreeEntry[] => {
 const LICENCE_NAME = /^licen[cs]e(\..*)?$/is;
 const LICENCE_PREFIX = Buffer.from("__repo_root__/");
 
-/** The repository root's regular licence files, as `__repo_root__/<name>`, in byte order; a name with an unsafe byte is skipped. */
+// Unlike a source path, a licence name with an unsafe byte is skipped, not refused.
 const selectLicences = (rootEntries: TreeEntry[]): TreeEntry[] =>
   rootEntries
     .filter(
@@ -240,7 +252,6 @@ const selectLicences = (rootEntries: TreeEntry[]): TreeEntry[] =>
       path: Buffer.concat([LICENCE_PREFIX, entry.path]),
     }));
 
-/** The contents of `files`, read in one `cat-file --batch` and checked against their listed sizes. */
 const readBlobs = async (
   files: TreeEntry[],
   cwd: string,
@@ -280,14 +291,14 @@ const readBlobs = async (
 };
 
 /**
- * The source files of `subPath` (the repository root when undefined) at
- * `commitHash`, read from the commit's git objects fetched from `githubUrl`,
- * with no working tree: regular `*.nr` and `Nargo.toml` files relative to the
- * sub-path, then the repository root's licences. Sizes come from the tree, so
- * a listing over `budgetBytes` throws JobOutputTooLarge before any file is
- * read. Throws SourceListingRefused for a tree it does not list,
- * CommitUnavailable when the remote does not serve the commit, and any other
- * error when git fails, times out or `signal` aborts.
+ * The sources of `subPath` (the repository root when undefined) at
+ * `commitHash`, read from a depth-1 fetch of that commit with no working tree,
+ * then the repository root's licences as `__repo_root__/<name>`. `commitHash`
+ * is a 40-hex SHA-1 id and `subPath` a canonical repository-relative path.
+ * Throws JobOutputTooLarge when the tree's sizes pass `budgetBytes`, before
+ * the selected files are read; SourceListingRefused for a tree it does not
+ * list; CommitUnavailable when the remote does not serve the commit; any
+ * other error when git fails, times out or `signal` aborts.
  */
 export const listSourcesAt = async ({
   githubUrl,
@@ -302,6 +313,7 @@ export const listSourcesAt = async ({
   budgetBytes: number;
   signal: AbortSignal;
 }): Promise<SourceFile[]> => {
+  signal.throwIfAborted();
   const dir = await mkdtemp(path.join(os.tmpdir(), "source-listing-"));
   try {
     await runGit(["init", "--quiet"], dir, signal, 64 * 1024);
@@ -334,6 +346,8 @@ export const listSourcesAt = async ({
       }
       throw error;
     }
+    // No `--` before the tree-ish: in ls-tree it would start the pathspecs. A
+    // 40-hex commit id never reads as an option.
     const listTree = async (treeish: string, recursive: boolean) => {
       try {
         return parseTree(
