@@ -34,7 +34,10 @@ import {
   MAX_GIT_REF_LENGTH,
   MAX_SUB_PATH_LENGTH,
 } from "../../src/svcs/job-manager/inputs.js";
-import { parseJobResults } from "../../src/svcs/job-manager/job-output.js";
+import {
+  OUTPUT_LINE_LENGTH,
+  parseJobResults,
+} from "../../src/svcs/job-manager/job-output.js";
 import { jobName } from "../../src/svcs/job-manager/naming.js";
 import {
   buildCompileScript,
@@ -1266,6 +1269,75 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
   },
 );
 
+// The default k8s reader image, and the stand-in for the compiler image the
+// Batch reader runs in.
+const READER_IMAGES = [
+  "alpine:3.19@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1",
+  STAND_IN_BASE_IMAGE,
+];
+
+describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
+  "reader script in the images it runs in",
+  () => {
+    const output = mkdtempSync(join(tmpdir(), "reader-output-"));
+    const artifactFile = fileURLToPath(
+      new URL(
+        "../../../event-cannon/src/contract-projects/ExplorerShowcase/target/explorer_showcase-ExplorerShowcase.json",
+        import.meta.url,
+      ),
+    );
+    // Over 256 KiB on one line once listed.
+    const longSource = "fn f() {} // 😀\r\n".repeat(16_000);
+
+    beforeAll(() => {
+      mkdirSync(join(output, "artifact"));
+      mkdirSync(join(output, "source"));
+      writeFileSync(join(output, "commit_hash"), `${"c".repeat(40)}\n`);
+      writeFileSync(
+        join(output, "artifact", "artifact.json"),
+        readFileSync(artifactFile),
+      );
+      writeFileSync(join(output, "source", "long.nr"), longSource);
+    });
+
+    afterAll(() => {
+      rmSync(output, { recursive: true, force: true });
+    });
+
+    it.each(READER_IMAGES)(
+      "prints ExplorerShowcase and a long source in short lines in %s",
+      (image) => {
+        // Read-only, as the k8s reader mounts the job's output.
+        const run = docker([
+          "run",
+          "--rm",
+          "--network",
+          "none",
+          "--volume",
+          `${output}:/output:ro`,
+          "--entrypoint",
+          "/bin/sh",
+          image,
+          "-c",
+          buildReaderScript(),
+        ]);
+        expect(run.status, run.stderr).toBe(0);
+
+        // No line a log path would split, whatever the files' own lines.
+        expect(
+          Math.max(...run.stdout.split("\n").map((line) => line.length)),
+        ).toBeLessThanOrEqual(OUTPUT_LINE_LENGTH);
+        expect(parseJobResults(run.stdout)).toEqual({
+          commitHash: "c".repeat(40),
+          artifactJson: readFileSync(artifactFile, "utf8").trim(),
+          sourceFiles: [{ path: "long.nr", content: longSource }],
+        });
+      },
+      120_000,
+    );
+  },
+);
+
 // An image built from Dockerfile.compile-contracts for the Aztec version
 // ExplorerShowcase pins, e.g. contract-compiler:6.0.0 from
 // scripts/build_contract_compiler.sh. Building one pulls a 2 GB Aztec image,
@@ -1364,14 +1436,9 @@ describe.skipIf(!compilerImage)(
       ).toBe(0);
 
       // Keys derived from the wrong CRS points would differ from the committed ones.
-      const artifact =
-        /===ARTIFACT_START===\n([\s\S]*?)\n===ARTIFACT_END===/.exec(
-          job.stdout,
-        )?.[1];
-      expect(artifact).toBeDefined();
-      const compiled = JSON.parse(artifact ?? "") as Artifact & {
-        chicmozSeeded?: boolean;
-      };
+      const compiled = JSON.parse(
+        parseJobResults(job.stdout).artifactJson,
+      ) as Artifact & { chicmozSeeded?: boolean };
       expect(compiled.chicmozSeeded).toBeUndefined();
       const committed = readFileSync(
         `${contract}/${committedArtifact}`,

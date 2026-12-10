@@ -1,3 +1,5 @@
+import { OUTPUT_LINE_LENGTH } from "./job-output.js";
+
 /**
  * Shell, run in the compile directory: sets COMPILE_DIR and WORKSPACE_ROOT to
  * real paths (WORKSPACE_ROOT: the outermost ancestor up to `repoRoot` whose
@@ -126,13 +128,15 @@ export const buildCompileScript = (
 // break, a double quote, a backslash or a control character makes the reader
 // fail; a licence named so is skipped. printf, not echo: dash's echo
 // expands backslash escapes. The x stops $(…) from stripping the file's
-// trailing newlines. The check, last, is what tells a complete read of the
-// job's log from one missing lines (a log store can serve a job's last lines
-// before all of its earlier ones): the count of the artifact's non-empty lines,
-// the sha256 of those lines each ending in a newline, and the sha256 of the
-// source records, written again. The hashes cover ASCII bytes only: log stores
-// replace bytes that are not valid UTF-8. POSIX only: the k8s reader runs on
-// Alpine.
+// trailing newlines. The artifact and that listing are printed gzipped, in
+// base64 lines of OUTPUT_LINE_LENGTH: no log path splits or rewrites a line
+// that short, whatever the files' own lines and bytes. The check, last, holds
+// a line per file, in order: its name, its sha256, which tells a complete read
+// of the job's log from one missing lines (a log store can serve a batch of a
+// stream's events after later ones), and its size, so a read that lost or
+// repeated lines is never judged too large. The listing and compression run
+// before the artifact's section is printed. POSIX and BusyBox only: the k8s
+// reader runs on Alpine.
 export const buildReaderScript = (): string => {
   return `set -e
 echo "===COMMIT_HASH_START==="
@@ -140,10 +144,6 @@ cat /output/commit_hash 2>/dev/null || echo ""
 echo "===COMMIT_HASH_END==="
 ARTIFACT_FILE=${ARTIFACT_FILE}
 if [ ! -f "$ARTIFACT_FILE" ] || [ -L "$ARTIFACT_FILE" ]; then echo "NO_ARTIFACT_FOUND"; exit 1; fi
-echo "===ARTIFACT_START==="
-cat "$ARTIFACT_FILE"
-echo ""
-echo "===ARTIFACT_END==="
 record() {
   content=$({ cat "$2"; printf x; } | sed 's/\\\\/\\\\\\\\/g' | sed 's/"/\\\\"/g' | sed ':a;N;$!ba;s/\\n/\\\\n/g')
   content=\${content%x}
@@ -153,10 +153,10 @@ sources() {
   cd /output/source
   LISTED=$(find . -type f \\( -name "*.nr" -o -name "Nargo.toml" \\) -print0 | tr -cd '\\000' | wc -c)
   LINES=$(find . -type f \\( -name "*.nr" -o -name "Nargo.toml" \\) | wc -l)
-  if [ "$LISTED" -ne "$LINES" ]; then echo "UNSAFE_SOURCE_PATH"; exit 1; fi
+  if [ "$LISTED" -ne "$LINES" ]; then echo "UNSAFE_SOURCE_PATH" >&2; exit 1; fi
   find . -type f \\( -name "*.nr" -o -name "Nargo.toml" \\) | sort | while read -r f; do
     clean_path=\${f#./}
-    case "$clean_path" in *\\\\*|*\\"*|*[[:cntrl:]]*) echo "UNSAFE_SOURCE_PATH"; exit 1 ;; esac
+    case "$clean_path" in *\\\\*|*\\"*|*[[:cntrl:]]*) echo "UNSAFE_SOURCE_PATH" >&2; exit 1 ;; esac
     record "$clean_path" "$f"
   done
   if [ -d /output/licences ]; then
@@ -168,13 +168,24 @@ sources() {
     done
   fi
 }
-echo "===SOURCES_START==="
-sources
-echo "===SOURCES_END==="
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+sources > "$WORK/sources"
+gzip -c < "$ARTIFACT_FILE" > "$WORK/artifact.gz"
+gzip -c < "$WORK/sources" > "$WORK/sources.gz"
+ARTIFACT_SHA256=$(sha256sum "$ARTIFACT_FILE")
+SOURCES_SHA256=$(sha256sum "$WORK/sources")
+ARTIFACT_SIZE=$(($(wc -c < "$ARTIFACT_FILE")))
+SOURCES_SIZE=$(($(wc -c < "$WORK/sources")))
+echo "===ARTIFACT_GZIP_BASE64_START==="
+base64 -w ${OUTPUT_LINE_LENGTH} "$WORK/artifact.gz"
+echo "===ARTIFACT_GZIP_BASE64_END==="
+echo "===SOURCES_GZIP_BASE64_START==="
+base64 -w ${OUTPUT_LINE_LENGTH} "$WORK/sources.gz"
+echo "===SOURCES_GZIP_BASE64_END==="
 echo "===READER_CHECK_START==="
-LC_ALL=C awk 'length($0) > 0 { n++ } END { print n + 0 }' "$ARTIFACT_FILE"
-LC_ALL=C awk 'length($0) > 0' "$ARTIFACT_FILE" | LC_ALL=C tr -cd '\\000-\\177' | sha256sum | cut -d ' ' -f 1
-sources | LC_ALL=C tr -cd '\\000-\\177' | sha256sum | cut -d ' ' -f 1
+echo "artifact \${ARTIFACT_SHA256%% *} $ARTIFACT_SIZE"
+echo "sources \${SOURCES_SHA256%% *} $SOURCES_SIZE"
 echo "===READER_CHECK_END==="
 `;
 };

@@ -9,12 +9,15 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type JobLogs,
   type JobState,
+  MAX_JOB_LOG_BYTES,
 } from "../../src/svcs/job-manager/backend.js";
 import { LOG_READ_DEADLINE_MS } from "../../src/svcs/job-manager/backends/deadline.js";
+import { OUTPUT_LINE_LENGTH } from "../../src/svcs/job-manager/job-output.js";
 import {
   buildCompileScript,
   buildReaderScript,
@@ -1329,14 +1332,52 @@ describe("job output reader", () => {
       ]);
     });
 
-    it("fails a job whose log is over the read limit at once, as too large", async () => {
+    /** The gzipped reader's output of an artifact and listing whose bytes are `bytes`. */
+    const gzippedReaderOutput = (artifact: Buffer, listing: Buffer) => {
+      const section = (bytes: Buffer) =>
+        gzipSync(bytes)
+          .toString("base64")
+          .match(new RegExp(`.{1,${OUTPUT_LINE_LENGTH}}`, "g")) ?? [];
+      const sha256 = (bytes: Buffer) =>
+        createHash("sha256").update(bytes).digest("hex");
+      return [
+        "===COMMIT_HASH_START===",
+        COMMIT_HASH,
+        "===COMMIT_HASH_END===",
+        "===ARTIFACT_GZIP_BASE64_START===",
+        ...section(artifact),
+        "===ARTIFACT_GZIP_BASE64_END===",
+        "===SOURCES_GZIP_BASE64_START===",
+        ...section(listing),
+        "===SOURCES_GZIP_BASE64_END===",
+        "===READER_CHECK_START===",
+        `artifact ${sha256(artifact)} ${artifact.length}`,
+        `sources ${sha256(listing)} ${listing.length}`,
+        "===READER_CHECK_END===",
+      ].join("\n");
+    };
+
+    it.each([
+      [
+        "whose log is over the read limit",
+        { readerLog: incomplete, overLimit: true },
+      ],
+      [
+        "whose output is over the bound once decompressed",
+        {
+          readerLog: gzippedReaderOutput(
+            Buffer.alloc(MAX_JOB_LOG_BYTES, " "),
+            Buffer.from(`${sourceRecord("Nargo.toml", "[package]")}\n`),
+          ),
+        },
+      ],
+    ])("fails a job %s at once, as too large", async (_, logs: JobLogs) => {
       const handler = await subscribedHandler();
       await handler.cb(request(), noHeartbeat);
       mocks.backend.checkStatus.mockResolvedValue("succeeded");
       mocks.backend.readLogs.mockResolvedValue({
         compileLog: COMPILE_LOG,
-        readerLog: incomplete,
-        overLimit: true,
+        ...logs,
       });
 
       await firstPoll();
@@ -1625,7 +1666,7 @@ describe("job output reader", () => {
         () => undefined,
         (error: unknown) => error,
       );
-      expect((failed as { stdout?: string } | undefined)?.stdout).toContain(
+      expect((failed as { stderr?: string } | undefined)?.stderr).toContain(
         "UNSAFE_SOURCE_PATH",
       );
     } finally {
