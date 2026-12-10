@@ -3,7 +3,7 @@ import {
   type SubmitJobCommandInput,
 } from "@aws-sdk/client-batch";
 import { spawnSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -17,7 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   type JobState,
@@ -127,6 +127,13 @@ const jobState = (): JobState => {
     createdAt: new Date(),
   };
 };
+
+/** Every argument logged so far. */
+const loggedCalls = () =>
+  Object.values(mocks.logger).map((log) => log.mock.calls);
+
+/** A reader nonce as the job manager draws one. */
+const nonce = () => randomBytes(16).toString("hex");
 
 const scripts = {
   compileScript: "compile-script",
@@ -321,10 +328,10 @@ describe("compile script", () => {
 });
 
 describe("job spec", () => {
-  it("passes the repository inputs to a Kubernetes job only as environment values", async () => {
+  it("passes the repository inputs to a Kubernetes job only as environment values, and the reader's nonce to the reader alone", async () => {
     const backend = createK8sBackend();
     await backend.init();
-    const state = jobState();
+    const state = { ...jobState(), readerNonce: nonce() };
 
     await backend.launch(state, scripts, running);
 
@@ -343,6 +350,10 @@ describe("job spec", () => {
     expect(pathsContaining(job, subPath)).toEqual([
       "spec.template.spec.initContainers.0.env.4.value",
     ]);
+    expect(pathsContaining(job, state.readerNonce)).toEqual([
+      "spec.template.spec.containers.0.env.0.value",
+    ]);
+    expect(pathsContaining(loggedCalls(), state.readerNonce)).toEqual([]);
     expect(job).toMatchObject({
       spec: {
         template: {
@@ -369,11 +380,11 @@ describe("job spec", () => {
     });
   });
 
-  it("passes the repository inputs to an AWS Batch job only as environment values and tags", async () => {
+  it("passes the repository inputs to an AWS Batch job only as environment values and tags, and the reader's nonce only as an environment value", async () => {
     stubBatch();
     const backend = createAwsBatchBackend();
     await backend.init();
-    const state = jobState();
+    const state = { ...jobState(), readerNonce: nonce() };
 
     await backend.launch(state, scripts, running);
 
@@ -381,7 +392,7 @@ describe("job spec", () => {
     expect(submits).toHaveLength(1);
     const [input] = submits;
     expect(unpackedScript(input.containerOverrides?.command?.[0])).toBe(
-      `set -e\nmkdir -p /output /workspace\n${scripts.compileScript} || exit 1\n${scripts.readerScript}`,
+      `set -e\nreader_nonce="$READER_NONCE"\nunset READER_NONCE\nmkdir -p /output /workspace\n${scripts.compileScript} || exit 1\nREADER_NONCE="$reader_nonce"\n${scripts.readerScript}`,
     );
     expect(input).toMatchObject({
       jobName: state.backendJobName,
@@ -393,9 +404,14 @@ describe("job spec", () => {
           { name: "AZTEC_VERSION" },
           { name: "GIT_REF", value: gitRef },
           { name: "SUB_PATH", value: subPath },
+          { name: "READER_NONCE", value: state.readerNonce },
         ],
       },
     });
+    expect(pathsContaining(input, state.readerNonce)).toEqual([
+      "containerOverrides.environment.5.value",
+    ]);
+    expect(pathsContaining(loggedCalls(), state.readerNonce)).toEqual([]);
     expect(pathsContaining(input, githubUrl).sort()).toEqual([
       "containerOverrides.environment.1.value",
       "tags.chicmoz-github-url",
@@ -420,6 +436,7 @@ describe("job spec", () => {
       aztecVersion: `v${"0".repeat(128)}`,
       gitRef: "r".repeat(MAX_GIT_REF_LENGTH),
       subPath: "s/".repeat(MAX_SUB_PATH_LENGTH / 2),
+      readerNonce: nonce(),
     };
 
     await backend.launch(
@@ -552,7 +569,7 @@ describe("memory kill", () => {
 });
 
 describe("AWS Batch logs", () => {
-  it("selects the final reader block in a complete log", async () => {
+  it("selects the final reader block in a complete log of a job without a nonce", async () => {
     const stoppedAt = Date.UTC(2026, 0, 1);
     stubBatch({
       DescribeJobsCommand: {
@@ -610,6 +627,78 @@ describe("AWS Batch logs", () => {
       `Read ${events.length} log events in 3 pages for jobId=${state.jobId}`,
     );
   });
+});
+
+describe("AWS Batch logs of a job with a reader nonce", () => {
+  it.each([
+    ["after the compile's output and other complete blocks", true, true],
+    ["at the start of the log", false, true],
+    ["missing, with only other complete blocks", true, false],
+  ])(
+    "starts the reader's log at the block carrying the job's nonce: %s",
+    async (_, compiled, arrived) => {
+      stubBatch({
+        DescribeJobsCommand: {
+          jobs: [
+            { status: "SUCCEEDED", container: { logStreamName: "stream" } },
+          ],
+        },
+      });
+      const listing = Buffer.from('{"path":"a.nr","content":"x"}\n');
+      const sha256 = (bytes: Buffer) =>
+        createHash("sha256").update(bytes).digest("hex");
+      const block = (artifact: string, readerNonce?: string) => {
+        const marker = (name: string) =>
+          readerNonce ? `===${name}:${readerNonce}===` : `===${name}===`;
+        const bytes = Buffer.from(artifact);
+        return [
+          marker("COMMIT_HASH_START"),
+          "0123456789abcdef0123456789abcdef01234567",
+          marker("COMMIT_HASH_END"),
+          marker("ARTIFACT_GZIP_BASE64_START"),
+          gzipSync(bytes).toString("base64"),
+          marker("ARTIFACT_GZIP_BASE64_END"),
+          marker("SOURCES_GZIP_BASE64_START"),
+          gzipSync(listing).toString("base64"),
+          marker("SOURCES_GZIP_BASE64_END"),
+          marker("READER_CHECK_START"),
+          `artifact ${sha256(bytes)} ${bytes.length}`,
+          `sources ${sha256(listing)} ${listing.length}`,
+          marker("READER_CHECK_END"),
+        ];
+      };
+      const state = { ...jobState(), readerNonce: nonce() };
+      const own = block('{"block":"own"}', state.readerNonce);
+      const events = [
+        ...(compiled
+          ? [
+              "===STAGE:COMPILE===",
+              ...block('{"block":"unmarked"}'),
+              ...block('{"block":"other"}', nonce()),
+              "Done.",
+            ]
+          : []),
+        ...(arrived ? own : []),
+      ].map((message) => ({ message }));
+      mocks.logsSend
+        .mockResolvedValueOnce({ events, nextForwardToken: "a" })
+        .mockResolvedValueOnce({ events: [], nextForwardToken: "a" });
+      const backend = createAwsBatchBackend();
+      await backend.init();
+      await backend.launch(state, scripts, running);
+
+      const { compileLog, readerLog } = await backend.readLogs(state);
+      if (!arrived) {
+        expect(readerLog).toBeUndefined();
+        return;
+      }
+      expect(readerLog).toBe(own.join("\n"));
+      expect(compileLog?.endsWith("Done.") ?? !compiled).toBe(true);
+      expect(
+        parseJobResults(readerLog ?? "", state.readerNonce).artifactJson,
+      ).toBe('{"block":"own"}');
+    },
+  );
 });
 
 describe("job log size", () => {
@@ -778,7 +867,10 @@ describe("job log size", () => {
         // The first page comes at once; the second ignores the signal.
         const call = mocks.logsSend.mock.calls.length;
         return call === 1
-          ? Promise.resolve({ events: [{ message: "a" }], nextForwardToken: "t1" })
+          ? Promise.resolve({
+              events: [{ message: "a" }],
+              nextForwardToken: "t1",
+            })
           : call === 2
             ? late.promise
             : Promise.resolve({ events: [], nextForwardToken: `t${call}` });
@@ -887,7 +979,10 @@ describe("job log size", () => {
       vi.useFakeTimers();
       try {
         expect(
-          await settlesAfter(backend.readLogs(jobState()), LOG_READ_DEADLINE_MS),
+          await settlesAfter(
+            backend.readLogs(jobState()),
+            LOG_READ_DEADLINE_MS,
+          ),
         ).toEqual({});
       } finally {
         vi.useRealTimers();
@@ -908,7 +1003,9 @@ describe("job log size", () => {
     [
       "its pod's status",
       () => {
-        mocks.readNamespacedPod.mockReset().mockRejectedValue(new Error("socket hang up"));
+        mocks.readNamespacedPod
+          .mockReset()
+          .mockRejectedValue(new Error("socket hang up"));
       },
       { compileLog: "compiled", readerLog: "read" },
       "pod diagnostics",
@@ -935,7 +1032,10 @@ describe("job log size", () => {
       mocks.readNamespacedPod.mockReset().mockResolvedValue({
         status: {
           containerStatuses: [
-            { name: "compiler", state: { terminated: { reason: "OOMKilled" } } },
+            {
+              name: "compiler",
+              state: { terminated: { reason: "OOMKilled" } },
+            },
           ],
         },
       });
@@ -1007,8 +1107,17 @@ describe("restart recovery", () => {
       ],
     };
     // "finishing" finished after it was listed, before it was described.
+    const readerNonce = nonce();
     const details: Record<string, Record<string, unknown>> = {
-      running: { status: "RUNNING" },
+      running: {
+        status: "RUNNING",
+        container: {
+          environment: [
+            { name: "GIT_URL", value: githubUrl },
+            { name: "READER_NONCE", value: readerNonce },
+          ],
+        },
+      },
       finishing: { status: "SUCCEEDED", stoppedAt: since.getTime() + 3 },
       "succeeded-since": { status: "SUCCEEDED", stoppedAt: since.getTime() },
       "failed-since": { status: "FAILED", stoppedAt: since.getTime() + 1 },
@@ -1063,6 +1172,14 @@ describe("restart recovery", () => {
       "failed-since": ["failed", since.getTime() + 1],
       "failed-unstarted": ["failed", since.getTime() + 2],
     });
+    // Only "running" was launched with a nonce; the others predate it.
+    expect(
+      recovered.flatMap((job) => (job.readerNonce ? [job.jobId] : [])),
+    ).toEqual(["running"]);
+    expect(recovered.find(({ jobId }) => jobId === "running")).toMatchObject({
+      readerNonce,
+    });
+    expect(pathsContaining(loggedCalls(), readerNonce)).toEqual([]);
   });
 
   it("recovers the Batch jobs other listings found when one status cannot be listed", async () => {
@@ -1118,8 +1235,19 @@ describe("restart recovery", () => {
   });
 
   it("recovers the Kubernetes jobs still active and those that finished since", async () => {
-    const job = (name: string, type?: string, finishedAt?: number) => ({
+    const readerNonce = nonce();
+    const job = (
+      name: string,
+      type?: string,
+      finishedAt?: number,
+      reader?: { env: { name: string; value: string }[] },
+    ) => ({
       metadata: { name, labels: { "chicmoz-job-id": name } },
+      spec: {
+        template: {
+          spec: { containers: reader ? [{ name: "reader", ...reader }] : [] },
+        },
+      },
       status: {
         conditions:
           finishedAt === undefined
@@ -1135,7 +1263,9 @@ describe("restart recovery", () => {
     });
     mocks.listNamespacedJob.mockResolvedValue({
       items: [
-        job("running"),
+        job("running", undefined, undefined, {
+          env: [{ name: "READER_NONCE", value: readerNonce }],
+        }),
         job("complete-since", "Complete", since.getTime()),
         job("failed-since", "Failed", since.getTime() + 1),
         job("complete-before", "Complete", before),
@@ -1158,6 +1288,16 @@ describe("restart recovery", () => {
       "complete-since": ["succeeded", since.getTime()],
       "failed-since": ["failed", since.getTime() + 1],
     });
+    expect(
+      Object.fromEntries(
+        recovered.map(({ jobId, readerNonce }) => [jobId, readerNonce]),
+      ),
+    ).toEqual({
+      running: readerNonce,
+      "complete-since": undefined,
+      "failed-since": undefined,
+    });
+    expect(pathsContaining(loggedCalls(), readerNonce)).toEqual([]);
   });
 });
 
@@ -1214,8 +1354,12 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
       docker(["image", "rm", "--force", image]);
     });
 
-    /** Runs `command` as the container's CMD, which is what Batch does with a job's `command`. */
-    const runAsBatchJob = (command: string[] = []) => {
+    /**
+     * Runs `command` as the container's CMD, which is what Batch does with a
+     * job's `command`; with `withOptions`, `command` starts with `docker run`
+     * options and the image.
+     */
+    const runAsBatchJob = (command: string[] = [], withOptions = false) => {
       const name = `chicmoz-batch-entrypoint-test-${randomUUID()}`;
       containers.push(name);
       const { status, stdout, stderr } = docker([
@@ -1225,8 +1369,7 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
         name,
         "--network",
         "none",
-        image,
-        ...command,
+        ...(withOptions ? command : [image, ...command]),
       ]);
       return { status, stdout, stderr };
     };
@@ -1265,6 +1408,46 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
         job: { status: 7, stdout: "compile-ran\nreader-ran\n" },
         placeholder: { status: 0, stdout: "chicmoz-compiler-placeholder\n" },
       });
+    }, 60_000);
+
+    it("gives the reader its nonce and keeps it out of the compile step's environment", async () => {
+      stubBatch();
+      const backend = createAwsBatchBackend();
+      await backend.init();
+      const state = { ...jobState(), readerNonce: nonce() };
+
+      await backend.launch(
+        state,
+        {
+          compileScript: "env",
+          readerScript: 'echo "reader:$READER_NONCE"; env',
+        },
+        running,
+      );
+
+      const [submit] = sentInputs<SubmitJobCommandInput>(
+        "SubmitJobCommand",
+      ).filter((input) => input.jobName === state.backendJobName);
+      const job = runAsBatchJob(
+        [
+          ...(submit?.containerOverrides?.environment ?? []).flatMap(
+            ({ name = "", value = "" }) => ["--env", `${name}=${value}`],
+          ),
+          image,
+          ...(submit?.containerOverrides?.command ?? []),
+        ],
+        true,
+      );
+      expect(job.status, job.stderr).toBe(0);
+      const [compileEnvironment, readerOutput = ""] =
+        job.stdout.split("reader:");
+      expect(compileEnvironment).toContain(`GIT_URL=${githubUrl}`);
+      expect(compileEnvironment).not.toContain(state.readerNonce);
+      // The reader's shell expands it; the reader's own commands do not inherit it.
+      const [readerLine, ...readerEnvironment] = readerOutput.split("\n");
+      expect(readerLine).toBe(state.readerNonce);
+      expect(readerEnvironment.join("\n")).toContain(`GIT_URL=${githubUrl}`);
+      expect(readerEnvironment.join("\n")).not.toContain(state.readerNonce);
     }, 60_000);
   },
 );
@@ -1342,12 +1525,15 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
     });
 
     // Read-only, as the k8s reader mounts the job's output.
+    const readerNonce = nonce();
     const runReader = (image: string, outputDir: string) => {
       const run = docker([
         "run",
         "--rm",
         "--network",
         "none",
+        "--env",
+        `READER_NONCE=${readerNonce}`,
         "--volume",
         `${outputDir}:/output:ro`,
         "--entrypoint",
@@ -1369,7 +1555,7 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
         expect(
           Math.max(...stdout.split("\n").map((line) => line.length)),
         ).toBeLessThanOrEqual(OUTPUT_LINE_LENGTH);
-        expect(parseJobResults(stdout)).toEqual({
+        expect(parseJobResults(stdout, readerNonce)).toEqual({
           commitHash: "c".repeat(40),
           artifactJson: readFileSync(artifactFile, "utf8").trim(),
           sourceFiles: [{ path: "long.nr", content: longSource }],
@@ -1384,7 +1570,9 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
     it.each(READER_IMAGES)(
       "records a file that is not valid UTF-8 byte for byte in %s",
       (image) => {
-        expect(parseJobResults(runReader(image, awkwardOutput))).toEqual({
+        expect(
+          parseJobResults(runReader(image, awkwardOutput), readerNonce),
+        ).toEqual({
           commitHash: "c".repeat(40),
           artifactJson: "{}",
           sourceFiles: [
@@ -1406,7 +1594,8 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
       "lists a source whose name holds a Unicode control character in %s",
       (image) => {
         expect(
-          parseJobResults(runReader(image, unicodeNameOutput)).sourceFiles,
+          parseJobResults(runReader(image, unicodeNameOutput), readerNonce)
+            .sourceFiles,
         ).toEqual([{ path: unicodeName, content: "x" }]);
       },
       120_000,
@@ -1481,6 +1670,7 @@ describe.skipIf(!compilerImage)(
         gitRef: undefined,
         subPath: undefined,
         compilerImage,
+        readerNonce: nonce(),
       };
       await backend.launch(
         state,
@@ -1513,7 +1703,7 @@ describe.skipIf(!compilerImage)(
 
       // Keys derived from the wrong CRS points would differ from the committed ones.
       const compiled = JSON.parse(
-        parseJobResults(job.stdout).artifactJson,
+        parseJobResults(job.stdout, state.readerNonce).artifactJson,
       ) as Artifact & { chicmozSeeded?: boolean };
       expect(compiled.chicmozSeeded).toBeUndefined();
       const committed = readFileSync(

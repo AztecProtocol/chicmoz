@@ -30,6 +30,7 @@ const filled = (unit: string, head = "") =>
   head + unit.repeat(Math.floor((SIZE - head.length) / unit.length));
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+const NONCE = randomBytes(16).toString("hex");
 const COMMIT_SECTION = `===COMMIT_HASH_START===\n${COMMIT}\n===COMMIT_HASH_END===\n`;
 const ARTIFACT_SECTION = "===ARTIFACT_START===\n{}\n===ARTIFACT_END===\n";
 const SOURCES_SECTION = "===SOURCES_START===\n===SOURCES_END===\n";
@@ -226,7 +227,10 @@ describe("parseJobResults", () => {
       const run = spawnSync(
         "/bin/sh",
         ["-c", buildReaderScript().replaceAll("/output", output)],
-        { maxBuffer: 64 * 1024 * 1024 },
+        {
+          env: { ...process.env, READER_NONCE: NONCE },
+          maxBuffer: 64 * 1024 * 1024,
+        },
       );
       expect(run.status, run.stderr.toString()).toBe(0);
       return storeRead(run.stdout);
@@ -252,7 +256,7 @@ describe("parseJobResults", () => {
         );
       });
 
-      expect(parseJobResults(stdout)).toEqual({
+      expect(parseJobResults(stdout, NONCE)).toEqual({
         commitHash: COMMIT,
         artifactJson: '{\n  "name": "Café"\n}',
         sourceFiles: [
@@ -289,7 +293,7 @@ describe("parseJobResults", () => {
       expect(Buffer.byteLength(longSource)).toBeGreaterThan(256 * 1024);
 
       // The hash covers the files' bytes; the artifact is published trimmed.
-      expect(parseJobResults(longLinesOutput())).toEqual({
+      expect(parseJobResults(longLinesOutput(), NONCE)).toEqual({
         commitHash: COMMIT,
         artifactJson: readFileSync(explorerShowcase, "utf8").trim(),
         sourceFiles: [
@@ -304,11 +308,11 @@ describe("parseJobResults", () => {
     "refuses a real read missing one line of the artifact, as incomplete",
     () => {
       const lines = longLinesOutput().split("\n");
-      const start = lines.indexOf("===ARTIFACT_GZIP_BASE64_START===");
+      const start = lines.indexOf(`===ARTIFACT_GZIP_BASE64_START:${NONCE}===`);
       expect(lines[start + 2]).toHaveLength(OUTPUT_LINE_LENGTH);
       lines.splice(start + 2, 1);
 
-      expect(() => parseJobResults(lines.join("\n"))).toThrow(
+      expect(() => parseJobResults(lines.join("\n"), NONCE)).toThrow(
         IncompleteJobOutput,
       );
     },
@@ -531,14 +535,17 @@ ${checkOf("{}", []).join("\n")}`,
     ["once escaped", "\u0001".repeat(MAX_JOB_LOG_BYTES / 5)],
     // Half the bound in characters, over it in UTF-8 bytes.
     ["in UTF-8 bytes", "ж".repeat(MAX_JOB_LOG_BYTES / 2 + 1)],
-  ])("refuses records of the earlier reader over the bound %s, as too large", (_, content) => {
-    const records = [`{"path":"a.nr","content":"${content}"}`];
-    // The earlier reader hashed the ASCII characters only.
-    const ascii = records.map((record) => record.replace(/\P{ASCII}/gu, ""));
-    const log = `${COMMIT_SECTION}${ARTIFACT_SECTION}===SOURCES_START===\n${records.join("\n")}\n===SOURCES_END===\n${checkOf("{}", ascii).join("\n")}`;
+  ])(
+    "refuses records of the earlier reader over the bound %s, as too large",
+    (_, content) => {
+      const records = [`{"path":"a.nr","content":"${content}"}`];
+      // The earlier reader hashed the ASCII characters only.
+      const ascii = records.map((record) => record.replace(/\P{ASCII}/gu, ""));
+      const log = `${COMMIT_SECTION}${ARTIFACT_SECTION}===SOURCES_START===\n${records.join("\n")}\n===SOURCES_END===\n${checkOf("{}", ascii).join("\n")}`;
 
-    expect(() => parseJobResults(log)).toThrow(JobOutputTooLarge);
-  });
+      expect(() => parseJobResults(log)).toThrow(JobOutputTooLarge);
+    },
+  );
 
   it.each([
     ["an artifact", MAX_JOB_LOG_BYTES + 1, 0],
@@ -558,6 +565,97 @@ ${checkOf("{}", []).join("\n")}`,
       expect(() => parseJobResults(log)).toThrow(JobOutputTooLarge);
     },
   );
+});
+
+describe("parseJobResults of a reader whose markers carry the job's nonce", () => {
+  const sha256 = (bytes: Buffer) =>
+    createHash("sha256").update(bytes).digest("hex");
+  const base64Lines = (bytes: Buffer) =>
+    gzipSync(bytes)
+      .toString("base64")
+      .match(new RegExp(`.{1,${OUTPUT_LINE_LENGTH}}`, "g")) ?? [];
+  const listing = Buffer.from('{"path":"a.nr","content":"x"}\n');
+
+  /** The reader's output of `artifact`, its markers carrying `nonce`, or none when undefined. */
+  const block = (artifact: string, nonce?: string) => {
+    const marker = (name: string) =>
+      nonce === undefined ? `===${name}===` : `===${name}:${nonce}===`;
+    const bytes = Buffer.from(artifact);
+    return [
+      marker("COMMIT_HASH_START"),
+      COMMIT,
+      marker("COMMIT_HASH_END"),
+      marker("ARTIFACT_GZIP_BASE64_START"),
+      ...base64Lines(bytes),
+      marker("ARTIFACT_GZIP_BASE64_END"),
+      marker("SOURCES_GZIP_BASE64_START"),
+      ...base64Lines(listing),
+      marker("SOURCES_GZIP_BASE64_END"),
+      marker("READER_CHECK_START"),
+      `artifact ${sha256(bytes)} ${bytes.length}`,
+      `sources ${sha256(listing)} ${listing.length}`,
+      marker("READER_CHECK_END"),
+    ];
+  };
+  const others = [
+    ...block('{"block":"unmarked"}'),
+    ...block('{"block":"other"}', randomBytes(16).toString("hex")),
+  ];
+
+  it("reads the block carrying the nonce, skipping other complete blocks and marker lines around and inside it", () => {
+    const own = block('{"block":"own"}', NONCE);
+    // Inside its commit and artifact sections, and between two of its sections.
+    own.splice(4, 0, "===READER_CHECK_END===");
+    own.splice(1, 0, "===COMMIT_HASH_END===");
+    own.splice(
+      own.indexOf(`===SOURCES_GZIP_BASE64_START:${NONCE}===`),
+      0,
+      ...others.filter((line) => line.startsWith("===")),
+    );
+
+    expect(
+      parseJobResults([...others, ...own, ...others].join("\n"), NONCE),
+    ).toEqual({
+      commitHash: COMMIT,
+      artifactJson: '{"block":"own"}',
+      sourceFiles: [{ path: "a.nr", content: "x" }],
+    });
+  });
+
+  it.each([
+    ["has not arrived", []],
+    ["lacks its last part", block('{"block":"own"}', NONCE).slice(0, -1)],
+    [
+      "holds a second commit line",
+      block('{"block":"own"}', NONCE).toSpliced(1, 0, COMMIT),
+    ],
+    [
+      "holds one of its markers out of order",
+      block('{"block":"own"}', NONCE).toSpliced(
+        4,
+        0,
+        `===SOURCES_GZIP_BASE64_START:${NONCE}===`,
+      ),
+    ],
+  ])(
+    "waits, rather than read another complete block, while the block carrying the nonce %s",
+    (_, own) => {
+      expect(() =>
+        parseJobResults([...others, ...own].join("\n"), NONCE),
+      ).toThrow(IncompleteJobOutput);
+    },
+  );
+
+  it("reads a job without a nonce by the earlier markers alone", () => {
+    expect(
+      parseJobResults(
+        [
+          ...block('{"block":"unmarked"}'),
+          ...block('{"block":"other"}', NONCE),
+        ].join("\n"),
+      ).artifactJson,
+    ).toBe('{"block":"unmarked"}');
+  });
 });
 
 describe("job output of 256 KiB", () => {

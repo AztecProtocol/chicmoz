@@ -11,7 +11,17 @@ export type JobState = {
   createdAt: Date;
   /** Set by recovery on a job that had already finished: how and when the backend recorded its end. */
   finished?: { status: "succeeded" | "failed"; at: Date };
+  /**
+   * Drawn for each launch and given to the reader alone: each of the reader's
+   * marker lines carries it, and only lines carrying it are read as markers.
+   * Absent on a job an earlier version launched, whose output is read as it
+   * was then.
+   */
+  readerNonce?: string;
 };
+
+/** The environment variable that carries JobState.readerNonce to the reader. */
+export const READER_NONCE_ENV = "READER_NONCE";
 
 export type JobScripts = {
   compileScript: string;
@@ -60,7 +70,7 @@ export interface CompileBackend {
   checkStatus(state: JobState): Promise<"running" | "succeeded" | "failed">;
   /**
    * Raw logs after the job reached a terminal state. On success, readerLog
-   * contains the ===ARTIFACT_START===/... delimited result markers.
+   * holds the reader's output, its markers carrying the job's readerNonce.
    */
   readLogs(state: JobState): Promise<JobLogs>;
   /** Human-readable failure reason; the literal "timeout" on deadline kills. */

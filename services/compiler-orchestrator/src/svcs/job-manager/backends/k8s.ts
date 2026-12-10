@@ -21,6 +21,7 @@ import {
   type JobScripts,
   type JobState,
   MAX_JOB_LOG_BYTES,
+  READER_NONCE_ENV,
 } from "../backend.js";
 import { jobName } from "../naming.js";
 import { LOG_READ_DEADLINE_MS, withDeadline } from "./deadline.js";
@@ -144,6 +145,10 @@ const createCompileJob = async (
               image: READER_POD_IMAGE,
               command: ["/bin/sh", "-c"],
               args: [readerScript],
+              // The reader's alone: the compiler init container never gets it.
+              env: state.readerNonce
+                ? [{ name: READER_NONCE_ENV, value: state.readerNonce }]
+                : [],
               volumeMounts: [
                 {
                   name: "output",
@@ -435,7 +440,10 @@ const recoverActiveJobsFromK8s = async (
           }
         : undefined;
 
-      if (terminal === undefined || (finished && finished.at >= finishedSince)) {
+      if (
+        terminal === undefined ||
+        (finished && finished.at >= finishedSince)
+      ) {
         const annotations = job.metadata?.annotations ?? {};
         const state: JobState = {
           jobId,
@@ -452,6 +460,10 @@ const recoverActiveJobsFromK8s = async (
             ? new Date(job.metadata.creationTimestamp)
             : new Date(),
           finished,
+          readerNonce: job.spec?.template.spec?.containers
+            .find(({ name }) => name === "reader")
+            ?.env?.find(({ name, value }) => name === READER_NONCE_ENV && value)
+            ?.value,
         };
         recoveredJobs.push(state);
         recovered++;

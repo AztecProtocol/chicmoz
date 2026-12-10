@@ -58,6 +58,7 @@ const mocks = vi.hoisted(() => ({
   lookedUp: vi.fn(),
   logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() },
   publishMessage: vi.fn(),
+  randomBytes: vi.fn(),
   startSubscribe: vi.fn(),
 }));
 
@@ -75,6 +76,11 @@ vi.mock("@chicmoz-pkg/message-bus", () => ({
   startSubscribe: mocks.startSubscribe,
 }));
 vi.mock("child_process", () => ({ execFile: mocks.execFile }));
+// Each job's reader nonce is NONCE, so a test can write the reader's output first.
+vi.mock("crypto", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("crypto")>()),
+  randomBytes: mocks.randomBytes,
+}));
 vi.mock("@kubernetes/client-node", () => ({
   BatchV1Api: class {},
   CoreV1Api: class {},
@@ -184,28 +190,47 @@ const sourceRecord = (path: string, content: string) =>
     .replaceAll("\\t", "\t")
     .replaceAll("\\r", "\r");
 
-const readerOutput = (sourceLines: string[]) =>
-  [
-    "===COMMIT_HASH_START===",
+const NONCE = "ab".repeat(16);
+const marker = (name: string) => `===${name}:${NONCE}===`;
+
+/** The reader's output of an artifact and listing whose bytes are `bytes`, its markers carrying NONCE. */
+const gzippedReaderOutput = (
+  artifact: Buffer,
+  listing: Buffer,
+  markerOf = marker,
+) => {
+  const section = (bytes: Buffer) =>
+    gzipSync(bytes)
+      .toString("base64")
+      .match(new RegExp(`.{1,${OUTPUT_LINE_LENGTH}}`, "g")) ?? [];
+  const sha256 = (bytes: Buffer) =>
+    createHash("sha256").update(bytes).digest("hex");
+  return [
+    markerOf("COMMIT_HASH_START"),
     COMMIT_HASH,
-    "===COMMIT_HASH_END===",
-    "===ARTIFACT_START===",
-    ARTIFACT_JSON,
-    "",
-    "===ARTIFACT_END===",
-    "===SOURCES_START===",
-    ...sourceLines,
-    "===SOURCES_END===",
-    // The reader's check: one artifact line, its hash, the listing's hash.
-    "===READER_CHECK_START===",
-    "1",
-    createHash("sha256").update(`${ARTIFACT_JSON}\n`).digest("hex"),
-    createHash("sha256")
-      .update(sourceLines.map((line) => `${line}\n`).join(""))
-      .digest("hex"),
-    "===READER_CHECK_END===",
-    "",
+    markerOf("COMMIT_HASH_END"),
+    markerOf("ARTIFACT_GZIP_BASE64_START"),
+    ...section(artifact),
+    markerOf("ARTIFACT_GZIP_BASE64_END"),
+    markerOf("SOURCES_GZIP_BASE64_START"),
+    ...section(listing),
+    markerOf("SOURCES_GZIP_BASE64_END"),
+    markerOf("READER_CHECK_START"),
+    `artifact ${sha256(artifact)} ${artifact.length}`,
+    `sources ${sha256(listing)} ${listing.length}`,
+    markerOf("READER_CHECK_END"),
   ].join("\n");
+};
+
+/** The reader's output up to its check, as a reader that failed there leaves it. */
+const incompleteReaderOutput = () =>
+  readerOutput([]).split(marker("READER_CHECK_START"))[0];
+
+const readerOutput = (sourceLines: string[]) =>
+  gzippedReaderOutput(
+    Buffer.from(`${ARTIFACT_JSON}\n`),
+    Buffer.from(sourceLines.map((line) => `${line}\n`).join("")),
+  );
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
@@ -235,6 +260,9 @@ beforeEach(() => {
   );
   mocks.backend.launch.mockResolvedValue(undefined);
   mocks.publishMessage.mockResolvedValue(undefined);
+  mocks.randomBytes.mockImplementation((size: number) =>
+    Buffer.alloc(size, 0xab),
+  );
 });
 
 afterEach(async () => {
@@ -284,6 +312,28 @@ describe("compile request handler", () => {
       expect(compileScript).not.toContain(value);
     }
     expect(mocks.publishMessage).not.toHaveBeenCalled();
+  });
+
+  it("launches each job with a reader nonce of its own", async () => {
+    const { randomBytes } =
+      await vi.importActual<typeof import("crypto")>("crypto");
+    mocks.randomBytes.mockImplementation(randomBytes);
+    const handler = await subscribedHandler();
+
+    await handler.cb(request(), noHeartbeat);
+    await handler.cb(request(), noHeartbeat);
+
+    const nonces = mocks.backend.launch.mock.calls.map(
+      ([state]) => (state as JobState).readerNonce,
+    );
+    expect(nonces).toEqual([
+      expect.stringMatching(/^[0-9a-f]{32}$/),
+      expect.stringMatching(/^[0-9a-f]{32}$/),
+    ]);
+    expect(nonces[0]).not.toBe(nonces[1]);
+    for (const nonce of nonces) {
+      expect(loggedLines().join("\n")).not.toContain(nonce);
+    }
   });
 
   it("acknowledges a redelivered request whose job is already running", async () => {
@@ -906,11 +956,43 @@ describe("job output reader", () => {
     );
   });
 
+  it("publishes the output carrying the job's nonce, not another complete output in its log", async () => {
+    const listing = Buffer.from(
+      `${sourceRecord("Nargo.toml", '[package]\nname = "token"')}\n`,
+    );
+    const other = (markerOf: (name: string) => string) =>
+      gzippedReaderOutput(Buffer.from('{"block":"other"}'), listing, markerOf);
+
+    const result = await finishJob({
+      compileLog: COMPILE_LOG,
+      readerLog: [
+        other((name) => `===${name}===`),
+        other((name) => `===${name}:${"cd".repeat(16)}===`),
+        gzippedReaderOutput(Buffer.from(ARTIFACT_JSON), listing),
+      ].join("\n"),
+    });
+
+    expect(result).toMatchObject({
+      status: "success",
+      artifactJson: ARTIFACT_JSON,
+    });
+  });
+
+  it("publishes a failed job's logs without its reader nonce", async () => {
+    const result = await finishJob(
+      { compileLog: COMPILE_LOG, readerLog: incompleteReaderOutput() },
+      "failed",
+    );
+
+    expect(result.compileOutput).toContain("===COMMIT_HASH_START:===");
+    expect(result.compileOutput).not.toContain(NONCE);
+  });
+
   describe("a read missing the end of the job's log", () => {
     const complete = readerOutput([
       sourceRecord("Nargo.toml", '[package]\nname = "token"'),
     ]);
-    const incomplete = complete.split("===READER_CHECK_START===")[0];
+    const incomplete = complete.split(marker("READER_CHECK_START"))[0];
 
     /** Fakes the waits between reads and the clock too, starts the poller and runs its first poll. */
     const firstPoll = async () => {
@@ -1332,31 +1414,6 @@ describe("job output reader", () => {
       ]);
     });
 
-    /** The gzipped reader's output of an artifact and listing whose bytes are `bytes`. */
-    const gzippedReaderOutput = (artifact: Buffer, listing: Buffer) => {
-      const section = (bytes: Buffer) =>
-        gzipSync(bytes)
-          .toString("base64")
-          .match(new RegExp(`.{1,${OUTPUT_LINE_LENGTH}}`, "g")) ?? [];
-      const sha256 = (bytes: Buffer) =>
-        createHash("sha256").update(bytes).digest("hex");
-      return [
-        "===COMMIT_HASH_START===",
-        COMMIT_HASH,
-        "===COMMIT_HASH_END===",
-        "===ARTIFACT_GZIP_BASE64_START===",
-        ...section(artifact),
-        "===ARTIFACT_GZIP_BASE64_END===",
-        "===SOURCES_GZIP_BASE64_START===",
-        ...section(listing),
-        "===SOURCES_GZIP_BASE64_END===",
-        "===READER_CHECK_START===",
-        `artifact ${sha256(artifact)} ${artifact.length}`,
-        `sources ${sha256(listing)} ${listing.length}`,
-        "===READER_CHECK_END===",
-      ].join("\n");
-    };
-
     it.each([
       [
         "whose log is over the read limit",
@@ -1449,7 +1506,8 @@ describe("job output reader", () => {
       const [waiting, other] = await finishedJobs(2);
       const firstRead = Promise.withResolvers<JobLogs>();
       mocks.backend.readLogs.mockImplementation((state: { jobId: string }) =>
-        state.jobId === waiting && mocks.backend.readLogs.mock.calls.length === 1
+        state.jobId === waiting &&
+        mocks.backend.readLogs.mock.calls.length === 1
           ? firstRead.promise
           : Promise.resolve({ compileLog: COMPILE_LOG, readerLog: complete }),
       );
@@ -1614,10 +1672,11 @@ describe("job output reader", () => {
             "node:child_process",
           );
         // The script reads the job's fixed /output mount.
-        const { stdout } = await promisify(execFile)("/bin/sh", [
-          "-c",
-          buildReaderScript().replaceAll("/output", output),
-        ]);
+        const { stdout } = await promisify(execFile)(
+          "/bin/sh",
+          ["-c", buildReaderScript().replaceAll("/output", output)],
+          { env: { ...process.env, READER_NONCE: NONCE } },
+        );
 
         const result = await finishJob({
           compileLog: COMPILE_LOG,
@@ -1701,5 +1760,6 @@ describe("job output reader", () => {
       failureStage: "SOURCE_EXTRACTION",
     });
     expect(result).not.toHaveProperty("sourceFiles");
+    expect(result.compileOutput).not.toContain(NONCE);
   });
 });

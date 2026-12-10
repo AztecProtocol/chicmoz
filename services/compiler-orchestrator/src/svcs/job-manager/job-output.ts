@@ -355,20 +355,43 @@ const readerCheck = (readerLog: string) => {
   return { lines: Number(lines), artifactSha256, sourcesSha256 };
 };
 
+/**
+ * The reader's marker lines. With a nonce, a marker carries it and a line
+ * without it is never one; without, the earlier reader's markers.
+ */
+const readerMarkers = (nonce?: string) =>
+  nonce === undefined
+    ? {
+        line: (name: string) => `===${name}===`,
+        isMarker: (line: string) => line.startsWith("==="),
+      }
+    : {
+        line: (name: string) => `===${name}:${nonce}===`,
+        isMarker: (line: string) =>
+          line.startsWith("===") && line.endsWith(`:${nonce}===`),
+      };
+
+type ReaderMarkers = ReturnType<typeof readerMarkers>;
+
+/** The reader's marker line `name`, carrying `nonce` when the job has one. */
+export const readerMarker = (name: string, nonce?: string): string =>
+  readerMarkers(nonce).line(name);
+
 const ARTIFACT_GZIP_START = "===ARTIFACT_GZIP_BASE64_START===";
 const BASE64_LINE = /^[A-Za-z0-9+/]+={0,2}$/;
 const CHECK_LINE = /^(artifact|sources) [0-9a-f]{64} \d{1,15}$/;
 const CHECK_FILES = ["artifact", "sources"];
 
 /**
- * The lines up to the line `end` that `keep` keeps. Another line of the
- * reader's markers there, or no `end`, makes the read incomplete; a line `keep`
- * does not keep, as one the reader wrote to stderr, is skipped.
+ * The lines up to the line `end` that `keep` keeps. Another of the reader's
+ * markers there, or no `end`, makes the read incomplete; a line `keep` does
+ * not keep, as one the reader wrote to stderr, is skipped.
  */
 const readSection = (
   lines: Iterator<string, undefined>,
   end: string,
   name: string,
+  isMarker: (line: string) => boolean,
   keep: (line: string, kept: string[]) => boolean = () => false,
 ): string[] => {
   const kept: string[] = [];
@@ -376,7 +399,7 @@ const readSection = (
     if (next.value === end) {
       return kept;
     }
-    if (next.value.startsWith("===")) {
+    if (isMarker(next.value)) {
       throw new IncompleteJobOutput(
         `Unexpected marker before the end of the ${name} in compile job logs`,
       );
@@ -515,28 +538,38 @@ const sha256 = (bytes: Buffer) =>
 
 /**
  * The artifact and source records of a reader that prints them gzipped, read
- * from the line after its artifact marker at `from`.
+ * from `lines`, which start after its artifact marker.
  */
-const readGzipOutput = (readerLog: string, from: number) => {
-  const lines = nonEmptyLines(readerLog, from);
+const readGzipOutput = (
+  lines: Iterator<string, undefined>,
+  { line: marker, isMarker }: ReaderMarkers,
+) => {
   const artifactLines = readSection(
     lines,
-    "===ARTIFACT_GZIP_BASE64_END===",
+    marker("ARTIFACT_GZIP_BASE64_END"),
     "artifact",
+    isMarker,
     keepBase64Line("artifact"),
   );
-  readSection(lines, "===SOURCES_GZIP_BASE64_START===", "source files");
+  readSection(
+    lines,
+    marker("SOURCES_GZIP_BASE64_START"),
+    "source files",
+    isMarker,
+  );
   const sourceLines = readSection(
     lines,
-    "===SOURCES_GZIP_BASE64_END===",
+    marker("SOURCES_GZIP_BASE64_END"),
     "source files",
+    isMarker,
     keepBase64Line("source files"),
   );
-  readSection(lines, "===READER_CHECK_START===", "reader's check");
+  readSection(lines, marker("READER_CHECK_START"), "reader's check", isMarker);
   const check = readSection(
     lines,
-    "===READER_CHECK_END===",
+    marker("READER_CHECK_END"),
     "reader's check",
+    isMarker,
     // In the reader's order: a log path that loses one line and repeats
     // another must not pass off one file's size as the other's.
     (line, kept) => {
@@ -597,22 +630,78 @@ const readGzipOutput = (readerLog: string, from: number) => {
   };
 };
 
-/**
- * The commit hash, artifact and source files a finished job's reader wrote.
- * The reader prints them gzipped; a job started by the earlier reader prints
- * them as they are, which is read too. Throws IncompleteJobOutput when a section
- * or the reader's check is missing, the commit hash is not one object id, or
- * the check does not match: the log was read before all of it could be; and
- * JobOutputTooLarge when the output, decompressed and escaped for parsing, is
- * over MAX_JOB_LOG_BYTES.
- */
-export const parseJobResults = (
-  readerLog: string,
-): {
+// A SHA-1 or SHA-256 repository's object id, which the compile script always writes.
+const COMMIT_HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+type JobResults = {
   artifactJson: string;
   sourceFiles: Array<{ path: string; content: string }>;
   commitHash?: string;
-} => {
+};
+
+/**
+ * The output of a reader whose markers carry `nonce`, from the first line
+ * that is its commit marker. Any other line shaped as a marker is skipped, so
+ * no other block in the log, complete or not, is read in its place.
+ */
+const parseNoncedOutput = (readerLog: string, nonce: string): JobResults => {
+  const markers = readerMarkers(nonce);
+  const start = markers.line("COMMIT_HASH_START");
+  const at = indexOfLine(readerLog, start, 0, (char) => char === "\n");
+  if (at === -1) {
+    throw new IncompleteJobOutput(
+      "Could not parse commit hash from compile job logs",
+    );
+  }
+  const lines = nonEmptyLines(readerLog, at + start.length);
+  const notOneCommit = () =>
+    new IncompleteJobOutput(
+      "Could not parse commit hash from compile job logs",
+    );
+  // One line is the most it holds: a second already refuses the read.
+  const [commitHash] = readSection(
+    lines,
+    markers.line("COMMIT_HASH_END"),
+    "commit hash",
+    markers.isMarker,
+    (line, kept) => {
+      if (line.startsWith("===")) {
+        return false;
+      }
+      if (kept.length > 0) {
+        throw notOneCommit();
+      }
+      return true;
+    },
+  ).map((line) => line.trim());
+  if (commitHash === undefined || !COMMIT_HASH.test(commitHash)) {
+    throw notOneCommit();
+  }
+  readSection(
+    lines,
+    markers.line("ARTIFACT_GZIP_BASE64_START"),
+    "artifact",
+    markers.isMarker,
+  );
+  return { ...readGzipOutput(lines, markers), commitHash };
+};
+
+/**
+ * The commit hash, artifact and source files a finished job's reader wrote,
+ * read by `readerNonce` when the job has one. The reader prints them gzipped;
+ * a job started by the earlier reader prints them as they are, which is read
+ * too. Throws IncompleteJobOutput when a section or the reader's check is
+ * missing, the commit hash is not one object id, or the check does not match:
+ * the log was read before all of it could be; and JobOutputTooLarge when the
+ * output, decompressed and escaped for parsing, is over MAX_JOB_LOG_BYTES.
+ */
+export const parseJobResults = (
+  readerLog: string,
+  readerNonce?: string,
+): JobResults => {
+  if (readerNonce !== undefined) {
+    return parseNoncedOutput(readerLog, readerNonce);
+  }
   const commitLines = nonEmptyLines(
     between(
       readerLog,
@@ -621,11 +710,10 @@ export const parseJobResults = (
     ) ?? "",
   );
   const commitHash = commitLines.next().value?.trim();
-  // A SHA-1 or SHA-256 repository's object id, which the compile script always writes.
   if (
     !commitLines.next().done ||
     commitHash === undefined ||
-    !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commitHash)
+    !COMMIT_HASH.test(commitHash)
   ) {
     throw new IncompleteJobOutput(
       "Could not parse commit hash from compile job logs",
@@ -654,7 +742,10 @@ export const parseJobResults = (
   );
   if (gzipAt !== -1 && (earlierAt === -1 || gzipAt < earlierAt)) {
     return {
-      ...readGzipOutput(readerLog, gzipAt + ARTIFACT_GZIP_START.length),
+      ...readGzipOutput(
+        nonEmptyLines(readerLog, gzipAt + ARTIFACT_GZIP_START.length),
+        readerMarkers(),
+      ),
       commitHash,
     };
   }
