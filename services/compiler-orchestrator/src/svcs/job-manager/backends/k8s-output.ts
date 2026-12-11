@@ -1,6 +1,6 @@
 import { createHash } from "crypto";
 import { gunzipSync } from "zlib";
-import { MAX_JOB_OUTPUT_BYTES, READER_NONCE_ENV } from "../backend.js";
+import { MAX_JOB_OUTPUT_BYTES } from "../backend.js";
 import { JobOutputTooLarge } from "../job-output.js";
 import { ARTIFACT_FILE } from "../scripts.js";
 
@@ -14,14 +14,12 @@ import { ARTIFACT_FILE } from "../scripts.js";
  */
 export const OUTPUT_LINE_LENGTH = 8192;
 
-// The artifact, gzipped, in base64 lines of OUTPUT_LINE_LENGTH: no log path
-// splits or rewrites a line that short, whatever the file's own lines and
-// bytes. The check follows: the artifact's sha256, which tells a complete read
-// of the job's log from one missing lines (a log store can serve a batch of a
-// stream's events after later ones), and its size, so a read that lost or
-// repeated lines is never judged too large. Each marker line carries the job's
-// nonce, read from the shell variable READER_NONCE_ENV names, exported or not.
-// POSIX and BusyBox only: the k8s reader runs on Alpine.
+export const READER_NONCE_ENV = "READER_NONCE";
+
+// The artifact, gzipped, in base64 lines of OUTPUT_LINE_LENGTH, then a check
+// line: its sha256, which tells a complete read from one that lost lines, and
+// its size, so such a read is never judged too large. Each marker line carries
+// the job's nonce. POSIX and BusyBox only: the reader runs on Alpine.
 export const buildReaderScript = (): string => {
   const marker = (name: string) => `echo "===${name}:$${READER_NONCE_ENV}==="`;
   return `set -e
@@ -208,7 +206,7 @@ export const parseArtifactLog = (readerLog: string, nonce: string): Buffer => {
   }
   const [, sha256, size] = check.split(" ");
   // The size the reader states decides: a read that lost or repeated lines
-  // is incomplete, never too large.
+  // fails as internal, never as too large.
   if (Number(size) > MAX_JOB_OUTPUT_BYTES) {
     throw new JobOutputTooLarge(
       `The compile job's artifact is over ${MAX_JOB_OUTPUT_BYTES} bytes`,

@@ -461,21 +461,21 @@ export const RECOVERY_LOOKBACK_MS = 40 * 60_000;
 // the signal it started with.
 let stopping = new AbortController();
 // Aborted once shutdown stops waiting for polls: the message bus closes next,
-// so a job whose turn comes after that, or whose sources are still being
-// listed, is left for the next start.
+// so a job whose turn comes after that, or whose artifact or sources are still
+// being read, is left for the next start.
 let drainEnd = new AbortController();
 
 // How long shutdown waits for polls under way: a backend read or publication
 // can stall, and the message bus must still close before the process is killed.
 export const SHUTDOWN_DRAIN_MS = 8_000;
 
-// Finished jobs' logs are read, parsed and published one job at a time, across
-// every poll, so memory stays one read's worth however many jobs finish
-// together, as when recovery returns several after a restart. A turn lasts
-// until its holder's calls settle.
+// Finished jobs' results or logs are read and published one job at a time,
+// across every poll, so memory stays one read's worth however many jobs
+// finish together, as when recovery returns several after a restart. A turn
+// lasts until its holder's calls settle.
 let logTurns: Promise<void> = Promise.resolve();
 
-/** Resolves when no other finished job's log is being handled; call the returned function to let the next one go. */
+/** Resolves when no other finished job is being handled; call the returned function to let the next one go. */
 const takeLogTurn = async (): Promise<() => void> => {
   const previous = logTurns;
   const turn = Promise.withResolvers<void>();
@@ -691,15 +691,14 @@ let pollIntervalHandle: ReturnType<typeof setInterval> | null = null;
 
 // Finished jobs whose result is being published. They stay in activeJobs until
 // then, so a redelivered request is acknowledged rather than launched again,
-// and overlapping polls (one can wait minutes to read a log again) skip them.
+// and overlapping polls skip them.
 const finishingJobs = new Set<string>();
 // Polls under way, which shutdown waits for.
 const polls = new Set<Promise<void>>();
 
 const finish = async <S extends JobState>(
   state: S,
-  stop: AbortSignal,
-  handle: (state: S, stop: AbortSignal) => Promise<void>,
+  handle: (state: S) => Promise<void>,
 ): Promise<void> => {
   // Another poll may have claimed it while this one waited for its status.
   if (!activeJobs.has(state.jobId) || finishingJobs.has(state.jobId)) {
@@ -707,7 +706,7 @@ const finish = async <S extends JobState>(
   }
   finishingJobs.add(state.jobId);
   try {
-    await handle(state, stop);
+    await handle(state);
   } finally {
     activeJobs.delete(state.jobId);
     finishingJobs.delete(state.jobId);
@@ -731,11 +730,11 @@ const pollActiveJobs = async (stop: AbortSignal): Promise<void> => {
       continue;
     }
     if (!isPinned(state)) {
-      await finish(state, stop, failUnpinnedJob);
+      await finish(state, failUnpinnedJob);
     } else if (status === "succeeded") {
-      await finish(state, stop, handleJobCompletion);
+      await finish(state, handleJobCompletion);
     } else {
-      await finish(state, stop, handleJobFailure);
+      await finish(state, handleJobFailure);
     }
   }
 };
@@ -807,8 +806,8 @@ export const handleCompileRequest = async (
     );
     return;
   }
-  // A finishing job's compile is over: it only waits for its log. So is a job
-  // recovered after it finished, before a poll claims it.
+  // A finishing job's compile is over: it only waits to be published. So is a
+  // job recovered after it finished, before a poll claims it.
   const compiling = Array.from(activeJobs.values()).filter(
     ({ jobId, finished }) => !finishingJobs.has(jobId) && !finished,
   ).length;

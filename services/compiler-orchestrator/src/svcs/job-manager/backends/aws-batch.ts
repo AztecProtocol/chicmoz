@@ -5,6 +5,7 @@ import {
   ListJobsCommand,
   RegisterJobDefinitionCommand,
   SubmitJobCommand,
+  type JobDetail,
   type JobStatus,
 } from "@aws-sdk/client-batch";
 import {
@@ -273,16 +274,31 @@ const buildBatchCommand = (compileScript: string): string => {
   return `script=$(${UNPACK_SCRIPT} ${packed.toString("base64")}) && exec /bin/sh -c "$script"`;
 };
 
-// Room left in the overrides for what their length cannot be measured
-// against before launch: a longer session token in a later URL.
+// Batch counts what it adds to the overrides, the container's name and its
+// own variables, against the same limit.
 const OVERRIDES_RESERVE = 1024;
 
-/** The one object key a job's URL can write: the commit keeps two launches of one request apart. */
-export const artifactKey = (state: JobState & { commitHash: string }): string =>
+/**
+ * The one object key a job's URL can write. Two launches of one request get
+ * different keys only when its ref resolved to different commits.
+ */
+const artifactKey = (state: JobState & { commitHash: string }): string =>
   `${NETWORK_TAG_VALUE}/${state.backendJobName}/${state.commitHash}.json`;
 
 /** Long enough for the job's queue wait, a Spot retry and its run. */
-export const UPLOAD_URL_EXPIRY_SECONDS = JOB_TIMEOUT_SECONDS + 3600;
+const UPLOAD_URL_EXPIRY_SECONDS = JOB_TIMEOUT_SECONDS + 3600;
+
+/** `error` as an Error whose message names neither the bucket, whose name holds the account id, nor `uploadUrl`. */
+const redacted = (error: unknown, uploadUrl?: string): Error => {
+  let message = error instanceof Error ? error.message : String(error);
+  if (uploadUrl) {
+    message = message.replaceAll(uploadUrl, "[upload URL]");
+  }
+  if (AWS_BATCH_OUTPUT_BUCKET) {
+    message = message.replaceAll(AWS_BATCH_OUTPUT_BUCKET, "[bucket]");
+  }
+  return new Error(message);
+};
 
 /**
  * A presigned PUT of `key`, signed with credentials read once for this launch,
@@ -352,7 +368,9 @@ const launch = async (
     `Result upload signing for jobId=${state.jobId}`,
     (abortSignal) =>
       signUploadUrl(state, artifactKey({ ...state, commitHash }), abortSignal),
-  );
+  ).catch((error: unknown) => {
+    throw redacted(error);
+  });
 
   const containerOverrides = {
     // Batch `command` is the container's CMD, run by the compiler image's
@@ -375,25 +393,29 @@ const launch = async (
   }
   signal.throwIfAborted();
 
-  const response = await batchClient.send(
-    new SubmitJobCommand({
-      jobName: state.backendJobName,
-      jobQueue: AWS_BATCH_JOB_QUEUE,
-      jobDefinition: jobDefinitionArn,
-      timeout: { attemptDurationSeconds: JOB_TIMEOUT_SECONDS },
-      propagateTags: true,
-      tags: {
-        [TAG_JOB_ID]: state.jobId,
-        [TAG_NETWORK_ID]: NETWORK_TAG_VALUE,
-        [TAG_CONTRACT_CLASS_ID]: state.contractClassId,
-        [TAG_VERSION]: String(state.version),
-        [TAG_GITHUB_URL]: state.githubUrl,
-        [TAG_AZTEC_VERSION]: state.aztecVersion,
-        [TAG_COMPILER_IMAGE]: state.compilerImage,
-      },
-      containerOverrides,
-    }),
-  );
+  const response = await batchClient
+    .send(
+      new SubmitJobCommand({
+        jobName: state.backendJobName,
+        jobQueue: AWS_BATCH_JOB_QUEUE,
+        jobDefinition: jobDefinitionArn,
+        timeout: { attemptDurationSeconds: JOB_TIMEOUT_SECONDS },
+        propagateTags: true,
+        tags: {
+          [TAG_JOB_ID]: state.jobId,
+          [TAG_NETWORK_ID]: NETWORK_TAG_VALUE,
+          [TAG_CONTRACT_CLASS_ID]: state.contractClassId,
+          [TAG_VERSION]: String(state.version),
+          [TAG_GITHUB_URL]: state.githubUrl,
+          [TAG_AZTEC_VERSION]: state.aztecVersion,
+          [TAG_COMPILER_IMAGE]: state.compilerImage,
+        },
+        containerOverrides,
+      }),
+    )
+    .catch((error: unknown) => {
+      throw redacted(error, uploadUrl);
+    });
 
   if (!response.jobId) {
     throw new Error("Batch SubmitJob returned no jobId");
@@ -419,16 +441,27 @@ const readBody = async (
     abortSignal.throwIfAborted();
     const chunks: Buffer[] = [];
     let read = 0;
-    for await (const chunk of body as AsyncIterable<Buffer>) {
-      read += chunk.length;
-      if (read > length) {
-        throw new Error(
-          `The artifact object holds more than its ${length} bytes`,
-        );
+    try {
+      for await (const chunk of body as AsyncIterable<Buffer>) {
+        read += chunk.length;
+        if (read > length) {
+          break;
+        }
+        chunks.push(chunk);
       }
-      chunks.push(chunk);
+    } catch (error) {
+      abortSignal.throwIfAborted();
+      // Its message can name the bucket's host.
+      throw new Error(
+        `The artifact object's body failed: ${(error as Error).name}`,
+      );
     }
     abortSignal.throwIfAborted();
+    if (read > length) {
+      throw new Error(
+        `The artifact object holds more than its ${length} bytes`,
+      );
+    }
     if (read !== length) {
       throw new Error(
         `The artifact object ended at ${read} of its ${length} bytes`,
@@ -459,8 +492,7 @@ const fetchArtifact = async (
   return withDeadline(
     REQUEST_DEADLINE_MS,
     `Artifact read for jobId=${state.jobId}`,
-    async (deadlineSignal) => {
-      const abortSignal = AbortSignal.any([deadlineSignal, signal]);
+    async (abortSignal) => {
       let object;
       try {
         object = await s3Client.send(
@@ -483,7 +515,12 @@ const fetchArtifact = async (
       // The body gets a listener before any destroy, so a late error is not unhandled.
       body?.on("error", () => undefined);
       const length = object.ContentLength;
-      if (body === undefined || typeof length !== "number") {
+      if (
+        body === undefined ||
+        length === undefined ||
+        !Number.isSafeInteger(length) ||
+        length < 0
+      ) {
         body?.destroy();
         throw new Error(`The artifact object ${key} has no stated length`);
       }
@@ -495,7 +532,26 @@ const fetchArtifact = async (
       }
       return readBody(body, length, abortSignal);
     },
+    signal,
   );
+};
+
+/** Keeps what `job`'s description says of its run in `handle`, over what an earlier one said. */
+const recordJob = (handle: BatchJobHandle, job: JobDetail): void => {
+  const lastAttempt = job.attempts?.[job.attempts.length - 1];
+  handle.logStreamName =
+    job.container?.logStreamName ??
+    lastAttempt?.container?.logStreamName ??
+    handle.logStreamName;
+  handle.statusReason = job.statusReason ?? handle.statusReason;
+  handle.containerReason =
+    job.container?.reason ??
+    lastAttempt?.container?.reason ??
+    handle.containerReason;
+  handle.exitCode =
+    job.container?.exitCode ??
+    lastAttempt?.container?.exitCode ??
+    handle.exitCode;
 };
 
 const describeJob = async (
@@ -516,21 +572,7 @@ const describeJob = async (
     return { handle };
   }
 
-  const lastAttempt = job.attempts?.[job.attempts.length - 1];
-  handle.logStreamName =
-    job.container?.logStreamName ??
-    lastAttempt?.container?.logStreamName ??
-    handle.logStreamName;
-  handle.statusReason = job.statusReason ?? handle.statusReason;
-  handle.containerReason =
-    job.container?.reason ??
-    lastAttempt?.container?.reason ??
-    handle.containerReason;
-  handle.exitCode =
-    job.container?.exitCode ??
-    lastAttempt?.container?.exitCode ??
-    handle.exitCode;
-
+  recordJob(handle, job);
   return { handle, status: job.status };
 };
 
@@ -835,7 +877,9 @@ const recoverActiveJobsFromBatch = async (
                 }
               : undefined,
         };
-        jobHandles.set(jobId, { batchJobId: job.jobId });
+        const handle: BatchJobHandle = { batchJobId: job.jobId };
+        recordJob(handle, job);
+        jobHandles.set(jobId, handle);
         recoveredJobs.push(state);
         logger.info(
           `Recovered active Batch job: ${state.backendJobName} (jobId=${jobId})`,

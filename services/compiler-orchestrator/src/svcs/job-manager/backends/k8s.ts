@@ -21,14 +21,17 @@ import {
   type JobLogs,
   type JobState,
   MAX_JOB_LOG_BYTES,
-  READER_NONCE_ENV,
   SUB_PATH_ENV,
   valueOf,
 } from "../backend.js";
 import { JobOutputMissing, JobOutputTooLarge } from "../job-output.js";
 import { jobName } from "../naming.js";
 import { LOG_READ_DEADLINE_MS, withDeadline } from "./deadline.js";
-import { buildReaderScript, parseArtifactLog } from "./k8s-output.js";
+import {
+  READER_NONCE_ENV,
+  buildReaderScript,
+  parseArtifactLog,
+} from "./k8s-output.js";
 
 let batchApi: k8s.BatchV1Api;
 let coreApi: k8s.CoreV1Api;
@@ -276,7 +279,6 @@ const readJobLogs = async (
   };
 };
 
-/** The artifact the reader container printed, from one read of its log. */
 const fetchArtifact = async (
   state: JobState,
   signal: AbortSignal,
@@ -288,8 +290,7 @@ const fetchArtifact = async (
   return withDeadline(
     LOG_READ_DEADLINE_MS,
     `Kubernetes artifact read for jobId=${state.jobId}`,
-    async (deadlineSignal) => {
-      const abortSignal = AbortSignal.any([deadlineSignal, signal]);
+    async (abortSignal) => {
       const podName = await getJobPodName(state);
       abortSignal.throwIfAborted();
       const { log, overLimit } = await readPodContainerLog({
@@ -310,6 +311,7 @@ const fetchArtifact = async (
       }
       return parseArtifactLog(log, readerNonce);
     },
+    signal,
   );
 };
 

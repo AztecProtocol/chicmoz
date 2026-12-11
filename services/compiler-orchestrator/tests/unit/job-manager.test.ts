@@ -1014,17 +1014,18 @@ describe("compile request handler", () => {
   it.each([
     ["with no log events", {}],
     [
-      "whose compile printed an image-pull phrase and curl's host error",
+      "whose log reads as another failure",
       {
         compileLog:
-          "===STAGE:COMPILE===\nCannotPullContainerError\n===STAGE:RESULT_UPLOAD===\nCould not resolve host: synthetic-bucket-host",
+          "===STAGE:COMPILE===\nnargo\n===STAGE:RESULT_UPLOAD===\nResult upload failed: synthetic-bucket-host",
       },
     ],
   ])(
-    "fails a job whose result upload failed (exit code 75) as INTERNAL with the fixed text, %s",
+    "fails a job whose result upload failed (exit code 75) as INTERNAL with the fixed text, over its reason and log, %s",
     async (_, logs: JobLogs) => {
+      // A reason that alone reads as an image pull failure.
       mocks.backend.getFailureReason.mockResolvedValue(
-        "Essential container in task exited",
+        "CannotPullContainerError: synthetic",
       );
 
       const result = await finishJob({ ...logs, exitCode: 75 }, "failed");

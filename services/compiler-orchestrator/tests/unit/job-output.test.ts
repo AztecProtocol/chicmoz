@@ -93,13 +93,23 @@ describe("detectFailureStage", () => {
 
   it.each([
     ["no log", undefined],
+    ["a log that reads as a compile failure", "===STAGE:COMPILE===\nnargo"],
     [
-      "a log naming an image pull and an unresolved host",
-      "===STAGE:COMPILE===\nCannotPullContainerError\n===STAGE:RESULT_UPLOAD===\nCould not resolve host",
+      "a log that reads as an image pull failure",
+      "===STAGE:COMPILE===\nCannotPullContainerError",
     ],
-  ])("reads exit code 75 as INTERNAL, with %s", (_, compileLog) => {
-    expect(detectFailureStage({ exitCode: 75, compileLog })).toBe("INTERNAL");
-  });
+  ])(
+    "reads exit code 75 as INTERNAL over the log and the fallback, with %s",
+    (_, compileLog) => {
+      expect(
+        detectFailureStage({
+          exitCode: 75,
+          compileLog,
+          fallbackStage: "COMPILE",
+        }),
+      ).toBe("INTERNAL");
+    },
+  );
 });
 
 /** Runs `read`, which must throw, and not as too large: a read the parser refuses. */

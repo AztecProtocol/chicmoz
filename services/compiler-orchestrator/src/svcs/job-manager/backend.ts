@@ -26,7 +26,6 @@ export type JobState = {
   readerNonce?: string;
 };
 
-export const READER_NONCE_ENV = "READER_NONCE";
 export const GIT_COMMIT_ENV = "GIT_COMMIT";
 export const SUB_PATH_ENV = "SUB_PATH";
 

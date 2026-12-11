@@ -72,9 +72,8 @@ export const detectFailureStage = ({
     return "TIMEOUT";
   }
 
-  // Before any text match: the log can hold an image-pull phrase the compile
-  // printed, or curl's "Could not resolve host". A job whose image cannot be
-  // pulled never runs, so never exits with this code.
+  // The upload step's exit code takes precedence over any text the log holds.
+  // A job whose image cannot be pulled never runs, so never exits with it.
   if (exitCode === RESULT_UPLOAD_EXIT_CODE) {
     return "INTERNAL";
   }
