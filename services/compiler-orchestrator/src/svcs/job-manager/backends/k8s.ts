@@ -394,10 +394,34 @@ const getPodFailureDiagnostics = async (
   };
 };
 
-const checkJobStatus = async (state: JobState): Promise<CheckedJobStatus> => {
-  let job: k8s.V1Job;
+/**
+ * Whether `error` is the API server's own answer that the Job does not exist,
+ * not a 404 from something in front of it.
+ */
+const isJobNotFound = (error: unknown): boolean => {
+  const { code, body } = (error ?? {}) as { code?: unknown; body?: unknown };
+  if (code !== 404 || typeof body !== "string") {
+    return false;
+  }
   try {
-    job = await withDeadline(
+    const status = JSON.parse(body) as {
+      kind?: unknown;
+      reason?: unknown;
+      details?: { kind?: unknown };
+    } | null;
+    return (
+      status?.kind === "Status" &&
+      status.reason === "NotFound" &&
+      status.details?.kind === "jobs"
+    );
+  } catch {
+    return false;
+  }
+};
+
+const checkJobStatus = async (state: JobState): Promise<CheckedJobStatus> => {
+  try {
+    const job = await withDeadline(
       REQUEST_DEADLINE_MS,
       `Kubernetes status read for jobId=${state.jobId}`,
       () =>
@@ -406,23 +430,29 @@ const checkJobStatus = async (state: JobState): Promise<CheckedJobStatus> => {
           namespace: K8S_NAMESPACE,
         }),
     );
+    // Read inside the try: a malformed answer, such as a null body, is a
+    // failed read too.
+    for (const cond of job.status?.conditions ?? []) {
+      if (cond.type === "Complete" && cond.status === "True") {
+        return "succeeded";
+      }
+      if (cond.type === "Failed" && cond.status === "True") {
+        return "failed";
+      }
+    }
+    return "running";
   } catch (e) {
+    // Deleted, as after its TTL, the Job takes its pod and the reader's log,
+    // which carries the result, with it.
+    if (isJobNotFound(e)) {
+      logger.warn(`Kubernetes no longer has the Job of jobId=${state.jobId}`);
+      return "gone";
+    }
     logger.warn(
       `Kubernetes status read for jobId=${state.jobId} failed (${(e as Error).message}); asking again at the next poll`,
     );
     return "unknown";
   }
-
-  const conditions = job.status?.conditions ?? [];
-  for (const cond of conditions) {
-    if (cond.type === "Complete" && cond.status === "True") {
-      return "succeeded";
-    }
-    if (cond.type === "Failed" && cond.status === "True") {
-      return "failed";
-    }
-  }
-  return "running";
 };
 
 const getJobFailureReason = async (state: JobState): Promise<string> => {

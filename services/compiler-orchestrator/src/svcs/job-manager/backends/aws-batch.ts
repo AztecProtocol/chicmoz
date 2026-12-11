@@ -732,10 +732,8 @@ const checkStatus = async (state: JobState): Promise<CheckedJobStatus> => {
     return "unknown";
   }
   if (!described) {
-    logger.error(
-      `No Batch job handle for jobId=${state.jobId}; marking failed`,
-    );
-    return "failed";
+    logger.error(`No Batch job handle for jobId=${state.jobId}`);
+    return "gone";
   }
   switch (described.status) {
     case undefined:

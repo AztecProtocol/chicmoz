@@ -1519,26 +1519,68 @@ describe("job log size", () => {
     }
   });
 
+  /** An error as the Kubernetes client throws it for an answer outside 2xx. */
+  const apiError = (code: number, body: string) =>
+    Object.assign(new Error(`HTTP-Code: ${code}`), { code, body });
+  const notFound = JSON.stringify({
+    kind: "Status",
+    apiVersion: "v1",
+    status: "Failure",
+    reason: "NotFound",
+    details: { name: "compile-job", group: "batch", kind: "jobs" },
+    code: 404,
+  });
+
   it.each([
-    ["fails", () => Promise.reject(new Error("socket hang up"))],
-    ["stalls past the deadline", () => new Promise(() => undefined)],
+    ["fails", () => Promise.reject(new Error("socket hang up")), "unknown"],
+    ["answers with a null body", () => Promise.resolve(null), "unknown"],
+    [
+      "answers 404 from something in front of the API server",
+      () => Promise.reject(apiError(404, "<html>Not Found</html>")),
+      "unknown",
+    ],
+    [
+      "answers that the Job does not exist",
+      () => Promise.reject(apiError(404, notFound)),
+      "gone",
+    ],
   ])(
-    "reads a Kubernetes job's status as unknown when its read %s",
-    async (_, answer) => {
+    "reads a Kubernetes job's status when its read %s",
+    async (_, answer, status) => {
       mocks.readNamespacedJob.mockReset().mockImplementation(answer);
       const backend = createK8sBackend();
       await backend.init();
 
-      vi.useFakeTimers();
-      try {
-        const status = backend.checkStatus(jobState());
-        await vi.advanceTimersByTimeAsync(REQUEST_DEADLINE_MS);
-        expect(await status).toBe("unknown");
-      } finally {
-        vi.useRealTimers();
-      }
+      expect(await backend.checkStatus(jobState())).toBe(status);
     },
   );
+
+  it("reads a Kubernetes job's status as unknown when its read stalls past the deadline", async () => {
+    mocks.readNamespacedJob
+      .mockReset()
+      .mockReturnValue(new Promise(() => undefined));
+    const backend = createK8sBackend();
+    await backend.init();
+
+    vi.useFakeTimers();
+    try {
+      expect(
+        await settlesAfter(
+          backend.checkStatus(jobState()),
+          REQUEST_DEADLINE_MS,
+        ),
+      ).toBe("unknown");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads a Batch job it holds no handle for as gone", async () => {
+    const backend = batchBackend();
+    await backend.init();
+
+    expect(await backend.checkStatus(jobState())).toBe("gone");
+  });
 
   it.each([
     [

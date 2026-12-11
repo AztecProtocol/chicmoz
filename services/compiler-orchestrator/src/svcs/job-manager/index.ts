@@ -523,24 +523,24 @@ type PinnedJobState = JobState & { commitHash: string };
 const isPinned = (state: JobState): state is PinnedJobState =>
   state.commitHash !== undefined;
 
-/** Publishes an internal failure for `state`'s job without reading any of its output; `cause` goes only to the log. */
+/**
+ * Publishes an internal failure for `state`'s job without reading any of its
+ * output; `cause` goes only to the log. It reads nothing, so it does not wait
+ * for the log turn, behind which it could miss the shutdown drain.
+ */
 const failAsInternal = async (
   state: JobState,
   cause: string,
 ): Promise<void> => {
-  const releaseTurn = await takeLogTurn();
-  try {
-    logger.error(`Failing jobId=${state.jobId} as internal: ${cause}`);
-    if (!leftAfterDrain(state)) {
-      await publishCompletionFailure(
-        state,
-        "INTERNAL",
-        internalFailureOutput(state.jobId),
-      );
-    }
-  } finally {
-    releaseTurn();
+  if (leftAfterDrain(state)) {
+    return;
   }
+  logger.error(`Failing jobId=${state.jobId} as internal: ${cause}`);
+  await publishCompletionFailure(
+    state,
+    "INTERNAL",
+    internalFailureOutput(state.jobId),
+  );
 };
 
 /** A finished job an earlier version launched, whichever way it ended. */
@@ -708,24 +708,26 @@ const polls = new Set<Promise<void>>();
 
 /**
  * How long a job's status may stay unknown, with no read in between finding
- * it, before the job fails as internal: long enough to outlast throttling, a
- * credentials refresh or an API server restart. The job may still be running
- * then, so none of its output is read: a partial log reads as a stage it
- * never failed at.
+ * it, before the job fails as internal: the tolerance chosen for throttling,
+ * a credentials refresh or an API server restart, not a bound on how long
+ * they last. The job may still be running then, so none of its output is
+ * read: a partial log reads as a stage it never failed at.
  */
 export const STATUS_UNKNOWN_LIMIT_MS = 10 * 60_000;
 
-// When each polled job's status reads began, in a row, to come back unknown.
+// When, on the monotonic clock, each polled job's status reads began, in a
+// row, to come back unknown: a step of the wall clock must not end a job.
 const statusUnknownSince = new Map<string, number>();
 
-/** When the unbroken run of unknown statuses `state`'s job is in began, this one recorded; undefined once the job is claimed. */
-const unknownSince = (state: JobState): number | undefined => {
+/** How long the unbroken run of unknown statuses `state`'s job is in has lasted, this one recorded; undefined once the job is claimed. */
+const unknownFor = (state: JobState): number | undefined => {
   if (!activeJobs.has(state.jobId) || finishingJobs.has(state.jobId)) {
     return undefined;
   }
-  const since = statusUnknownSince.get(state.jobId) ?? Date.now();
+  const now = performance.now();
+  const since = statusUnknownSince.get(state.jobId) ?? now;
   statusUnknownSince.set(state.jobId, since);
-  return since;
+  return now - since;
 };
 
 const finish = async <S extends JobState>(
@@ -779,18 +781,21 @@ const pollActiveJobs = async (stop: AbortSignal): Promise<void> => {
     const status = await statusOf(state);
 
     if (status === "unknown") {
-      const since = unknownSince(state);
-      if (
-        since !== undefined &&
-        Date.now() - since >= STATUS_UNKNOWN_LIMIT_MS
-      ) {
+      const elapsed = unknownFor(state);
+      if (elapsed !== undefined && elapsed >= STATUS_UNKNOWN_LIMIT_MS) {
         await finish(state, (job) =>
           failAsInternal(
             job,
-            `no read of its status succeeded since ${new Date(since).toISOString()}; its backend job may still be running`,
+            `no read of its status succeeded for ${Math.round(elapsed / 1000)} s; its backend job may still be running`,
           ),
         );
       }
+      continue;
+    }
+    if (status === "gone") {
+      await finish(state, (job) =>
+        failAsInternal(job, "its backend no longer has it"),
+      );
       continue;
     }
     statusUnknownSince.delete(state.jobId);

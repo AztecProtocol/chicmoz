@@ -1109,6 +1109,39 @@ describe("a job whose status cannot be read", () => {
     ]);
   });
 
+  it("fails a job its backend no longer has as internal at once, reading nothing of it and not waiting for another job's log read", async () => {
+    const handler = await subscribedHandler();
+    const [failed, gone] = [request(), request()];
+    await handler.cb(failed, noHeartbeat);
+    await handler.cb(gone, noHeartbeat);
+    mocks.backend.checkStatus.mockImplementation((state: JobState) =>
+      Promise.resolve(state.jobId === failed.jobId ? "failed" : "gone"),
+    );
+    mocks.backend.getFailureReason.mockResolvedValue("exit code 1");
+    // The failed job's log read holds the turn until the end.
+    const logRead = Promise.withResolvers<JobLogs>();
+    mocks.backend.readLogs.mockReturnValue(logRead.promise);
+
+    jobManager?.startJobPoller();
+    await vi.advanceTimersByTimeAsync(2 * POLL_INTERVAL_MS);
+    await vi.waitFor(() => expect(mocks.publishMessage).toHaveBeenCalled());
+
+    expect(publishedResults()).toEqual([
+      expect.objectContaining({
+        jobId: gone.jobId,
+        status: "compilation_failed",
+        failureStage: "INTERNAL",
+      }),
+    ]);
+    expect(mocks.backend.getFailureReason.mock.calls).toEqual([
+      [expect.objectContaining({ jobId: failed.jobId })],
+    ]);
+    expect(mocks.backend.readLogs.mock.calls).toEqual([
+      [expect.objectContaining({ jobId: failed.jobId })],
+    ]);
+    logRead.resolve({ compileLog: COMPILE_LOG });
+  });
+
   it("fails it as internal once no read has found it for the limit in a row, reading nothing of it, and polls it no more", async () => {
     const handler = await subscribedHandler();
     const event = request();
@@ -1117,7 +1150,7 @@ describe("a job whose status cannot be read", () => {
     mocks.backend.checkStatus.mockImplementation(() => Promise.resolve(status));
     vi.useRealTimers();
     vi.useFakeTimers({
-      toFake: ["setInterval", "clearInterval", "Date"],
+      toFake: ["setInterval", "clearInterval", "performance"],
     });
     const limit = jobManager?.STATUS_UNKNOWN_LIMIT_MS ?? 0;
     jobManager?.startJobPoller();
@@ -1143,7 +1176,7 @@ describe("a job whose status cannot be read", () => {
     ]);
     expect(loggedLines()).toContainEqual(
       expect.stringContaining(
-        `Failing jobId=${event.jobId} as internal: no read of its status succeeded since`,
+        `Failing jobId=${event.jobId} as internal: no read of its status succeeded for`,
       ),
     );
     expect(mocks.backend.getFailureReason).not.toHaveBeenCalled();
