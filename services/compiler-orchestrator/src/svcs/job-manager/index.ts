@@ -20,6 +20,7 @@ import {
 } from "../../environment.js";
 import { publishMessage } from "../message-bus/index.js";
 import {
+  type CheckedJobStatus,
   type CompileBackend,
   type JobLogs,
   type JobState,
@@ -745,6 +746,24 @@ const finish = async <S extends JobState>(
   }
 };
 
+// Jobs whose status a poll is reading. Other polls skip them: a stalled read
+// is never joined by more for the same job, and an earlier read that finds the
+// job is never overtaken by a later one that does not.
+const readingStatus = new Set<string>();
+
+/** `state`'s job's status, as recovery saw it or as one read finds it now. */
+const statusOf = async (state: JobState): Promise<CheckedJobStatus> => {
+  if (state.finished) {
+    return state.finished.status;
+  }
+  readingStatus.add(state.jobId);
+  try {
+    return await backend.checkStatus(state);
+  } finally {
+    readingStatus.delete(state.jobId);
+  }
+};
+
 const pollActiveJobs = async (stop: AbortSignal): Promise<void> => {
   const jobs = Array.from(activeJobs.values());
 
@@ -752,11 +771,12 @@ const pollActiveJobs = async (stop: AbortSignal): Promise<void> => {
     if (
       stop.aborted ||
       !activeJobs.has(state.jobId) ||
-      finishingJobs.has(state.jobId)
+      finishingJobs.has(state.jobId) ||
+      readingStatus.has(state.jobId)
     ) {
       continue;
     }
-    const status = state.finished?.status ?? (await backend.checkStatus(state));
+    const status = await statusOf(state);
 
     if (status === "unknown") {
       const since = unknownSince(state);

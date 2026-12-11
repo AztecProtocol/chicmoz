@@ -1088,6 +1088,27 @@ describe("a job whose status cannot be read", () => {
     expect(mocks.backend.readLogs).not.toHaveBeenCalled();
   });
 
+  it("starts no read of its status while one is under way, across overlapping polls", async () => {
+    const handler = await subscribedHandler();
+    const event = request();
+    await handler.cb(event, noHeartbeat);
+    const stalled = Promise.withResolvers<string>();
+    mocks.backend.checkStatus
+      .mockReturnValueOnce(stalled.promise)
+      .mockResolvedValue("unknown");
+
+    jobManager?.startJobPoller();
+    await vi.advanceTimersByTimeAsync(3 * POLL_INTERVAL_MS);
+    expect(mocks.backend.checkStatus).toHaveBeenCalledTimes(1);
+    // The stalled read found the job: no later read can overtake it.
+    stalled.resolve("succeeded");
+    await vi.waitFor(() => expect(mocks.publishMessage).toHaveBeenCalled());
+
+    expect(publishedResults()).toEqual([
+      expect.objectContaining({ jobId: event.jobId, status: "success" }),
+    ]);
+  });
+
   it("fails it as internal once no read has found it for the limit in a row, reading nothing of it, and polls it no more", async () => {
     const handler = await subscribedHandler();
     const event = request();
