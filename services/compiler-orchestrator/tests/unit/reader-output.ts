@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { OUTPUT_LINE_LENGTH } from "../../src/svcs/job-manager/job-output.js";
+import { OUTPUT_LINE_LENGTH } from "../../src/svcs/job-manager/backends/k8s-output.js";
 
 /** `bytes` gzipped, then `after`, in the reader's base64 lines. */
 export const base64Lines = (bytes: Buffer, after = Buffer.alloc(0)): string[] =>

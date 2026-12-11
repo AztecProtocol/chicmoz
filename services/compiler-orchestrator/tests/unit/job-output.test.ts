@@ -14,15 +14,16 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
-import { MAX_JOB_LOG_BYTES } from "../../src/svcs/job-manager/backend.js";
+import { MAX_JOB_OUTPUT_BYTES } from "../../src/svcs/job-manager/backend.js";
 import {
-  detectFailureStage,
-  IncompleteJobOutput,
-  JobOutputTooLarge,
+  buildReaderScript,
   OUTPUT_LINE_LENGTH,
   parseArtifactLog,
+} from "../../src/svcs/job-manager/backends/k8s-output.js";
+import {
+  detectFailureStage,
+  JobOutputTooLarge,
 } from "../../src/svcs/job-manager/job-output.js";
-import { buildReaderScript } from "../../src/svcs/job-manager/scripts.js";
 import { base64Lines, readerBlock } from "./reader-output.js";
 
 const zlib = vi.hoisted(() => ({ gunzipSync: vi.fn() }));
@@ -89,7 +90,29 @@ describe("detectFailureStage", () => {
   ])("reads %s as %s", (_, stage, compileLog) => {
     expect(detectFailureStage({ compileLog })).toBe(stage);
   });
+
+  it.each([
+    ["no log", undefined],
+    [
+      "a log naming an image pull and an unresolved host",
+      "===STAGE:COMPILE===\nCannotPullContainerError\n===STAGE:RESULT_UPLOAD===\nCould not resolve host",
+    ],
+  ])("reads exit code 75 as INTERNAL, with %s", (_, compileLog) => {
+    expect(detectFailureStage({ exitCode: 75, compileLog })).toBe("INTERNAL");
+  });
 });
+
+/** Runs `read`, which must throw, and not as too large: a read the parser refuses. */
+const expectRefused = (read: () => unknown) => {
+  let error: unknown;
+  try {
+    read();
+  } catch (e) {
+    error = e;
+  }
+  expect(error).toBeInstanceOf(Error);
+  expect(error).not.toBeInstanceOf(JobOutputTooLarge);
+};
 
 /** A log store's read of `output`: a line over 16 KiB becomes several events, each decoded as UTF-8 with replacement characters. */
 const storeRead = (output: Buffer): string => {
@@ -183,8 +206,8 @@ describe("parseArtifactLog", () => {
         Buffer.alloc(14 * 1024 * 1024, "A"),
       ),
     ],
-  ])("refuses a read %s as incomplete", (_, log) => {
-    expect(() => parseArtifactLog(log, NONCE)).toThrow(IncompleteJobOutput);
+  ])("refuses a read %s", (_, log) => {
+    expectRefused(() => parseArtifactLog(log, NONCE));
   });
 
   it("inflates no further than the size the reader stated", () => {
@@ -206,8 +229,8 @@ describe("parseArtifactLog", () => {
         NONCE,
       ),
     ).toThrow(
-      new IncompleteJobOutput(
-        "The artifact lines in compile job logs are not as the reader wrote them",
+      new Error(
+        "The artifact lines in the reader log are not as the reader wrote them",
       ),
     );
   });
@@ -221,7 +244,7 @@ describe("parseArtifactLog", () => {
     ],
     [
       "is over the bound once decompressed",
-      readerLog(undefined, Buffer.alloc(MAX_JOB_LOG_BYTES + 1)),
+      readerLog(undefined, Buffer.alloc(MAX_JOB_OUTPUT_BYTES + 1)),
     ],
   ])("refuses an artifact that %s, as too large", (_, log) => {
     expect(() => parseArtifactLog(log, NONCE)).toThrow(JobOutputTooLarge);
@@ -266,11 +289,11 @@ describe("parseArtifactLog of a log holding other blocks", () => {
       ),
     ],
   ])(
-    "waits, rather than read another complete block, while the block carrying the nonce %s",
+    "refuses, rather than read another complete block, a log whose block carrying the nonce %s",
     (_, own) => {
-      expect(() =>
+      expectRefused(() =>
         parseArtifactLog([...others, ...own].join("\n"), NONCE),
-      ).toThrow(IncompleteJobOutput);
+      );
     },
   );
 });
@@ -319,15 +342,13 @@ describe.skipIf(process.platform !== "linux")("reader script", () => {
     );
   });
 
-  it("prints an output that read back without one line of the artifact is incomplete", () => {
+  it("prints an output that is refused when read back without one line of the artifact", () => {
     const lines = storeRead(runReader(showcaseOutput).stdout).split("\n");
     const start = lines.indexOf(marker("ARTIFACT_GZIP_BASE64_START"));
     expect(lines[start + 2]).toHaveLength(OUTPUT_LINE_LENGTH);
     lines.splice(start + 2, 1);
 
-    expect(() => parseArtifactLog(lines.join("\n"), NONCE)).toThrow(
-      IncompleteJobOutput,
-    );
+    expectRefused(() => parseArtifactLog(lines.join("\n"), NONCE));
   });
 
   it.each([
@@ -372,15 +393,15 @@ describe("job output of 256 KiB", () => {
         }),
     ],
     [
-      "Could not find the artifact in compile job logs",
+      "Could not find the artifact in the reader log",
       () => parseArtifactLog(filled(`${start}x\n`), NONCE),
     ],
     [
-      "The artifact lines in compile job logs are not as the reader wrote them",
+      "The artifact lines in the reader log are not as the reader wrote them",
       () => parseArtifactLog(filled("QUJD\n", `${start}\n`), NONCE),
     ],
     [
-      "Could not parse the reader's check from compile job logs",
+      "Could not parse the reader's check from the reader log",
       () =>
         parseArtifactLog(
           filled(

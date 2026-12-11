@@ -19,15 +19,16 @@ import {
   type CompileBackend,
   GIT_COMMIT_ENV,
   type JobLogs,
-  type JobScripts,
   type JobState,
   MAX_JOB_LOG_BYTES,
   READER_NONCE_ENV,
   SUB_PATH_ENV,
   valueOf,
 } from "../backend.js";
+import { JobOutputMissing, JobOutputTooLarge } from "../job-output.js";
 import { jobName } from "../naming.js";
 import { LOG_READ_DEADLINE_MS, withDeadline } from "./deadline.js";
+import { buildReaderScript, parseArtifactLog } from "./k8s-output.js";
 
 let batchApi: k8s.BatchV1Api;
 let coreApi: k8s.CoreV1Api;
@@ -51,15 +52,13 @@ const NETWORK_LABEL_VALUE = L2_NETWORK_ID.toLowerCase();
 
 const createCompileJob = async (
   state: JobState,
-  scripts: JobScripts,
+  compileScript: string,
   signal: AbortSignal,
 ): Promise<void> => {
   signal.throwIfAborted();
   logger.info(
     `Creating compile job: jobId=${state.jobId} backendJobName=${state.backendJobName} contractClassId=${state.contractClassId} version=${state.version} githubUrl=${state.githubUrl} gitRef=${state.gitRef ?? "(default branch)"} subPath=${state.subPath ?? "(repo root)"} aztecVersion=${state.aztecVersion} compilerImage=${state.compilerImage} readerImage=${READER_POD_IMAGE} namespace=${K8S_NAMESPACE}`,
   );
-
-  const { compileScript, readerScript } = scripts;
 
   const job: k8s.V1Job = {
     apiVersion: "batch/v1",
@@ -147,7 +146,7 @@ const createCompileJob = async (
               name: "reader",
               image: READER_POD_IMAGE,
               command: ["/bin/sh", "-c"],
-              args: [readerScript],
+              args: [buildReaderScript()],
               // The reader's alone: the compiler init container never gets it.
               env: state.readerNonce
                 ? [{ name: READER_NONCE_ENV, value: state.readerNonce }]
@@ -270,20 +269,55 @@ const readJobLogs = async (
   }
   abortSignal.throwIfAborted();
 
-  // A compile log over the limit is only cut: the result is the reader's.
   return {
     compileLog: logs.compiler?.log,
     readerLog: logs.reader?.log,
-    overLimit: logs.reader?.overLimit === true ? true : undefined,
     ...podStatus,
   };
+};
+
+/** The artifact the reader container printed, from one read of its log. */
+const fetchArtifact = async (
+  state: JobState,
+  signal: AbortSignal,
+): Promise<Buffer> => {
+  const { readerNonce } = state;
+  if (readerNonce === undefined) {
+    throw new JobOutputMissing(`jobId=${state.jobId} has no reader nonce`);
+  }
+  return withDeadline(
+    LOG_READ_DEADLINE_MS,
+    `Kubernetes artifact read for jobId=${state.jobId}`,
+    async (deadlineSignal) => {
+      const abortSignal = AbortSignal.any([deadlineSignal, signal]);
+      const podName = await getJobPodName(state);
+      abortSignal.throwIfAborted();
+      const { log, overLimit } = await readPodContainerLog({
+        podName,
+        container: "reader",
+        abortSignal,
+      });
+      abortSignal.throwIfAborted();
+      if (log === undefined) {
+        throw new JobOutputMissing(
+          `Could not read the reader log of jobId=${state.jobId}`,
+        );
+      }
+      if (overLimit) {
+        throw new JobOutputTooLarge(
+          `The reader log of jobId=${state.jobId} is over ${MAX_JOB_LOG_BYTES} bytes`,
+        );
+      }
+      return parseArtifactLog(log, readerNonce);
+    },
+  );
 };
 
 const getPodFailureDiagnostics = async (
   state: JobState,
   podName: string,
   abortSignal: AbortSignal,
-): Promise<Pick<JobLogs, "diagnostics" | "outOfMemory" | "finishedAt">> => {
+): Promise<Pick<JobLogs, "diagnostics" | "outOfMemory">> => {
   try {
     const pod = await coreApi.readNamespacedPod({
       name: podName,
@@ -317,14 +351,9 @@ const getPodFailureDiagnostics = async (
     const diagnostics = [...statusMessages, ...conditionMessages]
       .join("\n")
       .trim();
-    // The reader runs last, so its end is the job's.
-    const finishedAt = pod.status?.containerStatuses?.find(
-      ({ name }) => name === "reader",
-    )?.state?.terminated?.finishedAt;
     return {
       diagnostics: diagnostics || undefined,
       outOfMemory,
-      finishedAt: finishedAt ? new Date(finishedAt) : undefined,
     };
   } catch (error) {
     if (!abortSignal.aborted) {
@@ -495,9 +524,10 @@ export const createK8sBackend = (): CompileBackend => ({
     logger.info("K8s client initialized");
     return Promise.resolve();
   },
-  launch: (state: JobState, scripts: JobScripts, signal: AbortSignal) =>
-    createCompileJob(state, scripts, signal),
+  launch: (state: JobState, compileScript: string, signal: AbortSignal) =>
+    createCompileJob(state, compileScript, signal),
   checkStatus: (state: JobState) => checkJobStatus(state),
+  fetchArtifact,
   readLogs: async (state: JobState): Promise<JobLogs> => {
     try {
       return await withDeadline(

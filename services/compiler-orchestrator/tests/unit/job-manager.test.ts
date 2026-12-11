@@ -13,13 +13,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type JobLogs,
   type JobState,
-  MAX_JOB_LOG_BYTES,
+  MAX_JOB_OUTPUT_BYTES,
 } from "../../src/svcs/job-manager/backend.js";
 import { LOG_READ_DEADLINE_MS } from "../../src/svcs/job-manager/backends/deadline.js";
-import {
-  buildCompileScript,
-  buildReaderScript,
-} from "../../src/svcs/job-manager/scripts.js";
+import { buildCompileScript } from "../../src/svcs/job-manager/scripts.js";
 import { readerBlock } from "./reader-output.js";
 
 const nargoToml = (aztecTag: string) => `[package]
@@ -41,6 +38,7 @@ const mocks = vi.hoisted(() => ({
     init: vi.fn(),
     launch: vi.fn(),
     checkStatus: vi.fn(),
+    fetchArtifact: vi.fn(),
     readLogs: vi.fn(),
     getFailureReason: vi.fn(),
     recoverActiveJobs: vi.fn(),
@@ -156,8 +154,9 @@ const loggedLines = () =>
   );
 
 /**
- * Starts a job, lets the backend report it finished with `logs`, and returns
- * the one result published for it; a later poll must not report it again.
+ * Starts a job, lets the backend report it finished with `logs` (and, when it
+ * succeeded, the artifact `fetchArtifact` returns), and returns the one result
+ * published for it; a later poll must not report it again.
  */
 const finishJob = async (
   logs: JobLogs,
@@ -191,6 +190,8 @@ const ARTIFACT_JSON = JSON.stringify({
   transpiled: true,
   functions: [],
 });
+/** The artifact file as a job delivers it. */
+const ARTIFACT = Buffer.from(`${ARTIFACT_JSON}\n`);
 const SOURCE_FILES = [
   { path: "Nargo.toml", content: '[package]\nname = "token"\n' },
   { path: "src/main.nr", content: "contract Token {\r\n\tfn f() {}\r\n}" },
@@ -199,13 +200,9 @@ const SOURCE_FILES = [
 const NONCE = "ab".repeat(16);
 const marker = (name: string) => `===${name}:${NONCE}===`;
 
-/** The reader's output of `artifact`, its markers carrying NONCE. */
-const readerOutput = (artifact = Buffer.from(`${ARTIFACT_JSON}\n`)) =>
+/** The Kubernetes reader's output of `artifact`, its markers carrying NONCE. */
+const readerOutput = (artifact = ARTIFACT) =>
   readerBlock(artifact, NONCE).join("\n");
-
-/** The reader's output up to its check, as a reader that failed there leaves it. */
-const incompleteReaderOutput = () =>
-  readerOutput().split(marker("READER_CHECK_START"))[0];
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
@@ -237,6 +234,7 @@ beforeEach(() => {
     },
   );
   mocks.backend.launch.mockResolvedValue(undefined);
+  mocks.backend.fetchArtifact.mockResolvedValue(ARTIFACT);
   mocks.listSourcesAt.mockResolvedValue(SOURCE_FILES);
   mocks.publishMessage.mockResolvedValue(undefined);
   mocks.randomBytes.mockImplementation((size: number) =>
@@ -278,15 +276,12 @@ describe("compile request handler", () => {
         aztecVersion: "v6.1.0",
         compilerImage: "contract-compiler:6.1.0",
       }),
-      {
-        compileScript: buildCompileScript(event.subPath),
-        readerScript: buildReaderScript(),
-      },
+      buildCompileScript(event.subPath),
       expect.any(AbortSignal),
     );
-    const [, { compileScript }] = mocks.backend.launch.mock.calls[0] as [
+    const [, compileScript] = mocks.backend.launch.mock.calls[0] as [
       unknown,
-      { compileScript: string },
+      string,
     ];
     for (const value of [event.githubUrl, event.gitRef, event.subPath]) {
       expect(compileScript).not.toContain(value);
@@ -402,10 +397,7 @@ describe("compile request handler", () => {
         commitHash: COMMIT_HASH,
         subPath: "contracts/main",
       }),
-      {
-        compileScript: buildCompileScript("contracts/main"),
-        readerScript: buildReaderScript(),
-      },
+      buildCompileScript("contracts/main"),
       expect.any(AbortSignal),
     );
   });
@@ -1018,22 +1010,42 @@ describe("compile request handler", () => {
       expectDiagnosticsLoggedOnly(result);
     },
   );
+
+  it.each([
+    ["with no log events", {}],
+    [
+      "whose compile printed an image-pull phrase and curl's host error",
+      {
+        compileLog:
+          "===STAGE:COMPILE===\nCannotPullContainerError\n===STAGE:RESULT_UPLOAD===\nCould not resolve host: synthetic-bucket-host",
+      },
+    ],
+  ])(
+    "fails a job whose result upload failed (exit code 75) as INTERNAL with the fixed text, %s",
+    async (_, logs: JobLogs) => {
+      mocks.backend.getFailureReason.mockResolvedValue(
+        "Essential container in task exited",
+      );
+
+      const result = await finishJob({ ...logs, exitCode: 75 }, "failed");
+
+      expect(result).toMatchObject({
+        status: "compilation_failed",
+        failureStage: "INTERNAL",
+        compileOutput: `The compile job failed because of an internal error (job id ${String(result.jobId)}). Please try again later.`,
+      });
+      expect(JSON.stringify(result)).not.toContain("synthetic-bucket-host");
+    },
+  );
 });
 
-describe("job output reader", () => {
-  it("publishes the resolved commit, the git listing and the reader log's artifact although the compile log carries another commit, listing and artifact", async () => {
-    const printed = [
-      marker("COMMIT_HASH_START"),
-      "f".repeat(40),
-      marker("COMMIT_HASH_END"),
-      marker("SOURCES_GZIP_BASE64_START"),
-      Buffer.from('{"path":"src/other.nr","content":"x"}\n').toString("base64"),
-      marker("SOURCES_GZIP_BASE64_END"),
-    ].join("\n");
+describe("job completion", () => {
+  it("publishes the fetched artifact, the resolved commit and the git listing, and reads no log, whatever the logs hold", async () => {
+    const other = readerOutput(Buffer.from('{"other":true}\n'));
 
     const result = await finishJob({
-      compileLog: `${COMPILE_LOG}\n${printed}\n${readerOutput(Buffer.from('{"other":true}\n'))}`,
-      readerLog: `${printed}\n${readerOutput()}`,
+      compileLog: `${COMPILE_LOG}\n${other}`,
+      readerLog: other,
     });
 
     expect(result).toMatchObject({
@@ -1043,11 +1055,12 @@ describe("job output reader", () => {
       aztecVersion: "v6.1.0",
       sourceFiles: SOURCE_FILES,
     });
+    expect(mocks.backend.readLogs).not.toHaveBeenCalled();
     expect(mocks.listSourcesAt).toHaveBeenCalledWith({
       githubUrl: "https://github.com/example/aztec-token",
       commitHash: COMMIT_HASH,
       subPath: "contracts/main",
-      budgetBytes: MAX_JOB_LOG_BYTES - Buffer.byteLength(`${ARTIFACT_JSON}\n`),
+      budgetBytes: MAX_JOB_OUTPUT_BYTES - ARTIFACT.length,
       signal: expect.any(AbortSignal) as unknown,
     });
     const sha256 = createHash("sha256").update(ARTIFACT_JSON).digest("hex");
@@ -1056,29 +1069,12 @@ describe("job output reader", () => {
     );
   });
 
-  it("publishes the artifact carrying the job's nonce, not another complete one in its log", async () => {
-    const other = Buffer.from('{"block":"other"}');
-
-    const result = await finishJob({
-      compileLog: COMPILE_LOG,
-      readerLog: [
-        ...readerBlock(other, NONCE).map((line) =>
-          line.replace(`:${NONCE}===`, "==="),
-        ),
-        ...readerBlock(other, "cd".repeat(16)),
-        readerOutput(),
-      ].join("\n"),
-    });
-
-    expect(result).toMatchObject({
-      status: "success",
-      artifactJson: ARTIFACT_JSON,
-    });
-  });
-
   it("publishes a failed job's logs without its reader nonce", async () => {
     const result = await finishJob(
-      { compileLog: COMPILE_LOG, readerLog: incompleteReaderOutput() },
+      {
+        compileLog: COMPILE_LOG,
+        readerLog: readerOutput().split(marker("READER_CHECK_START"))[0],
+      },
       "failed",
     );
 
@@ -1086,9 +1082,9 @@ describe("job output reader", () => {
     expect(result.compileOutput).not.toContain(NONCE);
   });
 
-  it("fails a recovered job without a pinned commit or reader nonce as INTERNAL, succeeded or failed, reading nothing", async () => {
+  it("fails a recovered job without a pinned commit as INTERNAL, succeeded or failed, reading nothing", async () => {
     jobManager = await import("../../src/svcs/job-manager/index.js");
-    const recovered = (overrides: Partial<JobState>): JobState => {
+    const recovered = (status: "succeeded" | "failed"): JobState => {
       const jobId = randomUUID();
       return {
         ...request({ jobId }),
@@ -1096,21 +1092,10 @@ describe("job output reader", () => {
         aztecVersion: "v6.0.0",
         compilerImage: "contract-compiler:6.0.0",
         createdAt: new Date(),
-        commitHash: COMMIT_HASH,
-        readerNonce: NONCE,
-        finished: { status: "succeeded", at: new Date() },
-        ...overrides,
+        finished: { status, at: new Date() },
       };
     };
-    const jobs = [
-      recovered({ commitHash: undefined }),
-      recovered({ readerNonce: undefined }),
-      recovered({
-        commitHash: undefined,
-        readerNonce: undefined,
-        finished: { status: "failed", at: new Date() },
-      }),
-    ];
+    const jobs = [recovered("succeeded"), recovered("failed")];
     mocks.backend.recoverActiveJobs.mockResolvedValue(jobs);
     await jobManager.recoverActiveJobs();
 
@@ -1127,6 +1112,7 @@ describe("job output reader", () => {
         }),
       ),
     );
+    expect(mocks.backend.fetchArtifact).not.toHaveBeenCalled();
     expect(mocks.backend.readLogs).not.toHaveBeenCalled();
     expect(mocks.backend.getFailureReason).not.toHaveBeenCalled();
     expect(mocks.listSourcesAt).not.toHaveBeenCalled();
@@ -1134,16 +1120,35 @@ describe("job output reader", () => {
 
   // Imported per test: each test's job manager loads these modules afresh.
   const listing = () => import("../../src/svcs/job-manager/source-listing.js");
+  const jobOutput = () => import("../../src/svcs/job-manager/job-output.js");
+  const TOO_LARGE =
+    "The compile job's output is larger than 16 MiB, the most this service reads.";
   it.each([
     {
+      failure: "the artifact is missing or not readable",
+      fetch: async () => new (await jobOutput()).JobOutputMissing("missing"),
+      failureStage: "INTERNAL",
+    },
+    {
+      failure: "the artifact is over the bound",
+      fetch: async () => new (await jobOutput()).JobOutputTooLarge("over"),
+      failureStage: "SOURCE_EXTRACTION",
+      compileOutput: TOO_LARGE,
+    },
+    {
+      failure: "the artifact read fails otherwise",
+      fetch: () => Promise.resolve(new Error("synthetic-internal-marker")),
+      failureStage: "INTERNAL",
+    },
+    {
       failure: "the remote no longer serves the commit",
-      error: async () => new (await listing()).CommitUnavailable("not served"),
+      list: async () => new (await listing()).CommitUnavailable("not served"),
       failureStage: "CHECKOUT",
       compileOutput: `Could not fetch commit ${COMMIT_HASH} again to list its sources`,
     },
     {
       failure: "the listing refuses a path",
-      error: async () =>
+      list: async () =>
         new (await listing()).SourceListingRefused(
           "A source file's path holds a backslash.",
         ),
@@ -1152,32 +1157,35 @@ describe("job output reader", () => {
     },
     {
       failure: "the sources pass what is left of the bound",
-      error: async () =>
-        new (
-          await import("../../src/svcs/job-manager/job-output.js")
-        ).JobOutputTooLarge("over"),
+      list: async () => new (await jobOutput()).JobOutputTooLarge("over"),
       failureStage: "SOURCE_EXTRACTION",
-      compileOutput:
-        "The compile job's output is larger than 16 MiB, the most this service reads.",
+      compileOutput: TOO_LARGE,
     },
     {
-      failure: "the fetch fails otherwise",
-      error: () =>
+      failure: "the fetch of the commit fails otherwise",
+      list: () =>
         Promise.resolve(
           new Error("git fetch exited with 128: synthetic-internal-marker"),
         ),
       failureStage: "INTERNAL",
-      compileOutput: undefined,
     },
-  ])(
+  ] as {
+    failure: string;
+    fetch?: () => Promise<Error>;
+    list?: () => Promise<Error>;
+    failureStage: string;
+    compileOutput?: string;
+  }[])(
     "fails a succeeded job at $failureStage when $failure",
-    async ({ error, failureStage, compileOutput }) => {
-      mocks.listSourcesAt.mockRejectedValue(await error());
+    async ({ fetch, list, failureStage, compileOutput }) => {
+      if (fetch) {
+        mocks.backend.fetchArtifact.mockRejectedValue(await fetch());
+      }
+      if (list) {
+        mocks.listSourcesAt.mockRejectedValue(await list());
+      }
 
-      const result = await finishJob({
-        compileLog: COMPILE_LOG,
-        readerLog: readerOutput(),
-      });
+      const result = await finishJob({});
 
       expect(result).toMatchObject({
         status: "compilation_failed",
@@ -1188,14 +1196,37 @@ describe("job output reader", () => {
         compileOutput ??
           `The compile job failed because of an internal error (job id ${String(result.jobId)}). Please try again later.`,
       );
+      expect(JSON.stringify(result)).not.toContain("synthetic-internal-marker");
+      expect(mocks.backend.readLogs).not.toHaveBeenCalled();
     },
   );
 
-  describe("a read missing the end of the job's log", () => {
-    const complete = readerOutput();
-    const incomplete = incompleteReaderOutput();
+  it("publishes one INTERNAL failure when the success publication fails", async () => {
+    const handler = await subscribedHandler();
+    await handler.cb(request(), noHeartbeat);
+    mocks.backend.checkStatus.mockResolvedValue("succeeded");
+    mocks.publishMessage
+      .mockRejectedValueOnce(new Error("broker unavailable"))
+      .mockResolvedValue(undefined);
 
-    /** Fakes the waits between reads and the clock too, starts the poller and runs its first poll. */
+    jobManager?.startJobPoller();
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    await vi.waitFor(() =>
+      expect(mocks.publishMessage).toHaveBeenCalledTimes(2),
+    );
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+
+    expect(publishedResults()).toEqual([
+      expect.objectContaining({ status: "success" }),
+      expect.objectContaining({
+        status: "compilation_failed",
+        failureStage: "INTERNAL",
+      }),
+    ]);
+  });
+
+  describe("a finished job's turn and the shutdown drain", () => {
+    /** Fakes the drain timer and the clock too, starts the poller and runs its first poll. */
     const firstPoll = async () => {
       vi.useRealTimers();
       vi.useFakeTimers({
@@ -1211,81 +1242,31 @@ describe("job output reader", () => {
       await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
     };
 
-    /** Runs the first poll and the whole wait budget out. */
-    const runReads = async () => {
-      await firstPoll();
-      await vi.advanceTimersByTimeAsync(
-        jobManager?.INCOMPLETE_OUTPUT_WAIT_MS ?? 0,
-      );
-    };
-
-    /** The delays the job manager logged before reading again. */
-    const loggedDelays = () =>
-      loggedLines().flatMap((line) => {
-        const delay = /reading it again in (\d+) ms$/.exec(line)?.[1];
-        return delay === undefined ? [] : [Number(delay)];
-      });
-
-    /** A started job the backend reports finished, whose first read is incomplete. */
-    const waitingJob = async () => {
+    /** A started job the backend reports succeeded, whose artifact read `fetch` answers. */
+    const fetchingJob = async (
+      fetch: (state: JobState, signal: AbortSignal) => Promise<Buffer>,
+    ) => {
       const handler = await subscribedHandler();
       const event = request();
       await handler.cb(event, noHeartbeat);
       mocks.backend.checkStatus.mockResolvedValue("succeeded");
-      mocks.backend.readLogs
-        .mockResolvedValueOnce({
-          compileLog: COMPILE_LOG,
-          readerLog: incomplete,
-        })
-        .mockResolvedValueOnce({
-          compileLog: COMPILE_LOG,
-          readerLog: complete,
-        });
+      mocks.backend.fetchArtifact.mockImplementation(fetch);
       await firstPoll();
-      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(1);
+      expect(mocks.backend.fetchArtifact).toHaveBeenCalledTimes(1);
       return { handler, event };
     };
 
-    it("reads once more and publishes before shutting down during a wait", async () => {
-      await waitingJob();
-
-      await jobManager?.jobManagerService.shutdown();
-
-      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(2);
-      expect(publishedResults()).toEqual([
-        expect.objectContaining({
-          status: "success",
-          artifactJson: ARTIFACT_JSON,
-        }),
-      ]);
-    });
-
-    // The next start recovers the job, so failing it here would fail it early.
-    it("publishes nothing for a job whose read is still incomplete at shutdown", async () => {
-      await waitingJob();
-      mocks.backend.readLogs.mockReset().mockResolvedValue({
-        compileLog: COMPILE_LOG,
-        readerLog: incomplete,
+    /** A fetch that ends only when its signal aborts. */
+    const untilAborted = (_: JobState, signal: AbortSignal) =>
+      new Promise<Buffer>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason as Error));
       });
-
-      await jobManager?.jobManagerService.shutdown();
-
-      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(1);
-      expect(publishedResults()).toEqual([]);
-      expect(loggedLines()).toContainEqual(
-        expect.stringMatching(/so it is left for the next start to recover$/),
-      );
-    });
 
     it("publishes a job found finished once shutdown began, before shutdown resolves", async () => {
       const handler = await subscribedHandler();
       await handler.cb(request(), noHeartbeat);
       const status = Promise.withResolvers<string>();
       mocks.backend.checkStatus.mockReturnValue(status.promise);
-      mocks.backend.readLogs.mockResolvedValue({
-        compileLog: COMPILE_LOG,
-        readerLog: complete,
-      });
       let shutDown = false;
       const publishedAfterShutdown: boolean[] = [];
       mocks.publishMessage.mockImplementation(() => {
@@ -1308,14 +1289,29 @@ describe("job output reader", () => {
       ]);
     });
 
-    it("stops waiting for a stalled read once the drain limit passes", async () => {
-      const handler = await subscribedHandler();
-      const event = request();
-      await handler.cb(event, noHeartbeat);
-      mocks.backend.checkStatus.mockResolvedValue("succeeded");
-      const read = Promise.withResolvers<{ readerLog: string }>();
-      mocks.backend.readLogs.mockReturnValue(read.promise);
-      await firstPoll();
+    it("finishes an artifact read under way once shutdown begins, publishing before shutdown resolves", async () => {
+      const fetched = Promise.withResolvers<Buffer>();
+      let fetchSignal: AbortSignal | undefined;
+      await fetchingJob((_, signal) => {
+        fetchSignal = signal;
+        return fetched.promise;
+      });
+
+      const shutdown = jobManager?.jobManagerService.shutdown();
+      await vi.advanceTimersByTimeAsync(
+        (jobManager?.SHUTDOWN_DRAIN_MS ?? 0) - 1,
+      );
+      expect(fetchSignal?.aborted).toBe(false);
+      fetched.resolve(ARTIFACT);
+      await shutdown;
+
+      expect(publishedResults()).toEqual([
+        expect.objectContaining({ status: "success" }),
+      ]);
+    });
+
+    it("leaves a job for the next start when the drain ends during its artifact read", async () => {
+      const { event } = await fetchingJob(untilAborted);
       let shutDown = false;
 
       const shutdown = jobManager?.jobManagerService
@@ -1327,28 +1323,24 @@ describe("job output reader", () => {
       expect(shutDown).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
       await shutdown;
-
-      expect(loggedLines()).toContain(
-        `Job manager shut down with polls still under way; unpublished finished jobs: ${event.jobId}`,
-      );
-      // Lets the poll settle, so the next shutdown does not wait for it.
-      read.resolve({ readerLog: complete });
       await vi.advanceTimersByTimeAsync(0);
+
+      expect(publishedResults()).toEqual([]);
+      expect(mocks.listSourcesAt).not.toHaveBeenCalled();
+      expect(loggedLines()).toEqual(
+        expect.arrayContaining([
+          `Job manager shut down with polls still under way; unpublished finished jobs: ${event.jobId}`,
+          `Shut down before jobId=${event.jobId} was published; it is left for the next start to recover`,
+        ]),
+      );
     });
 
     /** A started job the backend reports succeeded, whose sources `list` lists. */
     const listingJob = async (
       list: (args: { signal: AbortSignal }) => unknown,
     ) => {
-      const handler = await subscribedHandler();
-      await handler.cb(request(), noHeartbeat);
-      mocks.backend.checkStatus.mockResolvedValue("succeeded");
-      mocks.backend.readLogs.mockResolvedValue({
-        compileLog: COMPILE_LOG,
-        readerLog: complete,
-      });
       mocks.listSourcesAt.mockImplementation(list);
-      await firstPoll();
+      await fetchingJob(() => Promise.resolve(ARTIFACT));
       expect(mocks.listSourcesAt).toHaveBeenCalledTimes(1);
     };
 
@@ -1419,209 +1411,31 @@ describe("job output reader", () => {
       );
     });
 
-    it("starts a new job while a finished one waits to read again", async () => {
+    it("starts a new job while a finished one's artifact is read", async () => {
       vi.stubEnv("MAX_CONCURRENT_JOBS", "1");
-      const { handler } = await waitingJob();
+      const fetched = Promise.withResolvers<Buffer>();
+      const { handler } = await fetchingJob(() => fetched.promise);
 
       await handler.cb(request(), noHeartbeat);
 
       expect(mocks.backend.launch).toHaveBeenCalledTimes(2);
       expect(publishedResults()).toEqual([]);
+      fetched.resolve(ARTIFACT);
+      await vi.advanceTimersByTimeAsync(0);
     });
 
-    it("acknowledges a redelivered request whose finished job waits to read again", async () => {
-      const { handler, event } = await waitingJob();
+    it("acknowledges a redelivered request whose finished job's artifact is read", async () => {
+      const fetched = Promise.withResolvers<Buffer>();
+      const { handler, event } = await fetchingJob(() => fetched.promise);
 
       await handler.cb(event, noHeartbeat);
-      await vi.advanceTimersByTimeAsync(
-        jobManager?.INCOMPLETE_OUTPUT_FIRST_DELAY_MS ?? 0,
-      );
+      fetched.resolve(ARTIFACT);
+      await vi.advanceTimersByTimeAsync(0);
 
       expect(mocks.execFile).toHaveBeenCalledTimes(4);
       expect(mocks.backend.launch).toHaveBeenCalledTimes(1);
       expect(publishedResults()).toEqual([
         expect.objectContaining({ jobId: event.jobId, status: "success" }),
-      ]);
-    });
-
-    it("publishes what a later read returns", async () => {
-      const handler = await subscribedHandler();
-      await handler.cb(request(), noHeartbeat);
-      mocks.backend.checkStatus.mockResolvedValue("succeeded");
-      mocks.backend.readLogs
-        .mockResolvedValueOnce({
-          compileLog: COMPILE_LOG,
-          readerLog: incomplete,
-        })
-        .mockResolvedValueOnce({
-          compileLog: COMPILE_LOG,
-          readerLog: complete,
-        });
-
-      await runReads();
-
-      expect(publishedResults()).toEqual([
-        expect.objectContaining({
-          status: "success",
-          artifactJson: ARTIFACT_JSON,
-        }),
-      ]);
-      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(2);
-      expect(loggedLines()).toEqual(
-        expect.arrayContaining([
-          expect.stringMatching(
-            /^Incomplete output for jobId=\S+ on read 1, 0 s after the job finished \(.+\); reading it again in 5000 ms$/,
-          ),
-          expect.stringMatching(
-            /^Read the artifact of jobId=\S+ on read 2, 5 s after the job finished$/,
-          ),
-        ]),
-      );
-    });
-
-    it("fails the job as an internal failure only once its wait budget has passed", async () => {
-      const handler = await subscribedHandler();
-      await handler.cb(request(), noHeartbeat);
-      mocks.backend.checkStatus.mockResolvedValue("succeeded");
-      mocks.backend.readLogs.mockResolvedValue({
-        compileLog: COMPILE_LOG,
-        readerLog: incomplete,
-      });
-      const budget = jobManager?.INCOMPLETE_OUTPUT_WAIT_MS ?? 0;
-
-      await firstPoll();
-      await vi.advanceTimersByTimeAsync(budget - 1);
-      expect(publishedResults()).toEqual([]);
-      await vi.advanceTimersByTimeAsync(1);
-
-      const [result] = publishedResults();
-      expect(publishedResults()).toHaveLength(1);
-      expect(result).toMatchObject({
-        status: "compilation_failed",
-        failureStage: "INTERNAL",
-        error: "Internal compilation error",
-        compileOutput: `The compile job failed because of an internal error (job id ${String(result?.jobId)}). Please try again later.`,
-      });
-      expect(result).not.toHaveProperty("artifactJson");
-      // Doubling to its cap, the last wait cut short at the budget.
-      const delays = loggedDelays();
-      expect(delays.slice(0, 5)).toEqual([
-        5_000, 10_000, 20_000, 40_000, 60_000,
-      ]);
-      expect(Math.max(...delays)).toBe(60_000);
-      expect(delays.reduce((sum, delay) => sum + delay, 0)).toBe(budget);
-      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(delays.length + 1);
-      expect(loggedLines()).toContainEqual(
-        expect.stringContaining(
-          `still on read ${delays.length + 1}, ${budget / 1000} s after the job finished`,
-        ),
-      );
-    });
-
-    // What a job recovered after a restart in the middle of its wait gets.
-    it("waits only for what is left of the budget since the backend's finish time", async () => {
-      const handler = await subscribedHandler();
-      await handler.cb(request(), noHeartbeat);
-      mocks.backend.checkStatus.mockResolvedValue("succeeded");
-      const left = 30_000;
-      let finishedAt: Date | undefined;
-      mocks.backend.readLogs.mockImplementation(() =>
-        Promise.resolve({
-          compileLog: COMPILE_LOG,
-          readerLog: incomplete,
-          // Fixed at the first read: the clock is faked from here on.
-          finishedAt: (finishedAt ??= new Date(
-            Date.now() - (jobManager?.INCOMPLETE_OUTPUT_WAIT_MS ?? 0) + left,
-          )),
-        }),
-      );
-
-      await firstPoll();
-      await vi.advanceTimersByTimeAsync(left - 1);
-      expect(publishedResults()).toEqual([]);
-      await vi.advanceTimersByTimeAsync(1);
-
-      expect(publishedResults()).toEqual([
-        expect.objectContaining({ failureStage: "INTERNAL" }),
-      ]);
-      expect(loggedDelays()).toEqual([5_000, 10_000, 15_000]);
-    });
-
-    /** Fakes timers and the clock, and recovers one finished job with `left` of its budget at the first poll's read. */
-    const recoveredFinishedJob = async (left: number) => {
-      vi.useRealTimers();
-      vi.useFakeTimers({
-        toFake: [
-          "setInterval",
-          "clearInterval",
-          "setTimeout",
-          "clearTimeout",
-          "Date",
-        ],
-      });
-      jobManager = await import("../../src/svcs/job-manager/index.js");
-      const event = request();
-      mocks.backend.recoverActiveJobs.mockResolvedValue([
-        {
-          ...event,
-          backendJobName: `compile-${event.jobId}`,
-          aztecVersion: "v6.0.0",
-          compilerImage: "contract-compiler:6.0.0",
-          createdAt: new Date(),
-          commitHash: COMMIT_HASH,
-          readerNonce: NONCE,
-          finished: {
-            status: "succeeded",
-            at: new Date(
-              Date.now() +
-                POLL_INTERVAL_MS -
-                jobManager.INCOMPLETE_OUTPUT_WAIT_MS +
-                left,
-            ),
-          },
-        },
-      ]);
-      await jobManager.recoverActiveJobs();
-      return { manager: jobManager, event };
-    };
-
-    it("reads a recovered finished job by the status and time recovery saw, through failed reads", async () => {
-      const left = 30_000;
-      const { manager, event } = await recoveredFinishedJob(left);
-      mocks.backend.checkStatus.mockResolvedValue("failed");
-      // Every read fails, so no read gives a finish time.
-      mocks.backend.readLogs.mockResolvedValue({});
-
-      manager.startJobPoller();
-      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS + left);
-
-      expect(mocks.backend.checkStatus).not.toHaveBeenCalled();
-      expect(publishedResults()).toEqual([
-        expect.objectContaining({
-          jobId: event.jobId,
-          failureStage: "INTERNAL",
-        }),
-      ]);
-      expect(loggedDelays()).toEqual([5_000, 10_000, 15_000]);
-    });
-
-    it("fails a job whose budget passed even when shutdown began during its read", async () => {
-      const { manager, event } = await recoveredFinishedJob(0);
-      let shutdown: Promise<void> | undefined;
-      mocks.backend.readLogs.mockImplementation(() => {
-        shutdown ??= manager.jobManagerService.shutdown();
-        return Promise.resolve({ readerLog: incomplete });
-      });
-
-      manager.startJobPoller();
-      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
-      await shutdown;
-
-      expect(publishedResults()).toEqual([
-        expect.objectContaining({
-          jobId: event.jobId,
-          failureStage: "INTERNAL",
-        }),
       ]);
     });
 
@@ -1641,32 +1455,22 @@ describe("job output reader", () => {
       expect(publishedResults()).toEqual([]);
     });
 
-    it("publishes a job left at shutdown with 5 s of its budget, on a start 2 minutes later", async () => {
-      const handler = await subscribedHandler();
-      const event = request();
-      await handler.cb(event, noHeartbeat);
-      mocks.backend.checkStatus.mockResolvedValue("succeeded");
-      let finishedAt: Date | undefined;
-      mocks.backend.readLogs.mockImplementation(() =>
-        Promise.resolve({
-          readerLog: incomplete,
-          // Fixed at the first read: the clock is faked from here on.
-          finishedAt: (finishedAt ??= new Date(
-            Date.now() - (jobManager?.INCOMPLETE_OUTPUT_WAIT_MS ?? 0) + 5_000,
-          )),
-        }),
-      );
-      await firstPoll();
-      await jobManager?.jobManagerService.shutdown();
+    it("publishes a job left at shutdown on a start within the recovery look-back, by the status recovery saw", async () => {
+      const { event } = await fetchingJob(untilAborted);
+      const shutdown = jobManager?.jobManagerService.shutdown();
+      await vi.advanceTimersByTimeAsync(jobManager?.SHUTDOWN_DRAIN_MS ?? 0);
+      await shutdown;
       expect(publishedResults()).toEqual([]);
-      const reads = mocks.backend.readLogs.mock.calls.length;
+      const finishedAt = new Date();
 
-      vi.setSystemTime(Date.now() + 2 * 60_000);
+      vi.setSystemTime(Date.now() + 39 * 60_000);
       vi.resetModules();
       jobManager = await import("../../src/svcs/job-manager/index.js");
+      mocks.backend.checkStatus.mockReset();
+      mocks.backend.fetchArtifact.mockReset().mockResolvedValue(ARTIFACT);
       mocks.backend.recoverActiveJobs.mockImplementation((since: Date) =>
         Promise.resolve(
-          finishedAt && finishedAt >= since
+          finishedAt >= since
             ? [
                 {
                   ...event,
@@ -1675,7 +1479,6 @@ describe("job output reader", () => {
                   compilerImage: "contract-compiler:6.0.0",
                   createdAt: finishedAt,
                   commitHash: COMMIT_HASH,
-                  readerNonce: NONCE,
                   finished: { status: "succeeded", at: finishedAt },
                 },
               ]
@@ -1688,49 +1491,13 @@ describe("job output reader", () => {
 
       const [since] = mocks.backend.recoverActiveJobs.mock.calls[0] as [Date];
       expect(since.getTime()).toBe(
-        Date.now() -
-          POLL_INTERVAL_MS -
-          jobManager.INCOMPLETE_OUTPUT_WAIT_MS -
-          jobManager.RECOVERY_RESTART_ALLOWANCE_MS,
+        Date.now() - POLL_INTERVAL_MS - jobManager.RECOVERY_LOOKBACK_MS,
       );
-      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(reads + 1);
+      expect(jobManager.RECOVERY_LOOKBACK_MS).toBe(40 * 60_000);
+      expect(mocks.backend.checkStatus).not.toHaveBeenCalled();
       expect(publishedResults()).toEqual([
-        expect.objectContaining({
-          jobId: event.jobId,
-          failureStage: "INTERNAL",
-        }),
+        expect.objectContaining({ jobId: event.jobId, status: "success" }),
       ]);
-    });
-
-    it.each([
-      [
-        "whose log is over the read limit",
-        { readerLog: incomplete, overLimit: true },
-      ],
-      [
-        "whose artifact is over the bound once decompressed",
-        { readerLog: readerOutput(Buffer.alloc(MAX_JOB_LOG_BYTES + 1, " ")) },
-      ],
-    ])("fails a job %s at once, as too large", async (_, logs: JobLogs) => {
-      const handler = await subscribedHandler();
-      await handler.cb(request(), noHeartbeat);
-      mocks.backend.checkStatus.mockResolvedValue("succeeded");
-      mocks.backend.readLogs.mockResolvedValue({
-        compileLog: COMPILE_LOG,
-        ...logs,
-      });
-
-      await firstPoll();
-
-      expect(publishedResults()).toEqual([
-        expect.objectContaining({
-          status: "compilation_failed",
-          failureStage: "SOURCE_EXTRACTION",
-          compileOutput:
-            "The compile job's output is larger than 16 MiB, the most this service reads.",
-        }),
-      ]);
-      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(1);
     });
 
     /** Started jobs the backend reports finished, the one named `failed` as failed. */
@@ -1746,17 +1513,23 @@ describe("job output reader", () => {
         ),
       );
       mocks.backend.getFailureReason.mockResolvedValue("exit code 1");
+      mocks.backend.readLogs.mockResolvedValue({ compileLog: COMPILE_LOG });
       return events.map(({ jobId }) => jobId);
     };
 
-    it("reads one finished job's log at a time, across overlapping polls", async () => {
+    /** How many artifacts and failed jobs' logs were read. */
+    const reads = () =>
+      mocks.backend.fetchArtifact.mock.calls.length +
+      mocks.backend.readLogs.mock.calls.length;
+
+    it("reads one finished job's output at a time, across overlapping polls", async () => {
       const [first, failed, last] = await finishedJobs(3, 1);
-      const firstRead = Promise.withResolvers<JobLogs>();
+      const firstRead = Promise.withResolvers<Buffer>();
       const firstPublication = Promise.withResolvers<undefined>();
       const failedPublication = Promise.withResolvers<undefined>();
-      mocks.backend.readLogs
+      mocks.backend.fetchArtifact
         .mockReturnValueOnce(firstRead.promise)
-        .mockResolvedValue({ compileLog: COMPILE_LOG, readerLog: complete });
+        .mockResolvedValue(ARTIFACT);
       mocks.publishMessage
         .mockReturnValueOnce(firstPublication.promise)
         .mockReturnValueOnce(failedPublication.promise);
@@ -1765,19 +1538,19 @@ describe("job output reader", () => {
       // Soft checks, so the held calls are always let go.
       await firstPoll();
       await vi.advanceTimersByTimeAsync(2 * POLL_INTERVAL_MS);
-      expect.soft(mocks.backend.readLogs).toHaveBeenCalledTimes(1);
+      expect.soft(reads()).toBe(1);
       // A failure reason reads no log, so it is not held back.
       expect.soft(mocks.backend.getFailureReason).toHaveBeenCalledTimes(1);
-      firstRead.resolve({ compileLog: COMPILE_LOG, readerLog: complete });
+      firstRead.resolve(ARTIFACT);
       await vi.advanceTimersByTimeAsync(0);
-      expect.soft(mocks.backend.readLogs).toHaveBeenCalledTimes(1);
+      expect.soft(reads()).toBe(1);
       firstPublication.resolve(undefined);
       await vi.advanceTimersByTimeAsync(0);
-      expect.soft(mocks.backend.readLogs).toHaveBeenCalledTimes(2);
+      expect.soft(reads()).toBe(2);
       failedPublication.resolve(undefined);
       await vi.advanceTimersByTimeAsync(0);
 
-      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(3);
+      expect(reads()).toBe(3);
       expect(publishedResults().map(({ jobId }) => jobId)).toEqual([
         first,
         failed,
@@ -1785,44 +1558,20 @@ describe("job output reader", () => {
       ]);
     });
 
-    it("reads another job while one waits to read again", async () => {
-      const [waiting, other] = await finishedJobs(2);
-      const firstRead = Promise.withResolvers<JobLogs>();
-      mocks.backend.readLogs.mockImplementation((state: { jobId: string }) =>
-        state.jobId === waiting &&
-        mocks.backend.readLogs.mock.calls.length === 1
-          ? firstRead.promise
-          : Promise.resolve({ compileLog: COMPILE_LOG, readerLog: complete }),
-      );
-
-      // The first read ends between polls, so its wait outlasts the next poll.
-      await firstPoll();
-      await vi.advanceTimersByTimeAsync(2_000);
-      firstRead.resolve({ compileLog: COMPILE_LOG, readerLog: incomplete });
-      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS - 1_000);
-
-      expect(publishedResults().map(({ jobId }) => jobId)).toEqual([other]);
-      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
-      expect(publishedResults().map(({ jobId }) => jobId)).toEqual([
-        other,
-        waiting,
-      ]);
-    });
-
     it("reads no job whose turn comes after shutdown stopped waiting, and publishes none after it", async () => {
       const [held, failed, last] = await finishedJobs(3, 1);
-      const heldRead = Promise.withResolvers<JobLogs>();
-      mocks.backend.readLogs.mockReturnValueOnce(heldRead.promise);
+      const heldRead = Promise.withResolvers<Buffer>();
+      mocks.backend.fetchArtifact.mockReturnValueOnce(heldRead.promise);
       await firstPoll();
       await vi.advanceTimersByTimeAsync(2 * POLL_INTERVAL_MS);
 
       const shutdown = jobManager?.jobManagerService.shutdown();
       await vi.advanceTimersByTimeAsync(jobManager?.SHUTDOWN_DRAIN_MS ?? 0);
       await shutdown;
-      heldRead.resolve({ compileLog: COMPILE_LOG, readerLog: complete });
+      heldRead.resolve(ARTIFACT);
       await vi.advanceTimersByTimeAsync(0);
 
-      expect(mocks.backend.readLogs).toHaveBeenCalledTimes(1);
+      expect(reads()).toBe(1);
       expect(publishedResults()).toEqual([]);
       for (const jobId of [held, failed, last]) {
         expect(loggedLines()).toContain(
@@ -1831,14 +1580,15 @@ describe("job output reader", () => {
       }
     });
 
-    it("reads the next job once a Kubernetes log read that never settles reaches its deadline", async () => {
+    it("reads the next job once a Kubernetes artifact read that never settles reaches its deadline", async () => {
       const { createK8sBackend } = await vi.importActual<
         typeof import("../../src/svcs/job-manager/backends/k8s.js")
       >("../../src/svcs/job-manager/backends/k8s.js");
       const k8s = createK8sBackend();
       await k8s.init();
-      mocks.backend.readLogs.mockImplementation((state: JobState) =>
-        k8s.readLogs(state),
+      mocks.backend.fetchArtifact.mockImplementation(
+        (state: JobState, signal: AbortSignal) =>
+          k8s.fetchArtifact(state, signal),
       );
       const [hung, next] = await finishedJobs(2);
       // Each job's pod is named after its job id.
@@ -1850,12 +1600,9 @@ describe("job output reader", () => {
       );
       const hungRead = Promise.withResolvers<string>();
       mocks.k8s.readNamespacedPodLog.mockImplementation(
-        ({ name, container }: { name: string; container: string }) =>
-          name === hung
-            ? hungRead.promise
-            : Promise.resolve(container === "reader" ? complete : ""),
+        ({ name }: { name: string }) =>
+          name === hung ? hungRead.promise : Promise.resolve(readerOutput()),
       );
-      mocks.k8s.readNamespacedPod.mockResolvedValue({ status: {} });
       const podsRead = () =>
         mocks.k8s.readNamespacedPodLog.mock.calls.map(
           (call) => (call[0] as { name: string }).name,
@@ -1864,40 +1611,19 @@ describe("job output reader", () => {
       // Soft checks, so the hung read is always let go.
       await firstPoll();
       await vi.advanceTimersByTimeAsync(LOG_READ_DEADLINE_MS - 1);
-      expect.soft(podsRead()).toEqual([hung, hung]);
+      expect.soft(podsRead()).toEqual([hung]);
       await vi.advanceTimersByTimeAsync(1);
       expect.soft(podsRead()).toContain(next);
-      expect.soft(publishedResults().map(({ jobId }) => jobId)).toEqual([next]);
+      expect.soft(publishedResults()).toEqual([
+        expect.objectContaining({ jobId: hung, failureStage: "INTERNAL" }),
+        expect.objectContaining({
+          jobId: next,
+          status: "success",
+          artifactJson: ARTIFACT_JSON,
+        }),
+      ]);
       hungRead.resolve("");
       await vi.advanceTimersByTimeAsync(0);
-    });
-
-    it("handles each job once while polls overlap during a wait", async () => {
-      const handler = await subscribedHandler();
-      const waiting = request();
-      const other = request();
-      await handler.cb(waiting, noHeartbeat);
-      await handler.cb(other, noHeartbeat);
-      mocks.backend.checkStatus.mockResolvedValue("succeeded");
-      let waitingReads = 0;
-      mocks.backend.readLogs.mockImplementation((state: { jobId: string }) =>
-        Promise.resolve({
-          compileLog: COMPILE_LOG,
-          readerLog:
-            state.jobId === waiting.jobId && waitingReads++ === 0
-              ? incomplete
-              : complete,
-        }),
-      );
-
-      // The first poll waits on `waiting` before it reaches `other`, which the next poll handles.
-      await runReads();
-
-      expect(
-        publishedResults()
-          .map(({ jobId }) => jobId)
-          .sort(),
-      ).toEqual([waiting.jobId, other.jobId].sort());
     });
   });
 });

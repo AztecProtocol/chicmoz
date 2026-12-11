@@ -11,6 +11,14 @@ import {
   CloudWatchLogsClient,
   GetLogEventsCommand,
 } from "@aws-sdk/client-cloudwatch-logs";
+import {
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+  type S3ClientConfig,
+} from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { type Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
 import { logger } from "../../../logger.js";
 import {
@@ -18,6 +26,7 @@ import {
   AWS_BATCH_JOB_DEF_PREFIX,
   AWS_BATCH_JOB_QUEUE,
   AWS_BATCH_LOG_GROUP,
+  AWS_BATCH_OUTPUT_BUCKET,
   JOB_CPU_LIMIT,
   JOB_MEMORY_LIMIT,
   JOB_TIMEOUT_SECONDS,
@@ -28,14 +37,18 @@ import {
   type CompileBackend,
   GIT_COMMIT_ENV,
   type JobLogs,
-  type JobScripts,
   type JobState,
   MAX_JOB_LOG_BYTES,
-  READER_NONCE_ENV,
+  MAX_JOB_OUTPUT_BYTES,
   SUB_PATH_ENV,
   valueOf,
 } from "../backend.js";
-import { readerMarker } from "../job-output.js";
+import {
+  JobOutputMissing,
+  JobOutputTooLarge,
+  RESULT_UPLOAD_EXIT_CODE,
+} from "../job-output.js";
+import { ARTIFACT_FILE } from "../scripts.js";
 import {
   DeadlinePassed,
   LOG_READ_DEADLINE_MS,
@@ -74,11 +87,13 @@ type BatchJobHandle = {
   statusReason?: string;
   containerReason?: string;
   exitCode?: number;
-  stoppedAt?: number;
 };
 
 let batchClient: BatchClient;
 let logsClient: CloudWatchLogsClient;
+let s3Client: S3Client;
+// Added to every S3 client's configuration; empty in production.
+let s3Config: S3ClientConfig = {};
 
 const jobHandles = new Map<string, BatchJobHandle>();
 const jobDefinitionCache = new Map<string, string>();
@@ -214,20 +229,36 @@ const ensureJobDefinition = async (
   return registered.jobDefinitionArn;
 };
 
-const buildCombinedScript = (scripts: JobScripts): string =>
+const RESULT_UPLOAD_URL_ENV = "RESULT_UPLOAD_URL";
+
+/**
+ * Shell that PUTs the artifact file to the URL in `$result_upload_url` and
+ * exits RESULT_UPLOAD_EXIT_CODE unless S3 answered 200. It prints no URL, host
+ * or curl text: curl's errors name the bucket's host.
+ */
+export const buildUploadStep = (): string =>
+  [
+    `if [ -L /output ] || [ -L /output/artifact ] || [ -L ${ARTIFACT_FILE} ] || [ ! -f ${ARTIFACT_FILE} ]; then echo "NO_ARTIFACT_FOUND"; exit 1; fi`,
+    `echo "===STAGE:RESULT_UPLOAD==="`,
+    // -q first, so no .curlrc applies; `|| rc=$?` keeps set -e from exiting
+    // before the check; no redirect is followed, so a 3xx fails.
+    `rc=0`,
+    `status=$(curl -q --silent --retry 2 --max-time 30 --output /dev/null --write-out '%{http_code}' --upload-file ${ARTIFACT_FILE} "$result_upload_url" 2>/dev/null) || rc=$?`,
+    `if [ "$rc" -ne 0 ] || [ "$status" != 200 ]; then echo "Result upload failed: HTTP $status (curl exit $rc)"; exit ${RESULT_UPLOAD_EXIT_CODE}; fi`,
+  ].join("\n");
+
+const buildCombinedScript = (compileScript: string): string =>
   [
     "set -e",
     // Kept in a variable the shell does not export, so no process the compile
-    // starts inherits the reader's nonce in its environment.
-    `reader_nonce="$${READER_NONCE_ENV}"`,
-    `unset ${READER_NONCE_ENV}`,
+    // starts inherits the URL.
+    `result_upload_url="$${RESULT_UPLOAD_URL_ENV}"`,
+    `unset ${RESULT_UPLOAD_URL_ENV}`,
     // The k8s backend provides /output as a volume; on Fargate the compile
-    // and reader phases share one container filesystem instead.
+    // and the upload share one container filesystem instead.
     "mkdir -p /output /workspace",
-    // The reader runs only after the whole compile script succeeded.
-    `${scripts.compileScript} || exit 1`,
-    `${READER_NONCE_ENV}="$reader_nonce"`,
-    scripts.readerScript,
+    `${compileScript} || exit 1`,
+    buildUploadStep(),
   ].join("\n");
 
 /** Batch refuses a job whose containerOverrides, command and environment as
@@ -237,21 +268,111 @@ const buildCombinedScript = (scripts: JobScripts): string =>
 export const BATCH_OVERRIDES_LIMIT = 8192;
 const UNPACK_SCRIPT = `node -e 'process.stdout.write(require("zlib").gunzipSync(Buffer.from(process.argv[1], "base64")))'`;
 
-const buildBatchCommand = (scripts: JobScripts): string => {
-  const packed = gzipSync(buildCombinedScript(scripts), { level: 9 });
+const buildBatchCommand = (compileScript: string): string => {
+  const packed = gzipSync(buildCombinedScript(compileScript), { level: 9 });
   return `script=$(${UNPACK_SCRIPT} ${packed.toString("base64")}) && exec /bin/sh -c "$script"`;
+};
+
+// Room left in the overrides for what their length cannot be measured
+// against before launch: a longer session token in a later URL.
+const OVERRIDES_RESERVE = 1024;
+
+/** The one object key a job's URL can write: the commit keeps two launches of one request apart. */
+export const artifactKey = (state: JobState & { commitHash: string }): string =>
+  `${NETWORK_TAG_VALUE}/${state.backendJobName}/${state.commitHash}.json`;
+
+/** Long enough for the job's queue wait, a Spot retry and its run. */
+export const UPLOAD_URL_EXPIRY_SECONDS = JOB_TIMEOUT_SECONDS + 3600;
+
+/**
+ * A presigned PUT of `key`, signed with credentials read once for this launch,
+ * so the expiry logged is the one signed: a URL dies with its credentials, and
+ * a long-lived client's cached credentials can have minutes left.
+ */
+const signUploadUrl = async (
+  state: JobState,
+  key: string,
+  abortSignal: AbortSignal,
+): Promise<string> => {
+  const resolver = new S3Client(s3Config);
+  let signer: S3Client | undefined;
+  try {
+    const credentials = await resolver.config.credentials();
+    abortSignal.throwIfAborted();
+    signer = new S3Client({
+      ...s3Config,
+      credentials,
+      // A checksum parameter in the URL would bind the empty body it was signed with.
+      requestChecksumCalculation: "WHEN_REQUIRED",
+    });
+    const signedAt = Date.now();
+    const url = await getSignedUrl(
+      signer,
+      new PutObjectCommand({ Bucket: AWS_BATCH_OUTPUT_BUCKET, Key: key }),
+      { expiresIn: UPLOAD_URL_EXPIRY_SECONDS },
+    );
+    const credRemainingSec =
+      credentials.expiration === undefined
+        ? undefined
+        : Math.floor((credentials.expiration.getTime() - signedAt) / 1000);
+    const effectiveExpirySec = Math.min(
+      UPLOAD_URL_EXPIRY_SECONDS,
+      credRemainingSec ?? Infinity,
+    );
+    const line = `Signed the result upload of jobId=${state.jobId}: key=${key} urlLength=${url.length} credRemainingSec=${credRemainingSec ?? "none"} effectiveExpirySec=${effectiveExpirySec}`;
+    if (effectiveExpirySec < JOB_TIMEOUT_SECONDS + 600) {
+      logger.warn(`${line}; it may expire before the job uploads`);
+    } else {
+      logger.info(line);
+    }
+    return url;
+  } finally {
+    resolver.destroy();
+    signer?.destroy();
+  }
 };
 
 const launch = async (
   state: JobState,
-  scripts: JobScripts,
+  compileScript: string,
   signal: AbortSignal,
 ): Promise<void> => {
   signal.throwIfAborted();
+  const { commitHash } = state;
+  if (commitHash === undefined) {
+    throw new Error(`jobId=${state.jobId} has no pinned commit`);
+  }
   const jobDefinitionArn = await ensureJobDefinition(
     state.compilerImage,
     signal,
   );
+  signal.throwIfAborted();
+  const uploadUrl = await withDeadline(
+    REQUEST_DEADLINE_MS,
+    `Result upload signing for jobId=${state.jobId}`,
+    (abortSignal) =>
+      signUploadUrl(state, artifactKey({ ...state, commitHash }), abortSignal),
+  );
+
+  const containerOverrides = {
+    // Batch `command` is the container's CMD, run by the compiler image's
+    // ENTRYPOINT (`/bin/sh -c`), so it carries only the script.
+    command: [buildBatchCommand(compileScript)],
+    environment: [
+      { name: "NARGO_HOME", value: "/root/nargo" },
+      { name: "GIT_URL", value: state.githubUrl },
+      { name: "AZTEC_VERSION", value: state.aztecVersion },
+      { name: GIT_COMMIT_ENV, value: commitHash },
+      ...(state.subPath ? [{ name: SUB_PATH_ENV, value: state.subPath }] : []),
+      { name: RESULT_UPLOAD_URL_ENV, value: uploadUrl },
+    ],
+  };
+  const overridesLength = JSON.stringify(containerOverrides).length;
+  if (overridesLength > BATCH_OVERRIDES_LIMIT - OVERRIDES_RESERVE) {
+    throw new Error(
+      `The container overrides of jobId=${state.jobId} are ${overridesLength} characters, over ${BATCH_OVERRIDES_LIMIT - OVERRIDES_RESERVE}`,
+    );
+  }
   signal.throwIfAborted();
 
   const response = await batchClient.send(
@@ -270,25 +391,7 @@ const launch = async (
         [TAG_AZTEC_VERSION]: state.aztecVersion,
         [TAG_COMPILER_IMAGE]: state.compilerImage,
       },
-      containerOverrides: {
-        // Batch `command` is the container's CMD, run by the compiler image's
-        // ENTRYPOINT (`/bin/sh -c`), so it carries only the script.
-        command: [buildBatchCommand(scripts)],
-        environment: [
-          { name: "NARGO_HOME", value: "/root/nargo" },
-          { name: "GIT_URL", value: state.githubUrl },
-          { name: "AZTEC_VERSION", value: state.aztecVersion },
-          ...(state.commitHash
-            ? [{ name: GIT_COMMIT_ENV, value: state.commitHash }]
-            : []),
-          ...(state.subPath
-            ? [{ name: SUB_PATH_ENV, value: state.subPath }]
-            : []),
-          ...(state.readerNonce
-            ? [{ name: READER_NONCE_ENV, value: state.readerNonce }]
-            : []),
-        ],
-      },
+      containerOverrides,
     }),
   );
 
@@ -297,7 +400,101 @@ const launch = async (
   }
   jobHandles.set(state.jobId, { batchJobId: response.jobId });
   logger.info(
-    `Submitted Batch job: ${state.backendJobName} (batchJobId=${response.jobId})`,
+    `Submitted Batch job: ${state.backendJobName} (batchJobId=${response.jobId}, overrides ${overridesLength} characters)`,
+  );
+};
+
+/**
+ * Up to `length` bytes of `body`, which must end there. The body is destroyed
+ * on refusal or abort, so nothing more of it is held.
+ */
+const readBody = async (
+  body: Readable,
+  length: number,
+  abortSignal: AbortSignal,
+): Promise<Buffer> => {
+  const destroy = () => body.destroy();
+  abortSignal.addEventListener("abort", destroy);
+  try {
+    abortSignal.throwIfAborted();
+    const chunks: Buffer[] = [];
+    let read = 0;
+    for await (const chunk of body as AsyncIterable<Buffer>) {
+      read += chunk.length;
+      if (read > length) {
+        throw new Error(
+          `The artifact object holds more than its ${length} bytes`,
+        );
+      }
+      chunks.push(chunk);
+    }
+    abortSignal.throwIfAborted();
+    if (read !== length) {
+      throw new Error(
+        `The artifact object ended at ${read} of its ${length} bytes`,
+      );
+    }
+    return Buffer.concat(chunks, read);
+  } finally {
+    abortSignal.removeEventListener("abort", destroy);
+    destroy();
+  }
+};
+
+const isMissingOrForbidden = (error: unknown): boolean => {
+  const status = (error as { $metadata?: { httpStatusCode?: number } } | null)
+    ?.$metadata?.httpStatusCode;
+  return status === 404 || status === 403;
+};
+
+const fetchArtifact = async (
+  state: JobState,
+  signal: AbortSignal,
+): Promise<Buffer> => {
+  const { commitHash } = state;
+  if (commitHash === undefined) {
+    throw new JobOutputMissing(`jobId=${state.jobId} has no pinned commit`);
+  }
+  const key = artifactKey({ ...state, commitHash });
+  return withDeadline(
+    REQUEST_DEADLINE_MS,
+    `Artifact read for jobId=${state.jobId}`,
+    async (deadlineSignal) => {
+      const abortSignal = AbortSignal.any([deadlineSignal, signal]);
+      let object;
+      try {
+        object = await s3Client.send(
+          new GetObjectCommand({ Bucket: AWS_BATCH_OUTPUT_BUCKET, Key: key }),
+          { abortSignal },
+        );
+      } catch (error) {
+        // Without s3:ListBucket a missing key answers 403 too.
+        if (isMissingOrForbidden(error)) {
+          throw new JobOutputMissing(
+            `The artifact object ${key} is missing or not readable`,
+          );
+        }
+        // Its message can name the bucket's host, which holds the account id.
+        throw new Error(
+          `The artifact read of ${key} failed: ${(error as Error).name}`,
+        );
+      }
+      const body = object.Body as Readable | undefined;
+      // The body gets a listener before any destroy, so a late error is not unhandled.
+      body?.on("error", () => undefined);
+      const length = object.ContentLength;
+      if (body === undefined || typeof length !== "number") {
+        body?.destroy();
+        throw new Error(`The artifact object ${key} has no stated length`);
+      }
+      if (length > MAX_JOB_OUTPUT_BYTES) {
+        body.destroy();
+        throw new JobOutputTooLarge(
+          `The artifact object ${key} is ${length} bytes, over ${MAX_JOB_OUTPUT_BYTES}`,
+        );
+      }
+      return readBody(body, length, abortSignal);
+    },
   );
 };
 
@@ -333,7 +530,6 @@ const describeJob = async (
     job.container?.exitCode ??
     lastAttempt?.container?.exitCode ??
     handle.exitCode;
-  handle.stoppedAt = job.stoppedAt ?? handle.stoppedAt;
 
   return { handle, status: job.status };
 };
@@ -461,12 +657,6 @@ const readLogStream = async (
 const ranOutOfMemory = (handle?: BatchJobHandle): boolean =>
   handle?.containerReason?.startsWith("OutOfMemoryError") === true;
 
-// When a status call last saw the job stop, kept through failed reads.
-const stoppedAt = (state: JobState): Date | undefined => {
-  const at = jobHandles.get(state.jobId)?.stoppedAt;
-  return at === undefined ? undefined : new Date(at);
-};
-
 const readLogs = async (state: JobState): Promise<JobLogs> => {
   try {
     return await withDeadline(
@@ -478,7 +668,8 @@ const readLogs = async (state: JobState): Promise<JobLogs> => {
     logger.warn(
       `Failed to read Batch job logs for jobId=${state.jobId}: ${(error as Error).message}`,
     );
-    return { finishedAt: stoppedAt(state) };
+    // The status a poll already read, so an upload failure keeps its stage.
+    return { exitCode: jobHandles.get(state.jobId)?.exitCode };
   }
 };
 
@@ -492,7 +683,7 @@ const readJobLogs = async (
     return {
       diagnostics: handle?.statusReason,
       outOfMemory: ranOutOfMemory(handle),
-      finishedAt: stoppedAt(state),
+      exitCode: handle?.exitCode,
     };
   }
 
@@ -506,25 +697,6 @@ const readJobLogs = async (
     `Read ${events} log events in ${pages} pages for jobId=${state.jobId}${overLimit ? `, stopping at ${MAX_JOB_LOG_BYTES} bytes` : ""}`,
   );
 
-  // The compile and reader phases share one log stream, split as the k8s
-  // backend's are. The reader runs last: its block starts at the last line
-  // that is exactly its start marker, the first line of the log included, as
-  // a read can start there with earlier events not yet served.
-  const readerStart =
-    state.readerNonce &&
-    readerMarker("ARTIFACT_GZIP_BASE64_START", state.readerNonce);
-  const markerLine = readerStart
-    ? fullLog.lastIndexOf(`\n${readerStart}\n`)
-    : -1;
-  const markerIndex =
-    markerLine >= 0
-      ? markerLine + 1
-      : readerStart && fullLog.startsWith(`${readerStart}\n`)
-        ? 0
-        : -1;
-  const compileLog = markerIndex >= 0 ? fullLog.slice(0, markerIndex) : fullLog;
-  const readerLog = markerIndex >= 0 ? fullLog.slice(markerIndex) : undefined;
-
   const diagnostics = [
     handle.statusReason,
     handle.containerReason,
@@ -534,12 +706,10 @@ const readJobLogs = async (
     .join("\n");
 
   return {
-    compileLog: compileLog.trim() || undefined,
-    readerLog,
+    compileLog: fullLog.trim() || undefined,
     diagnostics: diagnostics || undefined,
     outOfMemory: ranOutOfMemory(handle),
-    finishedAt: stoppedAt(state),
-    overLimit: overLimit || undefined,
+    exitCode: handle.exitCode,
   };
 };
 
@@ -656,7 +826,6 @@ const recoverActiveJobsFromBatch = async (
           // service sets: a job without these variables predates them.
           commitHash: valueOf(environment, GIT_COMMIT_ENV),
           subPath: valueOf(environment, SUB_PATH_ENV),
-          readerNonce: valueOf(environment, READER_NONCE_ENV),
           // Described after it was listed, so it may have finished since.
           finished:
             job.status === "SUCCEEDED" || job.status === "FAILED"
@@ -686,7 +855,12 @@ const recoverActiveJobsFromBatch = async (
   return recoveredJobs;
 };
 
-export const createAwsBatchBackend = (): CompileBackend => ({
+export const createAwsBatchBackend = (
+  options: {
+    /** Merged into every S3 client's configuration: a region, credentials or a request handler. */
+    s3ClientConfig?: S3ClientConfig;
+  } = {},
+): CompileBackend => ({
   name: "aws-batch",
   init: () => {
     if (!AWS_BATCH_JOB_QUEUE) {
@@ -701,14 +875,24 @@ export const createAwsBatchBackend = (): CompileBackend => ({
         ),
       );
     }
+    if (!AWS_BATCH_OUTPUT_BUCKET) {
+      return Promise.reject(
+        new Error(
+          "AWS_BATCH_OUTPUT_BUCKET is required for the aws-batch backend",
+        ),
+      );
+    }
     const requestHandler = { connectionTimeout: CONNECTION_TIMEOUT_MS };
     batchClient = new BatchClient({ requestHandler });
     logsClient = new CloudWatchLogsClient({ requestHandler });
+    s3Config = options.s3ClientConfig ?? {};
+    s3Client = new S3Client({ requestHandler, ...s3Config });
     logger.info("AWS Batch client initialized");
     return Promise.resolve();
   },
   launch,
   checkStatus,
+  fetchArtifact,
   readLogs,
   getFailureReason,
   recoverActiveJobs: recoverActiveJobsFromBatch,

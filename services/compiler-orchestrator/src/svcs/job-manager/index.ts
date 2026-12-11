@@ -23,7 +23,7 @@ import {
   type CompileBackend,
   type JobLogs,
   type JobState,
-  MAX_JOB_LOG_BYTES,
+  MAX_JOB_OUTPUT_BYTES,
 } from "./backend.js";
 import { createAwsBatchBackend } from "./backends/aws-batch.js";
 import { createK8sBackend } from "./backends/k8s.js";
@@ -34,22 +34,18 @@ import {
   MAX_GIT_REF_LENGTH,
   MAX_SUB_PATH_LENGTH,
 } from "./inputs.js";
-import {
-  detectFailureStage,
-  IncompleteJobOutput,
-  JobOutputTooLarge,
-  parseArtifactLog,
-} from "./job-output.js";
+import { detectFailureStage, JobOutputTooLarge } from "./job-output.js";
 import {
   extractAztecVersionFromNargoToml,
   MAX_MANIFEST_BYTES,
 } from "./manifest.js";
 import { jobName } from "./naming.js";
-import { buildCompileScript, buildReaderScript } from "./scripts.js";
+import { buildCompileScript } from "./scripts.js";
 import {
   CommitUnavailable,
   GIT_COMMAND_TIMEOUT_MS,
   listSourcesAt,
+  type SourceFile,
   SourceListingRefused,
 } from "./source-listing.js";
 
@@ -428,23 +424,25 @@ const buildCompileOutput = (
 
 const OUT_OF_MEMORY_LINE = "The compile job ran out of memory.";
 
-const OVER_LIMIT_OUTPUT = `The compile job's output is larger than ${MAX_JOB_LOG_BYTES / (1024 * 1024)} MiB, the most this service reads.`;
+const OVER_LIMIT_OUTPUT = `The compile job's output is larger than ${MAX_JOB_OUTPUT_BYTES / (1024 * 1024)} MiB, the most this service reads.`;
 
 /**
  * A failed job's public output: its own logs, else the stage's fixed text
- * when the backend reported only diagnostics, which are never published.
+ * when the backend reported only diagnostics, which are never published. An
+ * internal failure's is always the fixed text: its log can hold the result
+ * upload's host.
  */
 const buildFailedJobOutput = (
   state: JobState,
   logs: JobLogs,
   failureStage: SourceVerificationFailureStage,
 ): string | undefined => {
-  let output = buildCompileOutput(logs, state);
+  let output =
+    failureStage === "INTERNAL"
+      ? internalFailureOutput(state.jobId)
+      : buildCompileOutput(logs, state);
   if (!output && logs.diagnostics) {
-    output =
-      failureStage === "INTERNAL"
-        ? internalFailureOutput(state.jobId)
-        : summarizeFailure(failureStage);
+    output = summarizeFailure(failureStage);
   }
   if (!logs.outOfMemory) {
     return output;
@@ -454,23 +452,13 @@ const buildFailedJobOutput = (
 
 // --- Job completion handling ---
 
-// A log store can serve a batch of a finished job's events after later ones,
-// with no documented bound on the delay: a read the reader's check finds
-// incomplete is repeated, the delay doubling up to its cap, until this long
-// after the job finished (the last read is due by then, though it may wait for
-// its turn).
-export const INCOMPLETE_OUTPUT_WAIT_MS = 10 * 60_000;
-// Restart recovery looks back this much past the budget: a job left unpublished
-// at shutdown, or finished while the service was down, still gets one read and
-// a result when the restart outlasts what was left of its budget.
-export const RECOVERY_RESTART_ALLOWANCE_MS = 30 * 60_000;
-export const INCOMPLETE_OUTPUT_FIRST_DELAY_MS = 5_000;
-export const INCOMPLETE_OUTPUT_MAX_DELAY_MS = 60_000;
+// Restart recovery takes back the jobs that finished this recently: one left
+// unpublished at shutdown, or finished while the service was down, still gets
+// its result. A deploy waits this long after the last compile job stopped.
+export const RECOVERY_LOOKBACK_MS = 40 * 60_000;
 
-// Aborted on shutdown: a completion still waiting to read again reads once
-// more, at once. It publishes a complete read before the message bus closes,
-// and leaves an incomplete one to the next start, which recovers the job while
-// the backend keeps it. Each poll keeps the signal it started with.
+// Aborted on shutdown: polls under way handle no further job. Each poll keeps
+// the signal it started with.
 let stopping = new AbortController();
 // Aborted once shutdown stops waiting for polls: the message bus closes next,
 // so a job whose turn comes after that, or whose sources are still being
@@ -480,21 +468,6 @@ let drainEnd = new AbortController();
 // How long shutdown waits for polls under way: a backend read or publication
 // can stall, and the message bus must still close before the process is killed.
 export const SHUTDOWN_DRAIN_MS = 8_000;
-
-/** Resolves after `ms`, or at once when `signal` aborts. */
-const wait = (ms: number, signal: AbortSignal): Promise<void> =>
-  new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    signal.addEventListener("abort", done);
-    if (signal.aborted) {
-      done();
-    }
-  });
 
 // Finished jobs' logs are read, parsed and published one job at a time, across
 // every poll, so memory stays one read's worth however many jobs finish
@@ -521,14 +494,6 @@ const leftAfterDrain = (state: JobState): boolean => {
   return drainEnd.signal.aborted;
 };
 
-/** The earlier of `time` and `backendTime`, which may be missing or invalid. */
-const earliest = (time: number, backendTime?: Date): number => {
-  const backend = backendTime?.getTime();
-  return backend !== undefined && Number.isFinite(backend)
-    ? Math.min(time, backend)
-    : time;
-};
-
 const publishCompletionFailure = async (
   state: JobState,
   failureStage: SourceVerificationFailureStage,
@@ -552,17 +517,17 @@ const publishCompletionFailure = async (
   }
 };
 
-type PinnedJobState = JobState & { commitHash: string; readerNonce: string };
+type PinnedJobState = JobState & { commitHash: string };
 
 const isPinned = (state: JobState): state is PinnedJobState =>
-  state.commitHash !== undefined && state.readerNonce !== undefined;
+  state.commitHash !== undefined;
 
 /** A finished job an earlier version launched, whichever way it ended: none of its output is read. */
 const failUnpinnedJob = async (state: JobState): Promise<void> => {
   const releaseTurn = await takeLogTurn();
   try {
     logger.error(
-      `jobId=${state.jobId} has no pinned commit or reader nonce, so an earlier version launched it; failing it as internal`,
+      `jobId=${state.jobId} has no pinned commit, so an earlier version launched it; failing it as internal`,
     );
     if (!leftAfterDrain(state)) {
       await publishCompletionFailure(
@@ -576,121 +541,90 @@ const failUnpinnedJob = async (state: JobState): Promise<void> => {
   }
 };
 
-const handleJobCompletion = async (
-  state: PinnedJobState,
-  stop: AbortSignal,
-): Promise<void> => {
+const handleJobCompletion = async (state: PinnedJobState): Promise<void> => {
   logger.info(`Job completed successfully: ${state.backendJobName}`);
-
-  const { commitHash, readerNonce } = state;
-  // The earliest finish time the backend gave, else when its handling began.
-  let finishedAt = earliest(Date.now(), state.finished?.at);
-  // Held from each read until it is waited on again or its result published.
-  let releaseTurn: (() => void) | undefined;
+  const { commitHash } = state;
+  const releaseTurn = await takeLogTurn();
   try {
-    let artifact: Buffer | undefined;
-    for (let read = 1; artifact === undefined; read++) {
-      releaseTurn = await takeLogTurn();
+    let artifactJson: string;
+    let sourceFiles: SourceFile[];
+    try {
       if (leftAfterDrain(state)) {
         return;
       }
-      const logs = await backend.readLogs(state);
-      finishedAt = earliest(finishedAt, logs.finishedAt);
-      const progress = `on read ${read}, ${Math.round((Date.now() - finishedAt) / 1000)} s after the job finished`;
-      if (logs.overLimit) {
-        throw new JobOutputTooLarge(
-          `Output over ${MAX_JOB_LOG_BYTES} bytes ${progress}`,
+      const artifact = await backend.fetchArtifact(state, drainEnd.signal);
+      sourceFiles = await listSourcesAt({
+        githubUrl: state.githubUrl,
+        commitHash,
+        subPath: state.subPath,
+        budgetBytes: MAX_JOB_OUTPUT_BYTES - artifact.length,
+        signal: drainEnd.signal,
+      });
+      artifactJson = artifact.toString("utf8").trim();
+    } catch (e) {
+      if (leftAfterDrain(state)) {
+        return;
+      }
+      logger.error(
+        `Failed to read the result of jobId=${state.jobId}: ${(e as Error).message}`,
+      );
+      if (e instanceof JobOutputTooLarge) {
+        await publishCompletionFailure(
+          state,
+          "SOURCE_EXTRACTION",
+          OVER_LIMIT_OUTPUT,
+        );
+      } else if (e instanceof SourceListingRefused) {
+        await publishCompletionFailure(state, "SOURCE_EXTRACTION", e.message);
+      } else if (e instanceof CommitUnavailable) {
+        await publishCompletionFailure(
+          state,
+          "CHECKOUT",
+          `Could not fetch commit ${commitHash} again to list its sources`,
+        );
+      } else {
+        // JobOutputMissing included: this service's failure, not the job's.
+        await publishCompletionFailure(
+          state,
+          "INTERNAL",
+          internalFailureOutput(state.jobId),
         );
       }
-      try {
-        artifact = parseArtifactLog(logs.readerLog ?? "", readerNonce);
-        logger.info(`Read the artifact of jobId=${state.jobId} ${progress}`);
-      } catch (e) {
-        if (!(e instanceof IncompleteJobOutput)) {
-          throw e;
-        }
-        const left = finishedAt + INCOMPLETE_OUTPUT_WAIT_MS - Date.now();
-        if (left <= 0) {
-          throw new IncompleteJobOutput(`${e.message}; still ${progress}`);
-        }
-        if (stop.aborted) {
-          logger.warn(
-            `Incomplete output for jobId=${state.jobId} ${progress} (${e.message}); shutting down, so it is left for the next start to recover`,
-          );
-          return;
-        }
-        const delay = Math.min(
-          INCOMPLETE_OUTPUT_FIRST_DELAY_MS * 2 ** (read - 1),
-          INCOMPLETE_OUTPUT_MAX_DELAY_MS,
-          left,
-        );
-        logger.warn(
-          `Incomplete output for jobId=${state.jobId} ${progress} (${e.message}); reading it again in ${delay} ms`,
-        );
-        // Not held through the wait: a log can be megabytes.
-        releaseTurn();
-        await wait(delay, stop);
-      }
+      return;
     }
 
-    const sourceFiles = await listSourcesAt({
-      githubUrl: state.githubUrl,
-      commitHash,
-      subPath: state.subPath,
-      budgetBytes: MAX_JOB_LOG_BYTES - artifact.length,
-      signal: drainEnd.signal,
-    });
     if (leftAfterDrain(state)) {
       return;
     }
-    const artifactJson = artifact.toString("utf8").trim();
-
-    await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
-      jobId: state.jobId,
-      contractClassId: state.contractClassId,
-      version: state.version,
-      status: "success",
-      aztecVersion: state.aztecVersion,
-      artifactJson,
-      sourceFiles,
-      commitHash,
-    });
-
+    try {
+      await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
+        jobId: state.jobId,
+        contractClassId: state.contractClassId,
+        version: state.version,
+        status: "success",
+        aztecVersion: state.aztecVersion,
+        artifactJson,
+        sourceFiles,
+        commitHash,
+      });
+    } catch (e) {
+      logger.error(
+        `Failed to publish the success result of jobId=${state.jobId}: ${(e as Error).message}`,
+      );
+      if (!leftAfterDrain(state)) {
+        await publishCompletionFailure(
+          state,
+          "INTERNAL",
+          internalFailureOutput(state.jobId),
+        );
+      }
+      return;
+    }
     logger.info(
       `Published success result for jobId=${state.jobId}: commit ${commitHash}, ${sourceFiles.length} source files, artifact ${artifactJson.length} characters, sha256 ${createHash("sha256").update(artifactJson).digest("hex").slice(0, 16)}`,
     );
-  } catch (e) {
-    if (leftAfterDrain(state)) {
-      return;
-    }
-    logger.error(
-      `Failed to publish the result of jobId=${state.jobId}: ${(e as Error).message}`,
-    );
-    if (e instanceof JobOutputTooLarge) {
-      await publishCompletionFailure(
-        state,
-        "SOURCE_EXTRACTION",
-        OVER_LIMIT_OUTPUT,
-      );
-    } else if (e instanceof SourceListingRefused) {
-      await publishCompletionFailure(state, "SOURCE_EXTRACTION", e.message);
-    } else if (e instanceof CommitUnavailable) {
-      await publishCompletionFailure(
-        state,
-        "CHECKOUT",
-        `Could not fetch commit ${commitHash} again to list its sources`,
-      );
-    } else {
-      // A read that stayed incomplete, a failed listing or publication: this
-      // service's failure, not the job's.
-      await publishCompletionFailure(
-        state,
-        "INTERNAL",
-        internalFailureOutput(state.jobId),
-      );
-    }
   } finally {
-    releaseTurn?.();
+    releaseTurn();
   }
 };
 
@@ -717,6 +651,7 @@ const publishJobFailure = async (
   }
   const failureStage = detectFailureStage({
     reason,
+    exitCode: logs.exitCode,
     compileLog: logs.compileLog,
     readerLog: logs.readerLog,
     podStatusOutput: logs.diagnostics,
@@ -974,14 +909,7 @@ export const handleCompileRequest = async (
 
   signal.throwIfAborted();
   try {
-    await backend.launch(
-      state,
-      {
-        compileScript: buildCompileScript(state.subPath),
-        readerScript: buildReaderScript(),
-      },
-      signal,
-    );
+    await backend.launch(state, buildCompileScript(state.subPath), signal);
     activeJobs.set(event.jobId, state);
     logger.info(`Started compile job: jobId=${event.jobId} k8sJob=${jName}`);
   } catch (e) {
@@ -1007,9 +935,7 @@ export const handleCompileRequest = async (
 
 export const recoverActiveJobs = async (): Promise<void> => {
   const recovered = await backend.recoverActiveJobs(
-    new Date(
-      Date.now() - INCOMPLETE_OUTPUT_WAIT_MS - RECOVERY_RESTART_ALLOWANCE_MS,
-    ),
+    new Date(Date.now() - RECOVERY_LOOKBACK_MS),
   );
   for (const state of recovered) {
     activeJobs.set(state.jobId, state);
