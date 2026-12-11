@@ -2,6 +2,9 @@
 // and every page): bounded in time, so the log turn passes to the next job.
 export const LOG_READ_DEADLINE_MS = 2 * 60_000;
 
+// Each read a backend makes of its platform's API, one request at a time.
+export const REQUEST_DEADLINE_MS = 30_000;
+
 export class DeadlinePassed extends Error {}
 
 /**

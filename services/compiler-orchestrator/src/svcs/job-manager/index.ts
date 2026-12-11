@@ -20,6 +20,7 @@ import {
 } from "../../environment.js";
 import { publishMessage } from "../message-bus/index.js";
 import {
+  type CheckedJobStatus,
   type CompileBackend,
   type JobLogs,
   type JobState,
@@ -522,24 +523,32 @@ type PinnedJobState = JobState & { commitHash: string };
 const isPinned = (state: JobState): state is PinnedJobState =>
   state.commitHash !== undefined;
 
-/** A finished job an earlier version launched, whichever way it ended: none of its output is read. */
-const failUnpinnedJob = async (state: JobState): Promise<void> => {
-  const releaseTurn = await takeLogTurn();
-  try {
-    logger.error(
-      `jobId=${state.jobId} has no pinned commit, so an earlier version launched it; failing it as internal`,
-    );
-    if (!leftAfterDrain(state)) {
-      await publishCompletionFailure(
-        state,
-        "INTERNAL",
-        internalFailureOutput(state.jobId),
-      );
-    }
-  } finally {
-    releaseTurn();
+/**
+ * Publishes an internal failure for `state`'s job without reading any of its
+ * output; `cause` goes only to the log. It reads nothing, so it does not wait
+ * for the log turn, behind which it could miss the shutdown drain.
+ */
+const failAsInternal = async (
+  state: JobState,
+  cause: string,
+): Promise<void> => {
+  if (leftAfterDrain(state)) {
+    return;
   }
+  logger.error(`Failing jobId=${state.jobId} as internal: ${cause}`);
+  await publishCompletionFailure(
+    state,
+    "INTERNAL",
+    internalFailureOutput(state.jobId),
+  );
 };
+
+/** A finished job an earlier version launched, whichever way it ended. */
+const failUnpinnedJob = (state: JobState): Promise<void> =>
+  failAsInternal(
+    state,
+    "it has no pinned commit, so an earlier version launched it",
+  );
 
 const handleJobCompletion = async (state: PinnedJobState): Promise<void> => {
   logger.info(`Job completed successfully: ${state.backendJobName}`);
@@ -697,6 +706,30 @@ const finishingJobs = new Set<string>();
 // Polls under way, which shutdown waits for.
 const polls = new Set<Promise<void>>();
 
+/**
+ * How long a job's status may stay unknown, with no read in between finding
+ * it, before the job fails as internal: the tolerance chosen for throttling,
+ * a credentials refresh or an API server restart, not a bound on how long
+ * they last. The job may still be running then, so none of its output is
+ * read: a partial log reads as a stage it never failed at.
+ */
+export const STATUS_UNKNOWN_LIMIT_MS = 10 * 60_000;
+
+// When, on the monotonic clock, each polled job's status reads began, in a
+// row, to come back unknown: a step of the wall clock must not end a job.
+const statusUnknownSince = new Map<string, number>();
+
+/** How long the unbroken run of unknown statuses `state`'s job is in has lasted, this one recorded; undefined once the job is claimed. */
+const unknownFor = (state: JobState): number | undefined => {
+  if (!activeJobs.has(state.jobId) || finishingJobs.has(state.jobId)) {
+    return undefined;
+  }
+  const now = performance.now();
+  const since = statusUnknownSince.get(state.jobId) ?? now;
+  statusUnknownSince.set(state.jobId, since);
+  return now - since;
+};
+
 const finish = async <S extends JobState>(
   state: S,
   handle: (state: S) => Promise<void>,
@@ -711,6 +744,25 @@ const finish = async <S extends JobState>(
   } finally {
     activeJobs.delete(state.jobId);
     finishingJobs.delete(state.jobId);
+    statusUnknownSince.delete(state.jobId);
+  }
+};
+
+// Jobs whose status a poll is reading. Other polls skip them: a stalled read
+// is never joined by more for the same job, and an earlier read that finds the
+// job is never overtaken by a later one that does not.
+const readingStatus = new Set<string>();
+
+/** `state`'s job's status, as recovery saw it or as one read finds it now. */
+const statusOf = async (state: JobState): Promise<CheckedJobStatus> => {
+  if (state.finished) {
+    return state.finished.status;
+  }
+  readingStatus.add(state.jobId);
+  try {
+    return await backend.checkStatus(state);
+  } finally {
+    readingStatus.delete(state.jobId);
   }
 };
 
@@ -721,12 +773,32 @@ const pollActiveJobs = async (stop: AbortSignal): Promise<void> => {
     if (
       stop.aborted ||
       !activeJobs.has(state.jobId) ||
-      finishingJobs.has(state.jobId)
+      finishingJobs.has(state.jobId) ||
+      readingStatus.has(state.jobId)
     ) {
       continue;
     }
-    const status = state.finished?.status ?? (await backend.checkStatus(state));
+    const status = await statusOf(state);
 
+    if (status === "unknown") {
+      const elapsed = unknownFor(state);
+      if (elapsed !== undefined && elapsed >= STATUS_UNKNOWN_LIMIT_MS) {
+        await finish(state, (job) =>
+          failAsInternal(
+            job,
+            `no read of its status succeeded for ${Math.round(elapsed / 1000)} s; its backend job may still be running`,
+          ),
+        );
+      }
+      continue;
+    }
+    if (status === "gone") {
+      await finish(state, (job) =>
+        failAsInternal(job, "its backend no longer has it"),
+      );
+      continue;
+    }
+    statusUnknownSince.delete(state.jobId);
     if (status === "running") {
       continue;
     }

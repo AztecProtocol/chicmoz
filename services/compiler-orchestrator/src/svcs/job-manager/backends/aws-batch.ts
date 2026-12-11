@@ -36,6 +36,7 @@ import {
   MAX_CONCURRENT_JOBS,
 } from "../../../environment.js";
 import {
+  type CheckedJobStatus,
   type CompileBackend,
   GIT_COMMIT_ENV,
   type JobLogs,
@@ -52,8 +53,8 @@ import {
 } from "../job-output.js";
 import { ARTIFACT_FILE } from "../scripts.js";
 import {
-  DeadlinePassed,
   LOG_READ_DEADLINE_MS,
+  REQUEST_DEADLINE_MS,
   withDeadline,
 } from "./deadline.js";
 
@@ -74,7 +75,6 @@ const FINISHED_JOB_STATUSES: JobStatus[] = ["SUCCEEDED", "FAILED"];
 // its own deadline. Writes get only a connection timeout: one cut off after it
 // was sent could be retried and submit a job twice.
 const CONNECTION_TIMEOUT_MS = 10_000;
-export const REQUEST_DEADLINE_MS = 30_000;
 
 type BatchJobHandle = {
   batchJobId: string;
@@ -715,41 +715,39 @@ const describeJob = async (
   return { handle, status: job.status };
 };
 
-const checkStatus = async (
-  state: JobState,
-): Promise<"running" | "succeeded" | "failed"> => {
+const checkStatus = async (state: JobState): Promise<CheckedJobStatus> => {
+  let described: Awaited<ReturnType<typeof describeJob>>;
   try {
-    const described = await withDeadline(
+    described = await withDeadline(
       REQUEST_DEADLINE_MS,
       `Batch status read for jobId=${state.jobId}`,
       (abortSignal) => describeJob(state, abortSignal),
     );
-    if (!described) {
-      logger.error(
-        `No Batch job handle for jobId=${state.jobId}; marking failed`,
-      );
-      return "failed";
-    }
-
-    if (described.status === "SUCCEEDED") {
-      return "succeeded";
-    }
-    if (described.status === "FAILED") {
-      return "failed";
-    }
-    return "running";
   } catch (e) {
-    // A timed-out read says nothing about the job.
-    if (e instanceof DeadlinePassed || (e as Error).name === "TimeoutError") {
-      logger.warn(
-        `Batch status read for jobId=${state.jobId} timed out (${(e as Error).message}); asking again at the next poll`,
-      );
-      return "running";
-    }
-    logger.error(
-      `Error checking Batch job status for ${state.backendJobName}: ${(e as Error).message}`,
+    // Past the SDK's own retries, a throttled, refused or timed-out read still
+    // says nothing about the job.
+    logger.warn(
+      `Batch status read for jobId=${state.jobId} failed (${(e as Error).name}: ${(e as Error).message}); asking again at the next poll`,
     );
-    return "failed";
+    return "unknown";
+  }
+  if (!described) {
+    logger.error(`No Batch job handle for jobId=${state.jobId}`);
+    return "gone";
+  }
+  switch (described.status) {
+    case undefined:
+      // As just after its submission, or long after it ended.
+      logger.warn(
+        `Batch did not describe jobId=${state.jobId} (batchJobId=${described.handle.batchJobId}); asking again at the next poll`,
+      );
+      return "unknown";
+    case "SUCCEEDED":
+      return "succeeded";
+    case "FAILED":
+      return "failed";
+    default:
+      return "running";
   }
 };
 

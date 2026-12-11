@@ -31,11 +31,13 @@ import {
 import {
   BATCH_JOB_ATTEMPTS,
   BATCH_OVERRIDES_LIMIT,
-  REQUEST_DEADLINE_MS,
   buildUploadStep,
   createAwsBatchBackend,
 } from "../../src/svcs/job-manager/backends/aws-batch.js";
-import { LOG_READ_DEADLINE_MS } from "../../src/svcs/job-manager/backends/deadline.js";
+import {
+  LOG_READ_DEADLINE_MS,
+  REQUEST_DEADLINE_MS,
+} from "../../src/svcs/job-manager/backends/deadline.js";
 import {
   OUTPUT_LINE_LENGTH,
   buildReaderScript,
@@ -65,6 +67,7 @@ const mocks = vi.hoisted(() => {
     createNamespacedJob: vi.fn(),
     listNamespacedJob: vi.fn(),
     listNamespacedPod: vi.fn(),
+    readNamespacedJob: vi.fn(),
     readNamespacedPod: vi.fn(),
     readNamespacedPodLog: vi.fn(),
     batchSend: vi.fn(),
@@ -85,6 +88,7 @@ vi.mock("@kubernetes/client-node", () => ({
         createNamespacedJob: mocks.createNamespacedJob,
         listNamespacedJob: mocks.listNamespacedJob,
         listNamespacedPod: mocks.listNamespacedPod,
+        readNamespacedJob: mocks.readNamespacedJob,
         readNamespacedPod: mocks.readNamespacedPod,
         readNamespacedPodLog: mocks.readNamespacedPodLog,
       };
@@ -1476,31 +1480,136 @@ describe("job log size", () => {
     expect(mocks.logsSend).toHaveBeenCalledTimes(2);
   });
 
-  it("leaves a Batch job running when its status read times out in the SDK", async () => {
-    const { backend, state } = await stalledBatchJob(
-      "DescribeJobsCommand",
-      () =>
-        Promise.reject(
-          Object.assign(new Error("connection timed out"), {
-            name: "TimeoutError",
-          }),
-        ),
-    );
+  /** An error as the Batch client throws it once its own retries are spent. */
+  const sdkError = (name: string, httpStatusCode?: number) =>
+    Object.assign(new Error(`synthetic ${name}`), {
+      name,
+      $metadata: { httpStatusCode },
+    });
 
-    expect(await backend.checkStatus(state)).toBe("running");
-  });
+  it.each([
+    ["times out in the SDK", () => Promise.reject(sdkError("TimeoutError"))],
+    [
+      "is still throttled after the SDK's retries",
+      () => Promise.reject(sdkError("ThrottlingException", 400)),
+    ],
+    ["answers without the job", () => Promise.resolve({ jobs: [] })],
+  ])(
+    "reads a Batch job's status as unknown when its read %s",
+    async (_, answer) => {
+      const { backend, state } = await stalledBatchJob(
+        "DescribeJobsCommand",
+        answer,
+      );
 
-  it("leaves a Batch job running when its status read stalls past the deadline", async () => {
+      expect(await backend.checkStatus(state)).toBe("unknown");
+    },
+  );
+
+  it("reads a Batch job's status as unknown when its read stalls past the deadline", async () => {
     const { backend, state } = await stalledBatchJob("DescribeJobsCommand");
 
     vi.useFakeTimers();
     try {
       expect(
         await settlesAfter(backend.checkStatus(state), REQUEST_DEADLINE_MS),
-      ).toBe("running");
+      ).toBe("unknown");
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  /** An error as the Kubernetes client throws it for an answer outside 2xx. */
+  const apiError = (code: number, body: string) =>
+    Object.assign(new Error(`HTTP-Code: ${code}`), { code, body });
+  /** The API server's answer that the Job `name` of `group` does not exist. */
+  const notFound = (name: string, group = "batch") =>
+    apiError(
+      404,
+      JSON.stringify({
+        kind: "Status",
+        apiVersion: "v1",
+        status: "Failure",
+        reason: "NotFound",
+        details: { name, group, kind: "jobs" },
+        code: 404,
+      }),
+    );
+
+  it.each([
+    [
+      "finds the Job complete",
+      ({ name }: { name: string }) =>
+        Promise.resolve({
+          metadata: { name },
+          status: { conditions: [{ type: "Complete", status: "True" }] },
+        }),
+      "succeeded",
+    ],
+    ["fails", () => Promise.reject(new Error("socket hang up")), "unknown"],
+    ["answers with a null body", () => Promise.resolve(null), "unknown"],
+    ["answers with an empty Job", () => Promise.resolve({}), "unknown"],
+    [
+      "answers with another Job",
+      () => Promise.resolve({ metadata: { name: "compile-other" } }),
+      "unknown",
+    ],
+    [
+      "answers 404 from something in front of the API server",
+      () => Promise.reject(apiError(404, "<html>Not Found</html>")),
+      "unknown",
+    ],
+    [
+      "answers that another Job does not exist",
+      () => Promise.reject(notFound("compile-other")),
+      "unknown",
+    ],
+    [
+      "answers that a Job of another group does not exist",
+      ({ name }: { name: string }) => Promise.reject(notFound(name, "other")),
+      "unknown",
+    ],
+    [
+      "answers that the Job does not exist",
+      ({ name }: { name: string }) => Promise.reject(notFound(name)),
+      "gone",
+    ],
+  ])(
+    "reads a Kubernetes job's status when its read %s",
+    async (_, answer, status) => {
+      mocks.readNamespacedJob.mockReset().mockImplementation(answer);
+      const backend = createK8sBackend();
+      await backend.init();
+
+      expect(await backend.checkStatus(jobState())).toBe(status);
+    },
+  );
+
+  it("reads a Kubernetes job's status as unknown when its read stalls past the deadline", async () => {
+    mocks.readNamespacedJob
+      .mockReset()
+      .mockReturnValue(new Promise(() => undefined));
+    const backend = createK8sBackend();
+    await backend.init();
+
+    vi.useFakeTimers();
+    try {
+      expect(
+        await settlesAfter(
+          backend.checkStatus(jobState()),
+          REQUEST_DEADLINE_MS,
+        ),
+      ).toBe("unknown");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads a Batch job it holds no handle for as gone", async () => {
+    const backend = batchBackend();
+    await backend.init();
+
+    expect(await backend.checkStatus(jobState())).toBe("gone");
   });
 
   it.each([

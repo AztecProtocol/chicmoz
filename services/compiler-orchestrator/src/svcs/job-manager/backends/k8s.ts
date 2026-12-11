@@ -16,6 +16,7 @@ import {
   READER_POD_IMAGE,
 } from "../../../environment.js";
 import {
+  type CheckedJobStatus,
   type CompileBackend,
   GIT_COMMIT_ENV,
   type JobLogs,
@@ -26,7 +27,11 @@ import {
 } from "../backend.js";
 import { JobOutputMissing, JobOutputTooLarge } from "../job-output.js";
 import { jobName } from "../naming.js";
-import { LOG_READ_DEADLINE_MS, withDeadline } from "./deadline.js";
+import {
+  LOG_READ_DEADLINE_MS,
+  REQUEST_DEADLINE_MS,
+  withDeadline,
+} from "./deadline.js";
 import {
   READER_NONCE_ENV,
   buildReaderScript,
@@ -389,17 +394,50 @@ const getPodFailureDiagnostics = async (
   };
 };
 
-const checkJobStatus = async (
-  state: JobState,
-): Promise<"running" | "succeeded" | "failed"> => {
+/**
+ * Whether `error` is the API server's own answer that the Job `name` does not
+ * exist, not a 404 from something in front of it.
+ */
+const isJobNotFound = (error: unknown, name: string): boolean => {
+  const { code, body } = (error ?? {}) as { code?: unknown; body?: unknown };
+  if (code !== 404 || typeof body !== "string") {
+    return false;
+  }
   try {
-    const job = await batchApi.readNamespacedJob({
-      name: state.backendJobName,
-      namespace: K8S_NAMESPACE,
-    });
+    const status = JSON.parse(body) as {
+      kind?: unknown;
+      reason?: unknown;
+      details?: { group?: unknown; kind?: unknown; name?: unknown };
+    } | null;
+    return (
+      status?.kind === "Status" &&
+      status.reason === "NotFound" &&
+      status.details?.group === "batch" &&
+      status.details.kind === "jobs" &&
+      status.details.name === name
+    );
+  } catch {
+    return false;
+  }
+};
 
-    const conditions = job.status?.conditions ?? [];
-    for (const cond of conditions) {
+const checkJobStatus = async (state: JobState): Promise<CheckedJobStatus> => {
+  try {
+    const job = await withDeadline(
+      REQUEST_DEADLINE_MS,
+      `Kubernetes status read for jobId=${state.jobId}`,
+      () =>
+        batchApi.readNamespacedJob({
+          name: state.backendJobName,
+          namespace: K8S_NAMESPACE,
+        }),
+    );
+    // A malformed answer, such as a null body, `{}` or a text page, is a failed
+    // read too: the client decodes those without complaint.
+    if (job.metadata?.name !== state.backendJobName) {
+      throw new Error(`The answer is not the Job ${state.backendJobName}`);
+    }
+    for (const cond of job.status?.conditions ?? []) {
       if (cond.type === "Complete" && cond.status === "True") {
         return "succeeded";
       }
@@ -409,10 +447,16 @@ const checkJobStatus = async (
     }
     return "running";
   } catch (e) {
-    logger.error(
-      `Error checking job status for ${state.backendJobName}: ${(e as Error).message}`,
+    // Deleted, as after its TTL, the Job takes its pod and the reader's log,
+    // which carries the result, with it.
+    if (isJobNotFound(e, state.backendJobName)) {
+      logger.warn(`Kubernetes no longer has the Job of jobId=${state.jobId}`);
+      return "gone";
+    }
+    logger.warn(
+      `Kubernetes status read for jobId=${state.jobId} failed (${(e as Error).message}); asking again at the next poll`,
     );
-    return "failed";
+    return "unknown";
   }
 };
 
