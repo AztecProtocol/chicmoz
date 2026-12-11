@@ -655,6 +655,7 @@ const publishJobFailure = async (
     compileLog: logs.compileLog,
     readerLog: logs.readerLog,
     podStatusOutput: logs.diagnostics,
+    platformStopped: logs.platformStopped,
   });
   const status =
     failureStage === "TIMEOUT"

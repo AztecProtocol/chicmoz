@@ -319,7 +319,9 @@ const getPodFailureDiagnostics = async (
   state: JobState,
   podName: string,
   abortSignal: AbortSignal,
-): Promise<Pick<JobLogs, "diagnostics" | "outOfMemory">> => {
+): Promise<
+  Pick<JobLogs, "diagnostics" | "outOfMemory" | "platformStopped">
+> => {
   try {
     const pod = await coreApi.readNamespacedPod({
       name: podName,
@@ -356,6 +358,11 @@ const getPodFailureDiagnostics = async (
     return {
       diagnostics: diagnostics || undefined,
       outOfMemory,
+      // Kubernetes sets it on a pod it stops for a cause outside the pod: a
+      // preemption, an eviction, a node's shutdown or loss.
+      platformStopped: (pod.status?.conditions ?? []).some(
+        ({ type, status }) => type === "DisruptionTarget" && status === "True",
+      ),
     };
   } catch (error) {
     if (!abortSignal.aborted) {

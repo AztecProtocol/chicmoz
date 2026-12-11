@@ -7,6 +7,7 @@ import {
   SubmitJobCommand,
   type JobDetail,
   type JobStatus,
+  type RetryStrategy,
 } from "@aws-sdk/client-batch";
 import {
   CloudWatchLogsClient,
@@ -84,10 +85,13 @@ export const REQUEST_DEADLINE_MS = 30_000;
 
 type BatchJobHandle = {
   batchJobId: string;
+  /** How many attempts the description that set the container fields listed. */
+  attempts?: number;
   logStreamName?: string;
   statusReason?: string;
   containerReason?: string;
   exitCode?: number;
+  platformStopped?: boolean;
 };
 
 let batchClient: BatchClient;
@@ -200,6 +204,7 @@ const ensureJobDefinition = async (
       jobDefinitionName: definitionName,
       type: "container",
       platformCapabilities: ["FARGATE"],
+      // Every SubmitJob sends RETRY_STRATEGY, which overrides this.
       retryStrategy: { attempts: 1 },
       containerProperties: {
         image: compilerImage,
@@ -232,6 +237,9 @@ const ensureJobDefinition = async (
 
 const RESULT_UPLOAD_URL_ENV = "RESULT_UPLOAD_URL";
 
+/** The exit code of the job's script when the compile fails or leaves no artifact. */
+const COMPILE_FAILURE_EXIT_CODE = 1;
+
 /**
  * Shell that PUTs the artifact file to the URL in `$result_upload_url` and
  * exits RESULT_UPLOAD_EXIT_CODE unless S3 answered 200. It prints no URL, host
@@ -239,7 +247,7 @@ const RESULT_UPLOAD_URL_ENV = "RESULT_UPLOAD_URL";
  */
 export const buildUploadStep = (): string =>
   [
-    `if [ -L /output ] || [ -L /output/artifact ] || [ -L ${ARTIFACT_FILE} ] || [ ! -f ${ARTIFACT_FILE} ]; then echo "NO_ARTIFACT_FOUND"; exit 1; fi`,
+    `if [ -L /output ] || [ -L /output/artifact ] || [ -L ${ARTIFACT_FILE} ] || [ ! -f ${ARTIFACT_FILE} ]; then echo "NO_ARTIFACT_FOUND"; exit ${COMPILE_FAILURE_EXIT_CODE}; fi`,
     `echo "===STAGE:RESULT_UPLOAD==="`,
     // -q first, so no .curlrc applies; `|| rc=$?` keeps set -e from exiting
     // before the check; no redirect is followed, so a 3xx fails.
@@ -258,9 +266,62 @@ const buildCombinedScript = (compileScript: string): string =>
     // The k8s backend provides /output as a volume; on Fargate the compile
     // and the upload share one container filesystem instead.
     "mkdir -p /output /workspace",
-    `${compileScript} || exit 1`,
+    `${compileScript} || exit ${COMPILE_FAILURE_EXIT_CODE}`,
     buildUploadStep(),
   ].join("\n");
+
+/** Attempts per job: a Spot reclaim gets one retry. */
+export const BATCH_JOB_ATTEMPTS = 2;
+
+/**
+ * How Fargate's stop reason for a task whose Spot capacity it reclaimed begins,
+ * whether or not its container had started.
+ */
+const SPOT_INTERRUPTION_STATUS_REASON = "Your Spot Task was interrupted";
+
+/**
+ * The exit codes the job's script chooses when it fails. Its shell is PID 1,
+ * where SIGTERM has no effect: a platform stop ends it with SIGKILL (137), or
+ * before it starts with no exit code.
+ */
+const SCRIPT_FAILURE_EXIT_CODES = [
+  COMPILE_FAILURE_EXIT_CODE,
+  RESULT_UPLOAD_EXIT_CODE,
+];
+
+/** Whether an attempt that ended with `statusReasons` and `exitCode` was stopped by a Spot reclaim, not by its script. */
+const stoppedBySpotReclaim = (
+  statusReasons: (string | undefined)[],
+  exitCode: number | undefined,
+): boolean =>
+  statusReasons.some((reason) =>
+    reason?.startsWith(SPOT_INTERRUPTION_STATUS_REASON),
+  ) &&
+  (exitCode === undefined || !SCRIPT_FAILURE_EXIT_CODES.includes(exitCode));
+
+/**
+ * Retries an attempt only when Fargate reclaimed its Spot capacity and the
+ * script did not end it first: an attempt that failed on its own exits, even
+ * one the reclaim's stop reason is also on. Batch applies the first entry that
+ * matches and retries an attempt that matches none, so every field gets a
+ * catch-all. A timed-out attempt is never retried.
+ */
+export const RETRY_STRATEGY: RetryStrategy = {
+  attempts: BATCH_JOB_ATTEMPTS,
+  evaluateOnExit: [
+    ...SCRIPT_FAILURE_EXIT_CODES.map((code) => ({
+      onExitCode: String(code),
+      action: "EXIT" as const,
+    })),
+    {
+      onStatusReason: `${SPOT_INTERRUPTION_STATUS_REASON}*`,
+      action: "RETRY",
+    },
+    { onStatusReason: "*", action: "EXIT" },
+    { onReason: "*", action: "EXIT" },
+    { onExitCode: "*", action: "EXIT" },
+  ],
+};
 
 /** Batch refuses a job whose containerOverrides, command and environment as
  * JSON, pass 8192 characters, and the script alone comes close. So the script
@@ -285,8 +346,9 @@ const OVERRIDES_RESERVE = 1024;
 const artifactKey = (state: JobState & { commitHash: string }): string =>
   `${NETWORK_TAG_VALUE}/${state.backendJobName}/${state.commitHash}.json`;
 
-/** Long enough for the job's queue wait, a Spot retry and its run. */
-const UPLOAD_URL_EXPIRY_SECONDS = JOB_TIMEOUT_SECONDS + 3600;
+/** Every attempt's run, with an hour for the queue waits: each attempt uploads with this one URL. */
+const UPLOAD_URL_EXPIRY_SECONDS =
+  BATCH_JOB_ATTEMPTS * JOB_TIMEOUT_SECONDS + 3600;
 
 // The parts of a presigned URL that carry its power or name its signer, whose
 // access key id resolves to the account.
@@ -362,7 +424,7 @@ const signUploadUrl = async (
       credRemainingSec ?? Infinity,
     );
     const line = `Signed the result upload of jobId=${state.jobId}: key=${key} urlLength=${url.length} credRemainingSec=${credRemainingSec ?? "none"} effectiveExpirySec=${effectiveExpirySec}`;
-    if (effectiveExpirySec < JOB_TIMEOUT_SECONDS + 600) {
+    if (effectiveExpirySec < BATCH_JOB_ATTEMPTS * JOB_TIMEOUT_SECONDS + 600) {
       logger.warn(`${line}; it may expire before the job uploads`);
     } else {
       logger.info(line);
@@ -425,6 +487,9 @@ const launch = async (
         jobName: state.backendJobName,
         jobQueue: AWS_BATCH_JOB_QUEUE,
         jobDefinition: jobDefinitionArn,
+        // On the job, not the definition: a revision already registered for
+        // the image is reused as it is.
+        retryStrategy: RETRY_STRATEGY,
         timeout: { attemptDurationSeconds: JOB_TIMEOUT_SECONDS },
         propagateTags: true,
         tags: {
@@ -562,22 +627,40 @@ const fetchArtifact = async (
   );
 };
 
-/** Updates `handle` from `job`'s description; a field the description omits keeps its earlier value. */
+/**
+ * Updates `handle` from `job`'s description. A container field the
+ * description omits keeps its earlier value only from a description listing as
+ * many attempts: one attempt's log stream or exit code never stands for another's.
+ */
 const recordJob = (handle: BatchJobHandle, job: JobDetail): void => {
-  const lastAttempt = job.attempts?.[job.attempts.length - 1];
+  const attempts = job.attempts ?? [];
+  const lastAttempt = attempts.at(-1);
+  if (handle.attempts !== attempts.length) {
+    handle.attempts = attempts.length;
+    handle.logStreamName = undefined;
+    handle.containerReason = undefined;
+    handle.exitCode = undefined;
+  }
+  // A retried job's own container fields can still hold an earlier attempt's
+  // log stream or exit code, so only its last attempt's record is read.
+  const containers =
+    attempts.length > 1
+      ? [lastAttempt?.container]
+      : [job.container, lastAttempt?.container];
   handle.logStreamName =
-    job.container?.logStreamName ??
-    lastAttempt?.container?.logStreamName ??
+    containers.find((container) => container?.logStreamName)?.logStreamName ??
     handle.logStreamName;
-  handle.statusReason = job.statusReason ?? handle.statusReason;
   handle.containerReason =
-    job.container?.reason ??
-    lastAttempt?.container?.reason ??
+    containers.find((container) => container?.reason)?.reason ??
     handle.containerReason;
   handle.exitCode =
-    job.container?.exitCode ??
-    lastAttempt?.container?.exitCode ??
-    handle.exitCode;
+    containers.find((container) => container?.exitCode !== undefined)
+      ?.exitCode ?? handle.exitCode;
+  handle.statusReason = job.statusReason ?? handle.statusReason;
+  handle.platformStopped = stoppedBySpotReclaim(
+    [lastAttempt?.statusReason, job.statusReason],
+    handle.exitCode,
+  );
 };
 
 const describeJob = async (
@@ -737,7 +820,11 @@ const readLogs = async (state: JobState): Promise<JobLogs> => {
       `Failed to read Batch job logs for jobId=${state.jobId}: ${(error as Error).message}`,
     );
     // The status a poll already read, so an upload failure keeps its stage.
-    return { exitCode: jobHandles.get(state.jobId)?.exitCode };
+    const handle = jobHandles.get(state.jobId);
+    return {
+      exitCode: handle?.exitCode,
+      platformStopped: handle?.platformStopped,
+    };
   }
 };
 
@@ -752,6 +839,7 @@ const readJobLogs = async (
       diagnostics: handle?.statusReason,
       outOfMemory: ranOutOfMemory(handle),
       exitCode: handle?.exitCode,
+      platformStopped: handle?.platformStopped,
     };
   }
 
@@ -778,6 +866,7 @@ const readJobLogs = async (
     diagnostics: diagnostics || undefined,
     outOfMemory: ranOutOfMemory(handle),
     exitCode: handle.exitCode,
+    platformStopped: handle.platformStopped,
   };
 };
 

@@ -54,6 +54,7 @@ export const detectFailureStage = ({
   compileLog,
   readerLog,
   podStatusOutput,
+  platformStopped,
   fallbackStage,
 }: {
   reason?: string;
@@ -61,6 +62,7 @@ export const detectFailureStage = ({
   compileLog?: string;
   readerLog?: string;
   podStatusOutput?: string;
+  platformStopped?: boolean;
   fallbackStage?: SourceVerificationFailureStage;
 }): SourceVerificationFailureStage => {
   const jobOutput = [compileLog, readerLog].filter(Boolean).join("\n");
@@ -70,6 +72,11 @@ export const detectFailureStage = ({
 
   if (reason === "timeout") {
     return "TIMEOUT";
+  }
+
+  // The stage markers of a stopped job's log name where it was, not a fault.
+  if (platformStopped) {
+    return "INTERNAL";
   }
 
   // The upload step's exit code takes precedence over any text the log holds.
