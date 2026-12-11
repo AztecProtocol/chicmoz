@@ -183,21 +183,28 @@ const createCompileJob = async (
   logger.info(`Created K8s Job: ${state.backendJobName}`);
 };
 
-const getJobPodName = async (state: JobState): Promise<string> => {
+/** The job's pod: its name, and its status as the listing returned it. */
+const getJobPod = async (
+  state: JobState,
+): Promise<{ name: string; status?: k8s.V1PodStatus }> => {
   const pods = await coreApi.listNamespacedPod({
     namespace: K8S_NAMESPACE,
     labelSelector: `${LABEL_JOB_ID}=${state.jobId}`,
   });
 
-  const podName = pods.items[0]?.metadata?.name;
-  if (!podName) {
+  const pod = pods.items[0];
+  const name = pod?.metadata?.name;
+  if (!name) {
     throw new Error(
       `No pod found for job ${state.backendJobName} (jobId=${state.jobId})`,
     );
   }
 
-  return podName;
+  return { name, status: pod.status };
 };
+
+const getJobPodName = async (state: JobState): Promise<string> =>
+  (await getJobPod(state)).name;
 
 const readPodContainerLog = async ({
   podName,
@@ -238,10 +245,11 @@ const readJobLogs = async (
   state: JobState,
   abortSignal: AbortSignal,
 ): Promise<JobLogs> => {
-  const podName = await getJobPodName(state);
+  const pod = await getJobPod(state);
+  const podName = pod.name;
   abortSignal.throwIfAborted();
   // Before the logs, so nothing is awaited while they are held.
-  const podStatus = await getPodFailureDiagnostics(state, podName, abortSignal);
+  const podStatus = await getPodFailureDiagnostics(state, pod, abortSignal);
   abortSignal.throwIfAborted();
 
   // A log is kept only while the read is live, so one container's log is not
@@ -317,61 +325,68 @@ const fetchArtifact = async (
 
 const getPodFailureDiagnostics = async (
   state: JobState,
-  podName: string,
+  listed: { name: string; status?: k8s.V1PodStatus },
   abortSignal: AbortSignal,
 ): Promise<
   Pick<JobLogs, "diagnostics" | "outOfMemory" | "platformStopped">
 > => {
+  let podStatus: k8s.V1PodStatus | undefined;
   try {
-    const pod = await coreApi.readNamespacedPod({
-      name: podName,
-      namespace: K8S_NAMESPACE,
-    });
-
-    const containerStatuses = [
-      ...(pod.status?.initContainerStatuses ?? []),
-      ...(pod.status?.containerStatuses ?? []),
-    ];
-    const outOfMemory = containerStatuses.some(
-      (containerStatus) =>
-        containerStatus.state?.terminated?.reason === "OOMKilled" ||
-        containerStatus.lastState?.terminated?.reason === "OOMKilled",
-    );
-    const statusMessages = containerStatuses.flatMap((containerStatus) =>
-      [
-        containerStatus.state?.waiting?.reason,
-        containerStatus.state?.waiting?.message,
-        containerStatus.state?.terminated?.reason,
-        containerStatus.state?.terminated?.message,
-        containerStatus.lastState?.terminated?.reason,
-        containerStatus.lastState?.terminated?.message,
-      ].filter(Boolean),
-    );
-
-    const conditionMessages = (pod.status?.conditions ?? []).flatMap(
-      (condition) => [condition.reason, condition.message].filter(Boolean),
-    );
-
-    const diagnostics = [...statusMessages, ...conditionMessages]
-      .join("\n")
-      .trim();
-    return {
-      diagnostics: diagnostics || undefined,
-      outOfMemory,
-      // Kubernetes sets it on a pod it stops for a cause outside the pod: a
-      // preemption, an eviction, a node's shutdown or loss.
-      platformStopped: (pod.status?.conditions ?? []).some(
-        ({ type, status }) => type === "DisruptionTarget" && status === "True",
-      ),
-    };
+    podStatus = (
+      await coreApi.readNamespacedPod({
+        name: listed.name,
+        namespace: K8S_NAMESPACE,
+      })
+    ).status;
   } catch (error) {
     if (!abortSignal.aborted) {
       logger.warn(
         `Failed to read pod diagnostics for jobId=${state.jobId}: ${(error as Error).message}`,
       );
     }
-    return {};
+    // The listing's status, a moment older, still records a disruption.
+    if (listed.status === undefined) {
+      return {};
+    }
+    podStatus = listed.status;
   }
+
+  const containerStatuses = [
+    ...(podStatus?.initContainerStatuses ?? []),
+    ...(podStatus?.containerStatuses ?? []),
+  ];
+  const outOfMemory = containerStatuses.some(
+    (containerStatus) =>
+      containerStatus.state?.terminated?.reason === "OOMKilled" ||
+      containerStatus.lastState?.terminated?.reason === "OOMKilled",
+  );
+  const statusMessages = containerStatuses.flatMap((containerStatus) =>
+    [
+      containerStatus.state?.waiting?.reason,
+      containerStatus.state?.waiting?.message,
+      containerStatus.state?.terminated?.reason,
+      containerStatus.state?.terminated?.message,
+      containerStatus.lastState?.terminated?.reason,
+      containerStatus.lastState?.terminated?.message,
+    ].filter(Boolean),
+  );
+
+  const conditionMessages = (podStatus?.conditions ?? []).flatMap((condition) =>
+    [condition.reason, condition.message].filter(Boolean),
+  );
+
+  const diagnostics = [...statusMessages, ...conditionMessages]
+    .join("\n")
+    .trim();
+  return {
+    diagnostics: diagnostics || undefined,
+    outOfMemory,
+    // Kubernetes sets it on a pod it stops for a cause outside the pod: a
+    // preemption, an eviction, a node's shutdown or loss.
+    platformStopped: (podStatus?.conditions ?? []).some(
+      ({ type, status }) => type === "DisruptionTarget" && status === "True",
+    ),
+  };
 };
 
 const checkJobStatus = async (
