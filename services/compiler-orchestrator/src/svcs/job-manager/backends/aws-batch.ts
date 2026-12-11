@@ -26,11 +26,14 @@ import {
 } from "../../../environment.js";
 import {
   type CompileBackend,
+  GIT_COMMIT_ENV,
   type JobLogs,
   type JobScripts,
   type JobState,
   MAX_JOB_LOG_BYTES,
   READER_NONCE_ENV,
+  SUB_PATH_ENV,
+  valueOf,
 } from "../backend.js";
 import { readerMarker } from "../job-output.js";
 import {
@@ -275,9 +278,11 @@ const launch = async (
           { name: "NARGO_HOME", value: "/root/nargo" },
           { name: "GIT_URL", value: state.githubUrl },
           { name: "AZTEC_VERSION", value: state.aztecVersion },
-          ...(state.gitRef ? [{ name: "GIT_REF", value: state.gitRef }] : []),
+          ...(state.commitHash
+            ? [{ name: GIT_COMMIT_ENV, value: state.commitHash }]
+            : []),
           ...(state.subPath
-            ? [{ name: "SUB_PATH", value: state.subPath }]
+            ? [{ name: SUB_PATH_ENV, value: state.subPath }]
             : []),
           ...(state.readerNonce
             ? [{ name: READER_NONCE_ENV, value: state.readerNonce }]
@@ -503,14 +508,18 @@ const readJobLogs = async (
 
   // The compile and reader phases share one log stream, split as the k8s
   // backend's are. The reader runs last: its block starts at the last line
-  // that is exactly its marker.
-  const readerStart = readerMarker("COMMIT_HASH_START", state.readerNonce);
-  const markerLine = fullLog.lastIndexOf(`\n${readerStart}\n`);
-  // A read can start at the reader's first line, its earlier events not yet served.
+  // that is exactly its start marker, the first line of the log included, as
+  // a read can start there with earlier events not yet served.
+  const readerStart =
+    state.readerNonce &&
+    readerMarker("ARTIFACT_GZIP_BASE64_START", state.readerNonce);
+  const markerLine = readerStart
+    ? fullLog.lastIndexOf(`\n${readerStart}\n`)
+    : -1;
   const markerIndex =
     markerLine >= 0
       ? markerLine + 1
-      : state.readerNonce && fullLog.startsWith(`${readerStart}\n`)
+      : readerStart && fullLog.startsWith(`${readerStart}\n`)
         ? 0
         : -1;
   const compileLog = markerIndex >= 0 ? fullLog.slice(0, markerIndex) : fullLog;
@@ -633,6 +642,7 @@ const recoverActiveJobsFromBatch = async (
           continue;
         }
 
+        const environment = job.container?.environment ?? [];
         const state: JobState = {
           jobId,
           backendJobName: job.jobName ?? `compile-${jobId}`,
@@ -643,10 +653,10 @@ const recoverActiveJobsFromBatch = async (
           compilerImage: tags[TAG_COMPILER_IMAGE] ?? "unknown-recovery",
           createdAt: job.createdAt ? new Date(job.createdAt) : new Date(),
           // Batch returns the job's override environment, which only this
-          // service sets: a job without the variable predates it.
-          readerNonce: job.container?.environment?.find(
-            ({ name, value }) => name === READER_NONCE_ENV && value,
-          )?.value,
+          // service sets: a job without these variables predates them.
+          commitHash: valueOf(environment, GIT_COMMIT_ENV),
+          subPath: valueOf(environment, SUB_PATH_ENV),
+          readerNonce: valueOf(environment, READER_NONCE_ENV),
           // Described after it was listed, so it may have finished since.
           finished:
             job.status === "SUCCEEDED" || job.status === "FAILED"

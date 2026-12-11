@@ -17,11 +17,14 @@ import {
 } from "../../../environment.js";
 import {
   type CompileBackend,
+  GIT_COMMIT_ENV,
   type JobLogs,
   type JobScripts,
   type JobState,
   MAX_JOB_LOG_BYTES,
   READER_NONCE_ENV,
+  SUB_PATH_ENV,
+  valueOf,
 } from "../backend.js";
 import { jobName } from "../naming.js";
 import { LOG_READ_DEADLINE_MS, withDeadline } from "./deadline.js";
@@ -114,11 +117,11 @@ const createCompileJob = async (
                   name: "AZTEC_VERSION",
                   value: state.aztecVersion,
                 },
-                ...(state.gitRef
-                  ? [{ name: "GIT_REF", value: state.gitRef }]
+                ...(state.commitHash
+                  ? [{ name: GIT_COMMIT_ENV, value: state.commitHash }]
                   : []),
                 ...(state.subPath
-                  ? [{ name: "SUB_PATH", value: state.subPath }]
+                  ? [{ name: SUB_PATH_ENV, value: state.subPath }]
                   : []),
               ],
               volumeMounts: [
@@ -445,6 +448,12 @@ const recoverActiveJobsFromK8s = async (
         (finished && finished.at >= finishedSince)
       ) {
         const annotations = job.metadata?.annotations ?? {};
+        const podSpec = job.spec?.template.spec;
+        const compilerEnv =
+          podSpec?.initContainers?.find(({ name }) => name === "compiler")
+            ?.env ?? [];
+        const readerEnv =
+          podSpec?.containers.find(({ name }) => name === "reader")?.env ?? [];
         const state: JobState = {
           jobId,
           backendJobName: job.metadata?.name ?? jobName(jobId),
@@ -460,10 +469,9 @@ const recoverActiveJobsFromK8s = async (
             ? new Date(job.metadata.creationTimestamp)
             : new Date(),
           finished,
-          readerNonce: job.spec?.template.spec?.containers
-            .find(({ name }) => name === "reader")
-            ?.env?.find(({ name, value }) => name === READER_NONCE_ENV && value)
-            ?.value,
+          commitHash: valueOf(compilerEnv, GIT_COMMIT_ENV),
+          subPath: valueOf(compilerEnv, SUB_PATH_ENV),
+          readerNonce: valueOf(readerEnv, READER_NONCE_ENV),
         };
         recoveredJobs.push(state);
         recovered++;
