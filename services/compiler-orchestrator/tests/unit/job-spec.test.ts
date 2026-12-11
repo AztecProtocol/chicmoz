@@ -2,7 +2,7 @@ import {
   type RegisterJobDefinitionCommandInput,
   type SubmitJobCommandInput,
 } from "@aws-sdk/client-batch";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
   existsSync,
@@ -14,32 +14,43 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
+import { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { JOB_TIMEOUT_SECONDS } from "../../src/environment.js";
 import {
   type JobState,
   MAX_JOB_LOG_BYTES,
+  MAX_JOB_OUTPUT_BYTES,
 } from "../../src/svcs/job-manager/backend.js";
 import {
   BATCH_OVERRIDES_LIMIT,
   REQUEST_DEADLINE_MS,
+  buildUploadStep,
   createAwsBatchBackend,
 } from "../../src/svcs/job-manager/backends/aws-batch.js";
 import { LOG_READ_DEADLINE_MS } from "../../src/svcs/job-manager/backends/deadline.js";
+import {
+  OUTPUT_LINE_LENGTH,
+  buildReaderScript,
+  parseArtifactLog,
+} from "../../src/svcs/job-manager/backends/k8s-output.js";
 import { createK8sBackend } from "../../src/svcs/job-manager/backends/k8s.js";
 import { MAX_SUB_PATH_LENGTH } from "../../src/svcs/job-manager/inputs.js";
 import {
-  OUTPUT_LINE_LENGTH,
-  parseArtifactLog,
+  JobOutputMissing,
+  JobOutputTooLarge,
+  RESULT_UPLOAD_EXIT_CODE,
 } from "../../src/svcs/job-manager/job-output.js";
 import { jobName } from "../../src/svcs/job-manager/naming.js";
 import {
   buildCompileScript,
   buildOutputCleanup,
-  buildReaderScript,
 } from "../../src/svcs/job-manager/scripts.js";
 import { readerBlock } from "./reader-output.js";
 
@@ -48,6 +59,7 @@ const mocks = vi.hoisted(() => {
   process.env.AWS_BATCH_JOB_QUEUE = "compile-queue";
   process.env.AWS_BATCH_EXECUTION_ROLE_ARN =
     "arn:aws:iam::000000000000:role/compile";
+  process.env.AWS_BATCH_OUTPUT_BUCKET = "compile-output-test-bucket";
   return {
     createNamespacedJob: vi.fn(),
     listNamespacedJob: vi.fn(),
@@ -145,10 +157,77 @@ const loggedCalls = () =>
 /** A reader nonce as the job manager draws one. */
 const nonce = () => randomBytes(16).toString("hex");
 
-const scripts = {
-  compileScript: "compile-script",
-  readerScript: "reader-script",
+const compileScript = "compile-script";
+
+const BUCKET = process.env.AWS_BATCH_OUTPUT_BUCKET ?? "";
+
+type S3Request = {
+  method: string;
+  hostname: string;
+  path: string;
+  query: Record<string, string>;
 };
+type S3Answer = {
+  statusCode: number;
+  headers?: Record<string, string>;
+  body?: Readable;
+};
+
+/** What the next S3 request is answered with. */
+const s3Answer = vi.fn<(request: S3Request) => S3Answer | Promise<S3Answer>>();
+/** Every S3 request sent so far. */
+const s3Requests: S3Request[] = [];
+
+/** An S3 error response, its message naming the bucket's host as S3's can. */
+const s3Error = (statusCode: number): S3Answer => ({
+  statusCode,
+  headers: { "content-type": "application/xml" },
+  body: Readable.from([
+    Buffer.from(
+      `<?xml version="1.0" encoding="UTF-8"?><Error><Code>Status${statusCode}</Code><Message>Refused at ${BUCKET}.s3.amazonaws.com</Message></Error>`,
+    ),
+  ]),
+});
+
+// A request handler is the SDK's transport, so the signer and the
+// deserializer run as in production, with no network.
+const s3Handler = {
+  handle: async (request: S3Request) => {
+    s3Requests.push(request);
+    const { statusCode, headers = {}, body } = await s3Answer(request);
+    return {
+      response: { statusCode, headers, body: body ?? Readable.from([]) },
+    };
+  },
+  updateHttpClientConfig: () => undefined,
+  httpHandlerConfigs: () => ({}),
+};
+
+/** S3 clients that sign with fake credentials expiring at `expiration`, and send to the stub. */
+const s3ClientConfig = ({
+  expiration = new Date(Date.now() + 6 * 3600_000),
+  sessionToken,
+}: { expiration?: Date; sessionToken?: string } = {}) => ({
+  region: "us-east-1",
+  credentials: {
+    accessKeyId: "test-access-key-id",
+    secretAccessKey: "test-secret-access-key",
+    sessionToken,
+    expiration,
+  },
+  requestHandler: s3Handler,
+});
+
+const batchBackend = (options?: Parameters<typeof s3ClientConfig>[0]) =>
+  createAwsBatchBackend({ s3ClientConfig: s3ClientConfig(options) });
+
+/** The result upload URL a Batch job was submitted with. */
+const uploadUrlOf = (input: SubmitJobCommandInput | undefined): URL =>
+  new URL(
+    input?.containerOverrides?.environment?.find(
+      ({ name }) => name === "RESULT_UPLOAD_URL",
+    )?.value ?? "",
+  );
 
 /** The signal of a request still owned by this consumer. */
 const running = new AbortController().signal;
@@ -201,6 +280,20 @@ const pathsContaining = (value: unknown, needle: string, at = ""): string[] => {
     );
   }
   return [];
+};
+
+/** Whether `promise` settles within `ms` of faked time, and only then. */
+const settlesAfter = async <T>(promise: Promise<T>, ms: number) => {
+  let settled = false;
+  const mark = () => {
+    settled = true;
+  };
+  void promise.then(mark, mark);
+  await vi.advanceTimersByTimeAsync(ms - 1);
+  expect(settled).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(settled).toBe(true);
+  return promise;
 };
 
 const K8S_NAME = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
@@ -408,7 +501,7 @@ describe("job spec", () => {
     await backend.init();
     const state = { ...jobState(), readerNonce: nonce() };
 
-    await backend.launch(state, scripts, running);
+    await backend.launch(state, compileScript, running);
 
     expect(mocks.createNamespacedJob).toHaveBeenCalledTimes(1);
     const [{ body: job }] = mocks.createNamespacedJob.mock.calls[0] as [
@@ -437,7 +530,7 @@ describe("job spec", () => {
             initContainers: [
               {
                 command: ["/bin/sh", "-c"],
-                args: [scripts.compileScript],
+                args: [compileScript],
                 env: [
                   { name: "NARGO_HOME" },
                   { name: "GIT_URL", value: githubUrl },
@@ -448,7 +541,7 @@ describe("job spec", () => {
               },
             ],
             containers: [
-              { command: ["/bin/sh", "-c"], args: [scripts.readerScript] },
+              { command: ["/bin/sh", "-c"], args: [buildReaderScript()] },
             ],
           },
         },
@@ -456,19 +549,19 @@ describe("job spec", () => {
     });
   });
 
-  it("passes the repository inputs to an AWS Batch job only as environment values and tags, and the reader's nonce only as an environment value", async () => {
+  it("passes the repository inputs to an AWS Batch job only as environment values and tags, and the upload URL it signs only as an environment value", async () => {
     stubBatch();
-    const backend = createAwsBatchBackend();
+    const backend = batchBackend();
     await backend.init();
-    const state = { ...jobState(), readerNonce: nonce() };
+    const state = jobState();
 
-    await backend.launch(state, scripts, running);
+    await backend.launch(state, compileScript, running);
 
     const submits = sentInputs<SubmitJobCommandInput>("SubmitJobCommand");
     expect(submits).toHaveLength(1);
     const [input] = submits;
     expect(unpackedScript(input.containerOverrides?.command?.[0])).toBe(
-      `set -e\nreader_nonce="$READER_NONCE"\nunset READER_NONCE\nmkdir -p /output /workspace\n${scripts.compileScript} || exit 1\nREADER_NONCE="$reader_nonce"\n${scripts.readerScript}`,
+      `set -e\nresult_upload_url="$RESULT_UPLOAD_URL"\nunset RESULT_UPLOAD_URL\nmkdir -p /output /workspace\n${compileScript} || exit 1\n${buildUploadStep()}`,
     );
     expect(input).toMatchObject({
       jobName: state.backendJobName,
@@ -480,20 +573,52 @@ describe("job spec", () => {
           { name: "AZTEC_VERSION" },
           { name: "GIT_COMMIT", value: commitHash },
           { name: "SUB_PATH", value: subPath },
-          { name: "READER_NONCE", value: state.readerNonce },
+          { name: "RESULT_UPLOAD_URL" },
         ],
       },
     });
-    expect(pathsContaining(input, state.readerNonce)).toEqual([
+    // A PUT of the job's one key, for as long as the job can wait and run.
+    const url = uploadUrlOf(input);
+    expect(url.hostname).toBe(`${BUCKET}.s3.us-east-1.amazonaws.com`);
+    expect(url.pathname).toBe(
+      `/sandbox/${state.backendJobName}/${commitHash}.json`,
+    );
+    expect(url.searchParams.get("X-Amz-Expires")).toBe(
+      String(JOB_TIMEOUT_SECONDS + 3600),
+    );
+    expect(
+      [...url.searchParams.keys()].filter((key) => /checksum/i.test(key)),
+    ).toEqual([]);
+    expect(pathsContaining(input, url.href)).toEqual([
       "containerOverrides.environment.5.value",
     ]);
-    expect(pathsContaining(loggedCalls(), state.readerNonce)).toEqual([]);
+    const signed = (mocks.logger.info.mock.calls as unknown[][])
+      .flat()
+      .find((line) =>
+        String(line).startsWith(
+          `Signed the result upload of jobId=${state.jobId}: `,
+        ),
+      );
+    expect(signed).toMatch(
+      new RegExp(
+        `: key=sandbox/${state.backendJobName}/${commitHash}\\.json urlLength=${url.href.length} credRemainingSec=21(599|600) effectiveExpirySec=${JOB_TIMEOUT_SECONDS + 3600}$`,
+      ),
+    );
+    for (const secret of [
+      url.searchParams.get("X-Amz-Signature") ?? "",
+      BUCKET,
+      "READER_NONCE",
+    ]) {
+      expect(pathsContaining(loggedCalls(), secret)).toEqual([]);
+    }
+    expect(pathsContaining(input, "READER_NONCE")).toEqual([]);
     expect(pathsContaining(input, githubUrl).sort()).toEqual([
       "containerOverrides.environment.1.value",
       "tags.chicmoz-github-url",
     ]);
     expect(pathsContaining(input, commitHash)).toEqual([
       "containerOverrides.environment.3.value",
+      "containerOverrides.environment.5.value",
     ]);
     expect(pathsContaining(input, gitRef)).toEqual([]);
     expect(pathsContaining(input, subPath)).toEqual([
@@ -501,9 +626,33 @@ describe("job spec", () => {
     ]);
   });
 
-  it("keeps an AWS Batch job's container overrides within Batch's limit for the longest accepted inputs", async () => {
+  it("warns when the credentials a Batch launch signs with expire before the job could finish", async () => {
     stubBatch();
-    const backend = createAwsBatchBackend();
+    const backend = batchBackend({
+      expiration: new Date(Date.now() + 10 * 60_000),
+    });
+    await backend.init();
+    const state = jobState();
+    mocks.logger.warn.mockClear();
+
+    await backend.launch(state, compileScript, running);
+
+    expect(mocks.logger.warn).toHaveBeenCalledTimes(1);
+    const [[warning]] = mocks.logger.warn.mock.calls as [[string]];
+    expect(warning).toMatch(
+      new RegExp(
+        `^Signed the result upload of jobId=${state.jobId}: .* credRemainingSec=(\\d+) effectiveExpirySec=\\1; it may expire before the job uploads$`,
+      ),
+    );
+  });
+
+  // STS's session tokens vary in length; 2,048 base64 characters, with `+`,
+  // `/` and `=` to URL-encode, is the length the launch logs must stay under.
+  const SESSION_TOKEN = `${"A".repeat(1984)}${"+/".repeat(31)}==`;
+
+  it("keeps an AWS Batch job's container overrides within Batch's limit for the longest accepted inputs and a long session token", async () => {
+    stubBatch();
+    const backend = batchBackend({ sessionToken: SESSION_TOKEN });
     await backend.init();
     // The URL must clone, so GitHub's longest owner and repository names (and
     // its wiki form) bound it; the version is `v` and Docker's longest tag.
@@ -512,25 +661,108 @@ describe("job spec", () => {
       githubUrl: `https://github.com/${"o".repeat(39)}/${"r".repeat(100)}.wiki.git/`,
       aztecVersion: `v${"0".repeat(128)}`,
       subPath: "s/".repeat(MAX_SUB_PATH_LENGTH / 2),
-      readerNonce: nonce(),
     };
 
-    await backend.launch(
-      state,
-      {
-        compileScript: buildCompileScript(state.subPath),
-        readerScript: buildReaderScript(),
-      },
-      running,
-    );
+    await backend.launch(state, buildCompileScript(state.subPath), running);
 
     const [input] = sentInputs<SubmitJobCommandInput>(
       "SubmitJobCommand",
     ).filter((sent) => sent.jobName === state.backendJobName);
+    expect(uploadUrlOf(input).searchParams.get("X-Amz-Security-Token")).toBe(
+      SESSION_TOKEN,
+    );
     // 1 KiB is left for what Batch adds: the container's name and its own variables.
     expect(
       JSON.stringify(input?.containerOverrides).length,
     ).toBeLessThanOrEqual(BATCH_OVERRIDES_LIMIT - 1024);
+  });
+
+  it("names no bucket when signing a launch's upload fails", async () => {
+    vi.resetModules();
+    // A name S3 refuses, which the SDK's refusal quotes.
+    vi.stubEnv("AWS_BATCH_OUTPUT_BUCKET", `${BUCKET}/misplaced`);
+    try {
+      const { createAwsBatchBackend: createWithBucket } = await import(
+        "../../src/svcs/job-manager/backends/aws-batch.js"
+      );
+      stubBatch();
+      const backend = createWithBucket({ s3ClientConfig: s3ClientConfig() });
+      await backend.init();
+      const state = jobState();
+
+      const error: unknown = await backend
+        .launch(state, compileScript, running)
+        .catch((e: unknown) => e);
+
+      expect((error as Error).message).toContain("[redacted]");
+      expect((error as Error).message).not.toContain(BUCKET);
+      expect(
+        sentInputs<SubmitJobCommandInput>("SubmitJobCommand").filter(
+          (input) => input.jobName === state.backendJobName,
+        ),
+      ).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("names neither the upload URL nor the bucket when Batch refuses a job", async () => {
+    stubBatch();
+    const answer = mocks.batchSend.getMockImplementation()!;
+    mocks.batchSend.mockImplementation(
+      (command: {
+        constructor: { name: string };
+        input: SubmitJobCommandInput;
+      }) => {
+        if (command.constructor.name !== "SubmitJobCommand") {
+          return answer(command) as unknown;
+        }
+        const overrides = JSON.stringify(command.input.containerOverrides);
+        // The overrides whole, then the URL's query alone, as signed and decoded.
+        const { search } = uploadUrlOf(command.input);
+        return Promise.reject(
+          new Error(
+            `Refused ${overrides}; at ${search}; ${decodeURIComponent(search)}`,
+          ),
+        );
+      },
+    );
+    const backend = batchBackend({ sessionToken: SESSION_TOKEN });
+    await backend.init();
+
+    const error: unknown = await backend
+      .launch(jobState(), compileScript, running)
+      .catch((e: unknown) => e);
+
+    const { message } = error as Error;
+    expect(message).toContain(
+      '{"name":"RESULT_UPLOAD_URL","value":"[redacted]"}',
+    );
+    for (const secret of [
+      BUCKET,
+      SESSION_TOKEN,
+      encodeURIComponent(SESSION_TOKEN),
+      "test-access-key-id",
+    ]) {
+      expect(message).not.toContain(secret);
+    }
+    expect(message).not.toMatch(/X-Amz-Signature=[0-9a-f]/);
+  });
+
+  it("submits no AWS Batch job whose container overrides would pass the limit", async () => {
+    stubBatch();
+    const backend = batchBackend({ sessionToken: SESSION_TOKEN.repeat(3) });
+    await backend.init();
+    const state = jobState();
+
+    await expect(backend.launch(state, compileScript, running)).rejects.toThrow(
+      `The container overrides of jobId=${state.jobId} are `,
+    );
+    expect(
+      sentInputs<SubmitJobCommandInput>("SubmitJobCommand").filter(
+        (input) => input.jobName === state.backendJobName,
+      ),
+    ).toEqual([]);
   });
 
   it("neither creates nor logs a Kubernetes job once the signal has aborted", async () => {
@@ -543,7 +775,7 @@ describe("job spec", () => {
     membership.abort(lost);
 
     await expect(
-      backend.launch(state, scripts, membership.signal),
+      backend.launch(state, compileScript, membership.signal),
     ).rejects.toBe(lost);
     expect(mocks.createNamespacedJob).toHaveBeenCalledTimes(created);
     expect(mocks.logger.info.mock.calls.join("\n")).not.toContain(state.jobId);
@@ -559,7 +791,7 @@ describe("job spec", () => {
           ? lookup.promise.then(() => answer(command) as unknown)
           : (answer(command) as unknown),
     );
-    const backend = createAwsBatchBackend();
+    const backend = batchBackend();
     await backend.init();
     // A fresh image, so the launch looks its job definition up.
     const state = {
@@ -570,7 +802,7 @@ describe("job spec", () => {
     const lost = new Error("member lost its partition");
 
     // Aborted while its job definition is looked up.
-    const launching = backend.launch(state, scripts, membership.signal);
+    const launching = backend.launch(state, compileScript, membership.signal);
     membership.abort(lost);
     lookup.resolve();
 
@@ -593,7 +825,7 @@ describe("job spec", () => {
     await expect(
       backend.launch(
         { ...state, compilerImage: `contract-compiler:${randomUUID()}` },
-        scripts,
+        compileScript,
         membership.signal,
       ),
     ).rejects.toBe(lost);
@@ -635,84 +867,72 @@ describe("memory kill", () => {
         ],
       },
     });
-    const backend = createAwsBatchBackend();
+    const backend = batchBackend();
     await backend.init();
     const state = jobState();
-    await backend.launch(state, scripts, running);
+    await backend.launch(state, compileScript, running);
 
     expect(await backend.readLogs(state)).toMatchObject({ outOfMemory: true });
   });
 });
 
 describe("AWS Batch logs", () => {
-  it.each([
-    ["after the compile's output and other complete blocks", true, true],
-    ["at the start of the log", false, true],
-    ["missing, with only other complete blocks", true, false],
-  ])(
-    "starts the reader's log at the block carrying the job's nonce: %s",
-    async (_, compiled, arrived) => {
-      const stoppedAt = Date.UTC(2026, 0, 1);
-      stubBatch({
-        DescribeJobsCommand: {
-          jobs: [
-            {
-              status: "SUCCEEDED",
-              stoppedAt,
-              container: { logStreamName: "stream" },
-            },
-          ],
-        },
-      });
-      const state = { ...jobState(), readerNonce: nonce() };
-      const block = (artifact: string, readerNonce: string) =>
-        readerBlock(Buffer.from(artifact), readerNonce);
-      const own = block('{"block":"own"}', state.readerNonce);
-      const events = [
-        ...(compiled
-          ? [
-              "===STAGE:COMPILE===",
-              ...block('{"block":"unmarked"}', state.readerNonce).map((line) =>
-                line.replace(`:${state.readerNonce}===`, "==="),
-              ),
-              ...block('{"block":"other"}', nonce()),
-              "Done.",
-            ]
-          : []),
-        ...(arrived ? own : []),
-      ].map((message) => ({ message }));
-      // A page ends the read when it returns the token it was given.
-      mocks.logsSend
-        .mockResolvedValueOnce({
-          events: events.slice(0, 3),
-          nextForwardToken: "a",
-        })
-        .mockResolvedValueOnce({
-          events: events.slice(3),
-          nextForwardToken: "b",
-        })
-        .mockResolvedValueOnce({ events: [], nextForwardToken: "b" });
-      const backend = createAwsBatchBackend();
-      await backend.init();
-      await backend.launch(state, scripts, running);
+  const failedJob = async () => {
+    stubBatch({
+      DescribeJobsCommand: {
+        jobs: [
+          {
+            status: "FAILED",
+            container: { logStreamName: "stream", exitCode: 75 },
+          },
+        ],
+      },
+    });
+    const backend = batchBackend();
+    await backend.init();
+    const state = jobState();
+    await backend.launch(state, compileScript, running);
+    return { backend, state };
+  };
 
-      const { compileLog, readerLog, finishedAt } =
-        await backend.readLogs(state);
-      expect(finishedAt).toEqual(new Date(stoppedAt));
-      expect(mocks.logger.info).toHaveBeenCalledWith(
-        `Read ${events.length} log events in 3 pages for jobId=${state.jobId}`,
-      );
-      if (!arrived) {
-        expect(readerLog).toBeUndefined();
-        return;
-      }
-      expect(readerLog).toBe(own.join("\n"));
-      expect(compileLog?.endsWith("Done.") ?? !compiled).toBe(true);
-      expect(parseArtifactLog(readerLog ?? "", state.readerNonce)).toEqual(
-        Buffer.from('{"block":"own"}'),
-      );
-    },
-  );
+  it("reads a failed job's whole log stream as its compile log, with its exit code", async () => {
+    const messages = [
+      "===STAGE:COMPILE===",
+      "Done.",
+      "===STAGE:RESULT_UPLOAD===",
+      "Result upload failed: HTTP 403 (curl exit 0)",
+    ];
+    // A page ends the read when it returns the token it was given.
+    mocks.logsSend
+      .mockReset()
+      .mockResolvedValueOnce({
+        events: messages.slice(0, 3).map((message) => ({ message })),
+        nextForwardToken: "a",
+      })
+      .mockResolvedValueOnce({
+        events: messages.slice(3).map((message) => ({ message })),
+        nextForwardToken: "b",
+      })
+      .mockResolvedValueOnce({ events: [], nextForwardToken: "b" });
+    const { backend, state } = await failedJob();
+
+    expect(await backend.readLogs(state)).toEqual({
+      compileLog: messages.join("\n"),
+      diagnostics: "exitCode=75",
+      outOfMemory: false,
+      exitCode: 75,
+    });
+    expect(mocks.logger.info).toHaveBeenCalledWith(
+      `Read ${messages.length} log events in 3 pages for jobId=${state.jobId}`,
+    );
+  });
+
+  it("keeps a failed job's exit code when its log cannot be read", async () => {
+    mocks.logsSend.mockReset().mockRejectedValue(new Error("throttled"));
+    const { backend, state } = await failedJob();
+
+    expect(await backend.readLogs(state)).toEqual({ exitCode: 75 });
+  });
 });
 
 describe("job log size", () => {
@@ -732,12 +952,16 @@ describe("job log size", () => {
         nextForwardToken: `t${page}`,
       });
     }
-    const backend = createAwsBatchBackend();
+    const backend = batchBackend();
     await backend.init();
     const state = jobState();
-    await backend.launch(state, scripts, running);
+    await backend.launch(state, compileScript, running);
 
-    expect(await backend.readLogs(state)).toMatchObject({ overLimit: true });
+    const { compileLog } = await backend.readLogs(state);
+    expect(compileLog?.length).toBeLessThanOrEqual(MAX_JOB_LOG_BYTES);
+    expect(mocks.logger.info).toHaveBeenCalledWith(
+      `Read ${pages - 2} log events in ${pages - 1} pages for jobId=${state.jobId}, stopping at ${MAX_JOB_LOG_BYTES} bytes`,
+    );
     // With each event's overhead counted, the last full MiB no longer fits.
     expect(mocks.logsSend).toHaveBeenCalledTimes(pages - 1);
   });
@@ -755,10 +979,10 @@ describe("job log size", () => {
         ? Promise.reject(new Error("read past the page cap"))
         : Promise.resolve({ events: [], nextForwardToken: `t${token}` }),
     );
-    const backend = createAwsBatchBackend();
+    const backend = batchBackend();
     await backend.init();
     const state = jobState();
-    await backend.launch(state, scripts, running);
+    await backend.launch(state, compileScript, running);
 
     expect(await backend.readLogs(state)).toEqual({});
     expect(mocks.logsSend).toHaveBeenCalledTimes(200);
@@ -781,19 +1005,17 @@ describe("job log size", () => {
   /** Never settles, as a call stalled before it reaches the network does. */
   const hung = () => new Promise(() => undefined);
 
-  /** A launched Batch job whose status read saw it stop at `stoppedAt`, then whose `stalls` call answers with `stall`. */
+  /** A launched Batch job whose status read saw it exit 75, then whose `stalls` call answers with `stall`. */
   const stalledBatchJob = async (
     stalls: string,
-    stoppedAt: number,
     stall: typeof stalled = stalled,
   ) => {
     stubBatch({
       DescribeJobsCommand: {
         jobs: [
           {
-            status: "SUCCEEDED",
-            stoppedAt,
-            container: { logStreamName: "stream" },
+            status: "FAILED",
+            container: { logStreamName: "stream", exitCode: 75 },
           },
         ],
       },
@@ -802,11 +1024,11 @@ describe("job log size", () => {
       .mockReset()
       .mockImplementation(stalls === "GetLogEventsCommand" ? stall : stalled);
     mocks.awsClientConfigs.length = 0;
-    const backend = createAwsBatchBackend();
+    const backend = batchBackend();
     await backend.init();
     const state = jobState();
-    await backend.launch(state, scripts, running);
-    expect(await backend.checkStatus(state)).toBe("succeeded");
+    await backend.launch(state, compileScript, running);
+    expect(await backend.checkStatus(state)).toBe("failed");
     stallSignals.length = 0;
     if (stalls === "DescribeJobsCommand") {
       const answer = mocks.batchSend.getMockImplementation() as
@@ -825,39 +1047,20 @@ describe("job log size", () => {
     return { backend, state };
   };
 
-  /** Whether `promise` settles within `ms` of faked time, and only then. */
-  const settlesAfter = async (promise: Promise<unknown>, ms: number) => {
-    let settled = false;
-    const mark = () => {
-      settled = true;
-    };
-    void promise.then(mark, mark);
-    await vi.advanceTimersByTimeAsync(ms - 1);
-    expect(settled).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(settled).toBe(true);
-    return promise;
-  };
-
   it.each([
     ["a log page stalls", "GetLogEventsCommand", stalled, [true]],
     ["the job's description stalls", "DescribeJobsCommand", stalled, [true]],
     ["a call ignores its abort signal", "GetLogEventsCommand", hung, []],
   ])(
-    "ends a Batch log read where %s at its deadline, keeping the stop time a status read saw",
+    "ends a Batch log read where %s at its deadline, keeping the exit code a status read saw",
     async (_, stalls, stall, aborted) => {
-      const stoppedAt = Date.UTC(2026, 0, 1, 12);
-      const { backend, state } = await stalledBatchJob(
-        stalls,
-        stoppedAt,
-        stall,
-      );
+      const { backend, state } = await stalledBatchJob(stalls, stall);
 
       vi.useFakeTimers();
       try {
         expect(
           await settlesAfter(backend.readLogs(state), LOG_READ_DEADLINE_MS),
-        ).toEqual({ finishedAt: new Date(stoppedAt) });
+        ).toEqual({ exitCode: 75 });
       } finally {
         vi.useRealTimers();
       }
@@ -876,7 +1079,6 @@ describe("job log size", () => {
     const late = Promise.withResolvers<unknown>();
     const { backend, state } = await stalledBatchJob(
       "GetLogEventsCommand",
-      Date.UTC(2026, 0, 1, 12),
       () => {
         // The first page comes at once; the second ignores the signal.
         const call = mocks.logsSend.mock.calls.length;
@@ -906,7 +1108,6 @@ describe("job log size", () => {
   it("leaves a Batch job running when its status read times out in the SDK", async () => {
     const { backend, state } = await stalledBatchJob(
       "DescribeJobsCommand",
-      Date.now(),
       () =>
         Promise.reject(
           Object.assign(new Error("connection timed out"), {
@@ -919,10 +1120,7 @@ describe("job log size", () => {
   });
 
   it("leaves a Batch job running when its status read stalls past the deadline", async () => {
-    const { backend, state } = await stalledBatchJob(
-      "DescribeJobsCommand",
-      Date.now(),
-    );
+    const { backend, state } = await stalledBatchJob("DescribeJobsCommand");
 
     vi.useFakeTimers();
     try {
@@ -932,29 +1130,6 @@ describe("job log size", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("reads a Kubernetes job's finish time from its reader container's end", async () => {
-    const finishedAt = new Date(Date.UTC(2026, 0, 1, 12));
-    mocks.listNamespacedPod.mockResolvedValue({
-      items: [{ metadata: { name: "compile-pod" } }],
-    });
-    mocks.readNamespacedPod.mockResolvedValue({
-      status: {
-        containerStatuses: [
-          {
-            name: "compiler",
-            state: { terminated: { finishedAt: new Date(0) } },
-          },
-          { name: "reader", state: { terminated: { finishedAt } } },
-        ],
-      },
-    });
-    mocks.readNamespacedPodLog.mockReset().mockResolvedValue("");
-    const backend = createK8sBackend();
-    await backend.init();
-
-    expect((await backend.readLogs(jobState())).finishedAt).toEqual(finishedAt);
   });
 
   it.each([
@@ -1071,28 +1246,273 @@ describe("job log size", () => {
     },
   );
 
-  it("flags only a Kubernetes reader log over the limit, asking for a little more", async () => {
+  it("refuses a Kubernetes reader log over the limit as too large, asking for a little more", async () => {
     mocks.listNamespacedPod.mockResolvedValue({
       items: [{ metadata: { name: "compile-pod" } }],
     });
-    mocks.readNamespacedPod.mockResolvedValue({ status: {} });
-    const over = `${MiB.repeat(MAX_JOB_LOG_BYTES / MiB.length)}x`;
-    const readWithOver = async (overContainer: string) => {
-      mocks.readNamespacedPodLog
-        .mockReset()
-        .mockImplementation(({ container }: { container: string }) =>
-          Promise.resolve(container === overContainer ? over : ""),
-        );
-      const backend = createK8sBackend();
-      await backend.init();
-      return backend.readLogs(jobState());
-    };
+    mocks.readNamespacedPodLog
+      .mockReset()
+      .mockResolvedValue(`${MiB.repeat(MAX_JOB_LOG_BYTES / MiB.length)}x`);
+    const backend = createK8sBackend();
+    await backend.init();
 
-    expect((await readWithOver("compiler")).overLimit).toBeUndefined();
-    expect((await readWithOver("reader")).overLimit).toBe(true);
+    await expect(
+      backend.fetchArtifact({ ...jobState(), readerNonce: nonce() }, running),
+    ).rejects.toBeInstanceOf(JobOutputTooLarge);
+    expect(mocks.readNamespacedPodLog).toHaveBeenCalledTimes(1);
     expect(mocks.readNamespacedPodLog).toHaveBeenCalledWith(
-      expect.objectContaining({ limitBytes: MAX_JOB_LOG_BYTES + 64 * 1024 }),
+      expect.objectContaining({
+        container: "reader",
+        limitBytes: MAX_JOB_LOG_BYTES + 64 * 1024,
+      }),
     );
+  });
+});
+
+describe("Kubernetes artifact read", () => {
+  it("stops a read at once when its caller's signal aborts, and starts none once aborted", async () => {
+    const state = { ...jobState(), readerNonce: nonce() };
+    mocks.listNamespacedPod.mockReset().mockResolvedValue({
+      items: [{ metadata: { name: "compile-pod" } }],
+    });
+    mocks.readNamespacedPodLog
+      .mockReset()
+      .mockImplementation(() => new Promise(() => undefined));
+    const backend = createK8sBackend();
+    await backend.init();
+    const drainEnd = new AbortController();
+    const drained = new Error("drain ended");
+
+    const reading = backend.fetchArtifact(state, drainEnd.signal);
+    await vi.waitFor(() =>
+      expect(mocks.readNamespacedPodLog).toHaveBeenCalledTimes(1),
+    );
+    drainEnd.abort(drained);
+
+    await expect(reading).rejects.toBe(drained);
+    mocks.listNamespacedPod.mockClear();
+    await expect(backend.fetchArtifact(state, drainEnd.signal)).rejects.toBe(
+      drained,
+    );
+    expect(mocks.listNamespacedPod).not.toHaveBeenCalled();
+  });
+
+  it("reads a job's artifact from its reader log in one read, and refuses a job with no nonce unread", async () => {
+    const state = { ...jobState(), readerNonce: nonce() };
+    const artifact = Buffer.from('{"artifact":"own"}');
+    mocks.listNamespacedPod.mockReset().mockResolvedValue({
+      items: [{ metadata: { name: "compile-pod" } }],
+    });
+    mocks.readNamespacedPodLog
+      .mockReset()
+      .mockResolvedValue(
+        ["Done.", ...readerBlock(artifact, state.readerNonce)].join("\n"),
+      );
+    const backend = createK8sBackend();
+    await backend.init();
+
+    expect(await backend.fetchArtifact(state, running)).toEqual(artifact);
+    await expect(
+      backend.fetchArtifact({ ...state, readerNonce: undefined }, running),
+    ).rejects.toBeInstanceOf(JobOutputMissing);
+    expect(mocks.readNamespacedPodLog).toHaveBeenCalledTimes(1);
+    expect(mocks.readNamespacedPodLog).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "compile-pod", container: "reader" }),
+    );
+  });
+});
+
+describe("AWS Batch artifact read", () => {
+  /** A body of `chunks`, counting the bytes it hands out. */
+  const countedBody = (chunks: Buffer[]) => {
+    const counted = { handedOut: 0, body: undefined as unknown as Readable };
+    let next = 0;
+    counted.body = new Readable({
+      // Hands out one chunk per read, so a read stops where its reader does.
+      highWaterMark: 0,
+      read() {
+        const chunk = chunks[next++];
+        counted.handedOut += chunk?.length ?? 0;
+        this.push(chunk ?? null);
+      },
+    });
+    return counted;
+  };
+
+  const readArtifact = async (state = jobState()) => {
+    const backend = batchBackend();
+    await backend.init();
+    return backend.fetchArtifact(state, running);
+  };
+
+  it("reads a job's artifact from the one object its URL could write", async () => {
+    const artifact = Buffer.from('{"artifact":"own"}');
+    s3Requests.length = 0;
+    s3Answer.mockReset().mockResolvedValue({
+      statusCode: 200,
+      headers: { "content-length": String(artifact.length) },
+      body: Readable.from([artifact.subarray(0, 5), artifact.subarray(5)]),
+    });
+    const state = jobState();
+
+    expect(await readArtifact(state)).toEqual(artifact);
+    expect(s3Requests).toMatchObject([
+      {
+        method: "GET",
+        hostname: `${BUCKET}.s3.us-east-1.amazonaws.com`,
+        path: `/sandbox/${state.backendJobName}/${commitHash}.json`,
+      },
+    ]);
+  });
+
+  it.each([
+    ["a missing object", () => s3Error(404), true],
+    [
+      "an object it may not read, as S3 answers a missing one",
+      () => s3Error(403),
+      true,
+    ],
+    ["any other refusal", () => s3Error(400), false],
+    [
+      "a body that fails midway",
+      () => ({
+        statusCode: 200,
+        headers: { "content-length": "4" },
+        body: new Readable({
+          read() {
+            this.destroy(new Error(`socket closed by ${BUCKET}.s3`));
+          },
+        }),
+      }),
+      false,
+    ],
+  ])("fails on %s, naming no bucket", async (_, answer, missing) => {
+    s3Answer.mockReset().mockImplementation(answer);
+
+    const error: unknown = await readArtifact().catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error instanceof JobOutputMissing).toBe(missing);
+    expect((error as Error).message).not.toContain(BUCKET);
+  });
+
+  it.each([
+    ["no stated length", {}],
+    ["a negative stated length", { "content-length": "-1" }],
+  ])(
+    "refuses an object with %s without reading its body",
+    async (_, headers) => {
+      const counted = countedBody([Buffer.from("{}")]);
+      s3Answer.mockReset().mockResolvedValue({
+        statusCode: 200,
+        headers,
+        body: counted.body,
+      });
+
+      await expect(readArtifact()).rejects.toThrow("has no stated length");
+      expect(counted.body.destroyed).toBe(true);
+      expect(counted.handedOut).toBe(0);
+    },
+  );
+
+  it("refuses an object whose stated length passes the bound without reading its body", async () => {
+    const counted = countedBody([Buffer.alloc(1024)]);
+    s3Answer.mockReset().mockResolvedValue({
+      statusCode: 200,
+      headers: { "content-length": String(MAX_JOB_OUTPUT_BYTES + 1) },
+      body: counted.body,
+    });
+
+    await expect(readArtifact()).rejects.toBeInstanceOf(JobOutputTooLarge);
+    expect(counted.body.destroyed).toBe(true);
+    expect(counted.handedOut).toBe(0);
+  });
+
+  it.each([
+    ["longer", [10, 10, 10], 20],
+    ["shorter", [8], 8],
+  ])(
+    "refuses a body %s than its stated length, reading no chunk past the first beyond it",
+    async (_, chunkLengths, handedOut) => {
+      const stated = 16;
+      const counted = countedBody(
+        chunkLengths.map((chunkLength) => Buffer.alloc(chunkLength)),
+      );
+      s3Answer.mockReset().mockResolvedValue({
+        statusCode: 200,
+        headers: { "content-length": String(stated) },
+        body: counted.body,
+      });
+
+      await expect(readArtifact()).rejects.toThrow(
+        /^The artifact object (holds more than|ended at \d+ of) its 16 bytes/,
+      );
+      expect(counted.body.destroyed).toBe(true);
+      expect(counted.handedOut).toBe(handedOut);
+    },
+  );
+
+  it("fails a read at once when its caller's signal aborts, and destroys the body that comes after", async () => {
+    const late = Promise.withResolvers<void>();
+    const counted = countedBody([Buffer.from("{}")]);
+    s3Answer.mockReset().mockImplementation(async () => {
+      await late.promise;
+      return {
+        statusCode: 200,
+        headers: { "content-length": "2" },
+        body: counted.body,
+      };
+    });
+    const backend = batchBackend();
+    await backend.init();
+    const drainEnd = new AbortController();
+    const drained = new Error("drain ended");
+    s3Requests.length = 0;
+
+    const reading = backend.fetchArtifact(jobState(), drainEnd.signal);
+    await vi.waitFor(() => expect(s3Requests).toHaveLength(1));
+    drainEnd.abort(drained);
+
+    await expect(reading).rejects.toBe(drained);
+    // Once aborted, a read sends nothing.
+    await expect(
+      backend.fetchArtifact(jobState(), drainEnd.signal),
+    ).rejects.toBe(drained);
+    expect(s3Requests).toHaveLength(1);
+    late.resolve();
+    await vi.waitFor(() => expect(counted.body.destroyed).toBe(true));
+    expect(counted.handedOut).toBe(0);
+  });
+
+  it("fails a read whose object comes after its deadline, and destroys the late body", async () => {
+    const late = Promise.withResolvers<void>();
+    const counted = countedBody([Buffer.from("{}")]);
+    s3Answer.mockReset().mockImplementation(async () => {
+      await late.promise;
+      return {
+        statusCode: 200,
+        headers: { "content-length": "2" },
+        body: counted.body,
+      };
+    });
+    const backend = batchBackend();
+    await backend.init();
+
+    vi.useFakeTimers();
+    try {
+      await expect(
+        settlesAfter(
+          backend.fetchArtifact(jobState(), running),
+          REQUEST_DEADLINE_MS,
+        ),
+      ).rejects.toThrow();
+    } finally {
+      vi.useRealTimers();
+    }
+    late.resolve();
+
+    await vi.waitFor(() => expect(counted.body.destroyed).toBe(true));
+    expect(counted.handedOut).toBe(0);
   });
 });
 
@@ -1121,7 +1541,7 @@ describe("restart recovery", () => {
       ],
     };
     // "finishing" finished after it was listed, before it was described.
-    const readerNonce = nonce();
+    const uploadUrl = `https://${BUCKET}.s3.amazonaws.com/upload?X-Amz-Signature=${nonce()}`;
     // The shape DescribeJobs returned for finished jobs: the override
     // variables, the job definition declaring none.
     const container = {
@@ -1131,7 +1551,7 @@ describe("restart recovery", () => {
         { name: "AZTEC_VERSION", value: "v6.0.0" },
         { name: "GIT_COMMIT", value: commitHash },
         { name: "SUB_PATH", value: subPath },
-        { name: "READER_NONCE", value: readerNonce },
+        { name: "RESULT_UPLOAD_URL", value: uploadUrl },
       ],
     };
     const details: Record<string, Record<string, unknown>> = {
@@ -1174,7 +1594,7 @@ describe("restart recovery", () => {
           });
         },
       );
-    const backend = createAwsBatchBackend();
+    const backend = batchBackend();
     await backend.init();
 
     const recovered = await backend.recoverActiveJobs(since);
@@ -1203,13 +1623,65 @@ describe("restart recovery", () => {
         ]),
       ),
     ).toEqual({
-      running: [commitHash, subPath, readerNonce],
+      running: [commitHash, subPath, undefined],
       finishing: [undefined, undefined, undefined],
-      "succeeded-since": [commitHash, subPath, readerNonce],
+      "succeeded-since": [commitHash, subPath, undefined],
       "failed-since": [undefined, undefined, undefined],
       "failed-unstarted": [undefined, undefined, undefined],
     });
-    expect(pathsContaining(loggedCalls(), readerNonce)).toEqual([]);
+    expect(pathsContaining(loggedCalls(), uploadUrl)).toEqual([]);
+  });
+
+  it("keeps the exit code a recovered Batch job's description gave when its later description fails", async () => {
+    let descriptions = 0;
+    mocks.batchSend
+      .mockReset()
+      .mockImplementation(
+        (command: {
+          constructor: { name: string };
+          input: { jobStatus?: string };
+        }) => {
+          if (command.constructor.name === "ListJobsCommand") {
+            return Promise.resolve({
+              jobSummaryList:
+                command.input.jobStatus === "FAILED"
+                  ? [
+                      {
+                        jobId: "upload-failed",
+                        jobName: "compile-upload-failed",
+                        stoppedAt: since.getTime(),
+                      },
+                    ]
+                  : [],
+            });
+          }
+          descriptions += 1;
+          return descriptions > 1
+            ? Promise.reject(new Error("throttled"))
+            : Promise.resolve({
+                jobs: [
+                  {
+                    jobId: "upload-failed",
+                    jobName: "compile-upload-failed",
+                    status: "FAILED",
+                    stoppedAt: since.getTime(),
+                    tags: {
+                      "chicmoz-job-id": "upload-failed",
+                      "chicmoz-l2-network": "sandbox",
+                    },
+                    container: { exitCode: 75, logStreamName: "stream" },
+                  },
+                ],
+              });
+        },
+      );
+    const backend = batchBackend();
+    await backend.init();
+
+    const [recovered] = await backend.recoverActiveJobs(since);
+
+    expect(recovered).toBeDefined();
+    expect(await backend.readLogs(recovered)).toEqual({ exitCode: 75 });
   });
 
   it("recovers the Batch jobs other listings found when one status cannot be listed", async () => {
@@ -1240,7 +1712,7 @@ describe("restart recovery", () => {
           });
         },
       );
-    const backend = createAwsBatchBackend();
+    const backend = batchBackend();
     await backend.init();
 
     const recovered = await backend.recoverActiveJobs(since);
@@ -1252,7 +1724,7 @@ describe("restart recovery", () => {
     mocks.batchSend.mockReset().mockImplementation(() => {
       throw new Error("middleware failed");
     });
-    const backend = createAwsBatchBackend();
+    const backend = batchBackend();
     await backend.init();
 
     vi.useFakeTimers();
@@ -1420,7 +1892,7 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
 
     it("runs the job's script and returns its output and exit code", async () => {
       stubBatch();
-      const backend = createAwsBatchBackend();
+      const backend = batchBackend();
       await backend.init();
       // A fresh image, so this launch registers its own job definition.
       const state = {
@@ -1428,14 +1900,7 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
         compilerImage: `contract-compiler:${randomUUID()}`,
       };
 
-      await backend.launch(
-        state,
-        {
-          compileScript: "echo compile-ran",
-          readerScript: "echo reader-ran && exit 7",
-        },
-        running,
-      );
+      await backend.launch(state, "echo compile-ran", running);
 
       const [definition] = sentInputs<RegisterJobDefinitionCommandInput>(
         "RegisterJobDefinitionCommand",
@@ -1449,29 +1914,30 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
         job: runAsBatchJob(submit?.containerOverrides?.command),
         placeholder: runAsBatchJob(definition?.containerProperties?.command),
       }).toMatchObject({
-        job: { status: 7, stdout: "compile-ran\nreader-ran\n" },
+        // The upload step finds no artifact.
+        job: { status: 1, stdout: "compile-ran\nNO_ARTIFACT_FOUND\n" },
         placeholder: { status: 0, stdout: "chicmoz-compiler-placeholder\n" },
       });
     }, 60_000);
 
-    it("gives the reader its nonce and keeps it out of the compile step's environment", async () => {
+    it("keeps the upload URL out of the compile step's environment and hands it to the upload step", async () => {
       stubBatch();
-      const backend = createAwsBatchBackend();
+      const backend = batchBackend();
       await backend.init();
-      const state = { ...jobState(), readerNonce: nonce() };
+      const state = jobState();
 
+      // `env` runs as a process the compile starts; the shell's own line
+      // shows the upload step's variable is set.
       await backend.launch(
         state,
-        {
-          compileScript: "env",
-          readerScript: 'echo "reader:$READER_NONCE"; env',
-        },
+        'env && echo "upload:${result_upload_url:+set}" && mkdir -p /output/artifact && echo {} > /output/artifact/artifact.json',
         running,
       );
 
       const [submit] = sentInputs<SubmitJobCommandInput>(
         "SubmitJobCommand",
       ).filter((input) => input.jobName === state.backendJobName);
+      const url = uploadUrlOf(submit);
       const job = runAsBatchJob(
         [
           ...(submit?.containerOverrides?.environment ?? []).flatMap(
@@ -1482,22 +1948,26 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
         ],
         true,
       );
-      expect(job.status, job.stderr).toBe(0);
-      const [compileEnvironment, readerOutput = ""] =
-        job.stdout.split("reader:");
+      // With no network, the upload fails.
+      expect(job.status, job.stderr).toBe(RESULT_UPLOAD_EXIT_CODE);
+      const [compileEnvironment, uploadOutput = ""] =
+        job.stdout.split("upload:");
       expect(compileEnvironment).toContain(`GIT_URL=${githubUrl}`);
-      expect(compileEnvironment).not.toContain(state.readerNonce);
-      // The reader's shell expands it; the reader's own commands do not inherit it.
-      const [readerLine, ...readerEnvironment] = readerOutput.split("\n");
-      expect(readerLine).toBe(state.readerNonce);
-      expect(readerEnvironment.join("\n")).toContain(`GIT_URL=${githubUrl}`);
-      expect(readerEnvironment.join("\n")).not.toContain(state.readerNonce);
+      expect(compileEnvironment).not.toContain("RESULT_UPLOAD_URL");
+      expect(uploadOutput.split("\n").slice(0, 2)).toEqual([
+        "set",
+        "===STAGE:RESULT_UPLOAD===",
+      ]);
+      expect(`${job.stdout}${job.stderr}`).not.toContain(url.hostname);
+      expect(`${job.stdout}${job.stderr}`).not.toContain(
+        url.searchParams.get("X-Amz-Signature"),
+      );
     }, 60_000);
   },
 );
 
-// The default k8s reader image, and the stand-in for the compiler image the
-// Batch reader runs in.
+// The default k8s reader image, and a Debian one, whose gzip, base64 and
+// sha256sum are GNU's rather than BusyBox's.
 const READER_IMAGES = [
   "alpine:3.19@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1",
   STAND_IN_BASE_IMAGE,
@@ -1606,15 +2076,17 @@ describe.skipIf(!compilerImage)(
       ),
     );
     const committedArtifact = "target/explorer_showcase-ExplorerShowcase.json";
-    // The job clones this volume's repository instead of GitHub.
+    // The job clones this volume's repository instead of GitHub, and leaves
+    // its artifact in the other.
     const source = `chicmoz-compile-source-${randomUUID()}`;
+    const output = `chicmoz-compile-output-${randomUUID()}`;
     const containers: string[] = [];
 
     afterAll(() => {
       if (containers.length > 0) {
         docker(["rm", "--force", ...containers]);
       }
-      docker(["volume", "rm", "--force", source]);
+      docker(["volume", "rm", "--force", source, output]);
     });
 
     const runOffline = (args: string[], timeout?: number) => {
@@ -1641,7 +2113,7 @@ describe.skipIf(!compilerImage)(
       const seededCommit = seeded.stdout.trim().split("\n").at(-1);
 
       stubBatch();
-      const backend = createAwsBatchBackend();
+      const backend = batchBackend();
       await backend.init();
       const state: JobState = {
         ...jobState(),
@@ -1650,16 +2122,8 @@ describe.skipIf(!compilerImage)(
         subPath: undefined,
         commitHash: seededCommit,
         compilerImage,
-        readerNonce: nonce(),
       };
-      await backend.launch(
-        state,
-        {
-          compileScript: buildCompileScript(state.subPath),
-          readerScript: buildReaderScript(),
-        },
-        running,
-      );
+      await backend.launch(state, buildCompileScript(state.subPath), running);
       const [submit] = sentInputs<SubmitJobCommandInput>(
         "SubmitJobCommand",
       ).filter((input) => input.jobName === state.backendJobName);
@@ -1668,6 +2132,8 @@ describe.skipIf(!compilerImage)(
         [
           "--volume",
           `${source}:/source:ro`,
+          "--volume",
+          `${output}:/output`,
           ...(submit?.containerOverrides?.environment ?? []).flatMap(
             ({ name = "", value = "" }) => ["--env", `${name}=${value}`],
           ),
@@ -1676,15 +2142,24 @@ describe.skipIf(!compilerImage)(
         ],
         600_000,
       );
+      // The compile succeeded; with no network, the upload did not.
       expect(
         job.status,
         `${job.stdout.slice(-4000)}\n${job.stderr.slice(-4000)}`,
-      ).toBe(0);
+      ).toBe(RESULT_UPLOAD_EXIT_CODE);
+      expect(job.stdout).toContain("===STAGE:RESULT_UPLOAD===");
+      const handoff = runOffline([
+        "--volume",
+        `${output}:/output:ro`,
+        compilerImage,
+        "cat /output/artifact/artifact.json",
+      ]);
+      expect(handoff.status, handoff.stderr).toBe(0);
 
       // Keys derived from the wrong CRS points would differ from the committed ones.
-      const compiled = JSON.parse(
-        parseArtifactLog(job.stdout, state.readerNonce ?? "").toString("utf8"),
-      ) as Artifact & { chicmozSeeded?: boolean };
+      const compiled = JSON.parse(handoff.stdout) as Artifact & {
+        chicmozSeeded?: boolean;
+      };
       expect(compiled.chicmozSeeded).toBeUndefined();
       const committed = readFileSync(
         `${contract}/${committedArtifact}`,
@@ -1696,3 +2171,222 @@ describe.skipIf(!compilerImage)(
     }, 660_000);
   },
 );
+
+type Run = { status: number | null; stdout: string; stderr: string };
+
+/** Runs `command` without blocking this process, so an HTTP fixture in it can answer. */
+const runAsync = (
+  command: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+): Promise<Run> =>
+  new Promise((resolve, reject) => {
+    const child = spawn(command, args, { env });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on("error", reject);
+    child.on("close", (status) => resolve({ status, stdout, stderr }));
+  });
+
+// Standalone on a staged artifact, so it runs on any compiler image tag.
+describe("result upload step against an HTTP fixture", () => {
+  const artifact = readFileSync(
+    fileURLToPath(
+      new URL(
+        "../../../event-cannon/src/contract-projects/ExplorerShowcase/target/explorer_showcase-ExplorerShowcase.json",
+        import.meta.url,
+      ),
+    ),
+  );
+  const staged = mkdtempSync(join(tmpdir(), "upload-output-"));
+  const linkedFile = mkdtempSync(join(tmpdir(), "upload-output-"));
+  const linkedDir = mkdtempSync(join(tmpdir(), "upload-output-"));
+  const received: { method?: string; url?: string; body: Buffer }[] = [];
+  let reply = 200;
+  const server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      received.push({
+        method: request.method,
+        url: request.url,
+        body: Buffer.concat(chunks),
+      });
+      response.writeHead(
+        reply,
+        reply === 307 ? { location: "/redirected" } : {},
+      );
+      response.end();
+    });
+  });
+  let origin = "";
+  let refusedOrigin = "";
+  const containers: string[] = [];
+  // The path and query stand in for a presigned URL's.
+  const UPLOAD_PATH = `/sandbox/compile-job/${commitHash}.json`;
+  const UPLOAD_QUERY = `?X-Amz-Signature=${"5".repeat(64)}`;
+
+  beforeAll(async () => {
+    mkdirSync(join(staged, "artifact"));
+    writeFileSync(join(staged, "artifact", "artifact.json"), artifact);
+    mkdirSync(join(linkedFile, "artifact"));
+    writeFileSync(join(linkedFile, "elsewhere.json"), "{}");
+    symlinkSync(
+      "../elsewhere.json",
+      join(linkedFile, "artifact", "artifact.json"),
+    );
+    mkdirSync(join(linkedDir, "elsewhere"));
+    writeFileSync(join(linkedDir, "elsewhere", "artifact.json"), "{}");
+    symlinkSync("elsewhere", join(linkedDir, "artifact"));
+    // A port that was just free, so nothing listens on it.
+    const closed = createServer();
+    await new Promise<void>((resolve) =>
+      closed.listen(0, "127.0.0.1", resolve),
+    );
+    refusedOrigin = `http://127.0.0.1:${(closed.address() as AddressInfo).port}`;
+    await new Promise((resolve) => closed.close(resolve));
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    if (containers.length > 0) {
+      docker(["rm", "--force", ...containers]);
+    }
+    await new Promise((resolve) => server.close(resolve));
+    for (const dir of [staged, linkedFile, linkedDir]) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  const script = (outputDir: string) =>
+    `set -e\nresult_upload_url="$RESULT_UPLOAD_URL"\nunset RESULT_UPLOAD_URL\n${buildUploadStep().replaceAll("/output", outputDir)}`;
+
+  const runners = [
+    [
+      "the host's shell",
+      process.platform !== "linux",
+      (outputDir: string, url: string) =>
+        runAsync("/bin/sh", ["-c", script(outputDir)], {
+          ...process.env,
+          RESULT_UPLOAD_URL: url,
+        }),
+    ],
+    [
+      "the compiler image",
+      !compilerImage,
+      (outputDir: string, url: string) => {
+        const name = `chicmoz-upload-test-${randomUUID()}`;
+        containers.push(name);
+        // `--env NAME` passes the URL from this environment, not the command line.
+        return runAsync(
+          "docker",
+          [
+            "run",
+            "--rm",
+            "--name",
+            name,
+            "--network",
+            "host",
+            "--env",
+            "RESULT_UPLOAD_URL",
+            "--volume",
+            `${outputDir}:/output:ro`,
+            "--entrypoint",
+            "/bin/sh",
+            compilerImage,
+            "-c",
+            script("/output"),
+          ],
+          { ...process.env, RESULT_UPLOAD_URL: url },
+        );
+      },
+    ],
+  ] as const;
+
+  for (const [where, skip, run] of runners) {
+    describe.skipIf(skip)(`in ${where}`, () => {
+      const upload = async (
+        outputDir: string,
+        url = `${origin}${UPLOAD_PATH}${UPLOAD_QUERY}`,
+      ) => {
+        received.length = 0;
+        const result = await run(outputDir, url);
+        for (const part of ["127.0.0.1", UPLOAD_PATH, UPLOAD_QUERY]) {
+          expect(`${result.stdout}${result.stderr}`).not.toContain(part);
+        }
+        return result;
+      };
+
+      it("stores the staged artifact's exact bytes on a 200 and exits 0", async () => {
+        reply = 200;
+
+        const result = await upload(staged);
+
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toBe("===STAGE:RESULT_UPLOAD===\n");
+        expect(received).toHaveLength(1);
+        expect(received[0]).toMatchObject({
+          method: "PUT",
+          url: `${UPLOAD_PATH}${UPLOAD_QUERY}`,
+        });
+        expect(received[0]?.body.equals(artifact)).toBe(true);
+      }, 120_000);
+
+      it.each([307, 403])(
+        "exits 75 on a %i, following no redirect",
+        async (status) => {
+          reply = status;
+
+          const result = await upload(staged);
+
+          expect(result.status, result.stderr).toBe(RESULT_UPLOAD_EXIT_CODE);
+          expect(result.stdout).toBe(
+            `===STAGE:RESULT_UPLOAD===\nResult upload failed: HTTP ${status} (curl exit 0)\n`,
+          );
+          expect(received.map(({ url }) => url)).toEqual([
+            `${UPLOAD_PATH}${UPLOAD_QUERY}`,
+          ]);
+        },
+        120_000,
+      );
+
+      it("exits 75 when the connection is refused", async () => {
+        const result = await upload(
+          staged,
+          `${refusedOrigin}${UPLOAD_PATH}${UPLOAD_QUERY}`,
+        );
+
+        expect(result.status, result.stderr).toBe(RESULT_UPLOAD_EXIT_CODE);
+        expect(result.stdout).toBe(
+          "===STAGE:RESULT_UPLOAD===\nResult upload failed: HTTP 000 (curl exit 7)\n",
+        );
+      }, 120_000);
+
+      it.each([
+        ["a linked artifact", linkedFile],
+        ["a linked /output/artifact", linkedDir],
+      ])(
+        "refuses %s before the upload stage",
+        async (_, outputDir) => {
+          reply = 200;
+
+          const result = await upload(outputDir);
+
+          expect(result.status).toBe(1);
+          expect(result.stdout).toBe("NO_ARTIFACT_FOUND\n");
+          expect(received).toEqual([]);
+        },
+        120_000,
+      );
+    });
+  }
+});

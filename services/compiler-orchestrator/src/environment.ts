@@ -103,12 +103,19 @@ export const AWS_BATCH_LOG_GROUP = z
   .default("/chicmoz/compiler")
   .parse(process.env.AWS_BATCH_LOG_GROUP);
 
+// Where Batch jobs upload their artifact, each through a presigned URL for its
+// own key. Never logged: the name holds the account id.
+export const AWS_BATCH_OUTPUT_BUCKET = z
+  .string()
+  .default("")
+  .parse(process.env.AWS_BATCH_OUTPUT_BUCKET);
+
 export const SERVICE_NAME = "compiler-orchestrator";
 
 export const getConfigStr = () => `COMPILER ORCHESTRATOR
 L2_NETWORK_ID:                ${L2_NETWORK_ID}
 COMPILER_IMAGE:               ${COMPILER_IMAGE}
-K8S_NAMESPACE:                ${K8S_NAMESPACE}\nEXECUTION_BACKEND:            ${EXECUTION_BACKEND}\nAWS_BATCH_JOB_QUEUE:          ${AWS_BATCH_JOB_QUEUE || "(unset)"}
+K8S_NAMESPACE:                ${K8S_NAMESPACE}\nEXECUTION_BACKEND:            ${EXECUTION_BACKEND}\nAWS_BATCH_JOB_QUEUE:          ${AWS_BATCH_JOB_QUEUE || "(unset)"}\nAWS_BATCH_OUTPUT_BUCKET:      ${AWS_BATCH_OUTPUT_BUCKET ? "(set)" : "(unset)"}
 MAX_CONCURRENT_JOBS:          ${MAX_CONCURRENT_JOBS}
 JOB_TIMEOUT_SECONDS:          ${JOB_TIMEOUT_SECONDS}
 JOB_POLL_INTERVAL_MS:         ${JOB_POLL_INTERVAL_MS}

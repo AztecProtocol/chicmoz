@@ -1,6 +1,3 @@
-import { READER_NONCE_ENV } from "./backend.js";
-import { OUTPUT_LINE_LENGTH } from "./job-output.js";
-
 /**
  * Shell, run in the compile directory: sets COMPILE_DIR and WORKSPACE_ROOT to
  * real paths (WORKSPACE_ROOT: the outermost ancestor up to `repoRoot` whose
@@ -31,8 +28,8 @@ export const buildOutputCleanup = (repoRoot: string): string =>
     `rm -f "$OUTPUT_DIRS_LIST"`,
   ].join(" && ");
 
-// The one file the reader returns as the artifact.
-const ARTIFACT_FILE = "/output/artifact/artifact.json";
+/** The one file a job delivers as its artifact. */
+export const ARTIFACT_FILE = "/output/artifact/artifact.json";
 
 // Only the output directories of the compile directory and of the detected
 // workspace root, both emptied by buildOutputCleanup.
@@ -100,31 +97,4 @@ export const buildCompileScript = (subPath?: string): string => {
     `rm -f "$ARTIFACT_MARKER_FILE"`,
     `echo "Done."`,
   ].join(" && ");
-};
-
-// The artifact, gzipped, in base64 lines of OUTPUT_LINE_LENGTH: no log path
-// splits or rewrites a line that short, whatever the file's own lines and
-// bytes. The check follows: the artifact's sha256, which tells a complete read
-// of the job's log from one missing lines (a log store can serve a batch of a
-// stream's events after later ones), and its size, so a read that lost or
-// repeated lines is never judged too large. Each marker line carries the job's
-// nonce, read from the shell variable READER_NONCE_ENV names, exported or not.
-// POSIX and BusyBox only: the k8s reader runs on Alpine.
-export const buildReaderScript = (): string => {
-  const marker = (name: string) => `echo "===${name}:$${READER_NONCE_ENV}==="`;
-  return `set -e
-ARTIFACT_FILE=${ARTIFACT_FILE}
-if [ -L /output ] || [ -L /output/artifact ] || [ -L "$ARTIFACT_FILE" ] || [ ! -f "$ARTIFACT_FILE" ]; then echo "NO_ARTIFACT_FOUND"; exit 1; fi
-WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT
-gzip -c < "$ARTIFACT_FILE" > "$WORK/artifact.gz"
-ARTIFACT_SHA256=$(sha256sum "$ARTIFACT_FILE")
-ARTIFACT_SIZE=$(($(wc -c < "$ARTIFACT_FILE")))
-${marker("ARTIFACT_GZIP_BASE64_START")}
-base64 -w ${OUTPUT_LINE_LENGTH} "$WORK/artifact.gz"
-${marker("ARTIFACT_GZIP_BASE64_END")}
-${marker("READER_CHECK_START")}
-echo "artifact \${ARTIFACT_SHA256%% *} $ARTIFACT_SIZE"
-${marker("READER_CHECK_END")}
-`;
 };

@@ -19,14 +19,13 @@ export type JobState = {
   /** Set by recovery on a job that had already finished: how and when the backend recorded its end. */
   finished?: { status: "succeeded" | "failed"; at: Date };
   /**
-   * Drawn for each launch and given to the reader alone: each of the reader's
-   * marker lines carries it, and only lines carrying it are read as markers.
-   * Absent on a job an earlier version launched: it is failed as internal.
+   * Drawn for each launch. On a backend whose artifact travels in a reader's
+   * log, only the reader gets it; each of its marker lines carries it, and only
+   * lines carrying it are read as markers.
    */
   readerNonce?: string;
 };
 
-export const READER_NONCE_ENV = "READER_NONCE";
 export const GIT_COMMIT_ENV = "GIT_COMMIT";
 export const SUB_PATH_ENV = "SUB_PATH";
 
@@ -37,11 +36,6 @@ export const valueOf = (
   environment.find((variable) => variable.name === name && variable.value)
     ?.value;
 
-export type JobScripts = {
-  compileScript: string;
-  readerScript: string;
-};
-
 export type JobLogs = {
   compileLog?: string;
   readerLog?: string;
@@ -49,22 +43,20 @@ export type JobLogs = {
   diagnostics?: string;
   /** The backend's structured record says a container of the job was killed for memory. */
   outOfMemory?: boolean;
-  /** When the backend recorded the job's end. */
-  finishedAt?: Date;
-  /** A container's log passed MAX_JOB_LOG_BYTES; only its start was read. */
-  overLimit?: boolean;
+  /** The container's exit code from the backend's job status, never from the log. */
+  exitCode?: number;
 };
 
-/**
- * The most of one container's log a backend reads: one read's memory stays
- * bounded, and a result this large would not fit a message on the bus.
- */
+/** The most of one container's log a backend reads, so one read's memory stays bounded. */
 export const MAX_JOB_LOG_BYTES = 16 * 1024 * 1024;
 
+/** The most a success carries, artifact and listed sources together. */
+export const MAX_JOB_OUTPUT_BYTES = 16 * 1024 * 1024;
+
 /**
- * Where compile jobs execute. The job manager owns input resolution, output
- * parsing, and result publishing; a backend only launches sandboxed compile
- * jobs and reports their status and raw logs back.
+ * Where compile jobs execute. The job manager owns input resolution, source
+ * listing and result publishing; a backend launches sandboxed compile jobs
+ * and reports their status, artifact and logs back.
  */
 export interface CompileBackend {
   readonly name: string;
@@ -78,15 +70,18 @@ export interface CompileBackend {
    */
   launch(
     state: JobState,
-    scripts: JobScripts,
+    compileScript: string,
     signal: AbortSignal,
   ): Promise<void>;
   checkStatus(state: JobState): Promise<"running" | "succeeded" | "failed">;
   /**
-   * Raw logs after the job reached a terminal state. On success, readerLog
-   * holds the reader's printed artifact, its markers carrying the job's
-   * readerNonce.
+   * The artifact a succeeded job delivered, byte for byte; never read from
+   * what the compile printed. Throws JobOutputMissing when there is none, and
+   * JobOutputTooLarge past MAX_JOB_OUTPUT_BYTES before reading it. Once
+   * `signal` aborts, it rejects and holds nothing it read.
    */
+  fetchArtifact(state: JobState, signal: AbortSignal): Promise<Buffer>;
+  /** Logs and status of a failed job, for its failure stage and public output. */
   readLogs(state: JobState): Promise<JobLogs>;
   /** Human-readable failure reason; the literal "timeout" on deadline kills. */
   getFailureReason(state: JobState): Promise<string>;

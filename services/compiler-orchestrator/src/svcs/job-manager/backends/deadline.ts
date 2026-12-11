@@ -5,27 +5,38 @@ export const LOG_READ_DEADLINE_MS = 2 * 60_000;
 export class DeadlinePassed extends Error {}
 
 /**
- * Runs `read` with a signal that aborts after `ms`, and rejects with
- * DeadlinePassed then even if `read` has not settled: the AWS SDK awaits
- * credentials without the signal, and the Kubernetes client takes none.
+ * Runs `read` with a signal that aborts after `ms` or when `signal` does, and
+ * rejects then even if `read` has not settled: the AWS SDK awaits credentials
+ * without the signal, and the Kubernetes client takes none.
  */
 export const withDeadline = async <T>(
   ms: number,
   what: string,
   read: (abortSignal: AbortSignal) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T> => {
+  signal?.throwIfAborted();
   const deadline = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
   const passed = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       reject(new DeadlinePassed(`${what} took over ${ms} ms`));
       deadline.abort();
     }, ms);
+    onAbort = () => {
+      reject(signal?.reason);
+      deadline.abort();
+    };
+    signal?.addEventListener("abort", onAbort);
   });
   try {
     // The race also observes a late rejection of a read it cut off.
     return await Promise.race([read(deadline.signal), passed]);
   } finally {
     clearTimeout(timer);
+    if (onAbort) {
+      signal?.removeEventListener("abort", onAbort);
+    }
   }
 };
