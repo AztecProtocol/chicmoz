@@ -2,6 +2,9 @@
 // and every page): bounded in time, so the log turn passes to the next job.
 export const LOG_READ_DEADLINE_MS = 2 * 60_000;
 
+// One request on either backend that reads a job's status or record.
+export const REQUEST_DEADLINE_MS = 30_000;
+
 export class DeadlinePassed extends Error {}
 
 /**

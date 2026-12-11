@@ -1062,6 +1062,80 @@ describe("compile request handler", () => {
   });
 });
 
+describe("a job whose status cannot be read", () => {
+  it("stays active and publishes its result once a read finds it, reading no failure for it", async () => {
+    // What a failure would publish: the stage a running job's log reached.
+    mocks.backend.getFailureReason.mockResolvedValue("unknown failure");
+    mocks.backend.readLogs.mockResolvedValue({ compileLog: COMPILE_LOG });
+    const handler = await subscribedHandler();
+    const event = request();
+    await handler.cb(event, noHeartbeat);
+    mocks.backend.checkStatus
+      .mockResolvedValueOnce("unknown")
+      .mockResolvedValueOnce("unknown")
+      .mockResolvedValue("succeeded");
+
+    jobManager?.startJobPoller();
+    await vi.advanceTimersByTimeAsync(2 * POLL_INTERVAL_MS);
+    expect(publishedResults()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    await vi.waitFor(() => expect(mocks.publishMessage).toHaveBeenCalled());
+
+    expect(publishedResults()).toEqual([
+      expect.objectContaining({ jobId: event.jobId, status: "success" }),
+    ]);
+    expect(mocks.backend.getFailureReason).not.toHaveBeenCalled();
+    expect(mocks.backend.readLogs).not.toHaveBeenCalled();
+  });
+
+  it("fails it as internal once no read has found it for the limit in a row, reading nothing of it, and polls it no more", async () => {
+    const handler = await subscribedHandler();
+    const event = request();
+    await handler.cb(event, noHeartbeat);
+    let status = "unknown";
+    mocks.backend.checkStatus.mockImplementation(() => Promise.resolve(status));
+    vi.useRealTimers();
+    vi.useFakeTimers({
+      toFake: ["setInterval", "clearInterval", "Date"],
+    });
+    const limit = jobManager?.STATUS_UNKNOWN_LIMIT_MS ?? 0;
+    jobManager?.startJobPoller();
+
+    // Unknown from the first poll to the limit's, short of it by one poll; a
+    // read that finds the job starts the count again.
+    await vi.advanceTimersByTimeAsync(limit);
+    status = "running";
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    status = "unknown";
+    await vi.advanceTimersByTimeAsync(limit);
+    expect(publishedResults()).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(publishedResults()).toEqual([
+      expect.objectContaining({
+        jobId: event.jobId,
+        status: "compilation_failed",
+        failureStage: "INTERNAL",
+        compileOutput: `The compile job failed because of an internal error (job id ${event.jobId}). Please try again later.`,
+      }),
+    ]);
+    expect(loggedLines()).toContainEqual(
+      expect.stringContaining(
+        `Failing jobId=${event.jobId} as internal: no read of its status succeeded since`,
+      ),
+    );
+    expect(mocks.backend.getFailureReason).not.toHaveBeenCalled();
+    expect(mocks.backend.readLogs).not.toHaveBeenCalled();
+    expect(mocks.backend.fetchArtifact).not.toHaveBeenCalled();
+
+    const reads = mocks.backend.checkStatus.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    expect(mocks.backend.checkStatus).toHaveBeenCalledTimes(reads);
+    expect(publishedResults()).toHaveLength(1);
+  });
+});
+
 describe("job completion", () => {
   it("publishes the fetched artifact, the resolved commit and the git listing, and reads no log, whatever the logs hold", async () => {
     const other = readerOutput(Buffer.from('{"other":true}\n'));

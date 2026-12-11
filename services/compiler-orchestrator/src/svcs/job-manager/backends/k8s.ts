@@ -16,6 +16,7 @@ import {
   READER_POD_IMAGE,
 } from "../../../environment.js";
 import {
+  type CheckedJobStatus,
   type CompileBackend,
   GIT_COMMIT_ENV,
   type JobLogs,
@@ -26,7 +27,11 @@ import {
 } from "../backend.js";
 import { JobOutputMissing, JobOutputTooLarge } from "../job-output.js";
 import { jobName } from "../naming.js";
-import { LOG_READ_DEADLINE_MS, withDeadline } from "./deadline.js";
+import {
+  LOG_READ_DEADLINE_MS,
+  REQUEST_DEADLINE_MS,
+  withDeadline,
+} from "./deadline.js";
 import {
   READER_NONCE_ENV,
   buildReaderScript,
@@ -389,31 +394,35 @@ const getPodFailureDiagnostics = async (
   };
 };
 
-const checkJobStatus = async (
-  state: JobState,
-): Promise<"running" | "succeeded" | "failed"> => {
+const checkJobStatus = async (state: JobState): Promise<CheckedJobStatus> => {
+  let job: k8s.V1Job;
   try {
-    const job = await batchApi.readNamespacedJob({
-      name: state.backendJobName,
-      namespace: K8S_NAMESPACE,
-    });
-
-    const conditions = job.status?.conditions ?? [];
-    for (const cond of conditions) {
-      if (cond.type === "Complete" && cond.status === "True") {
-        return "succeeded";
-      }
-      if (cond.type === "Failed" && cond.status === "True") {
-        return "failed";
-      }
-    }
-    return "running";
-  } catch (e) {
-    logger.error(
-      `Error checking job status for ${state.backendJobName}: ${(e as Error).message}`,
+    job = await withDeadline(
+      REQUEST_DEADLINE_MS,
+      `Kubernetes status read for jobId=${state.jobId}`,
+      () =>
+        batchApi.readNamespacedJob({
+          name: state.backendJobName,
+          namespace: K8S_NAMESPACE,
+        }),
     );
-    return "failed";
+  } catch (e) {
+    logger.warn(
+      `Kubernetes status read for jobId=${state.jobId} failed (${(e as Error).message}); asking again at the next poll`,
+    );
+    return "unknown";
   }
+
+  const conditions = job.status?.conditions ?? [];
+  for (const cond of conditions) {
+    if (cond.type === "Complete" && cond.status === "True") {
+      return "succeeded";
+    }
+    if (cond.type === "Failed" && cond.status === "True") {
+      return "failed";
+    }
+  }
+  return "running";
 };
 
 const getJobFailureReason = async (state: JobState): Promise<string> => {

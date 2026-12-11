@@ -53,6 +53,13 @@ export type JobLogs = {
   platformStopped?: boolean;
 };
 
+/**
+ * A job's status as one read of its backend found it. "unknown" when the read
+ * failed or the backend did not describe the job: the job may still be
+ * running, and may still succeed.
+ */
+export type CheckedJobStatus = "running" | "succeeded" | "failed" | "unknown";
+
 /** The most of one container's log a backend reads, so one read's memory stays bounded. */
 export const MAX_JOB_LOG_BYTES = 16 * 1024 * 1024;
 
@@ -79,7 +86,12 @@ export interface CompileBackend {
     compileScript: string,
     signal: AbortSignal,
   ): Promise<void>;
-  checkStatus(state: JobState): Promise<"running" | "succeeded" | "failed">;
+  /**
+   * Never rejects, and settles within a bounded time. "failed" means the
+   * backend recorded the job's failure, or holds nothing to identify the job
+   * by; a read that fails or finds nothing is "unknown".
+   */
+  checkStatus(state: JobState): Promise<CheckedJobStatus>;
   /**
    * The artifact a succeeded job delivered, byte for byte; never read from
    * what the compile printed. Throws JobOutputMissing when there is none, and
