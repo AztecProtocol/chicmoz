@@ -7,6 +7,7 @@ import {
   SubmitJobCommand,
   type JobDetail,
   type JobStatus,
+  type RetryStrategy,
 } from "@aws-sdk/client-batch";
 import {
   CloudWatchLogsClient,
@@ -67,13 +68,6 @@ const TAG_AZTEC_VERSION = "chicmoz-aztec-version";
 const TAG_COMPILER_IMAGE = "chicmoz-compiler-image";
 const NETWORK_TAG_VALUE = L2_NETWORK_ID.toLowerCase();
 
-const ACTIVE_JOB_STATUSES: JobStatus[] = [
-  "SUBMITTED",
-  "PENDING",
-  "RUNNABLE",
-  "STARTING",
-  "RUNNING",
-];
 const FINISHED_JOB_STATUSES: JobStatus[] = ["SUCCEEDED", "FAILED"];
 
 // The SDK's handler timeouts do not bound a response body, so each read has
@@ -84,10 +78,16 @@ export const REQUEST_DEADLINE_MS = 30_000;
 
 type BatchJobHandle = {
   batchJobId: string;
+  /** How far along the job was in the latest description recorded: the attempts it listed, and whether it had finished. */
+  attempts?: number;
+  finished?: boolean;
+  // The fields below describe the attempt that description's job was on.
   logStreamName?: string;
   statusReason?: string;
+  attemptStatusReason?: string;
   containerReason?: string;
   exitCode?: number;
+  platformStopped?: boolean;
 };
 
 let batchClient: BatchClient;
@@ -200,6 +200,7 @@ const ensureJobDefinition = async (
       jobDefinitionName: definitionName,
       type: "container",
       platformCapabilities: ["FARGATE"],
+      // Every SubmitJob sends RETRY_STRATEGY, which overrides this.
       retryStrategy: { attempts: 1 },
       containerProperties: {
         image: compilerImage,
@@ -232,6 +233,9 @@ const ensureJobDefinition = async (
 
 const RESULT_UPLOAD_URL_ENV = "RESULT_UPLOAD_URL";
 
+/** The exit code of the job's script when the compile fails or leaves no artifact. */
+const COMPILE_FAILURE_EXIT_CODE = 1;
+
 /**
  * Shell that PUTs the artifact file to the URL in `$result_upload_url` and
  * exits RESULT_UPLOAD_EXIT_CODE unless S3 answered 200. It prints no URL, host
@@ -239,7 +243,7 @@ const RESULT_UPLOAD_URL_ENV = "RESULT_UPLOAD_URL";
  */
 export const buildUploadStep = (): string =>
   [
-    `if [ -L /output ] || [ -L /output/artifact ] || [ -L ${ARTIFACT_FILE} ] || [ ! -f ${ARTIFACT_FILE} ]; then echo "NO_ARTIFACT_FOUND"; exit 1; fi`,
+    `if [ -L /output ] || [ -L /output/artifact ] || [ -L ${ARTIFACT_FILE} ] || [ ! -f ${ARTIFACT_FILE} ]; then echo "NO_ARTIFACT_FOUND"; exit ${COMPILE_FAILURE_EXIT_CODE}; fi`,
     `echo "===STAGE:RESULT_UPLOAD==="`,
     // -q first, so no .curlrc applies; `|| rc=$?` keeps set -e from exiting
     // before the check; no redirect is followed, so a 3xx fails.
@@ -258,9 +262,81 @@ const buildCombinedScript = (compileScript: string): string =>
     // The k8s backend provides /output as a volume; on Fargate the compile
     // and the upload share one container filesystem instead.
     "mkdir -p /output /workspace",
-    `${compileScript} || exit 1`,
+    `${compileScript} || exit ${COMPILE_FAILURE_EXIT_CODE}`,
     buildUploadStep(),
   ].join("\n");
+
+/** Attempts per job: a platform stop gets one retry. */
+export const BATCH_JOB_ATTEMPTS = 2;
+
+/**
+ * The stop reasons Fargate gives a task it stopped itself, as Batch's status
+ * reason globs: a Spot reclaim, whether or not the container had started, and
+ * a task retirement, which can be immediate.
+ */
+const PLATFORM_STOP_STATUS_REASONS = [
+  "Your Spot Task was interrupted*",
+  "TERMINATION",
+];
+
+/**
+ * The exit codes the job's script chooses when it fails. Its shell is PID 1,
+ * where SIGTERM has no effect: a platform stop ends it with SIGKILL (137), or
+ * before it starts with no exit code.
+ */
+const SCRIPT_FAILURE_EXIT_CODES = [
+  COMPILE_FAILURE_EXIT_CODE,
+  RESULT_UPLOAD_EXIT_CODE,
+];
+
+// Batch's documented container reason for a memory kill begins with it.
+const OUT_OF_MEMORY_REASON = "OutOfMemoryError";
+
+/** Whether `value` matches the Batch glob `pattern`: whole, or by prefix before a trailing `*`. */
+const matchesGlob = (pattern: string, value: string | undefined): boolean =>
+  value !== undefined &&
+  (pattern.endsWith("*")
+    ? value.startsWith(pattern.slice(0, -1))
+    : value === pattern);
+
+/**
+ * Whether the platform stopped an attempt that ended with `statusReasons`,
+ * `exitCode` and container reason `containerReason`, rather than its script or
+ * a memory kill ending it.
+ */
+const stoppedByPlatform = (
+  statusReasons: (string | undefined)[],
+  exitCode: number | undefined,
+  containerReason: string | undefined,
+): boolean =>
+  PLATFORM_STOP_STATUS_REASONS.some((pattern) =>
+    statusReasons.some((reason) => matchesGlob(pattern, reason)),
+  ) &&
+  (exitCode === undefined || !SCRIPT_FAILURE_EXIT_CODES.includes(exitCode)) &&
+  !containerReason?.startsWith(OUT_OF_MEMORY_REASON);
+
+/**
+ * Retries an attempt only when the platform stopped it and its script did not
+ * end it first: an attempt that failed on its own exits, even one a platform
+ * stop reason is also on. Batch applies the first entry that matches, retries
+ * an attempt that matches none, and never retries a timed-out one. Its API
+ * model allows five entries.
+ */
+export const RETRY_STRATEGY: RetryStrategy = {
+  attempts: BATCH_JOB_ATTEMPTS,
+  evaluateOnExit: [
+    ...SCRIPT_FAILURE_EXIT_CODES.map((code) => ({
+      onExitCode: String(code),
+      action: "EXIT" as const,
+    })),
+    ...PLATFORM_STOP_STATUS_REASONS.map((pattern) => ({
+      onStatusReason: pattern,
+      action: "RETRY" as const,
+    })),
+    // AWS's documented entry for exiting on any other reason.
+    { onReason: "*", action: "EXIT" },
+  ],
+};
 
 /** Batch refuses a job whose containerOverrides, command and environment as
  * JSON, pass 8192 characters, and the script alone comes close. So the script
@@ -285,8 +361,9 @@ const OVERRIDES_RESERVE = 1024;
 const artifactKey = (state: JobState & { commitHash: string }): string =>
   `${NETWORK_TAG_VALUE}/${state.backendJobName}/${state.commitHash}.json`;
 
-/** Long enough for the job's queue wait, a Spot retry and its run. */
-const UPLOAD_URL_EXPIRY_SECONDS = JOB_TIMEOUT_SECONDS + 3600;
+/** Every attempt's run, with an hour for the queue waits: each attempt uploads with this one URL. */
+const UPLOAD_URL_EXPIRY_SECONDS =
+  BATCH_JOB_ATTEMPTS * JOB_TIMEOUT_SECONDS + 3600;
 
 // The parts of a presigned URL that carry its power or name its signer, whose
 // access key id resolves to the account.
@@ -362,7 +439,7 @@ const signUploadUrl = async (
       credRemainingSec ?? Infinity,
     );
     const line = `Signed the result upload of jobId=${state.jobId}: key=${key} urlLength=${url.length} credRemainingSec=${credRemainingSec ?? "none"} effectiveExpirySec=${effectiveExpirySec}`;
-    if (effectiveExpirySec < JOB_TIMEOUT_SECONDS + 600) {
+    if (effectiveExpirySec < BATCH_JOB_ATTEMPTS * JOB_TIMEOUT_SECONDS + 600) {
       logger.warn(`${line}; it may expire before the job uploads`);
     } else {
       logger.info(line);
@@ -425,6 +502,9 @@ const launch = async (
         jobName: state.backendJobName,
         jobQueue: AWS_BATCH_JOB_QUEUE,
         jobDefinition: jobDefinitionArn,
+        // On the job, not the definition: a revision already registered for
+        // the image is reused as it is.
+        retryStrategy: RETRY_STRATEGY,
         timeout: { attemptDurationSeconds: JOB_TIMEOUT_SECONDS },
         propagateTags: true,
         tags: {
@@ -562,22 +642,55 @@ const fetchArtifact = async (
   );
 };
 
-/** Updates `handle` from `job`'s description; a field the description omits keeps its earlier value. */
+/**
+ * Updates `handle` from `job`'s description. Overlapping polls can see their
+ * descriptions land out of order, so one showing the job less far along than
+ * the last recorded is dropped. A field the description omits keeps its
+ * earlier value only from a description listing as many attempts: one
+ * attempt's log stream or exit code never stands for another's.
+ */
 const recordJob = (handle: BatchJobHandle, job: JobDetail): void => {
-  const lastAttempt = job.attempts?.[job.attempts.length - 1];
+  const attempts = job.attempts ?? [];
+  const finished = job.status === "SUCCEEDED" || job.status === "FAILED";
+  if (
+    attempts.length < (handle.attempts ?? 0) ||
+    (handle.finished === true && !finished)
+  ) {
+    return;
+  }
+  if (handle.attempts !== attempts.length) {
+    handle.attempts = attempts.length;
+    handle.logStreamName = undefined;
+    handle.statusReason = undefined;
+    handle.attemptStatusReason = undefined;
+    handle.containerReason = undefined;
+    handle.exitCode = undefined;
+  }
+  handle.finished = finished;
+  const lastAttempt = attempts.at(-1);
+  // A retried job's own container fields can still hold an earlier attempt's
+  // log stream or exit code, so only its last attempt's record is read.
+  const containers =
+    attempts.length > 1
+      ? [lastAttempt?.container]
+      : [job.container, lastAttempt?.container];
   handle.logStreamName =
-    job.container?.logStreamName ??
-    lastAttempt?.container?.logStreamName ??
+    containers.find((container) => container?.logStreamName)?.logStreamName ??
     handle.logStreamName;
-  handle.statusReason = job.statusReason ?? handle.statusReason;
   handle.containerReason =
-    job.container?.reason ??
-    lastAttempt?.container?.reason ??
+    containers.find((container) => container?.reason)?.reason ??
     handle.containerReason;
   handle.exitCode =
-    job.container?.exitCode ??
-    lastAttempt?.container?.exitCode ??
-    handle.exitCode;
+    containers.find((container) => container?.exitCode !== undefined)
+      ?.exitCode ?? handle.exitCode;
+  handle.statusReason = job.statusReason ?? handle.statusReason;
+  handle.attemptStatusReason =
+    lastAttempt?.statusReason ?? handle.attemptStatusReason;
+  handle.platformStopped = stoppedByPlatform(
+    [handle.attemptStatusReason, handle.statusReason],
+    handle.exitCode,
+    handle.containerReason,
+  );
 };
 
 const describeJob = async (
@@ -721,9 +834,17 @@ const readLogStream = async (
   }
 };
 
-// Batch's documented container reason for a memory kill.
 const ranOutOfMemory = (handle?: BatchJobHandle): boolean =>
-  handle?.containerReason?.startsWith("OutOfMemoryError") === true;
+  handle?.containerReason?.startsWith(OUT_OF_MEMORY_REASON) === true;
+
+/** The job's status reason and its last attempt's, each once: either can be the one Batch filled in. */
+const statusReasonsOf = (handle?: BatchJobHandle): string[] => [
+  ...new Set(
+    [handle?.statusReason, handle?.attemptStatusReason].filter(
+      (reason): reason is string => Boolean(reason),
+    ),
+  ),
+];
 
 const readLogs = async (state: JobState): Promise<JobLogs> => {
   try {
@@ -736,8 +857,14 @@ const readLogs = async (state: JobState): Promise<JobLogs> => {
     logger.warn(
       `Failed to read Batch job logs for jobId=${state.jobId}: ${(error as Error).message}`,
     );
-    // The status a poll already read, so an upload failure keeps its stage.
-    return { exitCode: jobHandles.get(state.jobId)?.exitCode };
+    // The status a poll already read, so an upload failure or a platform stop
+    // keeps its stage and a memory kill its explanation.
+    const handle = jobHandles.get(state.jobId);
+    return {
+      exitCode: handle?.exitCode,
+      outOfMemory: ranOutOfMemory(handle),
+      platformStopped: handle?.platformStopped,
+    };
   }
 };
 
@@ -747,12 +874,24 @@ const readJobLogs = async (
 ): Promise<JobLogs> => {
   const described = await describeJob(state, abortSignal);
   const handle = described?.handle;
-  if (!handle?.logStreamName) {
-    return {
-      diagnostics: handle?.statusReason,
-      outOfMemory: ranOutOfMemory(handle),
-      exitCode: handle?.exitCode,
-    };
+  const status: JobLogs = {
+    diagnostics:
+      [
+        ...statusReasonsOf(handle),
+        handle?.containerReason,
+        handle?.exitCode !== undefined
+          ? `exitCode=${handle.exitCode}`
+          : undefined,
+      ]
+        .filter(Boolean)
+        .join("\n") || undefined,
+    outOfMemory: ranOutOfMemory(handle),
+    exitCode: handle?.exitCode,
+    platformStopped: handle?.platformStopped,
+  };
+  // A platform stop is published with fixed text, so its log goes unread.
+  if (!handle?.logStreamName || handle.platformStopped) {
+    return status;
   }
 
   const {
@@ -765,20 +904,7 @@ const readJobLogs = async (
     `Read ${events} log events in ${pages} pages for jobId=${state.jobId}${overLimit ? `, stopping at ${MAX_JOB_LOG_BYTES} bytes` : ""}`,
   );
 
-  const diagnostics = [
-    handle.statusReason,
-    handle.containerReason,
-    handle.exitCode !== undefined ? `exitCode=${handle.exitCode}` : undefined,
-  ]
-    .filter(Boolean)
-    .join("\n");
-
-  return {
-    compileLog: fullLog.trim() || undefined,
-    diagnostics: diagnostics || undefined,
-    outOfMemory: ranOutOfMemory(handle),
-    exitCode: handle.exitCode,
-  };
+  return { compileLog: fullLog.trim() || undefined, ...status };
 };
 
 const getFailureReason = async (state: JobState): Promise<string> => {
@@ -793,7 +919,7 @@ const getFailureReason = async (state: JobState): Promise<string> => {
       return "unable to read job status";
     }
 
-    const reason = [handle.statusReason, handle.containerReason]
+    const reason = [...statusReasonsOf(handle), handle.containerReason]
       .filter(Boolean)
       .join(": ");
 
@@ -810,15 +936,30 @@ const getFailureReason = async (state: JobState): Promise<string> => {
 const stoppedAtOf = (job: { stoppedAt?: number; createdAt?: number }) =>
   job.stoppedAt ?? job.createdAt ?? 0;
 
+/**
+ * Statuses in the order a job passes through them, so a job that moves on
+ * between two listings is in a later one. A retry takes a job from RUNNING back
+ * to RUNNABLE, so those listings repeat for each attempt.
+ */
+const RECOVERY_LISTING_ORDER: JobStatus[] = [
+  "SUBMITTED",
+  "PENDING",
+  ...Array.from({ length: BATCH_JOB_ATTEMPTS }, (): JobStatus[] => [
+    "RUNNABLE",
+    "STARTING",
+    "RUNNING",
+  ]).flat(),
+  ...FINISHED_JOB_STATUSES,
+];
+
 const recoverActiveJobsFromBatch = async (
   finishedSince: Date,
 ): Promise<JobState[]> => {
   logger.info("Recovering active compile jobs from AWS Batch...");
   const recoveredJobs: JobState[] = [];
 
-  // A job can change status between two listings.
   const listedIds = new Set<string>();
-  for (const jobStatus of [...ACTIVE_JOB_STATUSES, ...FINISHED_JOB_STATUSES]) {
+  for (const jobStatus of RECOVERY_LISTING_ORDER) {
     // One status that cannot be listed leaves the jobs the others found.
     try {
       let nextToken: string | undefined;

@@ -29,6 +29,7 @@ import {
   MAX_JOB_OUTPUT_BYTES,
 } from "../../src/svcs/job-manager/backend.js";
 import {
+  BATCH_JOB_ATTEMPTS,
   BATCH_OVERRIDES_LIMIT,
   REQUEST_DEADLINE_MS,
   buildUploadStep,
@@ -115,7 +116,9 @@ vi.mock("@aws-sdk/client-cloudwatch-logs", () => ({
     }
     send = mocks.logsSend;
   },
-  GetLogEventsCommand: class {},
+  GetLogEventsCommand: class {
+    constructor(readonly input: { logStreamName?: string }) {}
+  },
 }));
 
 const githubUrl = "https://github.com/example/aztec-token";
@@ -584,7 +587,7 @@ describe("job spec", () => {
       `/sandbox/${state.backendJobName}/${commitHash}.json`,
     );
     expect(url.searchParams.get("X-Amz-Expires")).toBe(
-      String(JOB_TIMEOUT_SECONDS + 3600),
+      String(BATCH_JOB_ATTEMPTS * JOB_TIMEOUT_SECONDS + 3600),
     );
     expect(
       [...url.searchParams.keys()].filter((key) => /checksum/i.test(key)),
@@ -601,7 +604,7 @@ describe("job spec", () => {
       );
     expect(signed).toMatch(
       new RegExp(
-        `: key=sandbox/${state.backendJobName}/${commitHash}\\.json urlLength=${url.href.length} credRemainingSec=21(599|600) effectiveExpirySec=${JOB_TIMEOUT_SECONDS + 3600}$`,
+        `: key=sandbox/${state.backendJobName}/${commitHash}\\.json urlLength=${url.href.length} credRemainingSec=21(599|600) effectiveExpirySec=${BATCH_JOB_ATTEMPTS * JOB_TIMEOUT_SECONDS + 3600}$`,
       ),
     );
     for (const secret of [
@@ -624,6 +627,122 @@ describe("job spec", () => {
     expect(pathsContaining(input, subPath)).toEqual([
       "containerOverrides.environment.4.value",
     ]);
+  });
+
+  it("submits every AWS Batch job with a retry strategy that retries a platform stop alone, over a definition registered with one attempt", async () => {
+    const compilerImage = `contract-compiler:${randomUUID()}`;
+    stubBatch({
+      DescribeJobDefinitionsCommand: {
+        jobDefinitions: [
+          {
+            jobDefinitionArn: "arn:registered-definition",
+            revision: 1,
+            retryStrategy: { attempts: 1 },
+            containerProperties: { image: compilerImage },
+          },
+        ],
+      },
+    });
+    const backend = batchBackend();
+    await backend.init();
+    const state = { ...jobState(), compilerImage };
+
+    await backend.launch(state, compileScript, running);
+
+    expect(
+      sentInputs<RegisterJobDefinitionCommandInput>(
+        "RegisterJobDefinitionCommand",
+      ).filter((input) => input.containerProperties?.image === compilerImage),
+    ).toEqual([]);
+    const [input] = sentInputs<SubmitJobCommandInput>(
+      "SubmitJobCommand",
+    ).filter((sent) => sent.jobName === state.backendJobName);
+    expect(input).toMatchObject({
+      jobDefinition: "arn:registered-definition",
+      retryStrategy: { attempts: 2 },
+    });
+    const entries = input.retryStrategy?.evaluateOnExit ?? [];
+    // Batch refuses a job whose entries break its API model's limits.
+    expect(entries.length).toBeLessThanOrEqual(5);
+    for (const { onStatusReason, onReason, onExitCode } of entries) {
+      for (const pattern of [onStatusReason ?? "", onReason ?? ""]) {
+        expect(pattern).toMatch(/^(?=.{0,512}$)[A-Za-z0-9.: \t]*\*?$/);
+      }
+      expect(onExitCode ?? "").toMatch(/^(?=.{0,512}$)[0-9]*\*?$/);
+    }
+
+    // Batch's documented matching: an entry applies when each condition it
+    // names matches, a trailing `*` matching a prefix; the first such entry
+    // decides, and none means a retry. Whether `*` matches a field the attempt
+    // lacks is not documented, so both readings are checked.
+    const actionFor = (
+      attempt: { statusReason?: string; reason?: string; exitCode?: number },
+      starMatchesAbsent: boolean,
+    ) => {
+      const matches = (pattern?: string, value?: string) =>
+        pattern === undefined ||
+        (value === undefined
+          ? starMatchesAbsent && pattern === "*"
+          : pattern.endsWith("*")
+            ? value.startsWith(pattern.slice(0, -1))
+            : value === pattern);
+      return (
+        entries.find(
+          (entry) =>
+            matches(entry.onStatusReason, attempt.statusReason) &&
+            matches(entry.onReason, attempt.reason) &&
+            matches(entry.onExitCode, attempt.exitCode?.toString()),
+        )?.action ?? "RETRY"
+      );
+    };
+    const reclaimed = "Your Spot Task was interrupted.";
+    const exited = "Essential container in task exited";
+    const attempts = {
+      reclaimedRunning: { statusReason: reclaimed, exitCode: 137 },
+      reclaimedBeforeStart: { statusReason: reclaimed },
+      retired: { statusReason: "TERMINATION", exitCode: 137 },
+      compileFailedAsReclaimed: { statusReason: reclaimed, exitCode: 1 },
+      uploadFailedAsReclaimed: {
+        statusReason: reclaimed,
+        exitCode: RESULT_UPLOAD_EXIT_CODE,
+      },
+      compileFailed: { statusReason: exited, exitCode: 1 },
+      uploadFailed: { statusReason: exited, exitCode: RESULT_UPLOAD_EXIT_CODE },
+      killedForMemory: {
+        statusReason: exited,
+        reason: "OutOfMemoryError: Container killed due to memory usage",
+        exitCode: 137,
+      },
+      imageMissing: {
+        statusReason: "Task failed to start",
+        reason: "CannotPullContainerError: pull access denied",
+      },
+      // The image cannot unpack the script, so no compile ran.
+      imageUnusable: { statusReason: exited, exitCode: 127 },
+    };
+    const actions = (starMatchesAbsent: boolean) =>
+      Object.fromEntries(
+        Object.entries(attempts).map(([name, attempt]) => [
+          name,
+          actionFor(attempt, starMatchesAbsent),
+        ]),
+      );
+    const expected = {
+      reclaimedRunning: "RETRY",
+      reclaimedBeforeStart: "RETRY",
+      retired: "RETRY",
+      compileFailedAsReclaimed: "EXIT",
+      uploadFailedAsReclaimed: "EXIT",
+      compileFailed: "EXIT",
+      uploadFailed: "EXIT",
+      killedForMemory: "EXIT",
+      imageMissing: "EXIT",
+      imageUnusable: "EXIT",
+    };
+    expect(actions(true)).toEqual(expected);
+    // Read strictly, any attempt with no container reason, no platform stop
+    // and no exit code of the script's own retries too, as an unusable image does.
+    expect(actions(false)).toEqual({ ...expected, imageUnusable: "RETRY" });
   });
 
   it("warns when the credentials a Batch launch signs with expire before the job could finish", async () => {
@@ -877,16 +996,11 @@ describe("memory kill", () => {
 });
 
 describe("AWS Batch logs", () => {
-  const failedJob = async () => {
+  const failedJob = async (
+    container: object = { logStreamName: "stream", exitCode: 75 },
+  ) => {
     stubBatch({
-      DescribeJobsCommand: {
-        jobs: [
-          {
-            status: "FAILED",
-            container: { logStreamName: "stream", exitCode: 75 },
-          },
-        ],
-      },
+      DescribeJobsCommand: { jobs: [{ status: "FAILED", container }] },
     });
     const backend = batchBackend();
     await backend.init();
@@ -921,17 +1035,267 @@ describe("AWS Batch logs", () => {
       diagnostics: "exitCode=75",
       outOfMemory: false,
       exitCode: 75,
+      platformStopped: false,
     });
     expect(mocks.logger.info).toHaveBeenCalledWith(
       `Read ${messages.length} log events in 3 pages for jobId=${state.jobId}`,
     );
   });
 
-  it("keeps a failed job's exit code when its log cannot be read", async () => {
+  it("keeps a failed job's exit code and memory kill when its log cannot be read", async () => {
     mocks.logsSend.mockReset().mockRejectedValue(new Error("throttled"));
-    const { backend, state } = await failedJob();
+    const { backend, state } = await failedJob({
+      logStreamName: "stream",
+      exitCode: 137,
+      reason: "OutOfMemoryError: Container killed due to memory usage",
+    });
 
-    expect(await backend.readLogs(state)).toEqual({ exitCode: 75 });
+    expect(await backend.readLogs(state)).toEqual({
+      exitCode: 137,
+      outOfMemory: true,
+      platformStopped: false,
+    });
+  });
+});
+
+describe("platform stop", () => {
+  const reclaimed = "Your Spot Task was interrupted.";
+  const exited = "Essential container in task exited";
+
+  /** A launched Batch job that Batch describes as each of `descriptions` in turn, then as the last. */
+  const describedJob = async (...descriptions: Record<string, unknown>[]) => {
+    stubBatch();
+    const answer = mocks.batchSend.getMockImplementation()!;
+    let described = 0;
+    mocks.batchSend.mockImplementation(
+      (command: { constructor: { name: string } }) =>
+        command.constructor.name === "DescribeJobsCommand"
+          ? Promise.resolve({
+              jobs: [
+                descriptions[Math.min(described++, descriptions.length - 1)],
+              ],
+            })
+          : (answer(command) as unknown),
+    );
+    mocks.logsSend.mockReset().mockResolvedValue({ events: [] });
+    const backend = batchBackend();
+    await backend.init();
+    const state = jobState();
+    await backend.launch(state, compileScript, running);
+    return { backend, state };
+  };
+
+  const readStreams = () =>
+    mocks.logsSend.mock.calls.map(
+      ([command]) =>
+        (command as { input: { logStreamName?: string } }).input.logStreamName,
+    );
+
+  it.each<{
+    ended: string;
+    job: { statusReason: string; exitCode?: number; reason?: string };
+    platformStopped: boolean;
+  }>([
+    {
+      ended: "reclaimed while it ran",
+      job: { statusReason: reclaimed, exitCode: 137 },
+      platformStopped: true,
+    },
+    {
+      ended: "reclaimed before it started",
+      job: { statusReason: reclaimed },
+      platformStopped: true,
+    },
+    {
+      ended: "retired while it ran",
+      job: { statusReason: "TERMINATION", exitCode: 137 },
+      platformStopped: true,
+    },
+    {
+      ended: "failed by its own script as it was reclaimed",
+      job: { statusReason: reclaimed, exitCode: 1 },
+      platformStopped: false,
+    },
+    {
+      ended: "killed for memory as it was reclaimed",
+      job: {
+        statusReason: reclaimed,
+        exitCode: 137,
+        reason: "OutOfMemoryError: Container killed due to memory usage",
+      },
+      platformStopped: false,
+    },
+    {
+      ended: "failed by its own script",
+      job: { statusReason: exited, exitCode: 1 },
+      platformStopped: false,
+    },
+  ])(
+    "reads a Batch job $ended as stopped by the platform: $platformStopped",
+    async ({ job: { statusReason, exitCode, reason }, platformStopped }) => {
+      const { backend, state } = await describedJob({
+        status: "FAILED",
+        statusReason,
+        container: {
+          exitCode,
+          reason,
+          logStreamName: exitCode === undefined ? undefined : "stream",
+        },
+      });
+
+      expect(await backend.readLogs(state)).toMatchObject({
+        exitCode,
+        platformStopped,
+      });
+      // A platform stop's log is not published, so not read.
+      expect(readStreams()).toEqual(
+        exitCode !== undefined && !platformStopped ? ["stream"] : [],
+      );
+    },
+  );
+
+  // Overlapping polls can see an earlier description land after a later one.
+  it.each<[string, { status: string; container?: { exitCode: number } }]>([
+    ["an earlier description of it running", { status: "RUNNING" }],
+    [
+      "a description of it finished that omits its status reason",
+      { status: "FAILED", container: { exitCode: 137 } },
+    ],
+  ])(
+    "keeps a reclaimed Batch job stopped by the platform when its log read's description is %s",
+    async (_, later) => {
+      const { backend, state } = await describedJob(
+        {
+          status: "FAILED",
+          statusReason: reclaimed,
+          container: { logStreamName: "stream", exitCode: 137 },
+        },
+        {
+          ...later,
+          container: { logStreamName: "stream", ...later.container },
+        },
+      );
+      expect(await backend.checkStatus(state)).toBe("failed");
+
+      expect(await backend.readLogs(state)).toMatchObject({
+        exitCode: 137,
+        platformStopped: true,
+      });
+    },
+  );
+
+  // Batch can leave a retried job's own container fields on an earlier attempt.
+  const firstAttempt = {
+    statusReason: reclaimed,
+    container: { logStreamName: "first-attempt", exitCode: 137 },
+  };
+  it.each([
+    {
+      ended: "failed by its own script",
+      lastAttempt: {
+        statusReason: exited,
+        container: { logStreamName: "second-attempt", exitCode: 1 },
+      },
+      expected: {
+        streams: ["second-attempt"],
+        exitCode: 1,
+        platformStopped: false,
+      },
+    },
+    {
+      ended: "reclaimed before it started",
+      lastAttempt: { statusReason: reclaimed },
+      expected: { streams: [], exitCode: undefined, platformStopped: true },
+    },
+  ])(
+    "reads a retried Batch job whose last attempt $ended by that attempt alone",
+    async ({ lastAttempt, expected }) => {
+      const { backend, state } = await describedJob(
+        { status: "RUNNING", container: firstAttempt.container },
+        {
+          status: "FAILED",
+          statusReason: lastAttempt.statusReason,
+          container: firstAttempt.container,
+          attempts: [firstAttempt, lastAttempt],
+        },
+      );
+      expect(await backend.checkStatus(state)).toBe("running");
+      expect(await backend.checkStatus(state)).toBe("failed");
+
+      const logs = await backend.readLogs(state);
+
+      expect({
+        streams: readStreams(),
+        exitCode: logs.exitCode,
+        platformStopped: logs.platformStopped,
+      }).toEqual(expected);
+    },
+  );
+
+  it("reads a retried Batch job's timeout from its last attempt's status reason when the job's own is missing", async () => {
+    const { backend, state } = await describedJob({
+      status: "FAILED",
+      container: firstAttempt.container,
+      attempts: [
+        firstAttempt,
+        {
+          statusReason: "Job attempt duration exceeded timeout",
+          container: { logStreamName: "second-attempt", exitCode: 137 },
+        },
+      ],
+    });
+
+    expect(await backend.getFailureReason(state)).toBe("timeout");
+  });
+
+  it("reads a Kubernetes pod's disruption from its listing when the pod read fails", async () => {
+    mocks.listNamespacedPod.mockResolvedValue({
+      items: [
+        {
+          metadata: { name: "compile-pod" },
+          status: {
+            conditions: [{ type: "DisruptionTarget", status: "True" }],
+          },
+        },
+      ],
+    });
+    mocks.readNamespacedPod.mockRejectedValue(new Error("socket hang up"));
+    mocks.readNamespacedPodLog.mockResolvedValue("===STAGE:COMPILE===");
+    const backend = createK8sBackend();
+    await backend.init();
+
+    expect(await backend.readLogs(jobState())).toMatchObject({
+      compileLog: "===STAGE:COMPILE===",
+      platformStopped: true,
+    });
+  });
+
+  it("reads a Kubernetes job as stopped by the platform when its pod has a disruption condition", async () => {
+    mocks.listNamespacedPod.mockResolvedValue({
+      items: [{ metadata: { name: "compile-pod" } }],
+    });
+    mocks.readNamespacedPodLog.mockResolvedValue("===STAGE:COMPILE===");
+    const backend = createK8sBackend();
+    await backend.init();
+
+    const platformStopped = [];
+    for (const conditions of [
+      [
+        {
+          type: "DisruptionTarget",
+          status: "True",
+          reason: "PreemptionByScheduler",
+        },
+      ],
+      [{ type: "Ready", status: "False" }],
+    ]) {
+      mocks.readNamespacedPod.mockResolvedValue({ status: { conditions } });
+      platformStopped.push(
+        (await backend.readLogs(jobState())).platformStopped,
+      );
+    }
+
+    expect(platformStopped).toEqual([true, false]);
   });
 });
 
@@ -984,7 +1348,10 @@ describe("job log size", () => {
     const state = jobState();
     await backend.launch(state, compileScript, running);
 
-    expect(await backend.readLogs(state)).toEqual({});
+    expect(await backend.readLogs(state)).toEqual({
+      outOfMemory: false,
+      platformStopped: false,
+    });
     expect(mocks.logsSend).toHaveBeenCalledTimes(200);
   });
 
@@ -1060,7 +1427,11 @@ describe("job log size", () => {
       try {
         expect(
           await settlesAfter(backend.readLogs(state), LOG_READ_DEADLINE_MS),
-        ).toEqual({ exitCode: 75 });
+        ).toEqual({
+          exitCode: 75,
+          outOfMemory: false,
+          platformStopped: false,
+        });
       } finally {
         vi.useRealTimers();
       }
@@ -1209,7 +1580,12 @@ describe("job log size", () => {
               : Promise.resolve("read"),
         );
       },
-      { readerLog: "read", diagnostics: "OOMKilled", outOfMemory: true },
+      {
+        readerLog: "read",
+        diagnostics: "OOMKilled",
+        outOfMemory: true,
+        platformStopped: false,
+      },
       "compiler logs",
     ],
   ] as const)(
@@ -1681,7 +2057,52 @@ describe("restart recovery", () => {
     const [recovered] = await backend.recoverActiveJobs(since);
 
     expect(recovered).toBeDefined();
-    expect(await backend.readLogs(recovered)).toEqual({ exitCode: 75 });
+    expect(await backend.readLogs(recovered)).toEqual({
+      exitCode: 75,
+      outOfMemory: false,
+      platformStopped: false,
+    });
+  });
+
+  it("recovers a Batch job that a retry takes from RUNNING back to RUNNABLE between the listings", async () => {
+    let status = "RUNNING";
+    mocks.batchSend
+      .mockReset()
+      .mockImplementation(
+        (command: {
+          constructor: { name: string };
+          input: { jobStatus?: string; jobs?: string[] };
+        }) => {
+          if (command.constructor.name === "ListJobsCommand") {
+            const listed = command.input.jobStatus === status;
+            // Reclaimed once the RUNNABLE listing has passed it by.
+            if (command.input.jobStatus === "RUNNABLE") {
+              status = "RUNNABLE";
+            }
+            return Promise.resolve({
+              jobSummaryList: listed
+                ? [{ jobId: "retried", jobName: "compile-retried" }]
+                : [],
+            });
+          }
+          return Promise.resolve({
+            jobs: (command.input.jobs ?? []).map((id) => ({
+              jobId: id,
+              jobName: `compile-${id}`,
+              status,
+              tags: { "chicmoz-job-id": id, "chicmoz-l2-network": "sandbox" },
+            })),
+          });
+        },
+      );
+    const backend = batchBackend();
+    await backend.init();
+
+    const recovered = await backend.recoverActiveJobs(since);
+
+    expect(recovered.map(({ jobId, finished }) => [jobId, finished])).toEqual([
+      ["retried", undefined],
+    ]);
   });
 
   it("recovers the Batch jobs other listings found when one status cannot be listed", async () => {
@@ -1918,6 +2339,44 @@ describe.skipIf(!dockerAvailable && process.env.GITHUB_ACTIONS !== "true")(
         job: { status: 1, stdout: "compile-ran\nNO_ARTIFACT_FOUND\n" },
         placeholder: { status: 0, stdout: "chicmoz-compiler-placeholder\n" },
       });
+    }, 60_000);
+
+    it("ends a job stopped as Fargate stops a task with SIGKILL, never with an exit code its script fails with", async () => {
+      stubBatch();
+      const backend = batchBackend();
+      await backend.init();
+      const state = jobState();
+      await backend.launch(state, "echo compile-started && sleep 60", running);
+      const [submit] = sentInputs<SubmitJobCommandInput>(
+        "SubmitJobCommand",
+      ).filter((input) => input.jobName === state.backendJobName);
+      const name = `chicmoz-batch-entrypoint-test-${randomUUID()}`;
+      containers.push(name);
+      const started = docker([
+        "run",
+        "--detach",
+        "--name",
+        name,
+        "--network",
+        "none",
+        image,
+        ...(submit?.containerOverrides?.command ?? []),
+      ]);
+      expect(started.status, started.stderr).toBe(0);
+      await vi.waitFor(
+        () =>
+          expect(docker(["logs", name]).stdout).toContain("compile-started"),
+        { timeout: 30_000, interval: 200 },
+      );
+
+      // SIGTERM to PID 1, then SIGKILL once the stop timeout passes.
+      const stopped = docker(["stop", "-t", "1", name]);
+
+      expect(stopped.status, stopped.stderr).toBe(0);
+      expect(
+        docker(["inspect", "--format", "{{.State.ExitCode}}", name]).stdout,
+      ).toBe("137\n");
+      expect(docker(["logs", name]).stdout).toBe("compile-started\n");
     }, 60_000);
 
     it("keeps the upload URL out of the compile step's environment and hands it to the upload step", async () => {

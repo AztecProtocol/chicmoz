@@ -1038,6 +1038,28 @@ describe("compile request handler", () => {
       expect(JSON.stringify(result)).not.toContain("synthetic-bucket-host");
     },
   );
+
+  it("fails a job the platform stopped as INTERNAL with the fixed text, not by the stage its log reached", async () => {
+    mocks.backend.getFailureReason.mockResolvedValue(
+      "Your Spot Task was interrupted.",
+    );
+
+    const result = await finishJob(
+      {
+        compileLog: "===STAGE:CLONE===\nCloning repository...",
+        exitCode: 137,
+        platformStopped: true,
+      },
+      "failed",
+    );
+
+    expect(result).toMatchObject({
+      status: "compilation_failed",
+      failureStage: "INTERNAL",
+      error: "Internal compilation error",
+      compileOutput: `The compile job failed because of an internal error (job id ${String(result.jobId)}). Please try again later.`,
+    });
+  });
 });
 
 describe("job completion", () => {

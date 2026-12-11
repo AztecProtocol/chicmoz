@@ -45,6 +45,12 @@ export type JobLogs = {
   outOfMemory?: boolean;
   /** The container's exit code from the backend's job status, never from the log. */
   exitCode?: number;
+  /**
+   * The backend's structured record says the platform stopped the attempt that
+   * ended the job (a Spot reclaim, a node drain), not the job's own script: its
+   * log shows how far the compile got, not why it failed.
+   */
+  platformStopped?: boolean;
 };
 
 /** The most of one container's log a backend reads, so one read's memory stays bounded. */
