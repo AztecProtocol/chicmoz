@@ -694,7 +694,7 @@ describe("job spec", () => {
         .launch(state, compileScript, running)
         .catch((e: unknown) => e);
 
-      expect((error as Error).message).toContain("[bucket]");
+      expect((error as Error).message).toContain("[redacted]");
       expect((error as Error).message).not.toContain(BUCKET);
       expect(
         sentInputs<SubmitJobCommandInput>("SubmitJobCommand").filter(
@@ -718,12 +718,16 @@ describe("job spec", () => {
           return answer(command) as unknown;
         }
         const overrides = JSON.stringify(command.input.containerOverrides);
-        // The overrides whole, then the URL's query alone.
+        // The overrides whole, then the URL's query alone, as signed and decoded.
         const { search } = uploadUrlOf(command.input);
-        return Promise.reject(new Error(`Refused ${overrides}; at ${search}`));
+        return Promise.reject(
+          new Error(
+            `Refused ${overrides}; at ${search}; ${decodeURIComponent(search)}`,
+          ),
+        );
       },
     );
-    const backend = batchBackend();
+    const backend = batchBackend({ sessionToken: SESSION_TOKEN });
     await backend.init();
 
     const error: unknown = await backend
@@ -731,10 +735,18 @@ describe("job spec", () => {
       .catch((e: unknown) => e);
 
     const { message } = error as Error;
-    expect(message).toContain("[upload URL]");
-    expect(message).toMatch(/X-Amz-Signature=\[signature\]/);
+    expect(message).toContain(
+      '{"name":"RESULT_UPLOAD_URL","value":"[redacted]"}',
+    );
+    for (const secret of [
+      BUCKET,
+      SESSION_TOKEN,
+      encodeURIComponent(SESSION_TOKEN),
+      "test-access-key-id",
+    ]) {
+      expect(message).not.toContain(secret);
+    }
     expect(message).not.toMatch(/X-Amz-Signature=[0-9a-f]/);
-    expect(message).not.toContain(BUCKET);
   });
 
   it("submits no AWS Batch job whose container overrides would pass the limit", async () => {

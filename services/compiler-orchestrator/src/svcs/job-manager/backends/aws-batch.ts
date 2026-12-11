@@ -288,22 +288,40 @@ const artifactKey = (state: JobState & { commitHash: string }): string =>
 /** Long enough for the job's queue wait, a Spot retry and its run. */
 const UPLOAD_URL_EXPIRY_SECONDS = JOB_TIMEOUT_SECONDS + 3600;
 
+// The parts of a presigned URL that carry its power or name its signer, whose
+// access key id resolves to the account.
+const SIGNED_URL_SECRETS = [
+  "X-Amz-Signature",
+  "X-Amz-Security-Token",
+  "X-Amz-Credential",
+];
+
+/** The forms in which a message can quote `uploadUrl`'s secrets: whole, and each secret as signed and decoded. */
+const quotedSecrets = (uploadUrl: string): string[] => {
+  const { searchParams } = new URL(uploadUrl);
+  return [
+    uploadUrl,
+    ...SIGNED_URL_SECRETS.flatMap((name) => [
+      new RegExp(`[?&]${name}=([^&]*)`).exec(uploadUrl)?.[1] ?? "",
+      searchParams.get(name) ?? "",
+    ]),
+  ].filter(Boolean);
+};
+
 /**
- * `error` as an Error whose message names neither the bucket, whose name
- * holds the account id, nor `uploadUrl` or its signature, whole or quoted in
- * part.
+ * `error` as an Error whose message has the whole of `uploadUrl`, the values
+ * of SIGNED_URL_SECRETS as signed and decoded, and the bucket's name, which
+ * holds the account id, replaced.
  */
 const redacted = (error: unknown, uploadUrl?: string): Error => {
   let message = error instanceof Error ? error.message : String(error);
-  if (uploadUrl) {
-    message = message.replaceAll(uploadUrl, "[upload URL]");
-    const signature = new URL(uploadUrl).searchParams.get("X-Amz-Signature");
-    if (signature) {
-      message = message.replaceAll(signature, "[signature]");
+  for (const secret of [
+    ...(uploadUrl ? quotedSecrets(uploadUrl) : []),
+    AWS_BATCH_OUTPUT_BUCKET,
+  ]) {
+    if (secret) {
+      message = message.replaceAll(secret, "[redacted]");
     }
-  }
-  if (AWS_BATCH_OUTPUT_BUCKET) {
-    message = message.replaceAll(AWS_BATCH_OUTPUT_BUCKET, "[bucket]");
   }
   return new Error(message);
 };
