@@ -407,12 +407,13 @@ const isJobNotFound = (error: unknown): boolean => {
     const status = JSON.parse(body) as {
       kind?: unknown;
       reason?: unknown;
-      details?: { kind?: unknown };
+      details?: { group?: unknown; kind?: unknown };
     } | null;
     return (
       status?.kind === "Status" &&
       status.reason === "NotFound" &&
-      status.details?.kind === "jobs"
+      status.details?.group === "batch" &&
+      status.details.kind === "jobs"
     );
   } catch {
     return false;
@@ -430,8 +431,11 @@ const checkJobStatus = async (state: JobState): Promise<CheckedJobStatus> => {
           namespace: K8S_NAMESPACE,
         }),
     );
-    // Read inside the try: a malformed answer, such as a null body, is a
-    // failed read too.
+    // A malformed answer, such as a null or empty body, is a failed read too:
+    // the client decodes either without complaint.
+    if (job.metadata?.name !== state.backendJobName) {
+      throw new Error(`The answer is not the Job ${state.backendJobName}`);
+    }
     for (const cond of job.status?.conditions ?? []) {
       if (cond.type === "Complete" && cond.status === "True") {
         return "succeeded";

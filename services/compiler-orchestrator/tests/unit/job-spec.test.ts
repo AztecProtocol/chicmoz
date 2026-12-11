@@ -1532,8 +1532,18 @@ describe("job log size", () => {
   });
 
   it.each([
+    [
+      "finds the Job complete",
+      ({ name }: { name: string }) =>
+        Promise.resolve({
+          metadata: { name },
+          status: { conditions: [{ type: "Complete", status: "True" }] },
+        }),
+      "succeeded",
+    ],
     ["fails", () => Promise.reject(new Error("socket hang up")), "unknown"],
     ["answers with a null body", () => Promise.resolve(null), "unknown"],
+    ["answers with an empty Job", () => Promise.resolve({}), "unknown"],
     [
       "answers 404 from something in front of the API server",
       () => Promise.reject(apiError(404, "<html>Not Found</html>")),
