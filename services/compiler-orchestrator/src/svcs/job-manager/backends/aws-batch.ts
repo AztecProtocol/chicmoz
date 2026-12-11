@@ -288,11 +288,19 @@ const artifactKey = (state: JobState & { commitHash: string }): string =>
 /** Long enough for the job's queue wait, a Spot retry and its run. */
 const UPLOAD_URL_EXPIRY_SECONDS = JOB_TIMEOUT_SECONDS + 3600;
 
-/** `error` as an Error whose message names neither the bucket, whose name holds the account id, nor `uploadUrl`. */
+/**
+ * `error` as an Error whose message names neither the bucket, whose name
+ * holds the account id, nor `uploadUrl` or its signature, whole or quoted in
+ * part.
+ */
 const redacted = (error: unknown, uploadUrl?: string): Error => {
   let message = error instanceof Error ? error.message : String(error);
   if (uploadUrl) {
     message = message.replaceAll(uploadUrl, "[upload URL]");
+    const signature = new URL(uploadUrl).searchParams.get("X-Amz-Signature");
+    if (signature) {
+      message = message.replaceAll(signature, "[signature]");
+    }
   }
   if (AWS_BATCH_OUTPUT_BUCKET) {
     message = message.replaceAll(AWS_BATCH_OUTPUT_BUCKET, "[bucket]");
@@ -427,8 +435,8 @@ const launch = async (
 };
 
 /**
- * Up to `length` bytes of `body`, which must end there. The body is destroyed
- * on refusal or abort, so nothing more of it is held.
+ * `body`, which must end at `length` bytes: it keeps at most `length`, refuses
+ * at the first chunk past it, and destroys the body on refusal or abort.
  */
 const readBody = async (
   body: Readable,
@@ -536,7 +544,7 @@ const fetchArtifact = async (
   );
 };
 
-/** Keeps what `job`'s description says of its run in `handle`, over what an earlier one said. */
+/** Updates `handle` from `job`'s description; a field the description omits keeps its earlier value. */
 const recordJob = (handle: BatchJobHandle, job: JobDetail): void => {
   const lastAttempt = job.attempts?.[job.attempts.length - 1];
   handle.logStreamName =

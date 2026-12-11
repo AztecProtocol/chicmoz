@@ -713,14 +713,15 @@ describe("job spec", () => {
       (command: {
         constructor: { name: string };
         input: SubmitJobCommandInput;
-      }) =>
-        command.constructor.name === "SubmitJobCommand"
-          ? Promise.reject(
-              new Error(
-                `Refused ${JSON.stringify(command.input.containerOverrides)}`,
-              ),
-            )
-          : (answer(command) as unknown),
+      }) => {
+        if (command.constructor.name !== "SubmitJobCommand") {
+          return answer(command) as unknown;
+        }
+        const overrides = JSON.stringify(command.input.containerOverrides);
+        // The overrides whole, then the URL's query alone.
+        const { search } = uploadUrlOf(command.input);
+        return Promise.reject(new Error(`Refused ${overrides}; at ${search}`));
+      },
     );
     const backend = batchBackend();
     await backend.init();
@@ -729,8 +730,11 @@ describe("job spec", () => {
       .launch(jobState(), compileScript, running)
       .catch((e: unknown) => e);
 
-    expect((error as Error).message).toContain("[upload URL]");
-    expect((error as Error).message).not.toContain(BUCKET);
+    const { message } = error as Error;
+    expect(message).toContain("[upload URL]");
+    expect(message).toMatch(/X-Amz-Signature=\[signature\]/);
+    expect(message).not.toMatch(/X-Amz-Signature=[0-9a-f]/);
+    expect(message).not.toContain(BUCKET);
   });
 
   it("submits no AWS Batch job whose container overrides would pass the limit", async () => {
@@ -1380,6 +1384,25 @@ describe("AWS Batch artifact read", () => {
     expect((error as Error).message).not.toContain(BUCKET);
   });
 
+  it.each([
+    ["no stated length", {}],
+    ["a negative stated length", { "content-length": "-1" }],
+  ])(
+    "refuses an object with %s without reading its body",
+    async (_, headers) => {
+      const counted = countedBody([Buffer.from("{}")]);
+      s3Answer.mockReset().mockResolvedValue({
+        statusCode: 200,
+        headers,
+        body: counted.body,
+      });
+
+      await expect(readArtifact()).rejects.toThrow("has no stated length");
+      expect(counted.body.destroyed).toBe(true);
+      expect(counted.handedOut).toBe(0);
+    },
+  );
+
   it("refuses an object whose stated length passes the bound without reading its body", async () => {
     const counted = countedBody([Buffer.alloc(1024)]);
     s3Answer.mockReset().mockResolvedValue({
@@ -1597,7 +1620,7 @@ describe("restart recovery", () => {
     expect(pathsContaining(loggedCalls(), uploadUrl)).toEqual([]);
   });
 
-  it("keeps the exit code a recovered Batch job's description gave when its later reads fail", async () => {
+  it("keeps the exit code a recovered Batch job's description gave when its later description fails", async () => {
     let descriptions = 0;
     mocks.batchSend
       .mockReset()
@@ -1640,7 +1663,6 @@ describe("restart recovery", () => {
               });
         },
       );
-    mocks.logsSend.mockReset().mockRejectedValue(new Error("throttled"));
     const backend = batchBackend();
     await backend.init();
 
