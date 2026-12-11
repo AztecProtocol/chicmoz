@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   type JobState,
   MAX_JOB_OUTPUT_BYTES,
@@ -72,7 +72,8 @@ const sha256 = (bytes: Buffer) =>
 describe.skipIf(!process.env.COMPILE_OUTPUT_TEST_BUCKET)(
   "result object store on real S3",
   () => {
-    const staged = mkdtempSync(join(tmpdir(), "output-store-"));
+    // Made in beforeAll: a skipped suite runs neither hook.
+    let staged = "";
     const backend = createAwsBatchBackend({
       s3ClientConfig: { region: process.env.AWS_REGION ?? "us-east-1" },
     });
@@ -94,6 +95,10 @@ describe.skipIf(!process.env.COMPILE_OUTPUT_TEST_BUCKET)(
         );
       },
     );
+
+    beforeAll(() => {
+      staged = mkdtempSync(join(tmpdir(), "output-store-"));
+    });
 
     afterAll(() => {
       rmSync(staged, { recursive: true, force: true });
