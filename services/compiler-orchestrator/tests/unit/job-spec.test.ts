@@ -1522,14 +1522,19 @@ describe("job log size", () => {
   /** An error as the Kubernetes client throws it for an answer outside 2xx. */
   const apiError = (code: number, body: string) =>
     Object.assign(new Error(`HTTP-Code: ${code}`), { code, body });
-  const notFound = JSON.stringify({
-    kind: "Status",
-    apiVersion: "v1",
-    status: "Failure",
-    reason: "NotFound",
-    details: { name: "compile-job", group: "batch", kind: "jobs" },
-    code: 404,
-  });
+  /** The API server's answer that the Job `name` of `group` does not exist. */
+  const notFound = (name: string, group = "batch") =>
+    apiError(
+      404,
+      JSON.stringify({
+        kind: "Status",
+        apiVersion: "v1",
+        status: "Failure",
+        reason: "NotFound",
+        details: { name, group, kind: "jobs" },
+        code: 404,
+      }),
+    );
 
   it.each([
     [
@@ -1545,13 +1550,28 @@ describe("job log size", () => {
     ["answers with a null body", () => Promise.resolve(null), "unknown"],
     ["answers with an empty Job", () => Promise.resolve({}), "unknown"],
     [
+      "answers with another Job",
+      () => Promise.resolve({ metadata: { name: "compile-other" } }),
+      "unknown",
+    ],
+    [
       "answers 404 from something in front of the API server",
       () => Promise.reject(apiError(404, "<html>Not Found</html>")),
       "unknown",
     ],
     [
+      "answers that another Job does not exist",
+      () => Promise.reject(notFound("compile-other")),
+      "unknown",
+    ],
+    [
+      "answers that a Job of another group does not exist",
+      ({ name }: { name: string }) => Promise.reject(notFound(name, "other")),
+      "unknown",
+    ],
+    [
       "answers that the Job does not exist",
-      () => Promise.reject(apiError(404, notFound)),
+      ({ name }: { name: string }) => Promise.reject(notFound(name)),
       "gone",
     ],
   ])(
