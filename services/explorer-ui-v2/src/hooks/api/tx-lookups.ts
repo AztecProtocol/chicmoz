@@ -4,7 +4,7 @@ import {
   type ChicmozL2TxEffectDeluxe,
 } from "@chicmoz-pkg/types";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useDroppedTxByHash } from "./dropped-tx";
 import { usePendingTxsByHash } from "./tx";
 import { useGetTxEffectByHash } from "./tx-effect";
@@ -27,8 +27,12 @@ export const useTxLookups = (hash: string): TxLookups => {
   const pendingShown = !!queryClient.getQueryData(
     queryKeyGenerator.pendingTxsByHash(hash),
   );
-  const effect = useGetTxEffectByHash(hash, pendingShown).data;
-  const mined = !!effect && !effect.isOrphaned;
+  const effectQuery = useGetTxEffectByHash(hash, pendingShown);
+  const effect = effectQuery.data;
+  // An effect cached from an earlier visit may have been orphaned since, so
+  // the other two lookups run until this visit has read it.
+  const mined =
+    !!effect && !effect.isOrphaned && effectQuery.isFetchedAfterMount;
   const pending = usePendingTxsByHash(hash, !mined).data;
   const dropped = useDroppedTxByHash(hash, !mined).data;
 
@@ -45,6 +49,23 @@ export const useTxLookups = (hash: string): TxLookups => {
       void queryClient.resetQueries({ queryKey, exact: true });
     }
   }, [mined, hash, queryClient]);
+
+  // A pending row goes when the tx is mined or dropped, possibly after this
+  // refresh read the effect: ask for both now, not on the next block.
+  const pendingRowOf = useRef<string>();
+  useEffect(() => {
+    const gone = pendingRowOf.current === hash && pending === null;
+    pendingRowOf.current = pending ? hash : undefined;
+    if (!gone || mined) {
+      return;
+    }
+    for (const queryKey of [
+      queryKeyGenerator.txEffectByHash(hash),
+      queryKeyGenerator.droppedTxByHash(hash),
+    ]) {
+      void queryClient.refetchQueries({ queryKey, exact: true });
+    }
+  }, [pending, mined, hash, queryClient]);
 
   return mined
     ? { effect, pending: null, dropped: null }

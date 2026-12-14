@@ -121,14 +121,18 @@ const mountPage = (rows: Rows, latency = EVEN) => {
   const queryClient = createQueryClient();
   const onFrame = createFrameHandler(queryClient);
   const container = new FakeDocument().createElement("div");
-  const root = createRoot(container as unknown as Element);
-  act(() => {
-    root.render(
-      <QueryClientProvider client={queryClient}>
-        <TxDetailPage />
-      </QueryClientProvider>,
-    );
-  });
+  let root = createRoot(container as unknown as Element);
+  const visit = () => {
+    root = createRoot(container as unknown as Element);
+    act(() => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <TxDetailPage />
+        </QueryClientProvider>,
+      );
+    });
+  };
+  visit();
   const advance = (ms: number) =>
     act(async () => {
       await vi.advanceTimersByTimeAsync(ms);
@@ -171,6 +175,13 @@ const mountPage = (rows: Rows, latency = EVEN) => {
       return seen;
     },
     sent: () => sent.effect + sent.pending + sent.dropped,
+    /** Leaves the page and comes back, with what the cache kept. */
+    revisit: () => {
+      act(() => {
+        root.unmount();
+      });
+      visit();
+    },
     unmount: () => {
       act(() => {
         root.unmount();
@@ -208,6 +219,38 @@ describe("the tx page, live", () => {
     page.unmount();
 
     expect(shown).toBe("dropped");
+  });
+
+  it("shows a pending tx as mined when its block is stored between a refresh's effect and pending reads, not as not found until the next block", async () => {
+    const page = mountPage({ pending: PENDING });
+    await page.advance(1_000);
+
+    await page.block();
+    // The refresh reads the effect 250 ms after the block frame, before the
+    // block is stored, and the pending row 20 ms later, after it.
+    await page.advance(205);
+    page.hold({ effect: EFFECT(false) });
+    const seen = await page.watch(1_000);
+    page.unmount();
+
+    expect(seen).toEqual(["pending", "not found", "mined"]);
+  });
+
+  it("shows a mined tx that a reorg orphaned while the visitor was away as mined, then as dropped on the next block", async () => {
+    const page = mountPage({ effect: EFFECT(false) });
+    await page.advance(1_000);
+
+    page.hold({ effect: EFFECT(true), dropped: DROPPED("orphaned") });
+    page.revisit();
+    const back = await page.watch(1_000);
+    await page.block();
+    const seen = await page.watch(1_000);
+    page.unmount();
+
+    expect({ back, seen }).toEqual({
+      back: ["mined"],
+      seen: ["mined", "dropped"],
+    });
   });
 
   it("shows a mined tx that a reorg orphans with its drop, never with the pending row it had before it was mined, and as mined again when a block takes it back", async () => {
