@@ -36,6 +36,19 @@ export const JOB_TTL_AFTER_FINISHED_SECONDS = z.coerce
   .default(45 * 60)
   .parse(process.env.JOB_TTL_AFTER_FINISHED_SECONDS);
 
+// How long, in all, a Batch job may wait to run before the orchestrator
+// cancels it. Empty means the default.
+export const JOB_QUEUE_TIMEOUT_SECONDS = z.coerce
+  .number()
+  .int()
+  .positive()
+  .default(1800)
+  .parse(
+    process.env.JOB_QUEUE_TIMEOUT_SECONDS === ""
+      ? undefined
+      : process.env.JOB_QUEUE_TIMEOUT_SECONDS,
+  );
+
 export const JOB_POLL_INTERVAL_MS = z.coerce
   .number()
   .default(5000)
@@ -121,6 +134,7 @@ COMPILER_IMAGE:               ${COMPILER_IMAGE}
 K8S_NAMESPACE:                ${K8S_NAMESPACE}\nEXECUTION_BACKEND:            ${EXECUTION_BACKEND}\nAWS_BATCH_JOB_QUEUE:          ${AWS_BATCH_JOB_QUEUE || "(unset)"}\nAWS_BATCH_OUTPUT_BUCKET:      ${AWS_BATCH_OUTPUT_BUCKET ? "(set)" : "(unset)"}
 MAX_CONCURRENT_JOBS:          ${MAX_CONCURRENT_JOBS}
 JOB_TIMEOUT_SECONDS:          ${JOB_TIMEOUT_SECONDS}
+JOB_QUEUE_TIMEOUT_SECONDS:    ${JOB_QUEUE_TIMEOUT_SECONDS}
 JOB_POLL_INTERVAL_MS:         ${JOB_POLL_INTERVAL_MS}
 JOB_CPU_REQUEST:              ${JOB_CPU_REQUEST}
 JOB_CPU_LIMIT:                ${JOB_CPU_LIMIT}

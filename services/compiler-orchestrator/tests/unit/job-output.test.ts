@@ -23,6 +23,7 @@ import {
 import {
   detectFailureStage,
   JobOutputTooLarge,
+  queueCancelOutput,
 } from "../../src/svcs/job-manager/job-output.js";
 import { base64Lines, readerBlock } from "./reader-output.js";
 
@@ -110,6 +111,30 @@ describe("detectFailureStage", () => {
       ).toBe("INTERNAL");
     },
   );
+
+  it("reads a job cancelled while it waited to run as INTERNAL over a timeout, a platform stop and its log", () => {
+    expect(
+      detectFailureStage({
+        cancelledWhileWaiting: true,
+        reason: "timeout",
+        platformStopped: true,
+        compileLog: "===STAGE:COMPILE===\nCannotPullContainerError",
+      }),
+    ).toBe("INTERNAL");
+  });
+});
+
+describe("queueCancelOutput", () => {
+  it.each([
+    [1800, "30 minutes"],
+    [60, "1 minute"],
+    [90, "90 seconds"],
+    [1, "1 second"],
+  ])("states a wait of %i s as %s", (seconds, wait) => {
+    expect(queueCancelOutput(seconds)).toBe(
+      `The compile job was cancelled after waiting ${wait} to run. Please try again later.`,
+    );
+  });
 });
 
 /** Runs `read`, which must throw, and not as too large: a read the parser refuses. */

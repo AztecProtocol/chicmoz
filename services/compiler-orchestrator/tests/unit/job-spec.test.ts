@@ -106,6 +106,7 @@ vi.mock("@aws-sdk/client-batch", () => {
       }
       send = mocks.batchSend;
     },
+    CancelJobCommand: class CancelJobCommand extends Command {},
     DescribeJobDefinitionsCommand: class DescribeJobDefinitionsCommand extends Command {},
     DescribeJobsCommand: class DescribeJobsCommand extends Command {},
     ListJobsCommand: class ListJobsCommand extends Command {},
@@ -1467,6 +1468,7 @@ describe("job log size", () => {
       expect(mocks.awsClientConfigs).toEqual([
         { requestHandler: { connectionTimeout: 10_000 } },
         { requestHandler: { connectionTimeout: 10_000 } },
+        { requestHandler: { connectionTimeout: 10_000 }, maxAttempts: 1 },
         { requestHandler: { connectionTimeout: 10_000 } },
       ]);
     },
@@ -1540,6 +1542,60 @@ describe("job log size", () => {
       vi.useRealTimers();
     }
   });
+
+  it.each([
+    ["stalls", stalled, [true]],
+    ["ignores its abort signal", hung, []],
+  ])(
+    "reads a Batch job waiting past its threshold as running, within the deadline, when its cancellation %s",
+    async (_, stall, aborted) => {
+      stallSignals.length = 0;
+      stubBatch({
+        DescribeJobsCommand: {
+          jobs: [{ status: "RUNNABLE", createdAt: Date.now() - 1800_000 }],
+        },
+      });
+      const answer = mocks.batchSend.getMockImplementation() as
+        | ((command: unknown) => Promise<unknown>)
+        | undefined;
+      mocks.batchSend.mockImplementation(
+        (
+          command: { constructor: { name: string } },
+          options?: { abortSignal?: AbortSignal },
+        ) =>
+          command.constructor.name === "CancelJobCommand"
+            ? stall(command, options)
+            : answer?.(command),
+      );
+      // A module of its own: a failed cancellation pauses the next ones.
+      vi.resetModules();
+      const fresh = await import(
+        "../../src/svcs/job-manager/backends/aws-batch.js"
+      );
+      const backend = fresh.createAwsBatchBackend({
+        s3ClientConfig: s3ClientConfig(),
+      });
+      await backend.init();
+      const state = jobState();
+      await backend.launch(state, compileScript, running);
+      const warned = () =>
+        mocks.logger.warn.mock.calls.filter(([line]) =>
+          String(line).includes("batch:CancelJob"),
+        ).length;
+      const before = warned();
+
+      vi.useFakeTimers();
+      try {
+        expect(
+          await settlesAfter(backend.checkStatus(state), REQUEST_DEADLINE_MS),
+        ).toBe("running");
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(warned() - before).toBe(1);
+      expect(stallSignals.map((signal) => signal?.aborted)).toEqual(aborted);
+    },
+  );
 
   /** An error as the Kubernetes client throws it for an answer outside 2xx. */
   const apiError = (code: number, body: string) =>

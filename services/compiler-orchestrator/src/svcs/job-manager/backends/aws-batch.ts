@@ -1,5 +1,6 @@
 import {
   BatchClient,
+  CancelJobCommand,
   DescribeJobDefinitionsCommand,
   DescribeJobsCommand,
   ListJobsCommand,
@@ -32,6 +33,7 @@ import {
   AWS_BATCH_OUTPUT_BUCKET,
   JOB_CPU_LIMIT,
   JOB_MEMORY_LIMIT,
+  JOB_QUEUE_TIMEOUT_SECONDS,
   JOB_TIMEOUT_SECONDS,
   L2_NETWORK_ID,
   MAX_CONCURRENT_JOBS,
@@ -58,6 +60,13 @@ import {
   REQUEST_DEADLINE_MS,
   withDeadline,
 } from "./deadline.js";
+import {
+  parseQueueCancelReason,
+  type QueueCancel,
+  queueCancelReason,
+  secondsWaitingToRun,
+  WAITING_TO_RUN,
+} from "./queue-wait.js";
 
 // Same identifying metadata as the k8s backend's labels/annotations, carried
 // as Batch job tags so restart recovery can rebuild JobState.
@@ -89,14 +98,20 @@ type BatchJobHandle = {
   containerReason?: string;
   exitCode?: number;
   platformStopped?: boolean;
+  /** This service's cancellation, read from the failed job's own status reason. */
+  queueCancel?: QueueCancel;
+  /** When, on the monotonic clock, this service last asked Batch to cancel the job. */
+  cancelSentAt?: number;
 };
 
 // The SDK keeps one retry quota per client. The poll, which reads every
 // tracked job's status every few seconds and outlasts a failed read, has a
 // client of its own, so a throttled poll leaves launches and a failed job's
 // reads their retries. Restart recovery uses it too, before the poll starts.
+// Cancellations have a third, which never retries.
 let batchClient: BatchClient;
 let pollClient: BatchClient;
+let cancelClient: BatchClient;
 let logsClient: CloudWatchLogsClient;
 let s3Client: S3Client;
 // Added to every S3 client's configuration; empty in production.
@@ -656,6 +671,12 @@ const fetchArtifact = async (
  * attempt's log stream or exit code never stands for another's.
  */
 const recordJob = (handle: BatchJobHandle, job: JobDetail): void => {
+  // The job's own reason, never an attempt's: a cancellation is the job's. A
+  // failure is final, so even a description dropped below as behind holds it.
+  if (job.status === "FAILED") {
+    handle.queueCancel =
+      parseQueueCancelReason(job.statusReason) ?? handle.queueCancel;
+  }
   const attempts = job.attempts ?? [];
   const finished = job.status === "SUCCEEDED" || job.status === "FAILED";
   if (
@@ -703,7 +724,7 @@ const describeJob = async (
   state: JobState,
   abortSignal: AbortSignal,
   client = batchClient,
-): Promise<{ handle: BatchJobHandle; status?: JobStatus } | undefined> => {
+): Promise<{ handle: BatchJobHandle; job?: JobDetail } | undefined> => {
   const handle = jobHandles.get(state.jobId);
   if (!handle) {
     return undefined;
@@ -714,12 +735,89 @@ const describeJob = async (
     { abortSignal },
   );
   const job = described.jobs?.[0];
-  if (!job) {
-    return { handle };
+  if (job) {
+    recordJob(handle, job);
   }
+  return { handle, job };
+};
 
-  recordJob(handle, job);
-  return { handle, status: job.status };
+// Each overdue job is asked for at most once per CANCEL_PACE_MS. After a call
+// fails none is made for CANCEL_PAUSE_MS, so a missing permission costs one
+// request and one warning per pause.
+const CANCEL_PACE_MS = 60_000;
+const CANCEL_PAUSE_MS = 5 * 60_000;
+
+/**
+ * When, on the monotonic clock, each job's latest status read found it
+ * waiting past JOB_QUEUE_TIMEOUT_SECONDS. Any other read removes its entry,
+ * and one older than CANCEL_PACE_MS is stale: a job no longer polled is never
+ * picked.
+ */
+const overdueSeenAt = new Map<string, number>();
+let cancelling = false;
+let cancelsPausedUntil = -Infinity;
+
+/** The jobs a status read found overdue within the last CANCEL_PACE_MS. */
+const overdueJobs = (now: number): string[] => {
+  for (const [jobId, seenAt] of overdueSeenAt) {
+    if (now - seenAt >= CANCEL_PACE_MS) {
+      overdueSeenAt.delete(jobId);
+    }
+  }
+  return Array.from(overdueSeenAt.keys());
+};
+
+/**
+ * Asks Batch to cancel the overdue job it asked least recently, one never
+ * asked first, unless a call is under way or paused. CancelJob, never
+ * TerminateJob: a job that has started is left to run. Never rejects; the
+ * outcome is read at the job's next poll.
+ */
+const cancelOverdueJob = async (): Promise<void> => {
+  const now = performance.now();
+  if (cancelling || now < cancelsPausedUntil) {
+    return;
+  }
+  let next: { jobId: string; handle: BatchJobHandle } | undefined;
+  let nextSentAt = Infinity;
+  for (const jobId of overdueJobs(now)) {
+    const handle = jobHandles.get(jobId);
+    const sentAt = handle?.cancelSentAt ?? -Infinity;
+    if (handle && now - sentAt >= CANCEL_PACE_MS && sentAt < nextSentAt) {
+      next = { jobId, handle };
+      nextSentAt = sentAt;
+    }
+  }
+  if (!next) {
+    return;
+  }
+  const { jobId, handle } = next;
+  cancelling = true;
+  handle.cancelSentAt = now;
+  try {
+    await withDeadline(
+      REQUEST_DEADLINE_MS,
+      `Batch cancellation of jobId=${jobId}`,
+      (abortSignal) =>
+        cancelClient.send(
+          new CancelJobCommand({
+            jobId: handle.batchJobId,
+            reason: queueCancelReason(JOB_QUEUE_TIMEOUT_SECONDS, new Date()),
+          }),
+          { abortSignal },
+        ),
+    );
+    logger.info(
+      `Asked Batch to cancel jobId=${jobId} (batchJobId=${handle.batchJobId}), waiting to run for ${JOB_QUEUE_TIMEOUT_SECONDS} s or more`,
+    );
+  } catch (e) {
+    cancelsPausedUntil = performance.now() + CANCEL_PAUSE_MS;
+    logger.warn(
+      `Batch did not cancel jobId=${jobId} (${(e as Error).name}: ${(e as Error).message}); the orchestrator's role must allow batch:CancelJob. Jobs waiting to run for ${JOB_QUEUE_TIMEOUT_SECONDS} s or more: ${overdueJobs(performance.now()).join(", ")}. No job is cancelled for the next ${CANCEL_PAUSE_MS / 60_000} minutes`,
+    );
+  } finally {
+    cancelling = false;
+  }
 };
 
 const checkStatus = async (state: JobState): Promise<CheckedJobStatus> => {
@@ -731,6 +829,7 @@ const checkStatus = async (state: JobState): Promise<CheckedJobStatus> => {
       (abortSignal) => describeJob(state, abortSignal, pollClient),
     );
   } catch (e) {
+    overdueSeenAt.delete(state.jobId);
     // Past the SDK's own retries, a throttled, refused or timed-out read still
     // says nothing about the job.
     logger.warn(
@@ -742,7 +841,19 @@ const checkStatus = async (state: JobState): Promise<CheckedJobStatus> => {
     logger.error(`No Batch job handle for jobId=${state.jobId}`);
     return "gone";
   }
-  switch (described.status) {
+  const { job } = described;
+  if (
+    job?.status !== undefined &&
+    WAITING_TO_RUN.includes(job.status) &&
+    secondsWaitingToRun(job, Date.now(), state.createdAt.getTime()) >=
+      JOB_QUEUE_TIMEOUT_SECONDS
+  ) {
+    overdueSeenAt.set(state.jobId, performance.now());
+    await cancelOverdueJob();
+  } else {
+    overdueSeenAt.delete(state.jobId);
+  }
+  switch (job?.status) {
     case undefined:
       // As just after its submission, or long after it ended.
       logger.warn(
@@ -865,6 +976,9 @@ const readLogs = async (state: JobState): Promise<JobLogs> => {
     // The status a poll already read, so an upload failure or a platform stop
     // keeps its stage and a memory kill its explanation.
     const handle = jobHandles.get(state.jobId);
+    if (handle?.queueCancel) {
+      return { waitedToRunSeconds: handle.queueCancel.seconds };
+    }
     return {
       exitCode: handle?.exitCode,
       outOfMemory: ranOutOfMemory(handle),
@@ -894,7 +1008,14 @@ const readJobLogs = async (
     exitCode: handle?.exitCode,
     platformStopped: handle?.platformStopped,
   };
-  // A platform stop is published with fixed text, so its log goes unread.
+  // A cancellation and a platform stop are published with fixed text, so their
+  // logs go unread.
+  if (handle?.queueCancel) {
+    return {
+      diagnostics: status.diagnostics,
+      waitedToRunSeconds: handle.queueCancel.seconds,
+    };
+  }
   if (!handle?.logStreamName || handle.platformStopped) {
     return status;
   }
@@ -912,6 +1033,9 @@ const readJobLogs = async (
   return { compileLog: fullLog.trim() || undefined, ...status };
 };
 
+const queueCancelFailure = ({ seconds }: QueueCancel): string =>
+  `cancelled after waiting ${seconds} s to run`;
+
 const getFailureReason = async (state: JobState): Promise<string> => {
   try {
     const described = await withDeadline(
@@ -923,6 +1047,10 @@ const getFailureReason = async (state: JobState): Promise<string> => {
     if (!handle) {
       return "unable to read job status";
     }
+    // Before the timeout test, which an earlier attempt's reason can pass.
+    if (handle.queueCancel) {
+      return queueCancelFailure(handle.queueCancel);
+    }
 
     const reason = [...statusReasonsOf(handle), handle.containerReason]
       .filter(Boolean)
@@ -933,13 +1061,51 @@ const getFailureReason = async (state: JobState): Promise<string> => {
     }
     return reason || "unknown failure";
   } catch {
-    return "unable to read job status";
+    const queueCancel = jobHandles.get(state.jobId)?.queueCancel;
+    return queueCancel
+      ? queueCancelFailure(queueCancel)
+      : "unable to read job status";
   }
 };
 
-// A job that failed before it ran has no stop time.
-const stoppedAtOf = (job: { stoppedAt?: number; createdAt?: number }) =>
-  job.stoppedAt ?? job.createdAt ?? 0;
+type JobDates = Pick<
+  JobDetail,
+  "status" | "statusReason" | "stoppedAt" | "createdAt"
+>;
+
+/**
+ * When the job ended. A job that failed before it ran has no stop time; one
+ * this service cancelled can have none, or an earlier attempt's, so it ended
+ * when the cancellation was asked for, or later.
+ */
+const finishedAtOf = (job: JobDates): number => {
+  const queueCancel =
+    job.status === "FAILED"
+      ? parseQueueCancelReason(job.statusReason)
+      : undefined;
+  return queueCancel
+    ? Math.max(job.stoppedAt ?? 0, queueCancel.requestedAt.getTime())
+    : (job.stoppedAt ?? job.createdAt ?? 0);
+};
+
+/**
+ * How long before a recovery window a failed job may have been submitted and
+ * still have been cancelled within it: the longest wait, every attempt's run,
+ * and a margin. A listing need not give the cancellation's reason.
+ */
+const CANCELLED_SUBMISSION_LOOKBACK_MS =
+  (JOB_QUEUE_TIMEOUT_SECONDS + BATCH_JOB_ATTEMPTS * JOB_TIMEOUT_SECONDS + 600) *
+  1000;
+
+/**
+ * Whether a failed job listed as `summary` before `since` may be one this
+ * service cancelled at or after it: its listing carries the cancellation's
+ * reason, or it was submitted recently enough. Its description decides.
+ */
+const mayBeCancelledSince = (summary: JobDates, since: number): boolean =>
+  summary.status === "FAILED" &&
+  (parseQueueCancelReason(summary.statusReason) !== undefined ||
+    (summary.createdAt ?? 0) >= since - CANCELLED_SUBMISSION_LOOKBACK_MS);
 
 /**
  * Statuses in the order a job passes through them, so a job that moves on
@@ -966,6 +1132,9 @@ const recoverActiveJobsFromBatch = async (
   // Any read that fails rejects the whole recovery: a status, page or
   // description left unread would leave its jobs untracked.
   const listedIds = new Set<string>();
+  // Finished before the window by their listing, described only to see whether
+  // this service cancelled them within it.
+  const possiblyCancelledIds = new Set<string>();
   for (const jobStatus of RECOVERY_LISTING_ORDER) {
     let nextToken: string | undefined;
     do {
@@ -988,8 +1157,17 @@ const recoverActiveJobsFromBatch = async (
         }
         if (
           FINISHED_JOB_STATUSES.includes(jobStatus) &&
-          stoppedAtOf(summary) < finishedSince.getTime()
+          (summary.stoppedAt ?? summary.createdAt ?? 0) <
+            finishedSince.getTime()
         ) {
+          if (
+            mayBeCancelledSince(
+              { ...summary, status: jobStatus },
+              finishedSince.getTime(),
+            )
+          ) {
+            possiblyCancelledIds.add(summary.jobId);
+          }
           continue;
         }
         listedIds.add(summary.jobId);
@@ -998,7 +1176,7 @@ const recoverActiveJobsFromBatch = async (
     } while (nextToken);
   }
 
-  const ids = Array.from(listedIds);
+  const ids = Array.from(new Set([...listedIds, ...possiblyCancelledIds]));
   for (let i = 0; i < ids.length; i += 100) {
     const described = await withDeadline(
       REQUEST_DEADLINE_MS,
@@ -1013,6 +1191,13 @@ const recoverActiveJobsFromBatch = async (
       const tags = job.tags ?? {};
       const jobId = tags[TAG_JOB_ID];
       if (!jobId || tags[TAG_NETWORK_ID] !== NETWORK_TAG_VALUE || !job.jobId) {
+        continue;
+      }
+      const finished = job.status === "SUCCEEDED" || job.status === "FAILED";
+      if (
+        !listedIds.has(job.jobId) &&
+        finishedAtOf(job) < finishedSince.getTime()
+      ) {
         continue;
       }
 
@@ -1031,13 +1216,12 @@ const recoverActiveJobsFromBatch = async (
         commitHash: valueOf(environment, GIT_COMMIT_ENV),
         subPath: valueOf(environment, SUB_PATH_ENV),
         // Described after it was listed, so it may have finished since.
-        finished:
-          job.status === "SUCCEEDED" || job.status === "FAILED"
-            ? {
-                status: job.status === "SUCCEEDED" ? "succeeded" : "failed",
-                at: new Date(stoppedAtOf(job)),
-              }
-            : undefined,
+        finished: finished
+          ? {
+              status: job.status === "SUCCEEDED" ? "succeeded" : "failed",
+              at: new Date(finishedAtOf(job)),
+            }
+          : undefined,
       };
       const handle: BatchJobHandle = { batchJobId: job.jobId };
       recordJob(handle, job);
@@ -1091,20 +1275,21 @@ export const createAwsBatchBackend = (
     const requestHandler = { connectionTimeout: CONNECTION_TIMEOUT_MS };
     const given = options.batchClientConfig;
     // Field by field, so nothing else a wider value holds reaches the clients.
-    const newBatchClient = () =>
-      new BatchClient(
-        given
-          ? {
-              region: given.region,
-              credentials: given.credentials,
-              maxAttempts: given.maxAttempts,
-              retryMode: given.retryMode,
-              requestHandler: given.requestHandler ?? requestHandler,
-            }
-          : { requestHandler },
-      );
-    batchClient = newBatchClient();
-    pollClient = newBatchClient();
+    const batchConfig = (): BatchClientConfig =>
+      given
+        ? {
+            region: given.region,
+            credentials: given.credentials,
+            maxAttempts: given.maxAttempts,
+            retryMode: given.retryMode,
+            requestHandler: given.requestHandler ?? requestHandler,
+          }
+        : { requestHandler };
+    batchClient = new BatchClient(batchConfig());
+    pollClient = new BatchClient(batchConfig());
+    // One request per call: a cancellation that fails is asked again at a
+    // later poll.
+    cancelClient = new BatchClient({ ...batchConfig(), maxAttempts: 1 });
     logsClient = new CloudWatchLogsClient({ requestHandler });
     s3Config = options.s3ClientConfig ?? {};
     s3Client = new S3Client({ requestHandler, ...s3Config });
@@ -1118,5 +1303,5 @@ export const createAwsBatchBackend = (
   getFailureReason,
   recoverActiveJobs: recoverActiveJobsFromBatch,
   getConfigStr: () =>
-    `AWS_BATCH_JOB_QUEUE=${AWS_BATCH_JOB_QUEUE} MAX_CONCURRENT=${MAX_CONCURRENT_JOBS} LOG_GROUP=${AWS_BATCH_LOG_GROUP}`,
+    `AWS_BATCH_JOB_QUEUE=${AWS_BATCH_JOB_QUEUE} MAX_CONCURRENT=${MAX_CONCURRENT_JOBS} LOG_GROUP=${AWS_BATCH_LOG_GROUP} QUEUE_TIMEOUT=${JOB_QUEUE_TIMEOUT_SECONDS}s`,
 });

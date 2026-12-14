@@ -434,13 +434,35 @@ was made stops counting toward its client's limit, and its status reads
 before the deadline is dropped; the client submits again. The compile itself
 is not cancelled. Keep the deadline above the longest a compile can take to
 report its result: with the compiler orchestrator's defaults that is about
-2 × `JOB_TIMEOUT_SECONDS` + 106 minutes, plus waits behind other finished
+2 × `JOB_TIMEOUT_SECONDS` + 116 minutes, plus waits behind other finished
 jobs, so raise the deadline with `JOB_TIMEOUT_SECONDS`. The deadline applies
 to every unfinished request, earlier ones included: raising it makes requests
 that read as timed out unfinished again, and lowering it ends requests that
 are still running. Ages are measured on the database's clock in the API's
 session time zone, which must be one zone without daylight saving time, such
 as UTC (Postgres takes its default from the host at `initdb`).
+
+### compiler-orchestrator Configuration
+
+| Environment Variable        | Description                                                                                  | Default Value |
+| --------------------------- | -------------------------------------------------------------------------------------------- | ------------- |
+| `JOB_QUEUE_TIMEOUT_SECONDS` | AWS Batch backend only: how long in all a compile job may wait to run before it is cancelled | `1800`        |
+
+On the AWS Batch backend the orchestrator calls Batch's `CancelJob` on its own
+jobs, so its role must allow `batch:CancelJob`. A job is cancelled once the
+time since its submission that no attempt spent running, starting and the time
+between attempts included, reaches `JOB_QUEUE_TIMEOUT_SECONDS`, and only while
+it still waits (`SUBMITTED`, `PENDING` or `RUNNABLE`): a job that has started is
+never stopped. Its request then fails at stage `INTERNAL`, saying how long the
+job waited. Without the permission, jobs wait as before and the orchestrator
+logs a warning at most every 5 minutes. A job that stays in `STARTING` is not
+cancelled and Batch's own timeout does not count that time, so it is left to
+Batch and to explorer-api's `SOURCE_VERIFICATION_DEADLINE_MINUTES`. Each job's
+result upload URL lives at most 2 × `JOB_TIMEOUT_SECONDS` + 60 minutes from
+launch: a job that waits nearly that long can no longer upload its result, and
+fails as internal. The Kubernetes backend is unaffected: a job's
+`activeDeadlineSeconds` (`JOB_TIMEOUT_SECONDS`) already counts a pod waiting to
+be scheduled.
 
 ### websocket-event-publisher Configuration
 

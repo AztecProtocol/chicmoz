@@ -43,6 +43,7 @@ import {
   detectFailureStage,
   JobOutputMissing,
   JobOutputTooLarge,
+  queueCancelOutput,
 } from "./job-output.js";
 import {
   extractAztecVersionFromNargoToml,
@@ -446,6 +447,9 @@ const buildFailedJobOutput = (
   logs: JobLogs,
   failureStage: SourceVerificationFailureStage,
 ): string | undefined => {
+  if (logs.waitedToRunSeconds !== undefined) {
+    return queueCancelOutput(logs.waitedToRunSeconds);
+  }
   let output =
     failureStage === "INTERNAL"
       ? internalFailureOutput(state.jobId)
@@ -751,6 +755,7 @@ const publishJobFailure = async (
     readerLog: logs.readerLog,
     podStatusOutput: logs.diagnostics,
     platformStopped: logs.platformStopped,
+    cancelledWhileWaiting: logs.waitedToRunSeconds !== undefined,
   });
   const status =
     failureStage === "TIMEOUT"

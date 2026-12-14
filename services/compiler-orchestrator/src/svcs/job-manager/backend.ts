@@ -51,6 +51,12 @@ export type JobLogs = {
    * log shows how far the compile got, not why it failed.
    */
   platformStopped?: boolean;
+  /**
+   * This service cancelled the job after it waited this many seconds to run,
+   * as the backend's record of the cancellation says: no attempt's log or
+   * reason explains the failure.
+   */
+  waitedToRunSeconds?: number;
 };
 
 /**
