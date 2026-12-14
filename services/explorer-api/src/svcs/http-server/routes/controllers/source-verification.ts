@@ -2,21 +2,22 @@ import { githubRepositoryUrlSchema } from "@chicmoz-pkg/types";
 import asyncHandler from "express-async-handler";
 import { randomUUID } from "crypto";
 import { OpenAPIObject } from "openapi3-ts/oas31";
-import { ARCHIVE_MODE } from "../../../../environment.js";
+import {
+  ARCHIVE_MODE,
+  CLIENT_ADDRESS,
+  SOURCE_VERIFICATION_DEADLINE_MINUTES,
+} from "../../../../environment.js";
 import { logger } from "../../../../logger.js";
 import { controllers as db } from "../../../database/index.js";
 import { publishMessage } from "../../../message-bus/index.js";
+import { requesterOf } from "../../requester-key.js";
 import {
   getContractClassSourceSchema,
   getVerifySourceJobSchema,
   postVerifySourceSchema,
 } from "../paths_and_validation.js";
 
-const MAX_CONCURRENT_JOBS_PER_IP = 3;
-
-const getClientIp = (req: { ip?: string }): string => {
-  return req.ip ?? "unknown";
-};
+const MAX_UNFINISHED_JOBS_PER_REQUESTER = 3;
 
 export const openapi_POST_VERIFY_SOURCE: OpenAPIObject["paths"] = {
   "/l2/contract-classes/{classId}/versions/{version}/verify-source": {
@@ -82,9 +83,15 @@ export const openapi_POST_VERIFY_SOURCE: OpenAPIObject["paths"] = {
             },
           },
         },
-        "400": { description: "Invalid request" },
+        "400": {
+          description:
+            "Invalid request, or the request does not identify the client's address",
+        },
         "404": { description: "Contract class not found" },
-        "429": { description: "Too many concurrent verification requests" },
+        "429": {
+          description:
+            "The requester already has 3 unfinished verification requests within their deadline",
+        },
         "503": { description: "Source verification is unavailable (archived rollup)" },
       },
     },
@@ -104,10 +111,21 @@ export const POST_VERIFY_SOURCE = asyncHandler(async (req, res) => {
     return;
   }
 
-  // Rate limit by IP (DB-backed — survives restarts and self-cleans as jobs complete)
-  const clientIp = getClientIp(req);
-  const currentCount = await db.l2Contract.getActiveJobCountByIp(clientIp);
-  if (currentCount >= MAX_CONCURRENT_JOBS_PER_IP) {
+  const requester = requesterOf(req, CLIENT_ADDRESS);
+  if (requester === null) {
+    logger.warn(
+      CLIENT_ADDRESS
+        ? `Refused a source verification request: its ${CLIENT_ADDRESS.header} header does not hold exactly one ${CLIENT_ADDRESS.format} address`
+        : "Refused a source verification request: its connection has no address",
+    );
+    res.status(400).json({
+      error: "The request does not identify the client's address.",
+    });
+    return;
+  }
+  const unfinished =
+    await db.l2Contract.countUnfinishedJobsOfRequester(requester);
+  if (unfinished >= MAX_UNFINISHED_JOBS_PER_REQUESTER) {
     res.status(429).json({
       error:
         "Too many concurrent verification requests. Please try again later.",
@@ -152,7 +170,7 @@ export const POST_VERIFY_SOURCE = asyncHandler(async (req, res) => {
     githubUrl,
     gitRef,
     subPath,
-    clientIp,
+    requester,
   });
 
   // Publish compile request to Kafka
@@ -223,7 +241,8 @@ export const openapi_GET_VERIFY_SOURCE_JOB: OpenAPIObject["paths"] = {
       ],
       responses: {
         "200": {
-          description: "Verification job status",
+          description:
+            "Verification job status. A request with no result once its deadline has passed reads as FAILED, with failureStage TIMEOUT.",
           content: {
             "application/json": {
               schema: {
@@ -271,6 +290,14 @@ export const GET_VERIFY_SOURCE_JOB = asyncHandler(async (req, res) => {
     return;
   }
 
+  const { status, error, failureStage } = job.expired
+    ? {
+        status: "FAILED" as const,
+        error: `Verification did not finish within ${SOURCE_VERIFICATION_DEADLINE_MINUTES} minutes of the request. Submit it again.`,
+        failureStage: "TIMEOUT" as const,
+      }
+    : job;
+
   res.status(200).json({
     id: job.id,
     contractClassId: job.contractClassId,
@@ -280,9 +307,9 @@ export const GET_VERIFY_SOURCE_JOB = asyncHandler(async (req, res) => {
     subPath: job.subPath,
     aztecVersion: job.aztecVersion,
     commitHash: job.commitHash,
-    status: job.status,
-    error: job.error,
-    failureStage: job.failureStage,
+    status,
+    error,
+    failureStage,
     compileOutput: job.compileOutput,
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,

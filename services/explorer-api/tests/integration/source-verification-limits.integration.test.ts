@@ -1,0 +1,237 @@
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import {
+  type SeededClass,
+  classPath,
+  rawArtifact,
+  readClassRow,
+  seedClass,
+} from "./support/contracts.js";
+import {
+  type ExplorerApiForTest,
+  startExplorerApiForTest,
+} from "./support/explorer-api.js";
+import {
+  type SeededJob,
+  compileResult,
+  deliverCompileResult,
+  readJob,
+  seedJob,
+} from "./support/source-verification.js";
+
+type MessageBus = typeof import("../../src/svcs/message-bus/index.js");
+
+vi.mock("../../src/svcs/message-bus/index.js", async (importOriginal) => {
+  const actual = await importOriginal<MessageBus>();
+  return { ...actual, publishMessage: vi.fn(actual.publishMessage) };
+});
+
+const publishCalls = async () => {
+  const { publishMessage } = await import(
+    "../../src/svcs/message-bus/index.js"
+  );
+  return vi.mocked(publishMessage).mock.calls;
+};
+
+const jobsOf = async ({ contractClassId, version }: SeededClass) => {
+  const { controllers } = await import("../../src/svcs/database/index.js");
+  return controllers.l2Contract.getSourceVerificationJobsByContractClass(
+    contractClassId,
+    version,
+  );
+};
+
+// Every request in this file comes from one socket address, as through one
+// reverse proxy; only the header tells the clients apart. Each test uses its
+// own addresses.
+const ADDRESS_HEADER = "X-Test-Client-Address";
+const DEADLINE_MINUTES = 60;
+const DEADLINE_SECONDS = DEADLINE_MINUTES * 60;
+
+const controllers = async () =>
+  (await import("../../src/svcs/database/index.js")).controllers.l2Contract;
+
+describe("source verification request limits", () => {
+  let api: ExplorerApiForTest;
+  let unverified: SeededClass;
+  const body = { githubUrl: "https://github.com/example/token" };
+
+  // An array sends the header once per value.
+  const submit = (clientAddress?: string | string[]) => {
+    const req = api.request.post(`${classPath(unverified)}/verify-source`);
+    return (
+      clientAddress === undefined
+        ? req
+        : req.set({ [ADDRESS_HEADER]: clientAddress })
+    ).send(body);
+  };
+
+  const statusOf = (job: SeededJob) =>
+    api.request.get(`${classPath(unverified)}/verify-source/${job.jobId}`);
+
+  beforeAll(async () => {
+    process.env.CLIENT_ADDRESS_HEADER = ADDRESS_HEADER;
+    process.env.CLIENT_ADDRESS_HEADER_FORMAT = "ip:port";
+    process.env.SOURCE_VERIFICATION_DEADLINE_MINUTES = String(DEADLINE_MINUTES);
+    api = await startExplorerApiForTest();
+    unverified = await seedClass(rawArtifact("auth_contract-Auth"));
+  });
+
+  beforeEach(async () => {
+    const { publishMessage } = await import(
+      "../../src/svcs/message-bus/index.js"
+    );
+    vi.mocked(publishMessage).mockClear();
+  });
+
+  afterAll(async () => {
+    await api?.close();
+  });
+
+  it("limits each client behind one proxy by the address its header carries, without its port", async () => {
+    const first = "203.0.113.10";
+    // Sent unbracketed with the port appended, as some edges send IPv6.
+    const second = "2001:db8:a:b::7";
+
+    for (const port of [40001, 40002, 40003]) {
+      expect((await submit(`${first}:${port}`)).status).toBe(202);
+    }
+    expect((await submit(`${first}:40004`)).status).toBe(429);
+    expect((await submit(`${second}:51034`)).status).toBe(202);
+  });
+
+  it("refuses a request whose client address header is absent, repeated or malformed, creating no job", async () => {
+    const jobsBefore = await jobsOf(unverified);
+
+    for (const clientAddress of [
+      undefined,
+      ["203.0.113.20:40001", "203.0.113.21:40001"],
+      "203.0.113.20",
+      "unknown",
+    ]) {
+      const res = await submit(clientAddress);
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        error: "The request does not identify the client's address.",
+      });
+    }
+
+    expect(await jobsOf(unverified)).toEqual(jobsBefore);
+    expect(await publishCalls()).toEqual([]);
+  });
+
+  it("stops counting a request toward its requester's limit once it is older than the deadline", async () => {
+    const clientAddress = "203.0.113.30:40001";
+    const created = await submit(clientAddress);
+    expect(created.status).toBe(202);
+    const { clientIp } = await readJob(
+      (created.body as { jobId: string }).jobId,
+    );
+    for (let i = 0; i < 3; i++) {
+      await seedJob(unverified, {
+        clientIp,
+        secondsAgo: DEADLINE_SECONDS + 60,
+      });
+    }
+
+    expect((await submit(clientAddress)).status).toBe(202);
+    await seedJob(unverified, { clientIp, secondsAgo: DEADLINE_SECONDS - 60 });
+    expect((await submit(clientAddress)).status).toBe(429);
+  });
+
+  it("answers an unfinished request older than the deadline as failed by timeout, and a finished one as stored", async () => {
+    const expired = await seedJob(unverified, {
+      status: "VERIFYING",
+      secondsAgo: DEADLINE_SECONDS + 60,
+    });
+    const current = await seedJob(unverified, {
+      secondsAgo: DEADLINE_SECONDS - 60,
+    });
+    const verified = await seedJob(unverified, {
+      status: "VERIFIED",
+      secondsAgo: DEADLINE_SECONDS + 60,
+    });
+    const failed = await seedJob(unverified, {
+      status: "FAILED",
+      error: "Compilation failed",
+      secondsAgo: DEADLINE_SECONDS + 60,
+    });
+
+    const expiredRes = await statusOf(expired);
+    const currentRes = await statusOf(current);
+
+    expect(expiredRes.status).toBe(200);
+    expect(expiredRes.body).toMatchObject({
+      id: expired.jobId,
+      status: "FAILED",
+      failureStage: "TIMEOUT",
+      error: `Verification did not finish within ${DEADLINE_MINUTES} minutes of the request. Submit it again.`,
+    });
+    expect(currentRes.body).toMatchObject({
+      id: current.jobId,
+      status: "COMPILING",
+      failureStage: null,
+      error: null,
+    });
+    expect((await statusOf(verified)).body).toMatchObject({
+      status: "VERIFIED",
+      failureStage: null,
+      error: null,
+    });
+    expect((await statusOf(failed)).body).toMatchObject({
+      status: "FAILED",
+      failureStage: null,
+      error: "Compilation failed",
+    });
+  });
+
+  it("drops a compile result that arrives after the deadline", async () => {
+    const file = "claim_contract-Claim";
+    const late = await seedClass(rawArtifact(file));
+    const job = await seedJob(late, { secondsAgo: DEADLINE_SECONDS + 60 });
+
+    await deliverCompileResult(
+      compileResult(job, JSON.stringify(rawArtifact(file))),
+    );
+
+    expect((await readJob(job.jobId)).status).toBe("COMPILING");
+    expect((await readClassRow(late)).sourceCodeUrl).toBeNull();
+  });
+
+  // Readers report the deadline at its end; writers stop 10 s earlier, so a
+  // passing write has committed before any reader can answer TIMEOUT.
+  it("refuses job writes in the last seconds before the deadline, while the job still reads as unfinished", async () => {
+    const db = await controllers();
+    const closing = await seedJob(unverified, {
+      secondsAgo: DEADLINE_SECONDS - 5,
+    });
+    const open = await seedJob(unverified, {
+      secondsAgo: DEADLINE_SECONDS - 60,
+    });
+    const toVerifying = ({ jobId }: SeededJob) =>
+      db.updateSourceVerificationJobStatus({ jobId, status: "VERIFYING" });
+
+    expect(await toVerifying(closing)).toEqual({ updated: false });
+    expect(
+      await db.storeVerifiedSource({
+        jobId: closing.jobId,
+        ...unverified,
+        sourceCode: [{ path: "src/main.nr", content: "contract Auth {}" }],
+        sourceCodeUrl: "https://github.com/example/token",
+      }),
+    ).toEqual({ written: false });
+    expect((await readClassRow(unverified)).sourceCodeUrl).toBeNull();
+    // Read after the writes: had the test stalled past the deadline, this fails.
+    expect((await db.getSourceVerificationJob(closing.jobId))?.expired).toBe(
+      false,
+    );
+    expect(await toVerifying(open)).toEqual({ updated: true });
+  });
+});

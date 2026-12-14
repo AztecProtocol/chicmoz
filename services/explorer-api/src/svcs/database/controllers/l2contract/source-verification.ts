@@ -6,23 +6,43 @@ import type {
 import {
   TransactionRollbackError,
   and,
+  count,
   desc,
   eq,
-  inArray,
+  getTableColumns,
   isNull,
   notInArray,
   sql,
 } from "drizzle-orm";
+import { SOURCE_VERIFICATION_DEADLINE_MINUTES } from "../../../../environment.js";
 import {
   l2ContractClassRegistered,
   sourceVerificationJobs,
 } from "../../schema/l2contract/index.js";
 
+// created_at is a timestamp without time zone that DEFAULT now() writes in
+// the session's time zone, so ages are taken in SQL on that clock, never
+// against a JS Date.
+const deadline = () =>
+  sql`make_interval(mins => ${SOURCE_VERIFICATION_DEADLINE_MINUTES}::int)`;
+
+const unfinishedStatus = () =>
+  notInArray(sourceVerificationJobs.status, ["VERIFIED", "FAILED"]);
+
+/** Created less than the deadline ago, as of the reading statement's start. */
+const withinDeadline = () =>
+  sql`${sourceVerificationJobs.createdAt} > localtimestamp - ${deadline()}`;
+
 // A finished job's status is final: a late or repeated result changes nothing.
+// Writers stop 10 s before readers report the deadline passed and read the
+// clock when the row is checked, so a write that passes commits before any
+// reader answers TIMEOUT for that job unless it commits more than 10 s after
+// that check.
 const unfinishedJob = (jobId: string) =>
   and(
     eq(sourceVerificationJobs.id, jobId),
-    notInArray(sourceVerificationJobs.status, ["VERIFIED", "FAILED"]),
+    unfinishedStatus(),
+    sql`${sourceVerificationJobs.createdAt} > clock_timestamp()::timestamp - ${deadline()} + interval '10 seconds'`,
   );
 
 export const createSourceVerificationJob = async ({
@@ -32,7 +52,7 @@ export const createSourceVerificationJob = async ({
   githubUrl,
   gitRef,
   subPath,
-  clientIp,
+  requester,
 }: {
   id: string;
   contractClassId: string;
@@ -40,7 +60,7 @@ export const createSourceVerificationJob = async ({
   githubUrl: string;
   gitRef?: string;
   subPath?: string;
-  clientIp?: string;
+  requester: string;
 }): Promise<void> => {
   await db()
     .insert(sourceVerificationJobs)
@@ -52,16 +72,25 @@ export const createSourceVerificationJob = async ({
       gitRef: gitRef ?? null,
       subPath: subPath ?? null,
       aztecVersion: null,
-      clientIp: clientIp ?? null,
+      clientIp: requester,
       status: "PENDING",
     });
 };
 
+/**
+ * The job as stored, with `expired` set when it is unfinished and older than
+ * the deadline: it is then over, whatever `status` says.
+ */
 export const getSourceVerificationJob = async (
   jobId: string,
-): Promise<typeof sourceVerificationJobs.$inferSelect | null> => {
+): Promise<
+  (typeof sourceVerificationJobs.$inferSelect & { expired: boolean }) | null
+> => {
   const result = await db()
-    .select()
+    .select({
+      ...getTableColumns(sourceVerificationJobs),
+      expired: sql<boolean>`(${unfinishedStatus()}) and not (${withinDeadline()})`,
+    })
     .from(sourceVerificationJobs)
     .where(eq(sourceVerificationJobs.id, jobId))
     .limit(1);
@@ -125,7 +154,7 @@ const NUL = String.fromCharCode(0);
 /**
  * Stores a class's verified source and marks its job VERIFIED, both or
  * neither: nothing is written when the class already has source or the job
- * has finished. NUL characters are dropped from each file's content, since a
+ * has finished or passed its write cutoff. NUL characters are dropped from each file's content, since a
  * jsonb value cannot hold U+0000 (a UTF-16 text file has one after every
  * ASCII letter). Database errors propagate.
  */
@@ -196,37 +225,21 @@ export const storeVerifiedSource = async ({
   }
 };
 
-export const getActiveVerificationJobCount = async (): Promise<number> => {
-  const result = await db()
-    .select({ count: sql<number>`count(*)` })
-    .from(sourceVerificationJobs)
-    .where(
-      inArray(sourceVerificationJobs.status, [
-        "PENDING",
-        "COMPILING",
-        "VERIFYING",
-      ]),
-    );
-  return result[0]?.count ?? 0;
-};
-
-export const getActiveJobCountByIp = async (
-  clientIp: string,
+/** `requester` is a key from `requesterKey`, as stored in client_ip. */
+export const countUnfinishedJobsOfRequester = async (
+  requester: string,
 ): Promise<number> => {
-  const result = await db()
-    .select({ count: sql<number>`count(*)` })
+  const [row] = await db()
+    .select({ jobs: count() })
     .from(sourceVerificationJobs)
     .where(
       and(
-        eq(sourceVerificationJobs.clientIp, clientIp),
-        inArray(sourceVerificationJobs.status, [
-          "PENDING",
-          "COMPILING",
-          "VERIFYING",
-        ]),
+        eq(sourceVerificationJobs.clientIp, requester),
+        unfinishedStatus(),
+        withinDeadline(),
       ),
     );
-  return result[0]?.count ?? 0;
+  return row?.jobs ?? 0;
 };
 
 export const getContractClassSourceCode = async (

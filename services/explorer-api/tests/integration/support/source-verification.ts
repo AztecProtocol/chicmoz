@@ -1,6 +1,6 @@
 import { deliver } from "@chicmoz/test-harness";
 import { type CompileSourceResultEvent } from "@chicmoz-pkg/message-registry";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { randomBytes, randomUUID } from "node:crypto";
 import { type SeededClass } from "./contracts.js";
 
@@ -12,14 +12,20 @@ export type SeededJob = SeededClass & {
   gitRef: string;
 };
 
-/** A job as the submit route leaves it once the compile request is published. */
+/** A job as the submit route leaves it once the compile request is published, created `secondsAgo` by the database's clock. */
 export const seedJob = async (
   seeded: SeededClass,
   {
     status = "COMPILING",
     error,
     clientIp,
-  }: { status?: JobStatus; error?: string; clientIp?: string | null } = {},
+    secondsAgo = 0,
+  }: {
+    status?: JobStatus;
+    error?: string;
+    clientIp?: string | null;
+    secondsAgo?: number;
+  } = {},
 ): Promise<SeededJob> => {
   const { getDb } = await import("@chicmoz-pkg/postgres-helper");
   const { sourceVerificationJobs } = await import(
@@ -42,6 +48,7 @@ export const seedJob = async (
       status,
       error: error ?? null,
       clientIp: clientIp ?? null,
+      createdAt: sql`localtimestamp - make_interval(secs => ${secondsAgo})`,
     });
   return job;
 };

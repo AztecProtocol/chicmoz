@@ -1,17 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  getActiveJobCountByIp: vi.fn(),
+  countUnfinishedJobsOfRequester: vi.fn(),
   publishMessage: vi.fn(),
 }));
 
-vi.mock("../../src/environment.js", () => ({ ARCHIVE_MODE: true }));
+vi.mock("../../src/environment.js", () => ({
+  ARCHIVE_MODE: true,
+  CLIENT_ADDRESS: undefined,
+  SOURCE_VERIFICATION_DEADLINE_MINUTES: 180,
+}));
 vi.mock("../../src/logger.js", () => ({
   logger: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() },
 }));
 vi.mock("../../src/svcs/database/index.js", () => ({
   controllers: {
-    l2Contract: { getActiveJobCountByIp: mocks.getActiveJobCountByIp },
+    l2Contract: {
+      countUnfinishedJobsOfRequester: mocks.countUnfinishedJobsOfRequester,
+    },
   },
 }));
 vi.mock("../../src/svcs/message-bus/index.js", () => ({
@@ -40,7 +46,7 @@ describe("POST_VERIFY_SOURCE in archive mode", () => {
     await vi.waitFor(() => expect(res.status).toHaveBeenCalledWith(503));
 
     expect(next).not.toHaveBeenCalled();
-    expect(mocks.getActiveJobCountByIp).not.toHaveBeenCalled();
+    expect(mocks.countUnfinishedJobsOfRequester).not.toHaveBeenCalled();
     expect(mocks.publishMessage).not.toHaveBeenCalled();
   });
 });
