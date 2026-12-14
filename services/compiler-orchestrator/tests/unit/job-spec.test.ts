@@ -1446,6 +1446,7 @@ describe("job log size", () => {
       expect(mocks.awsClientConfigs).toEqual([
         { requestHandler: { connectionTimeout: 10_000 } },
         { requestHandler: { connectionTimeout: 10_000 } },
+        { requestHandler: { connectionTimeout: 10_000 } },
       ]);
     },
   );
@@ -1603,6 +1604,125 @@ describe("job log size", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  const never = () => new Promise(() => undefined);
+  it.each([
+    [
+      "no call answers",
+      never,
+      2 * REQUEST_DEADLINE_MS,
+      "unable to read job status",
+    ],
+    // A stalled pod listing must not lose the Job's own reason.
+    [
+      "only the Job read answers",
+      ({ name }: { name: string }) =>
+        Promise.resolve({
+          metadata: { name },
+          status: {
+            conditions: [
+              { type: "Failed", status: "True", reason: "DeadlineExceeded" },
+            ],
+          },
+        }),
+      REQUEST_DEADLINE_MS,
+      "timeout",
+    ],
+  ])(
+    "settles a Kubernetes failure-reason read where %s, each call at its deadline, and logs the cut-off listing",
+    async (_, readJob, settlesAt, reason) => {
+      mocks.listNamespacedPod.mockReset().mockImplementation(never);
+      mocks.readNamespacedPod.mockReset().mockImplementation(never);
+      mocks.readNamespacedJob.mockReset().mockImplementation(readJob);
+      mocks.logger.warn.mockClear();
+      const backend = createK8sBackend();
+      await backend.init();
+      const state = jobState();
+
+      vi.useFakeTimers();
+      try {
+        expect(
+          await settlesAfter(backend.getFailureReason(state), settlesAt),
+        ).toBe(reason);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(mocks.logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `Kubernetes pod listing for jobId=${state.jobId} took over ${REQUEST_DEADLINE_MS} ms`,
+        ),
+      );
+    },
+  );
+
+  it.each([
+    // The listing's catch must still fall back to the Job.
+    [
+      "the pod listing",
+      () => Promise.reject(undefined),
+      ({ name }: { name: string }) =>
+        Promise.resolve({
+          metadata: { name },
+          status: {
+            conditions: [
+              { type: "Failed", status: "True", reason: "DeadlineExceeded" },
+            ],
+          },
+        }),
+      "timeout",
+    ],
+    // The Job read's catch must still answer.
+    [
+      "the Job read",
+      () =>
+        Promise.resolve({
+          items: [{ metadata: { name: "compile-pod" }, status: {} }],
+        }),
+      () => Promise.reject(null),
+      "unable to read job status",
+    ],
+  ])(
+    "reads a failed Kubernetes job's reason, never rejecting, when %s rejects with no error value",
+    async (_, listPods, readJob, reason) => {
+      mocks.listNamespacedPod.mockReset().mockImplementation(listPods);
+      mocks.readNamespacedJob.mockReset().mockImplementation(readJob);
+      const backend = createK8sBackend();
+      await backend.init();
+
+      await expect(backend.getFailureReason(jobState())).resolves.toBe(reason);
+    },
+  );
+
+  // A second read of the pod, which could stall, is not needed for its reason.
+  it("reads a failed Kubernetes job's waiting reason from its pod listing alone", async () => {
+    mocks.listNamespacedPod.mockReset().mockResolvedValue({
+      items: [
+        {
+          metadata: { name: "compile-pod" },
+          status: {
+            initContainerStatuses: [
+              {
+                name: "compiler",
+                state: {
+                  waiting: { reason: "ErrImagePull", message: "not found" },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    mocks.readNamespacedPod.mockReset().mockImplementation(never);
+    mocks.readNamespacedJob.mockReset().mockImplementation(never);
+    const backend = createK8sBackend();
+    await backend.init();
+
+    expect(await backend.getFailureReason(jobState())).toBe(
+      "ErrImagePull: not found",
+    );
+    expect(mocks.readNamespacedPod).not.toHaveBeenCalled();
+    expect(mocks.readNamespacedJob).not.toHaveBeenCalled();
   });
 
   it("reads a Batch job it holds no handle for as gone", async () => {

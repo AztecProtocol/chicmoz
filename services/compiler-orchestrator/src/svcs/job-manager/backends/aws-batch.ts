@@ -5,6 +5,7 @@ import {
   ListJobsCommand,
   RegisterJobDefinitionCommand,
   SubmitJobCommand,
+  type BatchClientConfig,
   type JobDetail,
   type JobStatus,
   type RetryStrategy,
@@ -90,7 +91,12 @@ type BatchJobHandle = {
   platformStopped?: boolean;
 };
 
+// The SDK keeps one retry quota per client. The poll, which reads every
+// tracked job's status every few seconds and outlasts a failed read, has a
+// client of its own, so a throttled poll leaves launches and a failed job's
+// reads their retries. Restart recovery uses it too, before the poll starts.
 let batchClient: BatchClient;
+let pollClient: BatchClient;
 let logsClient: CloudWatchLogsClient;
 let s3Client: S3Client;
 // Added to every S3 client's configuration; empty in production.
@@ -696,13 +702,14 @@ const recordJob = (handle: BatchJobHandle, job: JobDetail): void => {
 const describeJob = async (
   state: JobState,
   abortSignal: AbortSignal,
+  client = batchClient,
 ): Promise<{ handle: BatchJobHandle; status?: JobStatus } | undefined> => {
   const handle = jobHandles.get(state.jobId);
   if (!handle) {
     return undefined;
   }
 
-  const described = await batchClient.send(
+  const described = await client.send(
     new DescribeJobsCommand({ jobs: [handle.batchJobId] }),
     { abortSignal },
   );
@@ -721,7 +728,7 @@ const checkStatus = async (state: JobState): Promise<CheckedJobStatus> => {
     described = await withDeadline(
       REQUEST_DEADLINE_MS,
       `Batch status read for jobId=${state.jobId}`,
-      (abortSignal) => describeJob(state, abortSignal),
+      (abortSignal) => describeJob(state, abortSignal, pollClient),
     );
   } catch (e) {
     // Past the SDK's own retries, a throttled, refused or timed-out read still
@@ -966,7 +973,7 @@ const recoverActiveJobsFromBatch = async (
           REQUEST_DEADLINE_MS,
           `Batch ${jobStatus} job listing`,
           (abortSignal) =>
-            batchClient.send(
+            pollClient.send(
               new ListJobsCommand({
                 jobQueue: AWS_BATCH_JOB_QUEUE,
                 jobStatus,
@@ -1003,7 +1010,7 @@ const recoverActiveJobsFromBatch = async (
         REQUEST_DEADLINE_MS,
         "Batch recovery job description",
         (abortSignal) =>
-          batchClient.send(
+          pollClient.send(
             new DescribeJobsCommand({ jobs: ids.slice(i, i + 100) }),
             { abortSignal },
           ),
@@ -1068,6 +1075,14 @@ export const createAwsBatchBackend = (
   options: {
     /** Merged into every S3 client's configuration: a region, credentials or a request handler. */
     s3ClientConfig?: S3ClientConfig;
+    /**
+     * Given to each Batch client in place of the default configuration. No
+     * retry strategy: an instance would give the clients one quota again.
+     */
+    batchClientConfig?: Pick<
+      BatchClientConfig,
+      "region" | "credentials" | "maxAttempts" | "retryMode" | "requestHandler"
+    >;
   } = {},
 ): CompileBackend => ({
   name: "aws-batch",
@@ -1092,7 +1107,22 @@ export const createAwsBatchBackend = (
       );
     }
     const requestHandler = { connectionTimeout: CONNECTION_TIMEOUT_MS };
-    batchClient = new BatchClient({ requestHandler });
+    const given = options.batchClientConfig;
+    // Field by field, so nothing else a wider value holds reaches the clients.
+    const newBatchClient = () =>
+      new BatchClient(
+        given
+          ? {
+              region: given.region,
+              credentials: given.credentials,
+              maxAttempts: given.maxAttempts,
+              retryMode: given.retryMode,
+              requestHandler: given.requestHandler ?? requestHandler,
+            }
+          : { requestHandler },
+      );
+    batchClient = newBatchClient();
+    pollClient = newBatchClient();
     logsClient = new CloudWatchLogsClient({ requestHandler });
     s3Config = options.s3ClientConfig ?? {};
     s3Client = new S3Client({ requestHandler, ...s3Config });

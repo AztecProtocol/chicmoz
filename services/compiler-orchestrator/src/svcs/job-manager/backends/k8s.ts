@@ -460,14 +460,23 @@ const checkJobStatus = async (state: JobState): Promise<CheckedJobStatus> => {
   }
 };
 
+/** Any rejection value as text, so logging it cannot throw. */
+const describeError = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+/**
+ * The pod's waiting reason, from its listing, else the Job's failure. Each of
+ * the two calls has its own deadline, so a stalled listing still leaves the
+ * Job's conditions to read.
+ */
 const getJobFailureReason = async (state: JobState): Promise<string> => {
   try {
     try {
-      const podName = await getJobPodName(state);
-      const pod = await coreApi.readNamespacedPod({
-        name: podName,
-        namespace: K8S_NAMESPACE,
-      });
+      const pod = await withDeadline(
+        REQUEST_DEADLINE_MS,
+        `Kubernetes pod listing for jobId=${state.jobId}`,
+        () => getJobPod(state),
+      );
 
       for (const containerStatus of pod.status?.initContainerStatuses ?? []) {
         const waiting = containerStatus.state?.waiting;
@@ -482,14 +491,21 @@ const getJobFailureReason = async (state: JobState): Promise<string> => {
           return `${waiting.reason ?? "waiting"}: ${waiting.message ?? ""}`.trim();
         }
       }
-    } catch {
-      // Fall back to job conditions below.
+    } catch (error) {
+      logger.warn(
+        `Kubernetes pod listing for the failure of jobId=${state.jobId} failed (${describeError(error)}); reading the Job's conditions`,
+      );
     }
 
-    const job = await batchApi.readNamespacedJob({
-      name: state.backendJobName,
-      namespace: K8S_NAMESPACE,
-    });
+    const job = await withDeadline(
+      REQUEST_DEADLINE_MS,
+      `Kubernetes failure read for jobId=${state.jobId}`,
+      () =>
+        batchApi.readNamespacedJob({
+          name: state.backendJobName,
+          namespace: K8S_NAMESPACE,
+        }),
+    );
 
     const conditions = job.status?.conditions ?? [];
     for (const cond of conditions) {
@@ -501,7 +517,10 @@ const getJobFailureReason = async (state: JobState): Promise<string> => {
       }
     }
     return "unknown failure";
-  } catch {
+  } catch (error) {
+    logger.warn(
+      `Kubernetes Job read for the failure of jobId=${state.jobId} failed: ${describeError(error)}`,
+    );
     return "unable to read job status";
   }
 };
