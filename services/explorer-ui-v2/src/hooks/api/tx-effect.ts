@@ -2,37 +2,48 @@ import {
   type ChicmozL2TxEffectDeluxe,
   type UiTxEffectTable,
 } from "@chicmoz-pkg/types";
-import { type UseQueryResult, useQuery } from "@tanstack/react-query";
+import {
+  type UseQueryResult,
+  queryOptions,
+  useQuery,
+} from "@tanstack/react-query";
 import { TxEffectsAPI } from "~/api";
 import {
   LIVE_REFETCH_INTERVAL,
   REFETCH_INTERVAL,
   SLOW_REFETCH_INTERVAL,
+  answerStaleUnlessNotFound,
   queryKeyGenerator,
-  staleUnlessNotFound,
+  readAnswer,
 } from "./utils";
 
-export const useGetTxEffectByHash = (
-  hash: string,
-  refetchUntilFound = false,
-): UseQueryResult<ChicmozL2TxEffectDeluxe | null, Error> => {
-  return useQuery<ChicmozL2TxEffectDeluxe | null, Error>({
+/** A tx's effect lookup, each answer numbered with its read. */
+export const txEffectByHashQuery = (hash: string, refetchUntilFound = false) =>
+  queryOptions({
     queryKey: queryKeyGenerator.txEffectByHash(hash),
-    queryFn: () => TxEffectsAPI.getTxEffectByHash(hash),
+    queryFn: () => readAnswer(() => TxEffectsAPI.getTxEffectByHash(hash)),
     enabled: !!hash,
     // Detail queries poll, since catch-up blocks index and move effects and
     // fill blocks' txs with no websocket frame.
     refetchInterval: ({ state }) =>
-      !state.data
+      !state.data?.value
         ? refetchUntilFound
           ? LIVE_REFETCH_INTERVAL
           : SLOW_REFETCH_INTERVAL
-        : state.data.isOrphaned
+        : state.data.value.isOrphaned
           ? REFETCH_INTERVAL
           : SLOW_REFETCH_INTERVAL,
-    staleTime: staleUnlessNotFound(5 * 60_000),
+    staleTime: answerStaleUnlessNotFound(5 * 60_000),
   });
-};
+
+export const useGetTxEffectByHash = (
+  hash: string,
+  refetchUntilFound = false,
+): UseQueryResult<ChicmozL2TxEffectDeluxe | null, Error> =>
+  useQuery({
+    ...txEffectByHashQuery(hash, refetchUntilFound),
+    select: (answer) => answer.value,
+  });
 
 export const useGetTxEffectsByBlockHeight = (
   height: bigint | string | number | undefined,

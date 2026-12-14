@@ -23,6 +23,29 @@ export const staleUnlessNotFound =
   ({ state }: { state: { data?: unknown } }): number =>
     state.data === null ? 0 : staleTime;
 
+/** A lookup's answer and the number of the read that gave it. */
+export type ReadAnswer<T> = { value: T; read: number };
+
+let lastRead = 0;
+/** A read number larger than every one taken before it. */
+export const nextRead = (): number => ++lastRead;
+/** The latest read number taken; every read taken later is larger. */
+export const latestRead = (): number => lastRead;
+
+/** Runs `lookup`, numbering its answer with a read taken as it starts. */
+export const readAnswer = async <T>(
+  lookup: () => Promise<T>,
+): Promise<ReadAnswer<T>> => {
+  const read = nextRead();
+  return { value: await lookup(), read };
+};
+
+/** `staleUnlessNotFound` for a lookup cached as a `ReadAnswer`. */
+export const answerStaleUnlessNotFound =
+  (staleTime: number) =>
+  ({ state }: { state: { data?: ReadAnswer<unknown> } }): number =>
+    state.data?.value === null ? 0 : staleTime;
+
 /**
  * Whether a by-id lookup has nothing to show yet. A not-found answer cached
  * from an earlier visit waits, as an empty cache does, for this visit's read.

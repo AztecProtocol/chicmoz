@@ -4,12 +4,19 @@ import {
   type PublicCallRequest,
   type PublicCallRequestsSummary,
 } from "@chicmoz-pkg/types";
-import { type UseQueryResult, useQuery } from "@tanstack/react-query";
+import {
+  type UseQueryResult,
+  queryOptions,
+  useQuery,
+} from "@tanstack/react-query";
 import { type PublicCallFilter, TxAPI } from "~/api";
 import {
+  DEFAULT_STALE_TIME,
   LIVE_REFETCH_INTERVAL,
   LONG_STALE_TIME,
+  answerStaleUnlessNotFound,
   queryKeyGenerator,
+  readAnswer,
 } from "./utils";
 
 export const usePendingTxs = (): UseQueryResult<
@@ -23,16 +30,13 @@ export const usePendingTxs = (): UseQueryResult<
   });
 };
 
-export const usePendingTxsByHash = (
-  hash: string,
-  enabled = true,
-): UseQueryResult<ChicmozL2PendingTx | null, Error> => {
-  return useQuery<ChicmozL2PendingTx | null, Error>({
+/** A tx's pending-row lookup, each answer numbered with its read. */
+export const pendingTxByHashQuery = (hash: string) =>
+  queryOptions({
     queryKey: queryKeyGenerator.pendingTxsByHash(hash),
-    queryFn: () => TxAPI.getPendingTxsByHash(hash),
-    enabled: enabled && !!hash,
+    queryFn: () => readAnswer(() => TxAPI.getPendingTxsByHash(hash)),
+    staleTime: answerStaleUnlessNotFound(DEFAULT_STALE_TIME),
   });
-};
 
 export const usePublicCallRequestsByTxHash = (
   hash: string,

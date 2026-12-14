@@ -3425,6 +3425,13 @@ a.block-tx-row:focus-visible {
   font-size: 10px;
 }
 
+/* ===== tx-detail header ===== */
+/* A status pill's height (9px text at the page's 1.5 line height, plus its
+   padding and border), held while the status loads so nothing below moves. */
+.detail-header .meta-row.tx-status-row {
+  min-height: calc(9px * 1.5 + 8px);
+}
+
 /* ===== tx-detail logs panel ===== */
 .logs-panel {
   display: flex;

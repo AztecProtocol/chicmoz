@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { REFETCH_INTERVAL, SLOW_REFETCH_INTERVAL } from "./utils";
 
 type RefetchInterval = (query: {
-  state: { data?: { isOrphaned: boolean } };
+  state: { data?: { value: { isOrphaned: boolean } | null; read: number } };
 }) => number | false;
 
 const passed = vi.hoisted(() => ({ options: [] as unknown[] }));
@@ -13,6 +13,7 @@ vi.mock("@tanstack/react-query", () => ({
     passed.options.push(options);
     return {};
   },
+  queryOptions: (options: unknown) => options,
 }));
 vi.mock("~/api", () => ({ BlockAPI: {}, TxEffectsAPI: {} }));
 
@@ -36,7 +37,9 @@ const intervalAfterFetching = (data?: { isOrphaned: boolean }) => {
     return null;
   };
   const [refetchInterval] = intervalsOf(TxPage) as [RefetchInterval];
-  return refetchInterval({ state: { data } });
+  return refetchInterval({
+    state: { data: { value: data ?? null, read: 1 } },
+  });
 };
 
 describe("useGetTxEffectByHash", () => {

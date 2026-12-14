@@ -6,6 +6,7 @@ import {
   FeePaymentMethodBadge,
   CopyableAmount,
   L2AddressLink,
+  LoadStateMessage,
   StatusPill,
   TokenEtherscanLink,
 } from "~/components/common";
@@ -44,7 +45,8 @@ export const TxDetailPage: FC = () => {
   const { hash = "" } = useParams({ strict: false });
   const [tab, setTab] = useState<Tab>("notes");
 
-  const { effect, pending, dropped } = useTxLookups(hash);
+  const { effect, pending, dropped, status, loading, failed, retrying, retry } =
+    useTxLookups(hash);
   const { data: chainInfo } = useChainInfo();
   const { data: minedPublicCalls } = usePublicCallRequestsByTxHash(
     effect ? hash : "",
@@ -53,19 +55,7 @@ export const TxDetailPage: FC = () => {
   const feeJuiceSymbol = getFeeJuiceSymbol(chainInfo?.feeJuiceSymbol);
   const feeJuiceAddress = chainInfo?.l1ContractAddresses?.feeJuiceAddress;
 
-  // Only a block on the chain mines a tx: an orphaned block's effect is history.
   const historical = effect?.isOrphaned === true;
-  const mined = !!effect && !historical;
-  // No status while no lookup has found the tx.
-  const status = mined
-    ? "mined"
-    : dropped
-      ? "dropped"
-      : pending
-        ? "pending"
-        : historical
-          ? "orphaned"
-          : undefined;
 
   const ts = effect?.timestamp
     ? effect.timestamp
@@ -98,7 +88,7 @@ export const TxDetailPage: FC = () => {
       <div className="detail-header">
         <div className="kicker">Tx effect · {ts ? ageStr(ts) : "—"}</div>
         <h1 className="hash-sized">{hash}</h1>
-        <div className="meta-row">
+        <div className="meta-row tx-status-row">
           {status && <StatusPill status={status} />}
           {effect?.blockHeight !== undefined && (
             <span className="meta-line">
@@ -394,7 +384,21 @@ export const TxDetailPage: FC = () => {
         </div>
       )}
 
-      {!effect && !pending && !dropped && (
+      {loading && (
+        <div className="panel">
+          <LoadStateMessage message="loading tx…" />
+        </div>
+      )}
+      {(failed || retrying) && (
+        <div className="panel">
+          <LoadStateMessage
+            message="couldn't load tx"
+            onRetry={retry}
+            retrying={retrying}
+          />
+        </div>
+      )}
+      {!loading && !failed && !retrying && !status && (
         <div className="panel">
           <div className="empty-state">tx not found</div>
         </div>
