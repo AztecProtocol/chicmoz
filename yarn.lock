@@ -522,6 +522,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@aztec-foundation/aztec-standards@npm:6.0.0":
+  version: 6.0.0
+  resolution: "@aztec-foundation/aztec-standards@npm:6.0.0"
+  checksum: 10c0/7c79202c8d806b151f3083b320bd7d44ca36ceb953389f633dba28df7a99b154db53b946eb958e139a0fb3da28bc63ecf7b878add8b850ecd5d63d5dffc0e2cb
+  languageName: node
+  linkType: hard
+
 "@aztec-foundation/bb-avm-sim-darwin-arm64@npm:6.0.0":
   version: 6.0.0
   resolution: "@aztec-foundation/bb-avm-sim-darwin-arm64@npm:6.0.0"
@@ -1457,12 +1464,11 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@chicmoz-pkg/contract-verification@workspace:packages/contract-verification"
   dependencies:
+    "@aztec-foundation/aztec-standards": "npm:6.0.0"
     "@aztec-labs/aztec.js": "npm:6.0.0"
     "@aztec-labs/noir-contracts.js": "npm:6.0.0"
     "@aztec-labs/stdlib": "npm:6.0.0"
     "@chicmoz-pkg/types": "workspace:^"
-    "@defi-wonderland/aztec-standards-v410": "npm:@defi-wonderland/aztec-standards@4.1.0-rc.4"
-    "@defi-wonderland/aztec-standards-v420": "npm:@defi-wonderland/aztec-standards@4.2.0-aztecnr-rc.2"
     "@typescript-eslint/eslint-plugin": "npm:6.11.0"
     "@typescript-eslint/parser": "npm:6.11.0"
     eslint: "npm:8.53.0"
@@ -1780,6 +1786,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@chicmoz/explorer-api@workspace:services/explorer-api"
   dependencies:
+    "@aztec-foundation/aztec-standards": "npm:6.0.0"
     "@aztec-labs/aztec.js": "npm:6.0.0"
     "@aztec-labs/foundation": "npm:6.0.0"
     "@aztec-labs/noir-contracts.js": "npm:6.0.0"
@@ -1796,8 +1803,6 @@ __metadata:
     "@chicmoz-pkg/redis-helper": "workspace:^"
     "@chicmoz-pkg/types": "workspace:^"
     "@chicmoz/test-harness": "workspace:^"
-    "@defi-wonderland/aztec-standards-v410": "npm:@defi-wonderland/aztec-standards@4.1.0-rc.4"
-    "@defi-wonderland/aztec-standards-v420": "npm:@defi-wonderland/aztec-standards@4.2.0-aztecnr-rc.2"
     "@types/cors": "npm:2.8.13"
     "@types/express": "npm:4.17.17"
     "@types/morgan": "npm:1.9.4"

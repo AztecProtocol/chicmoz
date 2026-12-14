@@ -1,14 +1,19 @@
+import { Fr } from "@aztec-labs/aztec.js/fields";
 import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
 import { getProtocolContractArtifactByHash } from "../../../../utils/protocol-contracts.js";
-import { getContractJson } from "../../../../utils/standard-contracts.js";
+import { getVerifiedStandard } from "../../../../utils/standard-contracts.js";
 import { controllers as db } from "../../../database/index.js";
 import {
   getArtifactsByArtifactHashSchema,
   postContrctClassStandardArtifactSchema,
 } from "../paths_and_validation.js";
-import { isBadArtifactMessage, verifyArtifact } from "./contract-classes.js";
+import {
+  artifactRefusalText,
+  readClassWithArtifact,
+  storeArtifactIfAbsent,
+} from "./contract-classes.js";
 import { dbWrapper } from "./utils/index.js";
 
 export const openapi_GET_L2_ARTIFACTS_BY_ARTIFACT_HASH: OpenAPIObject["paths"] =
@@ -76,39 +81,33 @@ export const POST_L2_REGISTERED_CONTRACT_CLASS_STANDARD_ARTIFACT = asyncHandler(
   async (req, res) => {
     const {
       params: { contractClassId, version: classVersion },
-      body: { name: standardName, version: standardVersion },
+      body: standardData,
     } = parseRequest(postContrctClassStandardArtifactSchema, req);
 
     try {
-      const contractJson = getContractJson({
-        name: standardName,
-        version: standardVersion,
-      });
-      const result = await verifyArtifact({
+      const registeredClass = await readClassWithArtifact(
         contractClassId,
-        version: classVersion,
-        stringifiedArtifactJson: contractJson,
-        standardData: {
-          name: standardName,
-          version: standardVersion,
-        },
-      });
-
-      if (result.alreadyExists) {
-        res.status(200).json(result.contractClass);
-      } else {
-        res.status(201).json(result.contractClass);
+        classVersion,
+      );
+      if (registeredClass.artifactJson) {
+        res.status(200).json(registeredClass);
+        return;
       }
+      const { classId, artifact } = await getVerifiedStandard(standardData);
+      if (!classId.equals(Fr.fromString(registeredClass.contractClassId))) {
+        res.status(400).send(artifactRefusalText.CLASS_ID_MISMATCH);
+        return;
+      }
+      const { written, contractClass } = await storeArtifactIfAbsent(
+        registeredClass,
+        artifact,
+        standardData,
+      );
+      res.status(written ? 201 : 200).json(contractClass);
     } catch (error) {
-      if (error instanceof Error) {
-        if (error.message.includes("not found")) {
-          res.status(404).send(error.message);
-          return;
-        }
-        if (isBadArtifactMessage(error.message)) {
-          res.status(400).send(error.message);
-          return;
-        }
+      if (error instanceof Error && error.message.includes("not found")) {
+        res.status(404).send(error.message);
+        return;
       }
       throw error;
     }

@@ -5,6 +5,7 @@
   "main": "index.js",
   "license": "Apache-2.0",
   "dependencies": {
+    "@aztec-foundation/aztec-standards": "6.0.0",
     "@aztec-labs/aztec.js": "6.0.0",
     "@aztec-labs/foundation": "6.0.0",
     "@aztec-labs/protocol-contracts": "6.0.0",
@@ -19,8 +20,6 @@
     "@chicmoz-pkg/postgres-helper": "workspace:^",
     "@chicmoz-pkg/redis-helper": "workspace:^",
     "@chicmoz-pkg/types": "workspace:^",
-    "@defi-wonderland/aztec-standards-v410": "npm:@defi-wonderland/aztec-standards@4.1.0-rc.4",
-    "@defi-wonderland/aztec-standards-v420": "npm:@defi-wonderland/aztec-standards@4.2.0-aztecnr-rc.2",
     "cors": "2.8.5",
     "drizzle-orm": "0.33.0",
     "express": "4.22.3",
