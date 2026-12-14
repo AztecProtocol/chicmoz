@@ -1,3 +1,4 @@
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import { PUBLIC_CALL_REQUESTS_PAGING } from "@chicmoz-pkg/types";
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
@@ -65,7 +66,10 @@ export const openapi_GET_PUBLIC_CALL_REQUESTS_BY_TX_HASH: OpenAPIObject["paths"]
 
 export const GET_PUBLIC_CALL_REQUESTS_BY_TX_HASH = asyncHandler(
   async (req, res) => {
-    const { txEffectHash } = getTxEffectsByTxHashSchema.parse(req).params;
+    const { txEffectHash } = parseRequest(
+      getTxEffectsByTxHashSchema,
+      req,
+    ).params;
     const publicCallRequests = await dbWrapper.getLatest(
       ["l2", "txs", txEffectHash, "public-call-requests"],
       () => db.l2PublicCall.getPublicCallRequestsByTxHash(txEffectHash),
@@ -160,8 +164,10 @@ const filterOf = ({
 };
 
 export const GET_PUBLIC_CALL_REQUESTS = asyncHandler(async (req, res) => {
-  const { limit, offset, ...addresses } =
-    getPublicCallRequestsSchema.parse(req).query;
+  const { limit, offset, ...addresses } = parseRequest(
+    getPublicCallRequestsSchema,
+    req,
+  ).query;
   const filter = filterOf(addresses);
   if ("error" in filter) {
     res.status(400).json({ error: filter.error });
@@ -177,7 +183,7 @@ export const GET_PUBLIC_CALL_REQUESTS = asyncHandler(async (req, res) => {
 export const GET_STATS_PUBLIC_CALL_REQUESTS_SUMMARY = asyncHandler(
   async (req, res) => {
     const filter = filterOf(
-      getPublicCallRequestsSummarySchema.parse(req).query,
+      parseRequest(getPublicCallRequestsSummarySchema, req).query,
     );
     if ("error" in filter) {
       res.status(400).json({ error: filter.error });

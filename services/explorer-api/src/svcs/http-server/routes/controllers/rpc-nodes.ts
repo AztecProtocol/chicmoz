@@ -1,3 +1,4 @@
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import {
   jsonStringify,
   publicChicmozL2RpcNodeDeluxeSchema,
@@ -62,7 +63,7 @@ export const openapi_GET_L2_RPC_NODE: OpenAPIObject["paths"] = {
 };
 
 export const GET_L2_RPC_NODE = asyncHandler(async (req, res) => {
-  const { rpcNodeName } = getRpcNodeSchema.parse(req).params;
+  const { rpcNodeName } = parseRequest(getRpcNodeSchema, req).params;
   const rpcNode = await dbWrapper.getLatest(
     ["l2", "rpc-nodes", rpcNodeName],
     () => db.l2.getL2RpcNodeByName(rpcNodeName),

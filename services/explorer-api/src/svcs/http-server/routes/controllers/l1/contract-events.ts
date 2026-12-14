@@ -1,3 +1,4 @@
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
 import { controllers as db } from "../../../../database/index.js";
@@ -65,7 +66,10 @@ export const openapi_GET_L1_CONTRACT_EVENTS_HOURLY_COUNTS: OpenAPIObject["paths"
 
 export const GET_L1_CONTRACT_EVENTS_HOURLY_COUNTS = asyncHandler(
   async (req, res) => {
-    const { hours } = getL1ContractEventsHourlyCountsSchema.parse(req).query;
+    const { hours } = parseRequest(
+      getL1ContractEventsHourlyCountsSchema,
+      req,
+    ).query;
     const data = await dbWrapper.getLatest(
       ["l1", "contract-events", "hourly-counts", String(hours)],
       () => db.l1.contractEvents.getHourlyCounts(hours),

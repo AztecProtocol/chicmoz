@@ -1,5 +1,6 @@
 import {
   NotFoundError,
+  RequestValidationError,
   ServiceUnavailableError,
   createErrorMiddleware,
 } from "@chicmoz-pkg/error-middleware";
@@ -24,6 +25,7 @@ import { z } from "zod";
 
 const db = vi.hoisted(() => ({
   getDroppedTxByHash: vi.fn<() => Promise<unknown>>(),
+  getValidatorTotals: vi.fn<() => Promise<unknown>>(),
 }));
 
 // Only the store is replaced: routing, validation, the cache wrapper and the
@@ -31,6 +33,7 @@ const db = vi.hoisted(() => ({
 vi.mock("../../src/svcs/database/index.js", () => ({
   controllers: {
     droppedTx: { getDroppedTxByHash: db.getDroppedTxByHash },
+    l1: { getValidatorTotals: db.getValidatorTotals },
     l2Block: { getLatestHeight: () => Promise.resolve(1n) },
   },
 }));
@@ -77,6 +80,7 @@ beforeEach(() => {
   warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
   infoSpy = vi.spyOn(logger, "info").mockImplementation(() => undefined);
   db.getDroppedTxByHash.mockReset();
+  db.getValidatorTotals.mockReset();
 });
 
 afterEach(() => {
@@ -274,15 +278,19 @@ describe("a 4xx writes no line at warn or error", () => {
       info: [JSON.stringify(HEIGHT_ISSUES)],
     },
     {
-      outcome: "a bigint-bounded schema error in an app with no JSON replacer",
-      send: () =>
-        supertest(
-          appPassing(
-            z
-              .object({ height: z.coerce.bigint().nonnegative() })
-              .safeParse({ height: "-1" }).error,
-          ),
-        ).get("/fails"),
+      outcome:
+        "a request schema error with a bigint bound, in an app with no JSON replacer",
+      send: () => {
+        const { error } = z
+          .object({ height: z.coerce.bigint().nonnegative() })
+          .safeParse({ height: "-1" });
+        if (!error) {
+          throw new Error("the schema accepted a negative height");
+        }
+        return supertest(appPassing(new RequestValidationError(error))).get(
+          "/fails",
+        );
+      },
       answer: [
         400,
         JSON_TYPE,
@@ -391,6 +399,16 @@ describe("a 5xx is logged at error with its route", () => {
         "cause name: Error, message: socket closed",
         "stack: Error: store unreachable\n    at ",
       ],
+    },
+    {
+      outcome:
+        "a stored value its schema refuses, parsed outside the cache wrapper",
+      send: () => {
+        db.getValidatorTotals.mockResolvedValue({ validating: "many" });
+        return supertest(app).get("/l1/l2-validators/totals");
+      },
+      answer: [500, JSON_TYPE, INTERNAL],
+      logged: ["name: ZodError", "(for route: GET /l1/l2-validators/totals)"],
     },
     {
       outcome: "an empty index, with a cause that cannot be stringified",

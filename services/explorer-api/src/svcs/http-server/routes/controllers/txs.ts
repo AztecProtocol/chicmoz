@@ -1,3 +1,4 @@
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
 import { controllers as db } from "../../../database/index.js";
@@ -44,7 +45,7 @@ export const openapi_GET_PENDING_TX_BY_HASH: OpenAPIObject["paths"] = {
 };
 
 export const GET_PENDING_TX_BY_HASH = asyncHandler(async (req, res) => {
-  const { txEffectHash } = getTxEffectsByTxHashSchema.parse(req).params;
+  const { txEffectHash } = parseRequest(getTxEffectsByTxHashSchema, req).params;
   const txsData = await dbWrapper.getLatest(["l2", "txs", txEffectHash], () =>
     db.l2Tx.getTxByHash(txEffectHash),
   );

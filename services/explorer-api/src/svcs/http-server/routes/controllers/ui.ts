@@ -1,3 +1,4 @@
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
 import { controllers as db } from "../../../database/index.js";
@@ -57,7 +58,7 @@ export const openapi_GET_BLOCK_UI_TABLE_DATA: OpenAPIObject["paths"] = {
 };
 
 export const GET_BLOCK_UI_TABLE_DATA = asyncHandler(async (req, res) => {
-  const { from, to, status } = getUiBlocksSchema.parse(req).query;
+  const { from, to, status } = parseRequest(getUiBlocksSchema, req).query;
   const blocksData = await dbWrapper.getLatest(
     ["l2", "blocks", "ui", from, to, status],
     () => db.ui.getBlocksForUiTable({ from, to, status }),
@@ -94,7 +95,7 @@ export const openapi_GET_TX_EFFECTS_UI_TABLE_DATA: OpenAPIObject["paths"] = {
 };
 
 export const GET_TX_EFFECTS_UI_TABLE_DATA = asyncHandler(async (req, res) => {
-  const { from, to } = getBlocksSchema.parse(req).query;
+  const { from, to } = parseRequest(getBlocksSchema, req).query;
   const blocksData = await dbWrapper.getLatest(
     ["l2", "txEffects", "ui", from, to],
     () => db.ui.getTxEffectForUiTable({ from, to, getType: 0 }),
@@ -126,7 +127,10 @@ export const openapi_GET_TX_EFFECTS_BY_BLOCK_HEIGHT_UI_TABLE: OpenAPIObject["pat
 
 export const GET_TX_EFFECTS_BY_BLOCK_HEIGHT_UI_TABLE = asyncHandler(
   async (req, res) => {
-    const { blockHeight } = getTxEffectsByBlockHeightSchema.parse(req).params;
+    const { blockHeight } = parseRequest(
+      getTxEffectsByBlockHeightSchema,
+      req,
+    ).params;
     const txEffectsData = await dbWrapper.getOnChain(
       ["l2", "blocks", blockHeight, "txEffects"],
       () => db.ui.getTxEffectForUiTable({ blockHeight, getType: 1 }),

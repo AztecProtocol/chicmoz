@@ -1,4 +1,5 @@
 import asyncHandler from "express-async-handler";
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import { jsonStringify } from "@chicmoz-pkg/types";
 import { OpenAPIObject } from "openapi3-ts/oas31";
 import {
@@ -84,7 +85,7 @@ export const GET_L2_CONTRACT_INSTANCE_BALANCE = asyncHandler(
   async (req, res) => {
     const {
       params: { address },
-    } = getContractInstanceBalanceSchema.parse(req);
+    } = parseRequest(getContractInstanceBalanceSchema, req);
 
     // Bypass dbWrapper.get() — a null balance is a valid response
     // (address genuinely has no FeeJuice, e.g. FPC-backed).
@@ -109,7 +110,7 @@ export const GET_L2_CONTRACT_INSTANCE_BALANCE_HISTORY = asyncHandler(
   async (req, res) => {
     const {
       params: { address },
-    } = getContractInstanceBalanceSchema.parse(req);
+    } = parseRequest(getContractInstanceBalanceSchema, req);
 
     const balanceData = await dbWrapper.get(
       ["l2", "contract-instance", address, "balance", "history"],

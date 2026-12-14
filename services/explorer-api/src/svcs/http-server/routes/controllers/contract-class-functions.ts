@@ -1,3 +1,4 @@
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
 import { controllers as db } from "../../../database/index.js";
@@ -39,8 +40,10 @@ export const openapi_GET_L2_CONTRACT_CLASS_PRIVATE_FUNCTIONS: OpenAPIObject["pat
 
 export const GET_L2_CONTRACT_CLASS_PRIVATE_FUNCTIONS = asyncHandler(
   async (req, res) => {
-    const { contractClassId } =
-      getContractClassPrivateFunctionsSchema.parse(req).params;
+    const { contractClassId } = parseRequest(
+      getContractClassPrivateFunctionsSchema,
+      req,
+    ).params;
     const contractClasses = await dbWrapper.getLatest(
       ["l2", "contract-classes", contractClassId, "private-functions"],
       () => db.l2Contract.getL2ContractClassPrivateFunctions(contractClassId),
@@ -81,8 +84,10 @@ export const openapi_GET_L2_CONTRACT_CLASS_PRIVATE_FUNCTION: OpenAPIObject["path
 
 export const GET_L2_CONTRACT_CLASS_PRIVATE_FUNCTION = asyncHandler(
   async (req, res) => {
-    const { contractClassId, functionSelector } =
-      getContractClassPrivateFunctionSchema.parse(req).params;
+    const { contractClassId, functionSelector } = parseRequest(
+      getContractClassPrivateFunctionSchema,
+      req,
+    ).params;
     const contractClasses = await dbWrapper.getLatest(
       [
         "l2",
@@ -125,8 +130,10 @@ export const openapi_GET_L2_CONTRACT_CLASS_UTILITY_FUNCTIONS: OpenAPIObject["pat
 
 export const GET_L2_CONTRACT_CLASS_UTILITY_FUNCTIONS = asyncHandler(
   async (req, res) => {
-    const { contractClassId } =
-      getContractClassUtilityFunctionsSchema.parse(req).params;
+    const { contractClassId } = parseRequest(
+      getContractClassUtilityFunctionsSchema,
+      req,
+    ).params;
     const contractClasses = await dbWrapper.getLatest(
       ["l2", "contract-classes", contractClassId, "utility-functions"],
       () => db.l2Contract.getL2ContractClassUtilityFunctions(contractClassId),
@@ -167,8 +174,10 @@ export const openapi_GET_L2_CONTRACT_CLASS_UTILITY_FUNCTION: OpenAPIObject["path
 
 export const GET_L2_CONTRACT_CLASS_UTILITY_FUNCTION = asyncHandler(
   async (req, res) => {
-    const { contractClassId, functionSelector } =
-      getContractClassUtilityFunctionSchema.parse(req).params;
+    const { contractClassId, functionSelector } = parseRequest(
+      getContractClassUtilityFunctionSchema,
+      req,
+    ).params;
     const contractClasses = await dbWrapper.getLatest(
       [
         "l2",

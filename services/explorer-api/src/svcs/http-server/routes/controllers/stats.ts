@@ -1,3 +1,4 @@
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import asyncHandler from "express-async-handler";
 import { controllers as db } from "../../../database/index.js";
 import { dbWrapper } from "./utils/index.js";
@@ -110,7 +111,10 @@ export const GET_STATS_AVERAGE_TXS_PER_BLOCK = asyncHandler(
 
 export const GET_STATS_TOTAL_CONTRACT_INSTANCES_BY_CONTRACT_CLASS_ID =
   asyncHandler(async (req, res) => {
-    const { contractClassId } = getContractClassIdSchema.parse(req).params;
+    const { contractClassId } = parseRequest(
+      getContractClassIdSchema,
+      req,
+    ).params;
     const total = await dbWrapper.get(["stats", contractClassId], () =>
       db.l2Contract.getL2TotalAmountDeployedContractInstancesByCurrentContractClassId(
         contractClassId,

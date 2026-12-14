@@ -1,3 +1,4 @@
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
 import {
@@ -60,7 +61,7 @@ export const GET_L2_CONTRACT_INSTANCE_FPC_RELATIONSHIPS = asyncHandler(
   async (req, res) => {
     const {
       params: { address },
-    } = getContractInstanceFpcRelationshipsSchema.parse(req);
+    } = parseRequest(getContractInstanceFpcRelationshipsSchema, req);
 
     // Bypass dbWrapper.get() — it double-stringifies the JSON response.
     const [feePayers, sponsoredAddresses] = await Promise.all([

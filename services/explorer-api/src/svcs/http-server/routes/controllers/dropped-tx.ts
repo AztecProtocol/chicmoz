@@ -1,3 +1,4 @@
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
 import { controllers as db } from "../../../database/index.js";
@@ -39,7 +40,7 @@ export const openapi_GET_DROPPED_TX_BY_HASH: OpenAPIObject["paths"] = {
 
 // Define the controller function for GET_DROPPED_TX_BY_HASH
 export const GET_DROPPED_TX_BY_HASH = asyncHandler(async (req, res) => {
-  const { txEffectHash } = getTxEffectsByTxHashSchema.parse(req).params;
+  const { txEffectHash } = parseRequest(getTxEffectsByTxHashSchema, req).params;
   const droppedTxData = await dbWrapper.getLatest(
     ["l2", "dropped-txs", txEffectHash],
     () => db.droppedTx.getDroppedTxByHash(txEffectHash)

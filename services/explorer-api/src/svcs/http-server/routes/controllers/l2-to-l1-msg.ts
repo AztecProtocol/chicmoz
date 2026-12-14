@@ -1,3 +1,4 @@
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
 import { controllers as db } from "../../../database/index.js";
@@ -46,7 +47,7 @@ export const openapi_GET_L2_TO_L1_MSGS_BY_TX_HASH: OpenAPIObject["paths"] = {
 };
 
 export const GET_L2_TO_L1_MSGS_BY_TX_HASH = asyncHandler(async (req, res) => {
-  const { txEffectHash } = getTxEffectsByTxHashSchema.parse(req).params;
+  const { txEffectHash } = parseRequest(getTxEffectsByTxHashSchema, req).params;
   const msgs = await dbWrapper.getLatest(
     ["l2", "l2-to-l1-msgs", "tx", txEffectHash],
     () => db.l2PendingL2ToL1Msg.getL2ToL1MsgsByTxHash(txEffectHash),
@@ -84,7 +85,7 @@ export const openapi_GET_L2_TO_L1_MSGS_BY_CONTRACT_ADDRESS: OpenAPIObject["paths
 
 export const GET_L2_TO_L1_MSGS_BY_CONTRACT_ADDRESS = asyncHandler(
   async (req, res) => {
-    const { address } = getL2ToL1MsgsByAddressSchema.parse(req).params;
+    const { address } = parseRequest(getL2ToL1MsgsByAddressSchema, req).params;
     const msgs = await dbWrapper.getLatest(
       ["l2", "l2-to-l1-msgs", "contract", address],
       () => db.l2PendingL2ToL1Msg.getL2ToL1MsgsByContractAddress(address),
@@ -121,7 +122,7 @@ export const openapi_GET_L2_TO_L1_MSGS_BY_RECIPIENT: OpenAPIObject["paths"] = {
 };
 
 export const GET_L2_TO_L1_MSGS_BY_RECIPIENT = asyncHandler(async (req, res) => {
-  const { address } = getL2ToL1MsgsByAddressSchema.parse(req).params;
+  const { address } = parseRequest(getL2ToL1MsgsByAddressSchema, req).params;
   const msgs = await dbWrapper.getLatest(
     ["l2", "l2-to-l1-msgs", "recipient", address],
     () => db.l2PendingL2ToL1Msg.getL2ToL1MsgsByRecipient(address),
