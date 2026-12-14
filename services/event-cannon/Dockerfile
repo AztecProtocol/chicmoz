@@ -16,5 +16,5 @@ RUN apt-get update \
 WORKDIR /usr/main/services/event-cannon
 COPY --from=BUILD /usr/main /usr/main
 
-CMD ["yarn", "run", "start"]
+CMD ["node", "--unhandled-rejections=strict", "--enable-source-maps", "build/index.js"]
 

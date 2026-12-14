@@ -111,6 +111,11 @@ and are decoded with `parseBlock()`.
   (`dependenciesMeta.<name>.built: true` in the root `package.json`).
 - Commit messages follow Conventional Commits (`commitlint.config.mjs`); the
   `commit-msg` hook and CI's `Commitlint` job check them.
+- Service images start Node itself as PID 1 (`CMD ["node", ...]`), never
+  through `yarn` or `npm`: the image's `yarn` (Yarn 1) as PID 1 exits on
+  `SIGTERM` without waiting, so the service's shutdown is killed part-way.
+  `test-harness`'s `service-images.test.ts` runs each image's launch command
+  against a stand-in entry and stops it.
 - Source verification runs untrusted compiles in isolated jobs
   (`compiler-orchestrator`); payloads can be several MB — keep size guards.
 
