@@ -638,7 +638,7 @@ const handleJobCompletion = async (state: PinnedJobState): Promise<void> => {
 };
 
 const handleJobFailure = async (state: JobState): Promise<void> => {
-  // Before the turn: it reads no log, and a Kubernetes call has no deadline.
+  // Before the turn: it reads no log.
   const reason = await backend.getFailureReason(state);
   const releaseTurn = await takeLogTurn();
   try {

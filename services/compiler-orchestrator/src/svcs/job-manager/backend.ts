@@ -103,7 +103,10 @@ export interface CompileBackend {
   fetchArtifact(state: JobState, signal: AbortSignal): Promise<Buffer>;
   /** Logs and status of a failed job, for its failure stage and public output. */
   readLogs(state: JobState): Promise<JobLogs>;
-  /** Human-readable failure reason; the literal "timeout" on deadline kills. */
+  /**
+   * Human-readable failure reason; the literal "timeout" on deadline kills.
+   * Never rejects, and settles within a bounded time.
+   */
   getFailureReason(state: JobState): Promise<string>;
   /**
    * After an orchestrator restart, rediscover the jobs still running and those
