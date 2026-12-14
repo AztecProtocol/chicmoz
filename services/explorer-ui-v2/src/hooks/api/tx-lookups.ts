@@ -29,14 +29,19 @@ export const useTxLookups = (hash: string): TxLookups => {
   );
   const effectQuery = useGetTxEffectByHash(hash, pendingShown);
   const effect = effectQuery.data;
+  const onChain = !!effect && !effect.isOrphaned;
   // An effect cached from an earlier visit may have been orphaned since, so
-  // the other two lookups run until a read in this visit succeeds; a failed
-  // read keeps the cached effect without confirming it.
-  const mined =
-    !!effect &&
-    !effect.isOrphaned &&
-    effectQuery.isFetchedAfterMount &&
-    effectQuery.isSuccess;
+  // the other two lookups run until a read in this visit finds it on the
+  // chain. A failed read neither confirms it nor takes that back; only a
+  // successful read does.
+  const visit = useRef({ hash, confirmed: false });
+  if (visit.current.hash !== hash) {
+    visit.current = { hash, confirmed: false };
+  }
+  if (effectQuery.isFetchedAfterMount && effectQuery.isSuccess) {
+    visit.current.confirmed = onChain;
+  }
+  const mined = onChain && visit.current.confirmed;
   const pending = usePendingTxsByHash(hash, !mined).data;
   const dropped = useDroppedTxByHash(hash, !mined).data;
 

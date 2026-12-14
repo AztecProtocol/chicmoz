@@ -282,6 +282,31 @@ describe("the tx page, live", () => {
     });
   });
 
+  it("keeps a mined tx confirmed while its effect cannot be read, so a drop it no longer has is not shown over its resubmission", async () => {
+    const page = mountPage({ effect: EFFECT(false) });
+    await page.advance(1_000);
+
+    // A reorg with no frame drops it, while the API fails the effect's polls.
+    page.hold({ effect: DOWN, dropped: DROPPED("orphaned") });
+    await page.advance(65_000);
+    // Resubmitted: the drop row goes, and a txs frame follows.
+    page.hold({ effect: DOWN, pending: PENDING });
+    page.frame(OTHER_TX);
+    await page.advance(1_000);
+    // The API answers again, with the effect orphaned.
+    page.hold({ effect: EFFECT(true), pending: PENDING });
+    const seen = [page.shown()];
+    for (let step = 0; step < 700; step++) {
+      await page.advance(100);
+      if (page.shown() !== seen[seen.length - 1]) {
+        seen.push(page.shown());
+      }
+    }
+    page.unmount();
+
+    expect(seen).toEqual(["mined", "orphaned", "pending"]);
+  });
+
   it("keeps the drop of a tx orphaned while the visitor was away while the effect cannot be read, and shows it once the effect reads orphaned", async () => {
     const page = mountPage({ effect: EFFECT(false) });
     await page.advance(1_000);
