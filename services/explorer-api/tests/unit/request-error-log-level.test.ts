@@ -401,4 +401,29 @@ describe("a 5xx is logged at error with its route", () => {
       expect(record).toContain(part);
     }
   });
+
+  it("a URL rewrite that throws leaves the URL out and the answer as it is", async () => {
+    const bare = express();
+    bare.get("/fails/:secret", (_req, _res, next) => {
+      next(new Error("store unreachable"));
+    });
+    bare.use(
+      createErrorMiddleware(logger, {
+        urlForLog: () => {
+          throw new Error("cannot rewrite");
+        },
+      }),
+    );
+
+    const res = await supertest(bare).get("/fails/SECRETTEXT");
+
+    expect([res.status, res.headers["content-type"], res.text]).toEqual([
+      500,
+      JSON_TYPE,
+      INTERNAL,
+    ]);
+    const record = lines(errorSpy).join("\n");
+    expect(record).toContain("(for route: GET <URL not shown>)");
+    expect(record).not.toContain("SECRETTEXT");
+  });
 });
