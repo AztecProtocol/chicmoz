@@ -18,11 +18,13 @@ const SOCKET_CODES = new Set([
 ]);
 
 // pg and pg-pool raise these as plain Errors with no code, so only their text
-// tells them apart.
+// tells them apart. The last is a query on a client whose connection already
+// failed, such as Drizzle's rollback after a transaction lost its connection.
 const DRIVER_MESSAGES = new Set([
   "Connection terminated unexpectedly",
   "Connection terminated due to connection timeout",
   "timeout exceeded when trying to connect",
+  "Client has encountered a connection error and is not queryable",
 ]);
 
 /**

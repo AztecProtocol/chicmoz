@@ -155,6 +155,27 @@ describe("isDatabaseConnectionError, on errors the installed driver raises", () 
     expect(isDatabaseConnectionError(error)).toBe(true);
   });
 
+  it("is true when a checked-out client is queried after its connection failed (a rollback)", async () => {
+    const { port } = await startServer({
+      onQuery: (socket) => socket.end(),
+    });
+    const client = await poolOn(port).connect();
+    client.on("error", () => undefined);
+    try {
+      await rejection(client.query("BEGIN"));
+
+      const error = await rejection(client.query("ROLLBACK"));
+
+      expect(error).toMatchObject({
+        message:
+          "Client has encountered a connection error and is not queryable",
+      });
+      expect(isDatabaseConnectionError(error)).toBe(true);
+    } finally {
+      client.release(true);
+    }
+  });
+
   it("is true when a new connection is never answered", async () => {
     const error = await queryError({ onStartup: () => undefined });
 

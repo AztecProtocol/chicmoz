@@ -195,10 +195,12 @@ describe("a compile result handled while the database connection fails", () => {
 
   afterEach(async () => {
     faults.next = undefined;
+    kill.mockClear();
     await proxy.restore();
   });
 
   afterAll(async () => {
+    kill.mockRestore();
     const results = await Promise.allSettled([
       admin?.disconnect(),
       api?.close(),
@@ -255,27 +257,34 @@ describe("a compile result handled while the database connection fails", () => {
       database: api.dbName,
     });
     await locker.connect();
+    let stopped = false;
+    let terminating = Promise.resolve();
     try {
       const job = await deliverAround({
-        // The handler's first read waits on the lock; its session is ended there.
+        // The handler's first read waits on the lock; its session is ended
+        // there, then the lock is released.
         before: async () => {
           await locker.query("BEGIN");
           await locker.query(
             "LOCK TABLE source_verification_jobs IN ACCESS EXCLUSIVE MODE",
           );
-          void (async () => {
-            for (;;) {
+          terminating = (async () => {
+            for (let ended = false; !ended && !stopped; ) {
               const { rowCount } = await locker.query(
                 "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()",
                 [api.dbName],
               );
-              if (rowCount) {
-                await locker.query("ROLLBACK");
-                return;
+              ended = (rowCount ?? 0) > 0;
+              if (!ended) {
+                await new Promise((resolve) => setTimeout(resolve, 25));
               }
-              await new Promise((resolve) => setTimeout(resolve, 25));
             }
+            await locker.query("ROLLBACK");
           })();
+        },
+        after: async () => {
+          stopped = true;
+          await terminating;
         },
       });
 

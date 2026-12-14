@@ -7,6 +7,7 @@ export type PostgresProxy = {
   refuse(): Promise<void>;
   /** Ends every connection and leaves new ones unanswered, until `restore`. */
   blackhole(): void;
+  /** Forwards new connections again, ends the unanswered ones, and drops a pending cut. */
   restore(): Promise<void>;
   /** Closes the next connection to send anything, before it is forwarded. */
   cutNext(): void;
@@ -30,14 +31,19 @@ export const startPostgresProxy = async (target: {
   port: number;
 }): Promise<PostgresProxy> => {
   const open = new Set<Socket>();
+  const unansweredSockets = new Set<Socket>();
   let unanswered = false;
   let cut = false;
 
   const server = createServer((client) => {
     open.add(client);
-    client.on("close", () => open.delete(client));
+    client.on("close", () => {
+      open.delete(client);
+      unansweredSockets.delete(client);
+    });
     client.on("error", () => client.destroy());
     if (unanswered) {
+      unansweredSockets.add(client);
       return;
     }
     const upstream = connect(target.port, target.host);
@@ -51,6 +57,9 @@ export const startPostgresProxy = async (target: {
     client.on("data", (chunk: Buffer) => {
       if (cut) {
         cut = false;
+        // Without `drop`, which would reset the client before its close is sent.
+        upstream.off("close", drop).off("error", drop);
+        upstream.on("error", () => undefined);
         upstream.destroy();
         client.end();
         return;
@@ -88,7 +97,10 @@ export const startPostgresProxy = async (target: {
     },
     restore: async () => {
       unanswered = false;
-      endAll();
+      cut = false;
+      for (const socket of unansweredSockets) {
+        socket.destroy();
+      }
       if (!server.listening) {
         await listen(server, port);
       }
