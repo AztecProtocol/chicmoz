@@ -2,7 +2,7 @@ import { isIPv4, isIPv6 } from "node:net";
 
 export type AddressFormat = "ip" | "ip:port";
 
-/** Where the client's address comes from when the API sits behind an edge: one request header, written as `format`. */
+/** Where the client's address comes from when the API sits behind an edge: one request header, named in lowercase, written as `format`. */
 export type ClientAddressSource = { header: string; format: AddressFormat };
 
 const BRACKETED = /^\[([^\]]*)\](?::([^:]*))?$/;

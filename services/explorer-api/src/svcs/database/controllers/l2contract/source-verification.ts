@@ -154,7 +154,7 @@ const NUL = String.fromCharCode(0);
 /**
  * Stores a class's verified source and marks its job VERIFIED, both or
  * neither: nothing is written when the class already has source or the job
- * has finished. NUL characters are dropped from each file's content, since a
+ * has finished or passed its write cutoff. NUL characters are dropped from each file's content, since a
  * jsonb value cannot hold U+0000 (a UTF-16 text file has one after every
  * ASCII letter). Database errors propagate.
  */

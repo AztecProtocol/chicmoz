@@ -45,7 +45,7 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
       `Ignoring compile source result for job ${jobId}: the job is finished or out of time`,
     );
 
-  /** Fails the job unless it is finished or past its deadline; true if it did. */
+  /** Fails the job unless it is finished or past its write cutoff; true if it did. */
   const recordFailure = async (
     failure: Pick<
       Parameters<typeof db.l2Contract.updateSourceVerificationJobStatus>[0],

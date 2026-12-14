@@ -146,13 +146,22 @@ describe("source verification request limits", () => {
     expect((await submit(clientAddress)).status).toBe(429);
   });
 
-  it("answers an unfinished request older than the deadline as failed by timeout", async () => {
+  it("answers an unfinished request older than the deadline as failed by timeout, and a finished one as stored", async () => {
     const expired = await seedJob(unverified, {
       status: "VERIFYING",
       secondsAgo: DEADLINE_SECONDS + 60,
     });
     const current = await seedJob(unverified, {
       secondsAgo: DEADLINE_SECONDS - 60,
+    });
+    const verified = await seedJob(unverified, {
+      status: "VERIFIED",
+      secondsAgo: DEADLINE_SECONDS + 60,
+    });
+    const failed = await seedJob(unverified, {
+      status: "FAILED",
+      error: "Compilation failed",
+      secondsAgo: DEADLINE_SECONDS + 60,
     });
 
     const expiredRes = await statusOf(expired);
@@ -170,6 +179,16 @@ describe("source verification request limits", () => {
       status: "COMPILING",
       failureStage: null,
       error: null,
+    });
+    expect((await statusOf(verified)).body).toMatchObject({
+      status: "VERIFIED",
+      failureStage: null,
+      error: null,
+    });
+    expect((await statusOf(failed)).body).toMatchObject({
+      status: "FAILED",
+      failureStage: null,
+      error: "Compilation failed",
     });
   });
 
