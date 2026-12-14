@@ -701,6 +701,24 @@ describe("the tx page's first load", () => {
     });
   });
 
+  it("keeps offering the retry while a refresh is out after every read failed, and shows at once that the retry is retrying", async () => {
+    const page = mountPage({ effect: DOWN, pending: DOWN, dropped: DOWN });
+    await page.advance(3_000);
+
+    page.hold({ effect: STALL, pending: STALL, dropped: STALL });
+    await page.block();
+    const refreshing = await page.timeline(9_000, 10);
+    page.hold({});
+    page.retry();
+    const retried = await page.watch(1_000);
+    page.unmount();
+
+    expect({ refreshing, retried }).toEqual({
+      refreshing: ["0 couldn't load"],
+      retried: ["retrying", "not found"],
+    });
+  });
+
   it("starts a new wait when the visitor comes back to a tx the page could not load", async () => {
     const page = mountPage({ effect: DOWN });
     await page.advance(11_000);

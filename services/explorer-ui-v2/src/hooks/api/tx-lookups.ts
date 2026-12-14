@@ -219,22 +219,27 @@ export const useTxLookups = (hash: string): TxLookups => {
     const timer = setTimeout(() => setEffectLate(visit), EFFECT_WAIT_MS);
     return () => clearTimeout(timer);
   }, [visit]);
-  // Each retry is a new attempt, with its own wait.
-  const [retried, setRetried] = useState<{ visit: Visit; count: number }>();
-  const retries = retried?.visit === visit ? retried.count : 0;
-  const [statusLate, setStatusLate] = useState<{
+  // Each retry is a new attempt, judged only by the errors after it starts:
+  // each lookup's error count when it started.
+  const [retried, setRetried] = useState<{
     visit: Visit;
-    retries: number;
+    count: number;
+    errors: Record<Lookup, number>;
   }>();
+  const retries = retried?.visit === visit ? retried.count : 0;
+  const errorsBefore = (lookup: Lookup) =>
+    retries > 0 && retried ? retried.errors[lookup] : -1;
+  // An attempt gives up when its wait runs out or a read fails with nothing
+  // found, and stays given up until a status shows or the visitor retries.
+  const [gaveUp, setGaveUp] = useState<{ visit: Visit; retries: number }>();
   useEffect(() => {
     const timer = setTimeout(
-      () => setStatusLate({ visit, retries }),
+      () => setGaveUp({ visit, retries }),
       STATUS_WAIT_MS,
     );
     return () => clearTimeout(timer);
   }, [visit, retries]);
-  const waitedOut =
-    statusLate?.visit === visit && statusLate.retries === retries;
+  const gaveUpBefore = gaveUp?.visit === visit && gaveUp.retries === retries;
 
   const rowsOn =
     !!hash &&
@@ -264,9 +269,12 @@ export const useTxLookups = (hash: string): TxLookups => {
   const fetching = LOOKUPS.some(
     (lookup) => queries[lookup].isFetching && (lookup === "effect" || rowsOn),
   );
+  // A cancelled read restores the error before it, which is no failure of
+  // this attempt.
   const brokeWithNoAnswer = LOOKUPS.some(
     (lookup) =>
       queries[lookup].isError &&
+      queries[lookup].errorUpdateCount > errorsBefore(lookup) &&
       answers[lookup] === undefined &&
       (lookup === "effect" || rowsOn),
   );
@@ -289,7 +297,7 @@ export const useTxLookups = (hash: string): TxLookups => {
     last?.hold,
     answers,
     rowsOn,
-    waitedOut || droppedBroke,
+    gaveUpBefore || droppedBroke,
   );
   useEffect(() => {
     if (next.shown !== last?.shown || next.hold !== last?.hold) {
@@ -358,15 +366,25 @@ export const useTxLookups = (hash: string): TxLookups => {
     }
   }, [pendingRead, pendingFound, shownStatus, visit, hash, queryClient]);
 
-  const failed = !next.shown && (waitedOut || (brokeWithNoAnswer && !fetching));
+  const failed =
+    !next.shown && (gaveUpBefore || (brokeWithNoAnswer && !fetching));
+  useEffect(() => {
+    if (failed && !gaveUpBefore) {
+      setGaveUp({ visit, retries });
+    }
+  }, [failed, gaveUpBefore, visit, retries]);
   const retrying = !next.shown && !failed && retries > 0;
   const retry = () => {
-    setRetried({ visit, count: retries + 1 });
+    setRetried({
+      visit,
+      count: retries + 1,
+      errors: {
+        effect: effectQuery.errorUpdateCount,
+        pending: pendingQuery.errorUpdateCount,
+        dropped: droppedQuery.errorUpdateCount,
+      },
+    });
     for (const queryKey of Object.values(keyOf)) {
-      if (queryClient.isFetching({ queryKey, exact: true }) === 0) {
-        void queryClient.refetchQueries({ queryKey, exact: true });
-        continue;
-      }
       // A first read that never answered has no data, so a refetch would
       // join it rather than send a new one.
       void queryClient
