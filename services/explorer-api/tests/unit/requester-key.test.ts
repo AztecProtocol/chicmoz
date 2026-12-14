@@ -1,5 +1,7 @@
+import { createSecretKey, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
+  requesterDigest,
   requesterKey,
   requesterOf,
 } from "../../src/svcs/http-server/requester-key.js";
@@ -113,5 +115,40 @@ describe("requesterOf", () => {
         { header: "constructor", format: "ip" },
       ),
     ).toBeNull();
+  });
+});
+
+// Only the digest is stored: it must be the key's, not the raw value's, and
+// depend on the secret.
+describe("requesterDigest", () => {
+  const secret = createSecretKey(randomBytes(32));
+  const digestOf = (address: string, format: "ip" | "ip:port") => {
+    const key = requesterKey(address, format);
+    if (key === null) {
+      throw new Error(`${address} has no requester key`);
+    }
+    return requesterDigest(key, secret);
+  };
+
+  it("is 64 lowercase hex characters that do not contain the address", () => {
+    const digest = digestOf("203.0.113.5", "ip");
+    expect(digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(digest).not.toContain("203.0.113.5");
+  });
+
+  it.each([
+    ["::ffff:203.0.113.5", "ip", "203.0.113.5:40001", "ip:port"],
+    ["[2001:db8:a:b::7]:443", "ip:port", "2001:DB8:A:B:0:0:0:9", "ip"],
+  ] as const)(
+    "gives %s (%s) and %s (%s) one digest",
+    (first, firstFormat, second, secondFormat) => {
+      expect(digestOf(first, firstFormat)).toBe(digestOf(second, secondFormat));
+    },
+  );
+
+  it("changes with the secret", () => {
+    expect(requesterDigest("203.0.113.5", secret)).not.toBe(
+      requesterDigest("203.0.113.5", createSecretKey(randomBytes(32))),
+    );
   });
 });

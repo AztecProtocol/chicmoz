@@ -1,3 +1,4 @@
+import { type KeyObject, createHmac } from "node:crypto";
 import { isIPv4, isIPv6 } from "node:net";
 
 export type AddressFormat = "ip" | "ip:port";
@@ -126,3 +127,11 @@ export const requesterOf = (
     : undefined;
   return values?.length === 1 ? requesterKey(values[0], source.format) : null;
 };
+
+/**
+ * HMAC-SHA-256 of a requester key under `secret`, in lowercase hex: what is
+ * stored and locked on in place of the key, which holds the client's address.
+ * Keyed because addresses are few enough to hash in full.
+ */
+export const requesterDigest = (key: string, secret: KeyObject): string =>
+  createHmac("sha256", secret).update(key).digest("hex");

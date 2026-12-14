@@ -216,15 +216,21 @@ describe("source verification requests", () => {
     const body = { githubUrl: "https://github.com/example/token" };
     const first = await submit(unverified, body);
     expect(first.status).toBe(202);
-    const { clientIp } = await readJob((first.body as { jobId: string }).jobId);
-    expect(typeof clientIp).toBe("string");
-    const pending = await seedJob(unverified, { status: "PENDING", clientIp });
-    await seedJob(unverified, { status: "VERIFYING", clientIp });
+    const { requesterDigest } = await readJob(
+      (first.body as { jobId: string }).jobId,
+    );
+    expect(requesterDigest).toMatch(/^[0-9a-f]{64}$/);
+    const pending = await seedJob(unverified, {
+      status: "PENDING",
+      requesterDigest,
+    });
+    await seedJob(unverified, { status: "VERIFYING", requesterDigest });
     for (const status of ["VERIFIED", "FAILED"] as const) {
-      await seedJob(unverified, { status, clientIp });
+      await seedJob(unverified, { status, requesterDigest });
     }
+    const otherRequester = randomBytes(32).toString("hex");
     for (const status of ["PENDING", "COMPILING", "VERIFYING"] as const) {
-      await seedJob(unverified, { status, clientIp: "203.0.113.7" });
+      await seedJob(unverified, { status, requesterDigest: otherRequester });
     }
     const jobsBefore = await jobsOf(unverified);
 

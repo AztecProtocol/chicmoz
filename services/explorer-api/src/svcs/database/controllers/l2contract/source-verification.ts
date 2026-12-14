@@ -10,6 +10,7 @@ import {
   desc,
   eq,
   getTableColumns,
+  isNotNull,
   isNull,
   notInArray,
   sql,
@@ -52,7 +53,8 @@ const REQUESTER_LOCK_CLASS = 1_702_133_587;
 /**
  * Records the job as PENDING unless `requester` already has `limit`
  * unfinished jobs within the deadline. Returns whether a job was inserted.
- * `requester` is a key from `requesterKey`, as stored in client_ip.
+ * `requester` is a digest from `requesterDigest`, as stored in
+ * requester_digest. It also clears any client_ip an earlier release wrote.
  *
  * Under READ COMMITTED the count, a statement after the requester's lock is
  * granted, sees every job an earlier holder committed. Each call holds one
@@ -84,12 +86,20 @@ export const createSourceVerificationJobWithinLimit = ({
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(${REQUESTER_LOCK_CLASS}::int4, hashtext(${requester}))`,
       );
+      // updated_at orders a class's verified jobs, so the clear keeps it.
+      await tx
+        .update(sourceVerificationJobs)
+        .set({
+          clientIp: null,
+          updatedAt: sql`${sourceVerificationJobs.updatedAt}`,
+        })
+        .where(isNotNull(sourceVerificationJobs.clientIp));
       const [row] = await tx
         .select({ jobs: count() })
         .from(sourceVerificationJobs)
         .where(
           and(
-            eq(sourceVerificationJobs.clientIp, requester),
+            eq(sourceVerificationJobs.requesterDigest, requester),
             unfinishedStatus(),
             withinDeadline(),
           ),
@@ -105,7 +115,7 @@ export const createSourceVerificationJobWithinLimit = ({
         gitRef: gitRef ?? null,
         subPath: subPath ?? null,
         aztecVersion: null,
-        clientIp: requester,
+        requesterDigest: requester,
         status: "PENDING",
       });
       return true;

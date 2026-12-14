@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The route tests run one valid configuration; these are the start-up rules
@@ -10,6 +11,7 @@ describe("client address and deadline settings", () => {
     vi.stubEnv("CLIENT_ADDRESS_HEADER", undefined);
     vi.stubEnv("CLIENT_ADDRESS_HEADER_FORMAT", undefined);
     vi.stubEnv("SOURCE_VERIFICATION_DEADLINE_MINUTES", undefined);
+    vi.stubEnv("CLIENT_ADDRESS_DIGEST_KEY", randomBytes(32).toString("base64"));
   });
 
   afterEach(() => {
@@ -23,16 +25,40 @@ describe("client address and deadline settings", () => {
     return import("../../src/environment.js");
   };
 
-  it("reads the empty values of the example env file as unset", async () => {
+  it("reads the empty values of the example env file as unset, digesting with a key of its own", async () => {
     const env = await load({
       CLIENT_ADDRESS_HEADER: "",
       CLIENT_ADDRESS_HEADER_FORMAT: "",
       SOURCE_VERIFICATION_DEADLINE_MINUTES: "",
+      CLIENT_ADDRESS_DIGEST_KEY: "",
     });
 
     expect(env.CLIENT_ADDRESS).toBeUndefined();
     expect(env.SOURCE_VERIFICATION_DEADLINE_MINUTES).toBe(180);
+    expect(env.CLIENT_ADDRESS_DIGEST_KEY.symmetricKeySize).toBe(32);
   });
+
+  it.each([
+    ["unset", ""],
+    ["shorter than 32 characters", "short-digest-key-value"],
+  ])(
+    "refuses to start with the header set and the digest key %s, naming the setting and no value",
+    async (_, key) => {
+      const error: unknown = await load({
+        CLIENT_ADDRESS_HEADER: "X-Client",
+        CLIENT_ADDRESS_HEADER_FORMAT: "ip",
+        CLIENT_ADDRESS_DIGEST_KEY: key,
+      }).then(
+        () => undefined,
+        (thrown: unknown) => thrown,
+      );
+
+      expect(error).toBeInstanceOf(Error);
+      const { message } = error as Error;
+      expect(message).toContain("CLIENT_ADDRESS_DIGEST_KEY");
+      expect(message).not.toContain("short-digest-key-value");
+    },
+  );
 
   it.each(["10", "43200"])(
     "accepts a header with its format, named in lowercase, and a deadline of %s",

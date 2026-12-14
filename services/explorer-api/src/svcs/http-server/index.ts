@@ -5,6 +5,7 @@ import http from "http";
 import {
   ARTIFACT_BODY_LIMIT,
   BODY_LIMIT,
+  CLIENT_ADDRESS_DIGEST_KEY_SET,
   PARAMETER_LIMIT,
   PORT,
 } from "../../environment.js";
@@ -19,6 +20,11 @@ export const init = async () => {
     resolveInit = resolve;
   });
   logger.info(`Initializing express server...`);
+  if (!CLIENT_ADDRESS_DIGEST_KEY_SET) {
+    logger.info(
+      "CLIENT_ADDRESS_DIGEST_KEY is unset: source verification limits use a key drawn at start, so each process counts on its own and a restart resets the counts",
+    );
+  }
   const app = express();
 
   setup(app, {
