@@ -29,10 +29,10 @@ const CHAIN_QUERIES = [
   queryKeyGenerator.latestContractInstances,
 ];
 
-// Also refreshed on a block or tips frame, one after the other: a tx's effect
-// before its pending row (and the pending list) and that before its dropped
-// row, so a tx that is mined or resubmitted never shows as not found between
-// them.
+// Also refreshed on a block or tips frame, each tx's one after the other: its
+// effect before its pending row and that before its dropped row, so a tx that
+// is mined or resubmitted never shows as not found between them. The second
+// also matches the pending list, which names no tx and waits for nothing.
 const TX_LOOKUPS = [
   prefixOf(queryKeyGenerator.txEffectByHash("")),
   prefixOf(queryKeyGenerator.pendingTxsByHash("")),
@@ -75,9 +75,9 @@ export const readFrame = (raw: string): FrameUpdates | undefined => {
 
 /**
  * Marks stale every query the updates name and refetches the active ones, each
- * query once: the tx lookups one key after the other (see TX_LOOKUPS), every
+ * query once: each tx's lookups one after the other (see TX_LOOKUPS), every
  * other query at once beside them, so a read that never answers holds back
- * only the lookups after it. The tx lookups stop before their next key once
+ * only its tx's lookups after it. Those stop before their next step once
  * `current` answers false.
  */
 export const refreshFor = async (
@@ -102,12 +102,13 @@ export const refreshFor = async (
     }
   };
   const lookups = (chain ? TX_LOOKUPS : []).map(take);
-  const inOrder = async () => {
+  const hashOf = (query: Query) => query.queryKey[1];
+  const inOrder = async (hash: unknown) => {
     for (const queries of lookups) {
       if (!current()) {
         return;
       }
-      await refetch(queries);
+      await refetch(queries.filter((query) => hashOf(query) === hash));
     }
   };
   const others = [
@@ -117,7 +118,8 @@ export const refreshFor = async (
       : []),
     ...(stats ? [[statsKey]] : []),
   ].flatMap(take);
-  await Promise.all([refetch(others), inOrder()]);
+  const hashes = new Set(lookups.flat().map(hashOf));
+  await Promise.all([refetch(others), ...[...hashes].map(inOrder)]);
 };
 
 /**

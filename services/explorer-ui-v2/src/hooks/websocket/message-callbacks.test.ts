@@ -24,6 +24,7 @@ afterAll(() => {
 });
 
 const TX = `0x${"cd".repeat(32)}`;
+const OTHER_TX = `0x${"ef".repeat(32)}`;
 
 // One query under each key a frame refreshes, as the pages build them.
 const CHAIN_VIEWS = [
@@ -309,6 +310,29 @@ describe("createFrameHandler", () => {
       `${next + 40} pending answered`,
       `${next + 40} dropped sent`,
       `${next + 60} dropped answered`,
+    ]);
+  });
+
+  it("holds back only its own tx's lookups behind a read that never answers, not another tx's or the pending list", async () => {
+    const { queryClient, events, start, stop } = await watchTimed([
+      [keys.txEffectByHash(TX), "effect", (call) => (call ? NEVER : 20)],
+      [keys.pendingTxsByHash(TX), "pending", 20],
+      [keys.pendingTxsByHash(OTHER_TX), "other pending", 20],
+      [keys.pendingTxs, "pending list", 20],
+    ]);
+    const onFrame = createFrameHandler(queryClient);
+
+    start();
+    onFrame(JSON.stringify({ block: {} }));
+    await vi.advanceTimersByTimeAsync(1_000);
+    stop();
+
+    expect(events).toEqual([
+      "250 effect sent",
+      "250 other pending sent",
+      "250 pending list sent",
+      "270 other pending answered",
+      "270 pending list answered",
     ]);
   });
 
