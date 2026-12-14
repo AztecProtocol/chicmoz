@@ -14,4 +14,4 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
 WORKDIR /usr/main/services/compiler-orchestrator
 COPY --from=BUILD /usr/main /usr/main
 
-CMD ["yarn", "node", "--unhandled-rejections=strict", "--enable-source-maps", "./build/src/index.js"]
+CMD ["node", "--unhandled-rejections=strict", "--enable-source-maps", "./build/src/index.js"]

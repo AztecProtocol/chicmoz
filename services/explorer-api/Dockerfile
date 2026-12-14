@@ -28,4 +28,4 @@ COPY --from=BUILD /usr/main/node_modules /usr/main/node_modules
 COPY --from=BUILD /usr/main/packages /usr/main/packages
 COPY --from=BUILD /usr/main/services/explorer-api /usr/main/services/explorer-api
 
-CMD ["yarn", "run", "start"]
+CMD ["node", "--unhandled-rejections=strict", "--enable-source-maps", "build/src/index.js"]

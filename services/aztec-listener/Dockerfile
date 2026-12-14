@@ -13,4 +13,4 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 WORKDIR /usr/main/services/aztec-listener
 COPY --from=BUILD /usr/main /usr/main
 
-CMD ["yarn", "node", "--unhandled-rejections=strict", "--enable-source-maps", "./build/src/index.js"]
+CMD ["node", "--unhandled-rejections=strict", "--enable-source-maps", "./build/src/index.js"]
