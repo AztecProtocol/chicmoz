@@ -1544,11 +1544,12 @@ describe("job log size", () => {
   });
 
   it.each([
-    ["stalls", stalled],
-    ["ignores its abort signal", hung],
+    ["stalls", stalled, [true]],
+    ["ignores its abort signal", hung, []],
   ])(
     "reads a Batch job waiting past its threshold as running, within the deadline, when its cancellation %s",
-    async (_, stall) => {
+    async (_, stall, aborted) => {
+      stallSignals.length = 0;
       stubBatch({
         DescribeJobsCommand: {
           jobs: [{ status: "RUNNABLE", createdAt: Date.now() - 1800_000 }],
@@ -1592,6 +1593,7 @@ describe("job log size", () => {
         vi.useRealTimers();
       }
       expect(warned() - before).toBe(1);
+      expect(stallSignals.map((signal) => signal?.aborted)).toEqual(aborted);
     },
   );
 
