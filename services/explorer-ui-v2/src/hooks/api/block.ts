@@ -11,6 +11,7 @@ import {
   REFETCH_INTERVAL,
   SLOW_REFETCH_INTERVAL,
   queryKeyGenerator,
+  staleUnlessNotFound,
 } from "./utils";
 
 export const useLatestBlock = (): UseQueryResult<
@@ -28,8 +29,8 @@ export const useLatestBlock = (): UseQueryResult<
 
 export const useGetBlockByIdentifier = (
   heightOrHash: string,
-): UseQueryResult<ChicmozL2BlockLight, Error> => {
-  return useQuery<ChicmozL2BlockLight, Error>({
+): UseQueryResult<ChicmozL2BlockLight | null, Error> => {
+  return useQuery<ChicmozL2BlockLight | null, Error>({
     queryKey: queryKeyGenerator.blockByHeight(heightOrHash),
     queryFn: () =>
       heightOrHash.startsWith("0x")
@@ -39,7 +40,7 @@ export const useGetBlockByIdentifier = (
     // Cached so walking next/prev is instant; frames refresh it, but none
     // announces a catch-up block, which can orphan it or fill its txs.
     refetchInterval: SLOW_REFETCH_INTERVAL,
-    staleTime: 5 * 60_000,
+    staleTime: staleUnlessNotFound(5 * 60_000),
   });
 };
 

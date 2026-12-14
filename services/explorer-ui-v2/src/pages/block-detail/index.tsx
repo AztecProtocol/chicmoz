@@ -1,7 +1,6 @@
 import { type ChicmozL2BlockLight } from "@chicmoz-pkg/types";
 import { Link, useParams } from "@tanstack/react-router";
 import { type FC, useState } from "react";
-import { isNotFoundError } from "~/api/client";
 import {
   AddressEtherscanLink,
   DetailEmptyState,
@@ -20,6 +19,7 @@ import {
   useGetCheckpoint,
   useGetTableTxEffectsByBlockHeight,
 } from "~/hooks/api";
+import { lookupLoading } from "~/hooks/api/utils";
 import { blockStatusToDisplay } from "~/lib/block-status";
 import {
   checkpointPositionLabel,
@@ -72,14 +72,8 @@ export const BlockDetailPage: FC = () => {
   const { blockNumber = "" } = useParams({ strict: false });
   const [tab, setTab] = useState<Tab>("txs");
 
-  const {
-    data: block,
-    isLoading,
-    isError,
-    error,
-    isFetching,
-    refetch,
-  } = useGetBlockByIdentifier(blockNumber);
+  const blockQuery = useGetBlockByIdentifier(blockNumber);
+  const { data: block, isError, isFetching, refetch } = blockQuery;
   const { data: chainInfo } = useChainInfo();
   const height = block?.height ? Number(block.height) : undefined;
   const { data: txs } = useGetTableTxEffectsByBlockHeight(
@@ -87,11 +81,11 @@ export const BlockDetailPage: FC = () => {
   );
   // Both stay false until the chain info names the current rollup.
   const isOldRollup =
-    block !== undefined &&
+    !!block &&
     chainInfo?.rollupVersion !== undefined &&
     BigInt(block.header.globalVariables.version) !== chainInfo.rollupVersion;
   const isCurrentRollup =
-    block !== undefined &&
+    !!block &&
     chainInfo?.rollupVersion !== undefined &&
     BigInt(block.header.globalVariables.version) === chainInfo.rollupVersion;
   // The checkpoint routes serve the current rollup's checkpoints, and an
@@ -112,7 +106,7 @@ export const BlockDetailPage: FC = () => {
     { label: "blocks", to: "/blocks" },
     { label: blockParamLabel(blockNumber), active: true },
   ];
-  if (isLoading) {
+  if (lookupLoading(blockQuery)) {
     return (
       <DetailEmptyState
         active="blocks"
@@ -121,7 +115,7 @@ export const BlockDetailPage: FC = () => {
       />
     );
   }
-  if (isError && !isNotFoundError(error)) {
+  if (isError) {
     return (
       <DetailEmptyState
         active="blocks"

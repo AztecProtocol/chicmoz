@@ -101,6 +101,24 @@ export const validateResponse = <T extends z.ZodType>(
 export const isNotFoundError = (error: unknown): boolean =>
   error instanceof ApiError && error.status === 404;
 
+/**
+ * A by-id lookup's answer, `null` when the API answers 404. Not found is an
+ * answer: react-query does not retry it, and a refetch that finds nothing
+ * replaces what an earlier fetch found instead of keeping it beside an error.
+ */
+export const nullIfNotFound = async <T>(
+  lookup: Promise<T>,
+): Promise<T | null> => {
+  try {
+    return await lookup;
+  } catch (error) {
+    if (isNotFoundError(error)) {
+      return null;
+    }
+    throw error;
+  }
+};
+
 export const getLastSuccessfulRequest = () => lastSuccessfulRequest;
 export const getLastError = () => lastError;
 

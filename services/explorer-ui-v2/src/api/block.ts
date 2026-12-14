@@ -9,7 +9,7 @@ import {
 } from "@chicmoz-pkg/types";
 import { z } from "zod";
 import { aztecExplorer } from "~/service/constants";
-import client, { validateResponse } from "./client";
+import client, { nullIfNotFound, validateResponse } from "./client";
 
 export const BlockAPI = {
   getLatestBlock: async (): Promise<ChicmozL2BlockLight> => {
@@ -55,18 +55,22 @@ export const BlockAPI = {
     const response = await client.get(aztecExplorer.getL2LatestHeight);
     return validateResponse(z.number(), response.data);
   },
-  getBlockByHeight: async (height: string): Promise<ChicmozL2BlockLight> => {
-    const response = await client.get(
-      `${aztecExplorer.getL2BlockByHeight}${height}`,
-    );
-    return validateResponse(chicmozL2BlockLightSchema, response.data);
-  },
-  getBlockByHash: async (hash: string): Promise<ChicmozL2BlockLight> => {
-    const response = await client.get(
-      `${aztecExplorer.getL2BlockByHash}${hash}`,
-    );
-    return validateResponse(chicmozL2BlockLightSchema, response.data);
-  },
+  getBlockByHeight: (height: string): Promise<ChicmozL2BlockLight | null> =>
+    nullIfNotFound(
+      client
+        .get(`${aztecExplorer.getL2BlockByHeight}${height}`)
+        .then((response) =>
+          validateResponse(chicmozL2BlockLightSchema, response.data),
+        ),
+    ),
+  getBlockByHash: (hash: string): Promise<ChicmozL2BlockLight | null> =>
+    nullIfNotFound(
+      client
+        .get(`${aztecExplorer.getL2BlockByHash}${hash}`)
+        .then((response) =>
+          validateResponse(chicmozL2BlockLightSchema, response.data),
+        ),
+    ),
   getBlocksByHeightRange: async (
     start?: number,
     end?: number,

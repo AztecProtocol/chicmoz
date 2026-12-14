@@ -1,3 +1,5 @@
+import { type UseQueryResult } from "@tanstack/react-query";
+
 /**
  * Polling tiers. We rely primarily on the websocket to invalidate relevant
  * caches (see `~/hooks/websocket`), so these intervals are safety-net polls,
@@ -11,6 +13,28 @@ export const SLOW_REFETCH_INTERVAL = 60_000; // lists that change slowly
 export const DEFAULT_STALE_TIME = 10_000;
 /** Long staleTime for aggregates (stats, chain-info, validators). */
 export const LONG_STALE_TIME = 60_000;
+
+/**
+ * `staleTime` for a by-id lookup that answers `null` when not found: a
+ * not-found answer is never fresh, so a page that mounts again asks again.
+ */
+export const staleUnlessNotFound =
+  (staleTime: number) =>
+  ({ state }: { state: { data?: unknown } }): number =>
+    state.data === null ? 0 : staleTime;
+
+/**
+ * Whether a by-id lookup has nothing to show yet. A not-found answer cached
+ * from an earlier visit waits, as an empty cache does, for this visit's read.
+ */
+export const lookupLoading = (
+  query: Pick<
+    UseQueryResult<unknown>,
+    "data" | "isLoading" | "isFetching" | "isFetchedAfterMount"
+  >,
+): boolean =>
+  query.isLoading ||
+  (query.data === null && query.isFetching && !query.isFetchedAfterMount);
 
 export const statsKey = "stats";
 

@@ -25,11 +25,12 @@ export const usePendingTxs = (): UseQueryResult<
 
 export const usePendingTxsByHash = (
   hash: string,
+  enabled = true,
 ): UseQueryResult<ChicmozL2PendingTx | null, Error> => {
   return useQuery<ChicmozL2PendingTx | null, Error>({
     queryKey: queryKeyGenerator.pendingTxsByHash(hash),
     queryFn: () => TxAPI.getPendingTxsByHash(hash),
-    enabled: !!hash,
+    enabled: enabled && !!hash,
   });
 };
 

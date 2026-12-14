@@ -1,6 +1,5 @@
 import { useParams } from "@tanstack/react-router";
 import { type FC } from "react";
-import { isNotFoundError } from "~/api/client";
 import {
   AddressEtherscanLink,
   DetailEmptyState,
@@ -14,6 +13,7 @@ import {
   useL1L2Validator,
   useL1L2ValidatorHistory,
 } from "~/hooks/api";
+import { lookupLoading } from "~/hooks/api/utils";
 import {
   ageStr,
   fmtNum,
@@ -26,14 +26,8 @@ import { validatorStatusToDisplay } from "~/lib/validator-status";
 
 export const ValidatorDetailPage: FC = () => {
   const { attesterAddress = "" } = useParams({ strict: false });
-  const {
-    data: validator,
-    isLoading,
-    isError,
-    error,
-    isFetching,
-    refetch,
-  } = useL1L2Validator(attesterAddress);
+  const validatorQuery = useL1L2Validator(attesterAddress);
+  const { data: validator, isError, isFetching, refetch } = validatorQuery;
   const { data: history } = useL1L2ValidatorHistory(attesterAddress);
   const { data: chainInfo } = useChainInfo();
 
@@ -42,7 +36,7 @@ export const ValidatorDetailPage: FC = () => {
     { label: "validators", to: "/validators" },
     { label: truncateHashString(attesterAddress, 10, 8), active: true },
   ];
-  if (isLoading) {
+  if (lookupLoading(validatorQuery)) {
     return (
       <DetailEmptyState
         active="validators"
@@ -51,7 +45,7 @@ export const ValidatorDetailPage: FC = () => {
       />
     );
   }
-  if (isError && !isNotFoundError(error)) {
+  if (isError) {
     return (
       <DetailEmptyState
         active="validators"

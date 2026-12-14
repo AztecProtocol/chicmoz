@@ -18,6 +18,7 @@ import {
   LONG_STALE_TIME,
   SLOW_REFETCH_INTERVAL,
   queryKeyGenerator,
+  staleUnlessNotFound,
 } from "./utils";
 
 export const useContractClasses = (
@@ -89,14 +90,14 @@ export const useContractClass = ({
 }: {
   classId: string;
   version: string;
-}): UseQueryResult<ChicmozL2ContractClassRegisteredEvent, Error> => {
-  return useQuery<ChicmozL2ContractClassRegisteredEvent, Error>({
+}): UseQueryResult<ChicmozL2ContractClassRegisteredEvent | null, Error> => {
+  return useQuery<ChicmozL2ContractClassRegisteredEvent | null, Error>({
     queryKey: queryKeyGenerator.contractClass({ classId, version }),
     queryFn: () => ContractL2API.getContractClass({ classId, version }),
     enabled: !!classId && !!version,
     // The bytecode is immutable, but verification/source/standard metadata can
     // be attached after registration through the explorer API.
-    staleTime: DEFAULT_STALE_TIME,
+    staleTime: staleUnlessNotFound(DEFAULT_STALE_TIME),
   });
 };
 
@@ -138,12 +139,12 @@ export const useContractClassSource = (
 
 export const useContractInstance = (
   address: string,
-): UseQueryResult<ChicmozL2ContractInstanceDeluxe, Error> => {
-  return useQuery<ChicmozL2ContractInstanceDeluxe, Error>({
+): UseQueryResult<ChicmozL2ContractInstanceDeluxe | null, Error> => {
+  return useQuery<ChicmozL2ContractInstanceDeluxe | null, Error>({
     queryKey: queryKeyGenerator.contractInstance(address),
     queryFn: () => ContractL2API.getContractInstance(address),
     enabled: !!address,
-    staleTime: LONG_STALE_TIME,
+    staleTime: staleUnlessNotFound(LONG_STALE_TIME),
   });
 };
 

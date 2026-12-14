@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTabVisibility } from "~/hooks/useTabVisibility";
 import { WS_URL } from "~/service/constants";
-import { handleWebSocketMessage } from "./message-callbacks";
+import { createFrameHandler } from "./message-callbacks";
 
 export type WsReadyStateText =
   | "CONNECTING"
@@ -37,20 +37,17 @@ const createWebSocket = (
 ): WebSocket => {
   connectionAttempts++;
   const ws = new WebSocket(WS_URL);
+  const onFrame = createFrameHandler(queryClient);
 
   ws.onopen = () => {
     connectionAttempts = 0;
     setReadyState(1 as keyof WsReadyState);
   };
 
-  ws.onmessage = async (event) => {
+  ws.onmessage = (event) => {
     setReadyState(ws.readyState as keyof WsReadyState);
     if (typeof event.data !== "string") {return;}
-    try {
-      await handleWebSocketMessage(queryClient, event.data);
-    } catch (error) {
-      console.error("WS handler error", error);
-    }
+    onFrame(event.data);
   };
 
   ws.onclose = () => {

@@ -7,7 +7,11 @@ import {
 } from "@chicmoz-pkg/types";
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { GovernanceAPI } from "~/api";
-import { LONG_STALE_TIME, queryKeyGenerator } from "./utils";
+import {
+  LONG_STALE_TIME,
+  queryKeyGenerator,
+  staleUnlessNotFound,
+} from "./utils";
 
 export const useGovernanceProposals = (params?: {
   state?: string;
@@ -23,11 +27,11 @@ export const useGovernanceProposals = (params?: {
 
 export const useGovernanceProposal = (
   proposalId: string,
-): UseQueryResult<ChicmozL1GovernanceProposal, Error> => {
-  return useQuery<ChicmozL1GovernanceProposal, Error>({
+): UseQueryResult<ChicmozL1GovernanceProposal | null, Error> => {
+  return useQuery<ChicmozL1GovernanceProposal | null, Error>({
     queryKey: queryKeyGenerator.governanceProposal(proposalId),
     queryFn: () => GovernanceAPI.getProposal(proposalId),
-    staleTime: LONG_STALE_TIME,
+    staleTime: staleUnlessNotFound(LONG_STALE_TIME),
     enabled: !!proposalId,
   });
 };

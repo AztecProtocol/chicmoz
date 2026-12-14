@@ -5,11 +5,12 @@ import { queryKeyGenerator } from "./utils";
 
 export const useDroppedTxByHash = (
   hash: string,
+  enabled = true,
 ): UseQueryResult<ChicmozL2DroppedTx | null, Error> => {
   return useQuery<ChicmozL2DroppedTx | null, Error>({
     queryKey: queryKeyGenerator.droppedTxByHash(hash),
     queryFn: () => DroppedTxAPI.getDroppedTxByHash(hash),
-    enabled: !!hash,
+    enabled: enabled && !!hash,
     retry: false,
   });
 };
