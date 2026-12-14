@@ -123,15 +123,6 @@ export const POST_VERIFY_SOURCE = asyncHandler(async (req, res) => {
     });
     return;
   }
-  const unfinished =
-    await db.l2Contract.countUnfinishedJobsOfRequester(requester);
-  if (unfinished >= MAX_UNFINISHED_JOBS_PER_REQUESTER) {
-    res.status(429).json({
-      error:
-        "Too many concurrent verification requests. Please try again later.",
-    });
-    return;
-  }
 
   // Verify the contract class exists in the DB
   const contractClass = await db.l2Contract.getL2RegisteredContractClass(
@@ -162,8 +153,7 @@ export const POST_VERIFY_SOURCE = asyncHandler(async (req, res) => {
 
   const jobId = randomUUID();
 
-  // Create job record in DB
-  await db.l2Contract.createSourceVerificationJob({
+  const created = await db.l2Contract.createSourceVerificationJobWithinLimit({
     id: jobId,
     contractClassId,
     version,
@@ -171,7 +161,15 @@ export const POST_VERIFY_SOURCE = asyncHandler(async (req, res) => {
     gitRef,
     subPath,
     requester,
+    limit: MAX_UNFINISHED_JOBS_PER_REQUESTER,
   });
+  if (!created) {
+    res.status(429).json({
+      error:
+        "Too many concurrent verification requests. Please try again later.",
+    });
+    return;
+  }
 
   // Publish compile request to Kafka
   try {

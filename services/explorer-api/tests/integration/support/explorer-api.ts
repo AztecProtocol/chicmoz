@@ -2,6 +2,7 @@ import { type Stack, attach, createDatabase } from "@chicmoz/test-harness";
 import { type MicroserviceBaseSvc } from "@chicmoz-pkg/microservice-base";
 import express from "express";
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import supertest from "supertest";
 import { inject } from "vitest";
 import { TEMPLATE_DB } from "./constants.js";
@@ -87,13 +88,21 @@ export const startExplorerApiForTest =
       PARAMETER_LIMIT,
       NODE_ENV: "test",
     });
+    // Given an app, supertest listens on its first request and stops
+    // listening when that request ends, so concurrent requests need a
+    // listener of their own.
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
 
     return {
-      request: supertest(app),
+      request: supertest(server),
       stack,
       dbName,
       namespace,
       close: async () => {
+        await new Promise<void>((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        );
         for (const svc of [...services].reverse()) {
           await bounded(svc);
         }

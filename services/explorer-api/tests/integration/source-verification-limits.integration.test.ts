@@ -107,6 +107,31 @@ describe("source verification request limits", () => {
     expect((await submit(`${second}:51034`)).status).toBe(202);
   });
 
+  it("accepts three of the simultaneous requests one client sends", async () => {
+    const client = "203.0.113.50";
+
+    const responses = await Promise.all(
+      Array.from({ length: 8 }, (_, i) => submit(`${client}:${40001 + i}`)),
+    );
+
+    expect(responses.map(({ status }) => status).sort((a, b) => a - b)).toEqual(
+      [202, 202, 202, 429, 429, 429, 429, 429],
+    );
+    const accepted = responses
+      .filter(({ status }) => status === 202)
+      .map(({ body }) => (body as { jobId: string }).jobId)
+      .sort();
+    const recorded = (await jobsOf(unverified))
+      .filter(({ clientIp }) => clientIp === client)
+      .map(({ id }) => id)
+      .sort();
+    const published = (await publishCalls())
+      .map(([, payload]) => (payload as { jobId: string }).jobId)
+      .sort();
+    expect(recorded).toEqual(accepted);
+    expect(published).toEqual(accepted);
+  });
+
   it("refuses a request whose client address header is absent, repeated or malformed, creating no job", async () => {
     const jobsBefore = await jobsOf(unverified);
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  countUnfinishedJobsOfRequester: vi.fn(),
+  createSourceVerificationJobWithinLimit: vi.fn(),
   publishMessage: vi.fn(),
 }));
 
@@ -16,7 +16,8 @@ vi.mock("../../src/logger.js", () => ({
 vi.mock("../../src/svcs/database/index.js", () => ({
   controllers: {
     l2Contract: {
-      countUnfinishedJobsOfRequester: mocks.countUnfinishedJobsOfRequester,
+      createSourceVerificationJobWithinLimit:
+        mocks.createSourceVerificationJobWithinLimit,
     },
   },
 }));
@@ -46,7 +47,7 @@ describe("POST_VERIFY_SOURCE in archive mode", () => {
     await vi.waitFor(() => expect(res.status).toHaveBeenCalledWith(503));
 
     expect(next).not.toHaveBeenCalled();
-    expect(mocks.countUnfinishedJobsOfRequester).not.toHaveBeenCalled();
+    expect(mocks.createSourceVerificationJobWithinLimit).not.toHaveBeenCalled();
     expect(mocks.publishMessage).not.toHaveBeenCalled();
   });
 });
