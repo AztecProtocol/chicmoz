@@ -1,7 +1,9 @@
 import { Logger } from "@chicmoz-pkg/logger-server";
+import { apiKeySchema } from "@chicmoz-pkg/types";
 import express from "express";
 import { type Server } from "node:http";
 import { type AddressInfo } from "node:net";
+import { inspect } from "node:util";
 import {
   afterAll,
   afterEach,
@@ -81,6 +83,45 @@ describe("auth's middleware", () => {
       "(for route: GET /_external-auth-fault/v1/<key>/l2)",
     );
     expect(logged).not.toContain("SECRETTEXT");
+  });
+
+  it("answers a key check whose rate-limit read fails with a 500 and a fault line", async () => {
+    // Accepts the made-up key, so the check goes on to the rate limiter.
+    vi.spyOn(apiKeySchema, "parse").mockImplementation(
+      (key: unknown) => key as ReturnType<typeof apiKeySchema.parse>,
+    );
+    vi.spyOn(core, "checkRequestLimitReached").mockRejectedValue(
+      new Error("store unreachable"),
+    );
+    const error = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+    const others = (["warn", "info", "debug"] as const).map((level) =>
+      vi.spyOn(logger, level).mockImplementation(() => undefined),
+    );
+
+    const res = await fetch(`${base}/_external-auth-check/v1/SECRETTEXT/l2`, {
+      signal: AbortSignal.timeout(2000),
+    });
+
+    expect([
+      res.status,
+      res.headers.get("content-type"),
+      await res.text(),
+    ]).toEqual([
+      500,
+      "application/json; charset=utf-8",
+      '{"message":"An internal error occurred"}',
+    ]);
+    const logged = error.mock.calls.map((args) => args.join(" ")).join("\n");
+    expect(logged).toContain(
+      "message: store unreachable (for route: GET /_external-auth-check/v1/<key>/l2)",
+    );
+    // Inspected whole, at every level, so an object argument is seen too.
+    expect(
+      inspect(
+        [error, ...others].map((spy) => spy.mock.calls),
+        { depth: Infinity },
+      ),
+    ).not.toContain("SECRETTEXT");
   });
 
   it.each([

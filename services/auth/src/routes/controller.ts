@@ -1,7 +1,7 @@
 import { Logger } from "@chicmoz-pkg/logger-server";
 import { apiKeySchema } from "@chicmoz-pkg/types";
 import autoBind from "auto-bind";
-import { RequestHandler } from "express";
+import { type Request, type RequestHandler, type Response } from "express";
 import { LRUCache } from "lru-cache";
 import { Core } from "../core.js";
 import { DB } from "../database/db.js";
@@ -22,7 +22,13 @@ export class Controller {
     autoBind(this);
   }
 
-  GET_EXISTS: RequestHandler = async (req, res) => {
+  // Express 4 ignores the promise a handler returns: a rejection reaches the
+  // error middleware only through `next`.
+  GET_EXISTS: RequestHandler = (req, res, next) => {
+    this.checkApiKey(req, res).catch(next);
+  };
+
+  private async checkApiKey(req: Request, res: Response) {
     const toString = (value?: string | string[]) =>
       Array.isArray(value) ? value[0] : value;
 
@@ -110,7 +116,7 @@ export class Controller {
     }
 
     res.sendStatus(200);
-  };
+  }
 
   GET_HEALTH: RequestHandler = (_req, res) => {
     res.sendStatus(200);
