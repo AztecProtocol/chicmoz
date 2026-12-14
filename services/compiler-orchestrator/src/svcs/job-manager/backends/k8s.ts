@@ -181,11 +181,98 @@ const createCompileJob = async (
     },
   };
 
-  await batchApi.createNamespacedJob({
-    namespace: K8S_NAMESPACE,
-    body: job,
-  });
+  await createJob(state, job, signal);
   logger.info(`Created K8s Job: ${state.backendJobName}`);
+};
+
+// A create whose answer is lost is sent once more.
+const CREATE_TRIES = 2;
+
+/** Whether `error` is an answer that refuses the request, rather than one that does not say whether it was carried out. */
+const isRefusal = (error: unknown): boolean => {
+  const { code } = (error ?? {}) as { code?: unknown };
+  return typeof code === "number" && code >= 400 && code < 500 && code !== 429;
+};
+
+/**
+ * Takes the Job already under `state`'s name as this launch's, or rejects
+ * when another launch created it: only this one has its reader nonce.
+ */
+const claimExistingJob = async (state: JobState): Promise<void> => {
+  const existing = await withDeadline(
+    REQUEST_DEADLINE_MS,
+    `Kubernetes Job read for jobId=${state.jobId}`,
+    () =>
+      batchApi.readNamespacedJob({
+        name: state.backendJobName,
+        namespace: K8S_NAMESPACE,
+      }),
+  );
+  const labels = existing.metadata?.labels ?? {};
+  const readerEnv =
+    existing.spec?.template.spec?.containers.find(
+      ({ name }) => name === "reader",
+    )?.env ?? [];
+  if (
+    existing.metadata?.name !== state.backendJobName ||
+    labels[LABEL_JOB_ID] !== state.jobId ||
+    labels[LABEL_NETWORK_ID] !== NETWORK_LABEL_VALUE ||
+    state.readerNonce === undefined ||
+    valueOf(readerEnv, READER_NONCE_ENV) !== state.readerNonce
+  ) {
+    throw new Error(
+      `Kubernetes holds a Job named ${state.backendJobName} that this launch of jobId=${state.jobId} did not create`,
+    );
+  }
+  logger.info(
+    `Kubernetes holds the Job this launch of jobId=${state.jobId} created; the answer to its create was lost`,
+  );
+};
+
+/**
+ * Creates `job`, sending the create once more when it fails without an answer
+ * that refuses it: the API server keeps one Job per name, so a second create
+ * cannot make a second Job, and a Job already under the name counts as created
+ * when it is this launch's. The client takes no signal, so a create past its
+ * deadline is abandoned, not stopped, and may still be carried out. Once
+ * `signal` aborts this sends no further create.
+ */
+const createJob = async (
+  state: JobState,
+  job: k8s.V1Job,
+  signal: AbortSignal,
+): Promise<void> => {
+  for (let tries = 1; ; tries++) {
+    try {
+      const created = await withDeadline(
+        REQUEST_DEADLINE_MS,
+        `Kubernetes Job creation for jobId=${state.jobId}`,
+        () =>
+          batchApi.createNamespacedJob({
+            namespace: K8S_NAMESPACE,
+            body: job,
+          }),
+      );
+      // The client decodes a 200 that is not the Job, such as `{}` or a text
+      // page from something in front of the API server, without complaint.
+      if (created?.metadata?.name !== state.backendJobName) {
+        throw new Error(`The answer is not the Job ${state.backendJobName}`);
+      }
+      return;
+    } catch (error) {
+      if (isJobAnswer(error, state.backendJobName, 409, "AlreadyExists")) {
+        await claimExistingJob(state);
+        return;
+      }
+      if (tries >= CREATE_TRIES || isRefusal(error)) {
+        throw error;
+      }
+      signal.throwIfAborted();
+      logger.warn(
+        `Kubernetes Job creation for jobId=${state.jobId} ended with no answer that refuses it (${describeError(error)}); creating it once more`,
+      );
+    }
+  }
 };
 
 /** The listing found no pod for a job: a finished job's goes with its Job, which its TTL deletes. */
@@ -415,12 +502,21 @@ const getPodFailureDiagnostics = async (
 };
 
 /**
- * Whether `error` is the API server's own answer that the Job `name` does not
- * exist, not a 404 from something in front of it.
+ * Whether `error` is the API server's own answer, with status `code` and
+ * reason `reason`, about the Job `name`, not an answer from something in front
+ * of it.
  */
-const isJobNotFound = (error: unknown, name: string): boolean => {
-  const { code, body } = (error ?? {}) as { code?: unknown; body?: unknown };
-  if (code !== 404 || typeof body !== "string") {
+const isJobAnswer = (
+  error: unknown,
+  name: string,
+  code: number,
+  reason: string,
+): boolean => {
+  const { code: answered, body } = (error ?? {}) as {
+    code?: unknown;
+    body?: unknown;
+  };
+  if (answered !== code || typeof body !== "string") {
     return false;
   }
   try {
@@ -431,7 +527,7 @@ const isJobNotFound = (error: unknown, name: string): boolean => {
     } | null;
     return (
       status?.kind === "Status" &&
-      status.reason === "NotFound" &&
+      status.reason === reason &&
       status.details?.group === "batch" &&
       status.details.kind === "jobs" &&
       status.details.name === name
@@ -469,7 +565,7 @@ const checkJobStatus = async (state: JobState): Promise<CheckedJobStatus> => {
   } catch (e) {
     // Deleted, as after its TTL, the Job takes its pod and the reader's log,
     // which carries the result, with it.
-    if (isJobNotFound(e, state.backendJobName)) {
+    if (isJobAnswer(e, state.backendJobName, 404, "NotFound")) {
       logger.warn(`Kubernetes no longer has the Job of jobId=${state.jobId}`);
       return "gone";
     }

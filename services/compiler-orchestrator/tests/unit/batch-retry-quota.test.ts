@@ -128,7 +128,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("keeps the SDK retries of a Batch launch and of a failed job's reads after throttled status reads have used up theirs", async () => {
+it("keeps the retries of a Batch launch and of a failed job's reads after throttled status reads have used up theirs", async () => {
   const backend = createAwsBatchBackend({
     s3ClientConfig: { region: "us-east-1", credentials },
     // Pinned, so no setting of the machine running the test changes them.
