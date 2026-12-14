@@ -14,7 +14,10 @@ import {
   computeSaltedInitializationHash,
 } from "@aztec-labs/stdlib/contract";
 import { CONSTRUCTOR_ARGS_MAX } from "@chicmoz-pkg/types";
-import { loadStoredArtifactJson } from "../artifact/load-artifact.js";
+import {
+  loadStoredArtifactJson,
+  signatureProblem,
+} from "../artifact/load-artifact.js";
 import { VerifyInstanceDeploymentPayload } from "../types.js";
 import { Fr } from "@aztec-labs/aztec.js/fields";
 import { AztecAddress } from "@aztec-labs/aztec.js/addresses";
@@ -145,14 +148,14 @@ const encodedArgumentsOf = (fn: FunctionAbi, args: string[]) => {
 /**
  * Finds the function whose initialization with `constructorArgs` leads to the
  * instance address. Only functions with as many parameters as there are
- * arguments are candidates. A candidate whose parameters encode to more than
- * `CONSTRUCTOR_ARGS_MAX` fields, or that has an integer wider than a field, is
- * skipped. The search ends unverified, with `stoppedAt` set, once it would
+ * arguments are candidates. A candidate whose selector the SDK would not
+ * compute, whose parameters encode to more than `CONSTRUCTOR_ARGS_MAX` fields,
+ * or that has an integer wider than a field, is skipped. The search ends unverified, with `stoppedAt` set, once it would
  * pass `limits`, and before any candidate when an argument is longer than
  * `MAX_CONSTRUCTOR_ARGUMENT_LENGTH` characters. An instance without an
  * initializer matches only empty `constructorArgs` and is checked before the
  * search, so no limit blocks it. `stringifiedArtifactJson` is stored JSON or an
- * upload already checked by `loadArtifactJson`.
+ * upload already accepted by `verifyArtifactPayload`.
  */
 export const verifyInstanceDeploymentPayload = async (
   payload: VerifyInstanceDeploymentPayload & {
@@ -210,6 +213,9 @@ export const verifyInstanceDeploymentPayload = async (
       return stopAt("candidates");
     }
     candidatesExamined += 1;
+    if (signatureProblem(fn)) {
+      continue;
+    }
     const fields = encodedFieldsOf(fn);
     if (fields > CONSTRUCTOR_ARGS_MAX) {
       continue;

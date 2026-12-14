@@ -4,7 +4,11 @@ import { Fr } from "@aztec-labs/aztec.js/fields";
 import { type ChicmozL2ContractClassRegisteredEvent } from "@chicmoz-pkg/types";
 import { type VerifyArtifactPayload } from "../types.js";
 import { isFunctionListBoundToOutputs } from "./function-list.js";
-import { loadArtifact, parseArtifactJson } from "./load-artifact.js";
+import {
+  checkFunctionSignatures,
+  loadArtifact,
+  parseArtifactJson,
+} from "./load-artifact.js";
 
 export type ArtifactVerification =
   | {
@@ -60,8 +64,9 @@ const isRawCompilerOutput = (
 /**
  * Checks an uploaded artifact against a registered class by the full class
  * id, then checks its function list against its `outputs`. Throws the
- * artifact refusal when the payload is not JSON, is over a limit or the SDK
- * cannot load it.
+ * artifact refusal when the payload is not JSON, is over a limit, the SDK
+ * cannot load it, or `checkFunctionSignatures` refuses one of its functions
+ * (a public function whose signature only the compiler builds is accepted).
  */
 export const verifyArtifactPayload = async (
   artifactPayload: VerifyArtifactPayload,
@@ -75,6 +80,7 @@ export const verifyArtifactPayload = async (
     return { isMatchingClassId: false, reason: "NOT_COMPILER_OUTPUT" };
   }
   const artifact = loadArtifact(parsed);
+  checkFunctionSignatures(artifact);
   const { id } = await getContractClassFromArtifact(artifact);
   if (!id.equals(Fr.fromString(registeredClass.contractClassId))) {
     return { isMatchingClassId: false, reason: "CLASS_ID_MISMATCH" };
