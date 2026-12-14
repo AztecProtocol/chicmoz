@@ -963,111 +963,93 @@ const recoverActiveJobsFromBatch = async (
   logger.info("Recovering active compile jobs from AWS Batch...");
   const recoveredJobs: JobState[] = [];
 
+  // Any read that fails rejects the whole recovery: a status, page or
+  // description left unread would leave its jobs untracked.
   const listedIds = new Set<string>();
   for (const jobStatus of RECOVERY_LISTING_ORDER) {
-    // One status that cannot be listed leaves the jobs the others found.
-    try {
-      let nextToken: string | undefined;
-      do {
-        const listed = await withDeadline(
-          REQUEST_DEADLINE_MS,
-          `Batch ${jobStatus} job listing`,
-          (abortSignal) =>
-            pollClient.send(
-              new ListJobsCommand({
-                jobQueue: AWS_BATCH_JOB_QUEUE,
-                jobStatus,
-                nextToken,
-              }),
-              { abortSignal },
-            ),
-        );
-        for (const summary of listed.jobSummaryList ?? []) {
-          if (!summary.jobId || !summary.jobName?.startsWith("compile-")) {
-            continue;
-          }
-          if (
-            FINISHED_JOB_STATUSES.includes(jobStatus) &&
-            stoppedAtOf(summary) < finishedSince.getTime()
-          ) {
-            continue;
-          }
-          listedIds.add(summary.jobId);
-        }
-        nextToken = listed.nextToken;
-      } while (nextToken);
-    } catch (e) {
-      logger.error(
-        `Failed to list ${jobStatus} Batch jobs: ${(e as Error).message}`,
-      );
-    }
-  }
-
-  try {
-    const ids = Array.from(listedIds);
-    for (let i = 0; i < ids.length; i += 100) {
-      const described = await withDeadline(
+    let nextToken: string | undefined;
+    do {
+      const listed = await withDeadline(
         REQUEST_DEADLINE_MS,
-        "Batch recovery job description",
+        `Batch ${jobStatus} job listing`,
         (abortSignal) =>
           pollClient.send(
-            new DescribeJobsCommand({ jobs: ids.slice(i, i + 100) }),
+            new ListJobsCommand({
+              jobQueue: AWS_BATCH_JOB_QUEUE,
+              jobStatus,
+              nextToken,
+            }),
             { abortSignal },
           ),
       );
-      for (const job of described.jobs ?? []) {
-        const tags = job.tags ?? {};
-        const jobId = tags[TAG_JOB_ID];
+      for (const summary of listed.jobSummaryList ?? []) {
+        if (!summary.jobId || !summary.jobName?.startsWith("compile-")) {
+          continue;
+        }
         if (
-          !jobId ||
-          tags[TAG_NETWORK_ID] !== NETWORK_TAG_VALUE ||
-          !job.jobId
+          FINISHED_JOB_STATUSES.includes(jobStatus) &&
+          stoppedAtOf(summary) < finishedSince.getTime()
         ) {
           continue;
         }
-
-        const environment = job.container?.environment ?? [];
-        const state: JobState = {
-          jobId,
-          backendJobName: job.jobName ?? `compile-${jobId}`,
-          contractClassId: tags[TAG_CONTRACT_CLASS_ID] ?? "unknown-recovery",
-          version: Number(tags[TAG_VERSION]) || 0,
-          githubUrl: tags[TAG_GITHUB_URL] ?? "unknown-recovery",
-          aztecVersion: tags[TAG_AZTEC_VERSION] ?? "unknown-recovery",
-          compilerImage: tags[TAG_COMPILER_IMAGE] ?? "unknown-recovery",
-          createdAt: job.createdAt ? new Date(job.createdAt) : new Date(),
-          // Batch returns the job's override environment, which only this
-          // service sets: a job without these variables predates them.
-          commitHash: valueOf(environment, GIT_COMMIT_ENV),
-          subPath: valueOf(environment, SUB_PATH_ENV),
-          // Described after it was listed, so it may have finished since.
-          finished:
-            job.status === "SUCCEEDED" || job.status === "FAILED"
-              ? {
-                  status: job.status === "SUCCEEDED" ? "succeeded" : "failed",
-                  at: new Date(stoppedAtOf(job)),
-                }
-              : undefined,
-        };
-        const handle: BatchJobHandle = { batchJobId: job.jobId };
-        recordJob(handle, job);
-        jobHandles.set(jobId, handle);
-        recoveredJobs.push(state);
-        logger.info(
-          `Recovered active Batch job: ${state.backendJobName} (jobId=${jobId})`,
-        );
+        listedIds.add(summary.jobId);
       }
-    }
-
-    logger.info(
-      `Recovery complete. ${recoveredJobs.length} active jobs found.`,
-    );
-  } catch (e) {
-    logger.error(
-      `Failed to recover active Batch jobs: ${(e as Error).message}`,
-    );
+      nextToken = listed.nextToken;
+    } while (nextToken);
   }
 
+  const ids = Array.from(listedIds);
+  for (let i = 0; i < ids.length; i += 100) {
+    const described = await withDeadline(
+      REQUEST_DEADLINE_MS,
+      "Batch recovery job description",
+      (abortSignal) =>
+        pollClient.send(
+          new DescribeJobsCommand({ jobs: ids.slice(i, i + 100) }),
+          { abortSignal },
+        ),
+    );
+    for (const job of described.jobs ?? []) {
+      const tags = job.tags ?? {};
+      const jobId = tags[TAG_JOB_ID];
+      if (!jobId || tags[TAG_NETWORK_ID] !== NETWORK_TAG_VALUE || !job.jobId) {
+        continue;
+      }
+
+      const environment = job.container?.environment ?? [];
+      const state: JobState = {
+        jobId,
+        backendJobName: job.jobName ?? `compile-${jobId}`,
+        contractClassId: tags[TAG_CONTRACT_CLASS_ID] ?? "unknown-recovery",
+        version: Number(tags[TAG_VERSION]) || 0,
+        githubUrl: tags[TAG_GITHUB_URL] ?? "unknown-recovery",
+        aztecVersion: tags[TAG_AZTEC_VERSION] ?? "unknown-recovery",
+        compilerImage: tags[TAG_COMPILER_IMAGE] ?? "unknown-recovery",
+        createdAt: job.createdAt ? new Date(job.createdAt) : new Date(),
+        // Batch returns the job's override environment, which only this
+        // service sets: a job without these variables predates them.
+        commitHash: valueOf(environment, GIT_COMMIT_ENV),
+        subPath: valueOf(environment, SUB_PATH_ENV),
+        // Described after it was listed, so it may have finished since.
+        finished:
+          job.status === "SUCCEEDED" || job.status === "FAILED"
+            ? {
+                status: job.status === "SUCCEEDED" ? "succeeded" : "failed",
+                at: new Date(stoppedAtOf(job)),
+              }
+            : undefined,
+      };
+      const handle: BatchJobHandle = { batchJobId: job.jobId };
+      recordJob(handle, job);
+      jobHandles.set(jobId, handle);
+      recoveredJobs.push(state);
+      logger.info(
+        `Recovered active Batch job: ${state.backendJobName} (jobId=${jobId})`,
+      );
+    }
+  }
+
+  logger.info(`Recovery complete. ${recoveredJobs.length} active jobs found.`);
   return recoveredJobs;
 };
 

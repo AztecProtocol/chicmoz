@@ -111,7 +111,9 @@ export interface CompileBackend {
   /**
    * After an orchestrator restart, rediscover the jobs still running and those
    * that finished at or after `finishedSince`, whose result may not have been
-   * published.
+   * published. Rejects when any read it needs fails, since a partial answer
+   * would leave jobs untracked; each read has a deadline. An answer that lists
+   * no jobs is a complete recovery.
    */
   recoverActiveJobs(finishedSince: Date): Promise<JobState[]>;
   getConfigStr(): string;

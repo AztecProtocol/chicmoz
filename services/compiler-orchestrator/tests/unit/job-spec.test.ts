@@ -2334,43 +2334,62 @@ describe("restart recovery", () => {
     ]);
   });
 
-  it("recovers the Batch jobs other listings found when one status cannot be listed", async () => {
+  // Each read fails alone, after a RUNNING job was listed.
+  it.each([
+    "a later status's listing",
+    "a listing's next page",
+    "a description",
+  ])("rejects a Batch recovery when %s fails", async (failing) => {
+    const failure = new Error(`${failing} failed`);
     mocks.batchSend
       .mockReset()
       .mockImplementation(
         (command: {
           constructor: { name: string };
-          input: { jobStatus?: string; jobs?: string[] };
+          input: { jobStatus?: string; nextToken?: string; jobs?: string[] };
         }) => {
-          if (command.constructor.name === "ListJobsCommand") {
-            return command.input.jobStatus === "SUCCEEDED"
-              ? Promise.reject(new Error("listing failed"))
+          const { jobStatus, nextToken, jobs = [] } = command.input;
+          if (command.constructor.name === "DescribeJobsCommand") {
+            return failing === "a description"
+              ? Promise.reject(failure)
               : Promise.resolve({
-                  jobSummaryList:
-                    command.input.jobStatus === "RUNNING"
-                      ? [{ jobId: "running", jobName: "compile-running" }]
-                      : [],
+                  jobs: jobs.map((id) => ({
+                    jobId: id,
+                    jobName: `compile-${id}`,
+                    status: "RUNNING",
+                    tags: {
+                      "chicmoz-job-id": id,
+                      "chicmoz-l2-network": "sandbox",
+                    },
+                  })),
                 });
           }
-          return Promise.resolve({
-            jobs: (command.input.jobs ?? []).map((id) => ({
-              jobId: id,
-              jobName: `compile-${id}`,
-              status: "RUNNING",
-              tags: { "chicmoz-job-id": id, "chicmoz-l2-network": "sandbox" },
-            })),
-          });
+          if (
+            (failing === "a later status's listing" &&
+              jobStatus === "SUCCEEDED") ||
+            (failing === "a listing's next page" && nextToken === "page-2")
+          ) {
+            return Promise.reject(failure);
+          }
+          return Promise.resolve(
+            jobStatus === "RUNNING" && !nextToken
+              ? {
+                  jobSummaryList: [
+                    { jobId: "running", jobName: "compile-running" },
+                  ],
+                  nextToken: "page-2",
+                }
+              : { jobSummaryList: [] },
+          );
         },
       );
     const backend = batchBackend();
     await backend.init();
 
-    const recovered = await backend.recoverActiveJobs(since);
-
-    expect(recovered.map(({ jobId }) => jobId)).toEqual(["running"]);
+    await expect(backend.recoverActiveJobs(since)).rejects.toBe(failure);
   });
 
-  it("leaves no deadline behind when a Batch read throws at once", async () => {
+  it("rejects a Batch recovery whose read throws at once, leaving no deadline behind", async () => {
     mocks.batchSend.mockReset().mockImplementation(() => {
       throw new Error("middleware failed");
     });
@@ -2379,10 +2398,57 @@ describe("restart recovery", () => {
 
     vi.useFakeTimers();
     try {
-      expect(await backend.recoverActiveJobs(since)).toEqual([]);
+      await expect(backend.recoverActiveJobs(since)).rejects.toThrow(
+        "middleware failed",
+      );
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("rejects a Batch recovery whose description never answers, at its deadline", async () => {
+    mocks.batchSend
+      .mockReset()
+      .mockImplementation(
+        (command: {
+          constructor: { name: string };
+          input: { jobStatus?: string };
+        }) =>
+          command.constructor.name === "ListJobsCommand"
+            ? Promise.resolve({
+                jobSummaryList:
+                  command.input.jobStatus === "RUNNING"
+                    ? [{ jobId: "running", jobName: "compile-running" }]
+                    : [],
+              })
+            : new Promise(() => undefined),
+      );
+    const backend = batchBackend();
+    await backend.init();
+
+    vi.useFakeTimers();
+    try {
+      const outcome = backend.recoverActiveJobs(since).then(
+        () => "resolved",
+        (error: Error) => error.message,
+      );
+      await settlesAfter(outcome, REQUEST_DEADLINE_MS);
+      expect(await outcome).toBe(
+        `Batch recovery job description took over ${REQUEST_DEADLINE_MS} ms`,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resolves a recovery whose answers list no jobs as complete, on either backend", async () => {
+    mocks.batchSend.mockReset().mockResolvedValue({ jobSummaryList: [] });
+    mocks.listNamespacedJob.mockReset().mockResolvedValue({ items: [] });
+
+    for (const backend of [batchBackend(), createK8sBackend()]) {
+      await backend.init();
+      expect(await backend.recoverActiveJobs(since)).toEqual([]);
     }
   });
 
@@ -2464,6 +2530,37 @@ describe("restart recovery", () => {
       "failed-since": [undefined, undefined, undefined],
     });
     expect(pathsContaining(loggedCalls(), readerNonce)).toEqual([]);
+  });
+
+  it("rejects a Kubernetes recovery whose listing fails", async () => {
+    const failure = new Error("listing failed");
+    mocks.listNamespacedJob.mockReset().mockRejectedValue(failure);
+    const backend = createK8sBackend();
+    await backend.init();
+
+    await expect(backend.recoverActiveJobs(since)).rejects.toBe(failure);
+  });
+
+  it("rejects a Kubernetes recovery whose listing never answers, at its deadline", async () => {
+    mocks.listNamespacedJob
+      .mockReset()
+      .mockReturnValue(new Promise(() => undefined));
+    const backend = createK8sBackend();
+    await backend.init();
+
+    vi.useFakeTimers();
+    try {
+      const outcome = backend.recoverActiveJobs(since).then(
+        () => "resolved",
+        (error: Error) => error.message,
+      );
+      await settlesAfter(outcome, REQUEST_DEADLINE_MS);
+      expect(await outcome).toBe(
+        `Kubernetes recovery job listing took over ${REQUEST_DEADLINE_MS} ms`,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
