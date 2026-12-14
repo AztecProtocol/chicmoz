@@ -57,9 +57,9 @@ const jobsOf = async ({ contractClassId, version }: SeededClass) => {
 const ADDRESS_HEADER = "X-Test-Client-Address";
 const DEADLINE_MINUTES = 60;
 const DEADLINE_SECONDS = DEADLINE_MINUTES * 60;
-const DIGEST_KEY = randomBytes(32).toString("base64");
+// Non-ASCII, so the stored digests pin the key to its UTF-8 bytes.
+const DIGEST_KEY = `${randomBytes(32).toString("base64")}é`;
 
-/** The digest a request from `requester` (an IPv4 address) is stored under. */
 const digestOf = (requester: string) =>
   createHmac("sha256", DIGEST_KEY).update(requester).digest("hex");
 

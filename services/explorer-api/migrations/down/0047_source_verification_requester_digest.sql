@@ -1,6 +1,6 @@
--- Drops requester_digest. Requests made since the migration then no longer
--- count toward their requester's limit. Migrators built before the migration
--- lock do not wait for it: stop them first.
+-- Drops requester_digest and the digests in it; client_ip values cleared at
+-- start stay cleared. Migrators built before the migration lock do not wait
+-- for it: stop them first.
 BEGIN ISOLATION LEVEL READ COMMITTED;
 SELECT pg_advisory_xact_lock(1634891045::int4, 0::int4);
 DO $$

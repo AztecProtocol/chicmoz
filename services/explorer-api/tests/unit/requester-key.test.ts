@@ -128,10 +128,8 @@ describe("requesterDigest", () => {
     return requesterDigest(key, secret);
   };
 
-  it("is 64 lowercase hex characters that do not contain the address", () => {
-    const digest = digestOf("203.0.113.5", "ip");
-    expect(digest).toMatch(/^[0-9a-f]{64}$/);
-    expect(digest).not.toContain("203.0.113.5");
+  it("is 64 lowercase hex characters", () => {
+    expect(digestOf("203.0.113.5", "ip")).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it.each([
