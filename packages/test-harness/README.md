@@ -1,12 +1,12 @@
 # @chicmoz/test-harness
 
-Test infrastructure for the backend: Docker-free checks that run in `yarn test`, and a compose stack (Postgres 15, Kafka 4 with SASL, Redis 7) for integration tests. Private and dev-only. The `@chicmoz/` name keeps it out of `build:packages`, so no image build compiles or installs it; its source is still copied into images with the rest of `packages/`, inert.
+Test infrastructure for the backend: checks that run in `yarn test` (Docker-free, except the service-image stop test, which skips without Docker), and a compose stack (Postgres 15, Kafka 4 with SASL, Redis 7) for integration tests. Private and dev-only. The `@chicmoz/` name keeps it out of `build:packages`, so no image build compiles or installs it; its source is still copied into images with the rest of `packages/`, inert.
 
 ## Commands
 
 | Command                   | Needs                | What it runs                                                                                                                                                           |
 | ------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `yarn test`               | nothing              | migration journal order, applied-migration immutability, aggregate status jobs (with every other unit test)                                                            |
+| `yarn test`               | nothing              | migration journal order, applied-migration immutability, aggregate status jobs, and, with Docker, `docker stop` on each service image (with every other unit test)     |
 | `yarn test:integration`   | Docker, `yarn build` | migrations against real Postgres (this package), then explorer-api handler and route tests, then aztec-listener store tests, then compiler-orchestrator consumer tests |
 | `yarn harness ls`         | Docker               | harness compose projects on this host: run id, container states, created, worktree                                                                                     |
 | `yarn harness down <run>` | Docker               | removes one harness project and its volumes; refuses anything without the harness label                                                                                |

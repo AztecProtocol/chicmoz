@@ -13,4 +13,4 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 WORKDIR /usr/main/services/auth
 COPY --from=BUILD /usr/main /usr/main
 
-CMD ["yarn", "run", "start"]
+CMD ["node", "build/src/index.js"]
