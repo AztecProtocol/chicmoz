@@ -16,6 +16,7 @@ import {
   useContractClassUtilityFunctions,
   useDeployedContractInstances,
 } from "~/hooks/api";
+import { lookupLoading } from "~/hooks/api/utils";
 import { truncateHashString } from "~/lib/utils";
 import { FunctionsTab } from "./functions-tab";
 import { InstancesTab } from "./instances-tab";
@@ -30,16 +31,11 @@ export const ContractClassPage: FC = () => {
     "/submit-standard-contract",
   );
 
-  const {
-    data: classData,
-    isLoading,
-    isError,
-    isFetching,
-    refetch,
-  } = useContractClass({
+  const classQuery = useContractClass({
     classId,
     version,
   });
+  const { data: classData, isError, isFetching, refetch } = classQuery;
   const { data: privateFns } = useContractClassPrivateFunctions(classId);
   const { data: utilityFns } = useContractClassUtilityFunctions(classId);
   const { data: instances } = useDeployedContractInstances(classId);
@@ -57,7 +53,7 @@ export const ContractClassPage: FC = () => {
     { label: "classes" },
     { label: truncateHashString(classId, 8, 6), active: true },
   ];
-  if (isLoading) {
+  if (lookupLoading(classQuery)) {
     return (
       <DetailEmptyState
         active="contracts"

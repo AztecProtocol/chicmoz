@@ -26,6 +26,7 @@ import {
   useL2ToL1MsgsByContract,
   useL1FeeJuicePortalDepositsByAddress,
 } from "~/hooks/api";
+import { lookupLoading } from "~/hooks/api/utils";
 import { usePublicCallPages } from "~/hooks/use-public-call-pages";
 import {
   ageStr,
@@ -57,13 +58,8 @@ type TimelineEntry = {
 
 export const ContractInstancePage: FC = () => {
   const { address = "" } = useParams({ strict: false });
-  const {
-    data: instance,
-    isLoading,
-    isError,
-    isFetching,
-    refetch,
-  } = useContractInstance(address);
+  const instanceQuery = useContractInstance(address);
+  const { data: instance, isError, isFetching, refetch } = instanceQuery;
   const { data: balance } = useContractInstanceBalance(address);
   const { data: history, isError: historyFailed } =
     useContractInstanceBalanceHistory(address);
@@ -107,7 +103,7 @@ export const ContractInstancePage: FC = () => {
     { label: "instances" },
     { label: truncateHashString(address, 8, 6), active: true },
   ];
-  if (isLoading) {
+  if (lookupLoading(instanceQuery)) {
     return (
       <DetailEmptyState
         active="contracts"

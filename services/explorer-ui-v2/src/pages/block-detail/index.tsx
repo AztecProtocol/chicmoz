@@ -19,6 +19,7 @@ import {
   useGetCheckpoint,
   useGetTableTxEffectsByBlockHeight,
 } from "~/hooks/api";
+import { lookupLoading } from "~/hooks/api/utils";
 import { blockStatusToDisplay } from "~/lib/block-status";
 import {
   checkpointPositionLabel,
@@ -71,13 +72,8 @@ export const BlockDetailPage: FC = () => {
   const { blockNumber = "" } = useParams({ strict: false });
   const [tab, setTab] = useState<Tab>("txs");
 
-  const {
-    data: block,
-    isLoading,
-    isError,
-    isFetching,
-    refetch,
-  } = useGetBlockByIdentifier(blockNumber);
+  const blockQuery = useGetBlockByIdentifier(blockNumber);
+  const { data: block, isError, isFetching, refetch } = blockQuery;
   const { data: chainInfo } = useChainInfo();
   const height = block?.height ? Number(block.height) : undefined;
   const { data: txs } = useGetTableTxEffectsByBlockHeight(
@@ -110,7 +106,7 @@ export const BlockDetailPage: FC = () => {
     { label: "blocks", to: "/blocks" },
     { label: blockParamLabel(blockNumber), active: true },
   ];
-  if (isLoading) {
+  if (lookupLoading(blockQuery)) {
     return (
       <DetailEmptyState
         active="blocks"
