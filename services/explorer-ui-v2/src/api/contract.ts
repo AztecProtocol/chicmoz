@@ -14,7 +14,7 @@ import {
 } from "@chicmoz-pkg/types";
 import { z } from "zod";
 import { aztecExplorer } from "~/service/constants";
-import client, { validateResponse } from "./client";
+import client, { nullIfNotFound, validateResponse } from "./client";
 
 const contractClassSourceResponseSchema = z.object({
   contractClassId: z.string(),
@@ -72,21 +72,23 @@ export type ContractInstanceFpcTransactions = z.infer<
 >;
 
 export const ContractL2API = {
-  getContractClass: async ({
+  getContractClass: ({
     classId,
     version,
   }: {
     classId: string;
     version: string;
-  }): Promise<ChicmozL2ContractClassRegisteredEvent> => {
-    const response = await client.get(
-      aztecExplorer.getL2ContractClassByIdAndVersion(classId, version),
-    );
-    return validateResponse(
-      chicmozL2ContractClassRegisteredEventSchema,
-      response.data,
-    );
-  },
+  }): Promise<ChicmozL2ContractClassRegisteredEvent | null> =>
+    nullIfNotFound(
+      client
+        .get(aztecExplorer.getL2ContractClassByIdAndVersion(classId, version))
+        .then((response) =>
+          validateResponse(
+            chicmozL2ContractClassRegisteredEventSchema,
+            response.data,
+          ),
+        ),
+    ),
   getContractClasses: async (
     classId?: string,
     verifiedSourceOnly?: boolean,
@@ -145,17 +147,19 @@ export const ContractL2API = {
       response.data,
     );
   },
-  getContractInstance: async (
+  getContractInstance: (
     address: string,
-  ): Promise<ChicmozL2ContractInstanceDeluxe> => {
-    const response = await client.get(
-      aztecExplorer.getL2ContractInstance(address),
-    );
-    return validateResponse(
-      chicmozL2ContractInstanceDeluxeSchema,
-      response.data,
-    );
-  },
+  ): Promise<ChicmozL2ContractInstanceDeluxe | null> =>
+    nullIfNotFound(
+      client
+        .get(aztecExplorer.getL2ContractInstance(address))
+        .then((response) =>
+          validateResponse(
+            chicmozL2ContractInstanceDeluxeSchema,
+            response.data,
+          ),
+        ),
+    ),
   getContractInstanceBalance: async (
     address: string,
   ): Promise<ChicmozContractInstanceBalance | null> => {

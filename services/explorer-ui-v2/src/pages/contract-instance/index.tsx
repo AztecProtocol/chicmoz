@@ -1,7 +1,6 @@
 import { getContractInstanceVerificationStatus } from "@chicmoz-pkg/types";
 import { Link, useParams } from "@tanstack/react-router";
 import { type FC, useMemo, useState } from "react";
-import { isNotFoundError } from "~/api/client";
 import {
   ContractBlockLink,
   DetailEmptyState,
@@ -62,7 +61,6 @@ export const ContractInstancePage: FC = () => {
     data: instance,
     isLoading,
     isError,
-    error,
     isFetching,
     refetch,
   } = useContractInstance(address);
@@ -118,7 +116,7 @@ export const ContractInstancePage: FC = () => {
       />
     );
   }
-  if (isError && !isNotFoundError(error)) {
+  if (isError) {
     return (
       <DetailEmptyState
         active="contracts"

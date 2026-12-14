@@ -10,7 +10,7 @@ import {
 } from "@chicmoz-pkg/types";
 import { z } from "zod";
 import { aztecExplorer } from "~/service/constants";
-import client, { isNotFoundError, validateResponse } from "./client";
+import client, { nullIfNotFound, validateResponse } from "./client";
 
 /** The public calls to one contract, or the ones one sender made. */
 export type PublicCallFilter = { by: "contract" | "sender"; address: string };
@@ -23,22 +23,15 @@ export const TxAPI = {
     const response = await client.get(aztecExplorer.getL2PendingTxs);
     return validateResponse(z.array(chicmozL2PendingTxSchema), response.data);
   },
-  /** `null` for a tx with no pending row: a failed refetch would keep the row it last found. */
-  getPendingTxsByHash: async (
-    hash: string,
-  ): Promise<ChicmozL2PendingTx | null> => {
-    try {
-      const response = await client.get(
-        aztecExplorer.getL2PendingTxsByHash(hash),
-      );
-      return validateResponse(chicmozL2PendingTxSchema, response.data);
-    } catch (error) {
-      if (isNotFoundError(error)) {
-        return null;
-      }
-      throw error;
-    }
-  },
+  /** `null` for a tx with no pending row. */
+  getPendingTxsByHash: (hash: string): Promise<ChicmozL2PendingTx | null> =>
+    nullIfNotFound(
+      client
+        .get(aztecExplorer.getL2PendingTxsByHash(hash))
+        .then((response) =>
+          validateResponse(chicmozL2PendingTxSchema, response.data),
+        ),
+    ),
 
   getPublicCallRequestsByTxHash: async (
     txHash: string,

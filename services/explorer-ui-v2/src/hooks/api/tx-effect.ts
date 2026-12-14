@@ -9,13 +9,14 @@ import {
   REFETCH_INTERVAL,
   SLOW_REFETCH_INTERVAL,
   queryKeyGenerator,
+  staleUnlessNotFound,
 } from "./utils";
 
 export const useGetTxEffectByHash = (
   hash: string,
   refetchUntilFound = false,
-): UseQueryResult<ChicmozL2TxEffectDeluxe, Error> => {
-  return useQuery<ChicmozL2TxEffectDeluxe, Error>({
+): UseQueryResult<ChicmozL2TxEffectDeluxe | null, Error> => {
+  return useQuery<ChicmozL2TxEffectDeluxe | null, Error>({
     queryKey: queryKeyGenerator.txEffectByHash(hash),
     queryFn: () => TxEffectsAPI.getTxEffectByHash(hash),
     enabled: !!hash,
@@ -29,7 +30,7 @@ export const useGetTxEffectByHash = (
         : state.data.isOrphaned
           ? REFETCH_INTERVAL
           : SLOW_REFETCH_INTERVAL,
-    staleTime: 5 * 60_000,
+    staleTime: staleUnlessNotFound(5 * 60_000),
   });
 };
 

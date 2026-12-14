@@ -529,7 +529,7 @@ describe("BlockDetailPage breadcrumb before the block loads", () => {
   it.each([
     ["loading", { isLoading: true }],
     ["failed", { isError: true, error: new Error("network") }],
-    ["not found", { data: undefined }],
+    ["not found", { data: null }],
   ])(
     "names a block asked for by hash by its shortened hash, without #, while %s",
     (_, query) => {
@@ -543,6 +543,19 @@ describe("BlockDetailPage breadcrumb before the block loads", () => {
       );
     },
   );
+
+  it("shows a block the API does not find as not found once the chain info names the rollup", () => {
+    shown.blockQuery = { data: null };
+    shown.chainInfo = { rollupVersion: 1n };
+    onTestFinished(() => {
+      shown.blockQuery = undefined;
+      shown.chainInfo = undefined;
+    });
+
+    expect(renderToStaticMarkup(<BlockDetailPage />)).toContain(
+      "block not found",
+    );
+  });
 
   it.each([
     ["a height by its height", "7", "#7"],

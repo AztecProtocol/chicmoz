@@ -12,6 +12,15 @@ export const DEFAULT_STALE_TIME = 10_000;
 /** Long staleTime for aggregates (stats, chain-info, validators). */
 export const LONG_STALE_TIME = 60_000;
 
+/**
+ * `staleTime` for a by-id lookup that answers `null` when not found: a
+ * not-found answer is never fresh, so a page that mounts again asks again.
+ */
+export const staleUnlessNotFound =
+  (staleTime: number) =>
+  ({ state }: { state: { data?: unknown } }): number =>
+    state.data === null ? 0 : staleTime;
+
 export const statsKey = "stats";
 
 /** The start of the key of every page of one address's public calls. */

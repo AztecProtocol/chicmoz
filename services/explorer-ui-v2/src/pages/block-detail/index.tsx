@@ -1,7 +1,6 @@
 import { type ChicmozL2BlockLight } from "@chicmoz-pkg/types";
 import { Link, useParams } from "@tanstack/react-router";
 import { type FC, useState } from "react";
-import { isNotFoundError } from "~/api/client";
 import {
   AddressEtherscanLink,
   DetailEmptyState,
@@ -76,7 +75,6 @@ export const BlockDetailPage: FC = () => {
     data: block,
     isLoading,
     isError,
-    error,
     isFetching,
     refetch,
   } = useGetBlockByIdentifier(blockNumber);
@@ -87,11 +85,11 @@ export const BlockDetailPage: FC = () => {
   );
   // Both stay false until the chain info names the current rollup.
   const isOldRollup =
-    block !== undefined &&
+    !!block &&
     chainInfo?.rollupVersion !== undefined &&
     BigInt(block.header.globalVariables.version) !== chainInfo.rollupVersion;
   const isCurrentRollup =
-    block !== undefined &&
+    !!block &&
     chainInfo?.rollupVersion !== undefined &&
     BigInt(block.header.globalVariables.version) === chainInfo.rollupVersion;
   // The checkpoint routes serve the current rollup's checkpoints, and an
@@ -121,7 +119,7 @@ export const BlockDetailPage: FC = () => {
       />
     );
   }
-  if (isError && !isNotFoundError(error)) {
+  if (isError) {
     return (
       <DetailEmptyState
         active="blocks"

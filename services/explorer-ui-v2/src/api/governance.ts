@@ -12,7 +12,7 @@ import {
 } from "@chicmoz-pkg/types";
 import { z } from "zod";
 import { aztecExplorer } from "~/service/constants";
-import client, { validateResponse } from "./client";
+import client, { nullIfNotFound, validateResponse } from "./client";
 
 export const GovernanceAPI = {
   getProposals: async (params?: {
@@ -29,14 +29,16 @@ export const GovernanceAPI = {
     );
   },
 
-  getProposal: async (
+  getProposal: (
     proposalId: string,
-  ): Promise<ChicmozL1GovernanceProposal> => {
-    const response = await client.get(
-      aztecExplorer.getGovernanceProposal(proposalId),
-    );
-    return validateResponse(chicmozL1GovernanceProposalSchema, response.data);
-  },
+  ): Promise<ChicmozL1GovernanceProposal | null> =>
+    nullIfNotFound(
+      client
+        .get(aztecExplorer.getGovernanceProposal(proposalId))
+        .then((response) =>
+          validateResponse(chicmozL1GovernanceProposalSchema, response.data),
+        ),
+    ),
 
   getProposalVotes: async (
     proposalId: string,

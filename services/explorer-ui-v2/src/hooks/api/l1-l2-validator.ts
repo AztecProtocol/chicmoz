@@ -5,7 +5,11 @@ import {
 } from "@chicmoz-pkg/types";
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { L1L2ValidatorAPI } from "~/api";
-import { LONG_STALE_TIME, queryKeyGenerator } from "./utils";
+import {
+  LONG_STALE_TIME,
+  queryKeyGenerator,
+  staleUnlessNotFound,
+} from "./utils";
 
 // The /api/l1/l2-validators route schema caps `limit` at 1000 and defaults
 // to 20 when omitted. Page through at the cap so client-side
@@ -41,12 +45,12 @@ export const useL1L2Validators = (): UseQueryResult<
 
 export const useL1L2Validator = (
   address: string,
-): UseQueryResult<ChicmozL1L2Validator, Error> => {
-  return useQuery<ChicmozL1L2Validator, Error>({
+): UseQueryResult<ChicmozL1L2Validator | null, Error> => {
+  return useQuery<ChicmozL1L2Validator | null, Error>({
     queryKey: queryKeyGenerator.l1L2Validator(address),
     queryFn: () => L1L2ValidatorAPI.getValidatorByAddress(address),
     enabled: !!address,
-    staleTime: LONG_STALE_TIME,
+    staleTime: staleUnlessNotFound(LONG_STALE_TIME),
   });
 };
 

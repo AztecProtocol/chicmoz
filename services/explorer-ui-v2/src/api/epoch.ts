@@ -6,21 +6,18 @@ import {
 } from "@chicmoz-pkg/types";
 import { z } from "zod";
 import { aztecExplorer } from "~/service/constants";
-import client, { isNotFoundError, validateResponse } from "./client";
+import client, { nullIfNotFound, validateResponse } from "./client";
 
 export const EpochAPI = {
-  /** `null` for an epoch the API does not list: a failed refetch would keep the epoch it last found. */
-  getEpoch: async (epochNumber: string): Promise<ChicmozL2Epoch | null> => {
-    try {
-      const response = await client.get(aztecExplorer.getL2Epoch(epochNumber));
-      return validateResponse(chicmozL2EpochSchema, response.data);
-    } catch (error) {
-      if (isNotFoundError(error)) {
-        return null;
-      }
-      throw error;
-    }
-  },
+  /** `null` for an epoch the API does not list. */
+  getEpoch: (epochNumber: string): Promise<ChicmozL2Epoch | null> =>
+    nullIfNotFound(
+      client
+        .get(aztecExplorer.getL2Epoch(epochNumber))
+        .then((response) =>
+          validateResponse(chicmozL2EpochSchema, response.data),
+        ),
+    ),
   /** Newest first; `from` is the highest number to return, the newest when unset. */
   getEpochs: async (
     from: bigint | undefined,

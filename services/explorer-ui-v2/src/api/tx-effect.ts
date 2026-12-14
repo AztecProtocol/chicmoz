@@ -6,13 +6,18 @@ import {
 } from "@chicmoz-pkg/types";
 import { z } from "zod";
 import { aztecExplorer } from "~/service/constants";
-import client, { validateResponse } from "./client";
+import client, { nullIfNotFound, validateResponse } from "./client";
 
 export const TxEffectsAPI = {
-  getTxEffectByHash: async (hash: string): Promise<ChicmozL2TxEffectDeluxe> => {
-    const response = await client.get(aztecExplorer.getL2TxEffectByHash(hash));
-    return validateResponse(chicmozL2TxEffectDeluxeSchema, response.data);
-  },
+  /** `null` for a tx no block holds, on the chain or orphaned. */
+  getTxEffectByHash: (hash: string): Promise<ChicmozL2TxEffectDeluxe | null> =>
+    nullIfNotFound(
+      client
+        .get(aztecExplorer.getL2TxEffectByHash(hash))
+        .then((response) =>
+          validateResponse(chicmozL2TxEffectDeluxeSchema, response.data),
+        ),
+    ),
   getTxEffectsByBlockHeight: async (
     height: bigint,
   ): Promise<ChicmozL2TxEffectDeluxe[]> => {

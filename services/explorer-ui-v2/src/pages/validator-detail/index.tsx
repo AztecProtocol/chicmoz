@@ -1,6 +1,5 @@
 import { useParams } from "@tanstack/react-router";
 import { type FC } from "react";
-import { isNotFoundError } from "~/api/client";
 import {
   AddressEtherscanLink,
   DetailEmptyState,
@@ -30,7 +29,6 @@ export const ValidatorDetailPage: FC = () => {
     data: validator,
     isLoading,
     isError,
-    error,
     isFetching,
     refetch,
   } = useL1L2Validator(attesterAddress);
@@ -51,7 +49,7 @@ export const ValidatorDetailPage: FC = () => {
       />
     );
   }
-  if (isError && !isNotFoundError(error)) {
+  if (isError) {
     return (
       <DetailEmptyState
         active="validators"
