@@ -556,6 +556,27 @@ describe("job spec", () => {
     });
   });
 
+  it("keeps a finished Kubernetes job for longer than its result is read again and recovered", async () => {
+    const { RECOVERY_LOOKBACK_MS } = await import(
+      "../../src/svcs/job-manager/index.js"
+    );
+    const backend = createK8sBackend();
+    await backend.init();
+
+    await backend.launch(
+      { ...jobState(), readerNonce: nonce() },
+      compileScript,
+      running,
+    );
+
+    const [{ body: job }] = mocks.createNamespacedJob.mock.calls[0] as [
+      { body: { spec: { ttlSecondsAfterFinished: number } } },
+    ];
+    expect(job.spec.ttlSecondsAfterFinished * 1000).toBeGreaterThan(
+      RECOVERY_LOOKBACK_MS,
+    );
+  });
+
   it("passes the repository inputs to an AWS Batch job only as environment values and tags, and the upload URL it signs only as an environment value", async () => {
     stubBatch();
     const backend = batchBackend();
@@ -1925,6 +1946,47 @@ describe("Kubernetes artifact read", () => {
       expect.objectContaining({ name: "compile-pod", container: "reader" }),
     );
   });
+
+  // Missing is final; any other failure is read again later.
+  const listed = (items: object[]) => () => Promise.resolve({ items });
+  const pod = [{ metadata: { name: "compile-pod" } }];
+  it.each([
+    ["the job's pod is gone", listed([]), () => Promise.resolve(""), true],
+    [
+      "its reader log holds no artifact",
+      listed(pod),
+      () => Promise.resolve("Done."),
+      true,
+    ],
+    [
+      "the pod listing fails",
+      () => Promise.reject(new Error("connect ECONNREFUSED")),
+      () => Promise.resolve(""),
+      false,
+    ],
+    [
+      "the reader-log call fails",
+      listed(pod),
+      () => Promise.reject(new Error("socket hang up")),
+      false,
+    ],
+  ])(
+    "reads a Kubernetes artifact as missing only when it is: %s",
+    async (_, listPods, readLog, missing) => {
+      const state = { ...jobState(), readerNonce: nonce() };
+      mocks.listNamespacedPod.mockReset().mockImplementation(listPods);
+      mocks.readNamespacedPodLog.mockReset().mockImplementation(readLog);
+      const backend = createK8sBackend();
+      await backend.init();
+
+      const error: unknown = await backend
+        .fetchArtifact(state, running)
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(Error);
+      expect(error instanceof JobOutputMissing).toBe(missing);
+    },
+  );
 });
 
 describe("AWS Batch artifact read", () => {

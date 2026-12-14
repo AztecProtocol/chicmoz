@@ -1,4 +1,8 @@
-import type { CompileSourceRequestEvent } from "@chicmoz-pkg/message-registry";
+import { isRefusedForGood } from "@chicmoz-pkg/message-bus";
+import type {
+  CompileSourceRequestEvent,
+  CompileSourceResultEvent,
+} from "@chicmoz-pkg/message-registry";
 import type { MicroserviceBaseSvc } from "@chicmoz-pkg/microservice-base";
 import {
   githubRepositoryUrlSchema,
@@ -18,7 +22,7 @@ import {
   JOB_POLL_INTERVAL_MS,
   MAX_CONCURRENT_JOBS,
 } from "../../environment.js";
-import { publishMessage } from "../message-bus/index.js";
+import { publishResult } from "../message-bus/index.js";
 import {
   type CheckedJobStatus,
   type CompileBackend,
@@ -35,7 +39,11 @@ import {
   MAX_GIT_REF_LENGTH,
   MAX_SUB_PATH_LENGTH,
 } from "./inputs.js";
-import { detectFailureStage, JobOutputTooLarge } from "./job-output.js";
+import {
+  detectFailureStage,
+  JobOutputMissing,
+  JobOutputTooLarge,
+} from "./job-output.js";
 import {
   extractAztecVersionFromNargoToml,
   MAX_MANIFEST_BYTES,
@@ -495,28 +503,59 @@ const leftAfterDrain = (state: JobState): boolean => {
   return drainEnd.signal.aborted;
 };
 
-const publishCompletionFailure = async (
+const OVER_BROKER_LIMIT_OUTPUT =
+  "The compile job's result is larger than the message broker accepts.";
+
+const failureResult = (
   state: JobState,
   failureStage: SourceVerificationFailureStage,
-  compileOutput: string,
-): Promise<void> => {
+  compileOutput: string | undefined,
+  status: CompileSourceResultEvent["status"] = "compilation_failed",
+): CompileSourceResultEvent => ({
+  jobId: state.jobId,
+  contractClassId: state.contractClassId,
+  version: state.version,
+  status,
+  aztecVersion: state.aztecVersion,
+  error: summarizeFailure(failureStage),
+  failureStage,
+  compileOutput,
+});
+
+/**
+ * "refused" when the bus can never take `result`, which was then not appended;
+ * "failed" when it may have been appended, or a later attempt may pass.
+ */
+const publish = async (
+  state: JobState,
+  result: CompileSourceResultEvent,
+): Promise<"published" | "refused" | "failed"> => {
   try {
-    await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
-      jobId: state.jobId,
-      contractClassId: state.contractClassId,
-      version: state.version,
-      status: "compilation_failed",
-      aztecVersion: state.aztecVersion,
-      error: summarizeFailure(failureStage),
-      failureStage,
-      compileOutput,
-    });
-  } catch (publishError) {
+    await publishResult(result);
+    return "published";
+  } catch (error) {
+    const refused = isRefusedForGood(error);
     logger.error(
-      `Failed to publish failure result for jobId=${state.jobId}: ${(publishError as Error).message}`,
+      `Failed to publish the ${result.status} result of jobId=${state.jobId}${refused ? ", which can never be published" : ""}: ${(error as Error).message}`,
     );
+    return refused ? "refused" : "failed";
   }
 };
+
+/**
+ * A finished job's next try: publish `result` again as it is, or read a
+ * succeeded job's result again. `attempted` is the digest of a success that
+ * may already have reached the broker; explorer-api keeps a job's first
+ * result, so a later try publishes that one again or nothing.
+ */
+type Pending = { result: CompileSourceResultEvent } | { attempted?: string };
+
+/** Publishes `result`, kept for another try when this one failed but a later one may pass. */
+const deliver = async (
+  state: JobState,
+  result: CompileSourceResultEvent,
+): Promise<Pending | undefined> =>
+  (await publish(state, result)) === "failed" ? { result } : undefined;
 
 type PinnedJobState = JobState & { commitHash: string };
 
@@ -531,37 +570,90 @@ const isPinned = (state: JobState): state is PinnedJobState =>
 const failAsInternal = async (
   state: JobState,
   cause: string,
-): Promise<void> => {
+): Promise<Pending | undefined> => {
   if (leftAfterDrain(state)) {
-    return;
+    return undefined;
   }
   logger.error(`Failing jobId=${state.jobId} as internal: ${cause}`);
-  await publishCompletionFailure(
+  return deliver(
     state,
-    "INTERNAL",
-    internalFailureOutput(state.jobId),
+    failureResult(state, "INTERNAL", internalFailureOutput(state.jobId)),
   );
 };
 
 /** A finished job an earlier version launched, whichever way it ended. */
-const failUnpinnedJob = (state: JobState): Promise<void> =>
+const failUnpinnedJob = (state: JobState): Promise<Pending | undefined> =>
   failAsInternal(
     state,
     "it has no pinned commit, so an earlier version launched it",
   );
 
-const handleJobCompletion = async (state: PinnedJobState): Promise<void> => {
+/** A success result's content, so that a later try can tell it is the same. */
+const digestOf = ({
+  artifactJson = "",
+  sourceFiles = [],
+}: CompileSourceResultEvent): string => {
+  const hash = createHash("sha256").update(
+    `${artifactJson.length}:${artifactJson}`,
+  );
+  for (const { path: file, content } of sourceFiles) {
+    hash.update(`${file.length}:${file}${content.length}:${content}`);
+  }
+  return hash.digest("hex");
+};
+
+/**
+ * Reads a succeeded job's artifact and sources and publishes its success, or
+ * the failure a read that cannot pass later ends in. `attempted`: see Pending.
+ */
+const handleJobCompletion = async (
+  state: PinnedJobState,
+  attempted?: string,
+): Promise<Pending | undefined> => {
   logger.info(`Job completed successfully: ${state.backendJobName}`);
   const { commitHash } = state;
+  const fail = async (
+    failureStage: SourceVerificationFailureStage,
+    compileOutput: string,
+  ): Promise<Pending | undefined> => {
+    if (leftAfterDrain(state)) {
+      return undefined;
+    }
+    if (attempted === undefined) {
+      return deliver(state, failureResult(state, failureStage, compileOutput));
+    }
+    logger.error(
+      `Gave up the result of jobId=${state.jobId}: its success may have been delivered, and this try could not deliver it again (it ends at ${failureStage})`,
+    );
+    return undefined;
+  };
+  // `return await fail(...)`: the turn is released only once its publication settles.
   const releaseTurn = await takeLogTurn();
   try {
-    let artifactJson: string;
+    if (leftAfterDrain(state)) {
+      return undefined;
+    }
+    let artifact: Buffer;
+    try {
+      artifact = await backend.fetchArtifact(state, drainEnd.signal);
+    } catch (e) {
+      if (leftAfterDrain(state)) {
+        return undefined;
+      }
+      logger.error(
+        `Failed to read the result of jobId=${state.jobId}: ${(e as Error).message}`,
+      );
+      if (e instanceof JobOutputTooLarge) {
+        return await fail("SOURCE_EXTRACTION", OVER_LIMIT_OUTPUT);
+      }
+      if (e instanceof JobOutputMissing) {
+        // This service's failure, not the job's.
+        return await fail("INTERNAL", internalFailureOutput(state.jobId));
+      }
+      return { attempted };
+    }
     let sourceFiles: SourceFile[];
     try {
-      if (leftAfterDrain(state)) {
-        return;
-      }
-      const artifact = await backend.fetchArtifact(state, drainEnd.signal);
       sourceFiles = await listSourcesAt({
         githubUrl: state.githubUrl,
         commitHash,
@@ -569,82 +661,76 @@ const handleJobCompletion = async (state: PinnedJobState): Promise<void> => {
         budgetBytes: MAX_JOB_OUTPUT_BYTES - artifact.length,
         signal: drainEnd.signal,
       });
-      artifactJson = artifact.toString("utf8").trim();
     } catch (e) {
       if (leftAfterDrain(state)) {
-        return;
+        return undefined;
       }
       logger.error(
         `Failed to read the result of jobId=${state.jobId}: ${(e as Error).message}`,
       );
+      // A requester can make the listing fail at will: none is tried again.
       if (e instanceof JobOutputTooLarge) {
-        await publishCompletionFailure(
-          state,
-          "SOURCE_EXTRACTION",
-          OVER_LIMIT_OUTPUT,
-        );
-      } else if (e instanceof SourceListingRefused) {
-        await publishCompletionFailure(state, "SOURCE_EXTRACTION", e.message);
-      } else if (e instanceof CommitUnavailable) {
-        await publishCompletionFailure(
-          state,
+        return await fail("SOURCE_EXTRACTION", OVER_LIMIT_OUTPUT);
+      }
+      if (e instanceof SourceListingRefused) {
+        return await fail("SOURCE_EXTRACTION", e.message);
+      }
+      if (e instanceof CommitUnavailable) {
+        return await fail(
           "CHECKOUT",
           `Could not fetch commit ${commitHash} again to list its sources`,
         );
-      } else {
-        // JobOutputMissing included: this service's failure, not the job's.
-        await publishCompletionFailure(
-          state,
-          "INTERNAL",
-          internalFailureOutput(state.jobId),
-        );
       }
-      return;
+      return await fail("INTERNAL", internalFailureOutput(state.jobId));
+    }
+    const artifactJson = artifact.toString("utf8").trim();
+    const result: CompileSourceResultEvent = {
+      jobId: state.jobId,
+      contractClassId: state.contractClassId,
+      version: state.version,
+      status: "success",
+      aztecVersion: state.aztecVersion,
+      artifactJson,
+      sourceFiles,
+      commitHash,
+    };
+    const digest = digestOf(result);
+    if (attempted !== undefined && digest !== attempted) {
+      logger.error(
+        `Gave up the result of jobId=${state.jobId}: its success may have been delivered, and reading it again gives another`,
+      );
+      return undefined;
     }
 
     if (leftAfterDrain(state)) {
-      return;
+      return undefined;
     }
-    try {
-      await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
-        jobId: state.jobId,
-        contractClassId: state.contractClassId,
-        version: state.version,
-        status: "success",
-        aztecVersion: state.aztecVersion,
-        artifactJson,
-        sourceFiles,
-        commitHash,
-      });
-    } catch (e) {
-      logger.error(
-        `Failed to publish the success result of jobId=${state.jobId}: ${(e as Error).message}`,
-      );
-      if (!leftAfterDrain(state)) {
-        await publishCompletionFailure(
-          state,
-          "INTERNAL",
-          internalFailureOutput(state.jobId),
-        );
-      }
-      return;
+    const published = await publish(state, result);
+    if (published === "failed") {
+      return { attempted: digest };
+    }
+    if (published === "refused") {
+      return await fail("SOURCE_EXTRACTION", OVER_BROKER_LIMIT_OUTPUT);
     }
     logger.info(
       `Published success result for jobId=${state.jobId}: commit ${commitHash}, ${sourceFiles.length} source files, artifact ${artifactJson.length} characters, sha256 ${createHash("sha256").update(artifactJson).digest("hex").slice(0, 16)}`,
     );
+    return undefined;
   } finally {
     releaseTurn();
   }
 };
 
-const handleJobFailure = async (state: JobState): Promise<void> => {
+const handleJobFailure = async (
+  state: JobState,
+): Promise<Pending | undefined> => {
   // Before the turn: it reads no log.
   const reason = await backend.getFailureReason(state);
   const releaseTurn = await takeLogTurn();
   try {
-    if (!leftAfterDrain(state)) {
-      await publishJobFailure(state, reason);
-    }
+    return leftAfterDrain(state)
+      ? undefined
+      : await publishJobFailure(state, reason);
   } finally {
     releaseTurn();
   }
@@ -653,10 +739,10 @@ const handleJobFailure = async (state: JobState): Promise<void> => {
 const publishJobFailure = async (
   state: JobState,
   reason: string,
-): Promise<void> => {
+): Promise<Pending | undefined> => {
   const logs = await backend.readLogs(state);
   if (leftAfterDrain(state)) {
-    return;
+    return undefined;
   }
   const failureStage = detectFailureStage({
     reason,
@@ -677,22 +763,15 @@ const publishJobFailure = async (
     `Job failed: jobId=${state.jobId} backendJobName=${state.backendJobName} reason=${reason} diagnostics=${logs.diagnostics ?? "(none)"}`,
   );
 
-  try {
-    await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
-      jobId: state.jobId,
-      contractClassId: state.contractClassId,
-      version: state.version,
-      status,
-      aztecVersion: state.aztecVersion,
-      error: summarizeFailure(failureStage),
+  return deliver(
+    state,
+    failureResult(
+      state,
       failureStage,
-      compileOutput: buildFailedJobOutput(state, logs, failureStage),
-    });
-  } catch (e) {
-    logger.error(
-      `Failed to publish failure result for jobId=${state.jobId}: ${(e as Error).message}`,
-    );
-  }
+      buildFailedJobOutput(state, logs, failureStage),
+      status,
+    ),
+  );
 };
 
 // --- Poll loop ---
@@ -730,21 +809,138 @@ const unknownFor = (state: JobState): number | undefined => {
   return now - since;
 };
 
+// A finished job whose result could not be read or published is tried again
+// this long after its last try ended, until RECOVERY_LOOKBACK_MS after it
+// finished: restart recovery's window, so a restart in between takes the job
+// back and the two windows are one.
+const RESULT_RETRY_INTERVAL_MS = 60_000;
+
+// `due` and `giveUpAt` are on the monotonic clock: a wall-clock step moves
+// neither.
+type ResultRetry = Pending & { due: number; giveUpAt: number };
+
+// Jobs whose result waits for a try. They stay in activeJobs: a redelivered
+// request is acknowledged, and their status is not read again.
+const resultRetries = new Map<string, ResultRetry>();
+// Retries run one at a time, across polls.
+let retrying = false;
+
 const finish = async <S extends JobState>(
   state: S,
-  handle: (state: S) => Promise<void>,
+  handle: (state: S) => Promise<Pending | undefined>,
 ): Promise<void> => {
   // Another poll may have claimed it while this one waited for its status.
   if (!activeJobs.has(state.jobId) || finishingJobs.has(state.jobId)) {
     return;
   }
   finishingJobs.add(state.jobId);
+  // A recovered job finished when its backend says; any other, about now.
+  const finishedAt =
+    performance.now() -
+    Math.max(0, state.finished ? Date.now() - state.finished.at.getTime() : 0);
+  let pending: Pending | undefined;
   try {
-    await handle(state);
+    pending = await handle(state);
   } finally {
-    activeJobs.delete(state.jobId);
     finishingJobs.delete(state.jobId);
     statusUnknownSince.delete(state.jobId);
+    // Past the drain, the next start's recovery takes the job back.
+    if (pending && !drainEnd.signal.aborted) {
+      resultRetries.set(state.jobId, {
+        ...pending,
+        due: performance.now() + RESULT_RETRY_INTERVAL_MS,
+        giveUpAt:
+          resultRetries.get(state.jobId)?.giveUpAt ??
+          finishedAt + RECOVERY_LOOKBACK_MS,
+      });
+    } else {
+      activeJobs.delete(state.jobId);
+      resultRetries.delete(state.jobId);
+    }
+  }
+};
+
+/** Whether a result of the job was handed to the bus, so may have reached the broker. */
+const mayHaveReachedBroker = (retry: Pending): boolean =>
+  "result" in retry || retry.attempted !== undefined;
+
+const logGaveUp = (jobId: string): void => {
+  logger.error(
+    `Gave up publishing the result of jobId=${jobId}, ${RECOVERY_LOOKBACK_MS / 60_000} minutes after it finished; it may have been delivered`,
+  );
+};
+
+/**
+ * Ends a job's retries. A job none of whose results was handed to the bus,
+ * since only its artifact reads failed, gets one internal failure; one whose
+ * result may have reached the broker gets nothing more.
+ */
+const giveUp = async (state: JobState, retry: Pending): Promise<undefined> => {
+  if (mayHaveReachedBroker(retry)) {
+    logGaveUp(state.jobId);
+    return undefined;
+  }
+  await failAsInternal(state, "no read of its artifact succeeded");
+  return undefined;
+};
+
+const retryResult = (
+  state: JobState,
+  retry: ResultRetry,
+): Promise<Pending | undefined> => {
+  if (performance.now() >= retry.giveUpAt) {
+    return giveUp(state, retry);
+  }
+  if ("result" in retry) {
+    return leftAfterDrain(state)
+      ? Promise.resolve(undefined)
+      : deliver(state, retry.result);
+  }
+  // Only a succeeded job's reads are tried again.
+  return isPinned(state)
+    ? handleJobCompletion(state, retry.attempted)
+    : giveUp(state, retry);
+};
+
+/**
+ * Tries again the due result that has waited longest, unless another try is
+ * under way: at most one per poll and one at a time, so many waiting jobs, or
+ * a message bus that is down, see one try at a time. A job past its window
+ * with nothing left to send is given up here, without taking the try.
+ */
+const retryDueResult = async (stop: AbortSignal): Promise<void> => {
+  if (stop.aborted) {
+    return;
+  }
+  const now = performance.now();
+  let next: { state: JobState; retry: ResultRetry } | undefined;
+  for (const [jobId, retry] of resultRetries) {
+    const state = activeJobs.get(jobId);
+    if (!state || finishingJobs.has(jobId)) {
+      continue;
+    }
+    if (retry.giveUpAt <= now && mayHaveReachedBroker(retry)) {
+      logGaveUp(jobId);
+      activeJobs.delete(jobId);
+      resultRetries.delete(jobId);
+      continue;
+    }
+    if (retry.due > now && retry.giveUpAt > now) {
+      continue;
+    }
+    if (!next || retry.due < next.retry.due) {
+      next = { state, retry };
+    }
+  }
+  if (!next || retrying) {
+    return;
+  }
+  const { state, retry } = next;
+  retrying = true;
+  try {
+    await finish(state, (job) => retryResult(job, retry));
+  } finally {
+    retrying = false;
   }
 };
 
@@ -774,7 +970,8 @@ const pollActiveJobs = async (stop: AbortSignal): Promise<void> => {
       stop.aborted ||
       !activeJobs.has(state.jobId) ||
       finishingJobs.has(state.jobId) ||
-      readingStatus.has(state.jobId)
+      readingStatus.has(state.jobId) ||
+      resultRetries.has(state.jobId)
     ) {
       continue;
     }
@@ -810,6 +1007,7 @@ const pollActiveJobs = async (stop: AbortSignal): Promise<void> => {
       await finish(state, handleJobFailure);
     }
   }
+  await retryDueResult(stop);
 };
 export const startJobPoller = (): void => {
   if (pollIntervalHandle) {
@@ -845,7 +1043,7 @@ const rejectInput = async (
   logger.warn(
     `Rejected compile request jobId=${event.jobId}: ${compileOutput}`,
   );
-  await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
+  await publishResult({
     jobId: event.jobId,
     contractClassId: event.contractClassId,
     version: event.version,
@@ -880,15 +1078,17 @@ export const handleCompileRequest = async (
     return;
   }
   // A finishing job's compile is over: it only waits to be published. So is a
-  // job recovered after it finished, before a poll claims it.
+  // job recovered after it finished, before a poll claims it, and one whose
+  // result waits for another try.
   const compiling = Array.from(activeJobs.values()).filter(
-    ({ jobId, finished }) => !finishingJobs.has(jobId) && !finished,
+    ({ jobId, finished }) =>
+      !finishingJobs.has(jobId) && !finished && !resultRetries.has(jobId),
   ).length;
   if (compiling >= MAX_CONCURRENT_JOBS) {
     logger.warn(
       `Max concurrent jobs (${MAX_CONCURRENT_JOBS}) reached, rejecting jobId=${event.jobId}`,
     );
-    await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
+    await publishResult({
       jobId: event.jobId,
       contractClassId: event.contractClassId,
       version: event.version,
@@ -944,7 +1144,7 @@ export const handleCompileRequest = async (
       `Failed to resolve compile inputs for jobId=${event.jobId}: ${message}`,
     );
 
-    await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
+    await publishResult({
       jobId: event.jobId,
       contractClassId: event.contractClassId,
       version: event.version,
@@ -990,7 +1190,7 @@ export const handleCompileRequest = async (
       `Failed to create compile job for jobId=${event.jobId}: ${(e as Error).message}`,
     );
 
-    await publishMessage("COMPILE_SOURCE_RESULT_EVENT", {
+    await publishResult({
       jobId: event.jobId,
       contractClassId: event.contractClassId,
       version: event.version,

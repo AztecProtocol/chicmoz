@@ -25,7 +25,7 @@ vi.mock("../../src/svcs/job-manager/backends/aws-batch.js", () => ({
   createAwsBatchBackend: () => mocks.backend,
 }));
 vi.mock("../../src/svcs/message-bus/index.js", () => ({
-  publishMessage: vi.fn(),
+  publishResult: vi.fn(),
 }));
 vi.mock("@chicmoz-pkg/message-bus", () => ({
   startSubscribe: mocks.startSubscribe,

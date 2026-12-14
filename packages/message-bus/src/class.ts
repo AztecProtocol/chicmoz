@@ -49,6 +49,23 @@ export class MessageSerializationError extends Error {
   }
 }
 
+// The broker refuses these for the message's size; nothing is appended.
+const SIZE_REFUSALS = ["MESSAGE_TOO_LARGE", "RECORD_LIST_TOO_LARGE"];
+
+const isSizeRefusal = (error: unknown): boolean =>
+  SIZE_REFUSALS.includes(String((error as { type?: unknown } | null)?.type));
+
+/**
+ * Whether a publish failed in a way the same message always will: BSON cannot
+ * serialize it, or the broker refuses its size. Any other failure may have
+ * appended the message, and a later attempt may succeed.
+ */
+export const isRefusedForGood = (error: unknown): boolean =>
+  error instanceof MessageSerializationError ||
+  isSizeRefusal(error) ||
+  // KafkaJS wraps the refusal when the connection dropped as it came back.
+  isSizeRefusal((error as { cause?: unknown } | null)?.cause);
+
 export type MBConsumer = {
   consumer: Consumer;
   topicCallbacks: Record<string, TopicCallback>;
