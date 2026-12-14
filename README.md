@@ -400,6 +400,7 @@ warning that names the variable, never its value.
 | `CHECKPOINT_FILL_STATEMENT_TIMEOUT_MS` | Statement timeout in milliseconds of the start-up checkpoint fill, which runs under the chain lock | `60000`       |
 | `CLIENT_ADDRESS_HEADER`                | Header in which the edge in front of the API writes each client's address (see below)              | Unset         |
 | `CLIENT_ADDRESS_HEADER_FORMAT`         | How that header writes it: `ip` or `ip:port`; set together with `CLIENT_ADDRESS_HEADER`            | Unset         |
+| `CLIENT_ADDRESS_DIGEST_KEY`            | Secret of at least 32 characters that client addresses are digested under (see below)              | Unset         |
 | `SOURCE_VERIFICATION_DEADLINE_MINUTES` | Age, 10 to 43200, at which an unfinished source verification request fails (see below)             | `180`         |
 
 #### Source verification requests per client
@@ -427,6 +428,15 @@ that:
 With the header configured, a request whose header is absent, repeated or not
 one address in that format is refused with 400. `X-Forwarded-For` and
 `Forwarded` are refused at start-up: they hold lists.
+
+The API counts each client under an HMAC-SHA-256 digest of its address,
+keyed with `CLIENT_ADDRESS_DIGEST_KEY`, and stores the digest, never the
+address. Each start clears the addresses earlier releases stored before it.
+Set the key to a secret of at least 32 characters (`openssl rand -base64 32`),
+the same on every replica, before or together with the header settings: with
+the header set and no key, the API refuses to start. Without a key, each
+process draws its own at start, so each replica counts apart and a restart
+starts every count again; changing the key does the same.
 
 A request that has no result `SOURCE_VERIFICATION_DEADLINE_MINUTES` after it
 was made stops counting toward its client's limit, and its status reads
