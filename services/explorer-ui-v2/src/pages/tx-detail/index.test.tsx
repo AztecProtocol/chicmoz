@@ -39,11 +39,21 @@ vi.mock("~/components/layout", () => ({
   Shell: ({ children }: { children: ReactNode }) => children,
   ConsoleHead: () => null,
 }));
-vi.mock("~/hooks/api", () => ({
-  useTxLookups: () => found,
-  usePublicCallRequestsByTxHash: () => ({ data: [] }),
-  useChainInfo: () => ({ data: undefined }),
-}));
+vi.mock("~/hooks/api", async () => {
+  const { txStatus } = await import("~/hooks/api/tx-lookups");
+  return {
+    useTxLookups: () => ({
+      ...found,
+      status: txStatus(found as Parameters<typeof txStatus>[0]),
+      loading: false,
+      failed: false,
+      retrying: false,
+      retry: () => undefined,
+    }),
+    usePublicCallRequestsByTxHash: () => ({ data: [] }),
+    useChainInfo: () => ({ data: undefined }),
+  };
+});
 
 // The components read these from the env at import.
 vi.stubEnv("VITE_L2_NETWORK_ID", "SANDBOX");

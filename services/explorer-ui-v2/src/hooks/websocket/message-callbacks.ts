@@ -1,8 +1,4 @@
-import {
-  type Query,
-  type QueryClient,
-  type QueryKey,
-} from "@tanstack/react-query";
+import { type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { queryKeyGenerator, statsKey } from "~/hooks/api";
 
 const prefixOf = (queryKey: readonly unknown[]) => queryKey.slice(0, 1);
@@ -24,19 +20,12 @@ const CHAIN_QUERIES = [
   prefixOf(queryKeyGenerator.epoch("")),
   prefixOf(queryKeyGenerator.epochs(undefined, 0)),
   prefixOf(queryKeyGenerator.txEffectsByBlockHeight(undefined)),
-  prefixOf(queryKeyGenerator.contractInstance("")),
-  prefixOf(queryKeyGenerator.deployedContractInstances("")),
-  queryKeyGenerator.latestContractInstances,
-];
-
-// Also refreshed on a block or tips frame, each tx's one after the other: its
-// effect before its pending row and that before its dropped row, so a tx that
-// is mined or resubmitted never shows as not found between them. The second
-// also matches the pending list, which names no tx and waits for nothing.
-const TX_LOOKUPS = [
   prefixOf(queryKeyGenerator.txEffectByHash("")),
   prefixOf(queryKeyGenerator.pendingTxsByHash("")),
   prefixOf(queryKeyGenerator.droppedTxByHash("")),
+  prefixOf(queryKeyGenerator.contractInstance("")),
+  prefixOf(queryKeyGenerator.deployedContractInstances("")),
+  queryKeyGenerator.latestContractInstances,
 ];
 
 /** What a frame, or a burst of frames, asks to refresh. */
@@ -74,60 +63,38 @@ export const readFrame = (raw: string): FrameUpdates | undefined => {
 };
 
 /**
- * Marks stale every query the updates name and refetches the active ones, each
- * query once: each tx's lookups one after the other (see TX_LOOKUPS), every
- * other query at once beside them, so a read that never answers holds back
- * only its tx's lookups after it. Those stop before their next step once
- * `current` answers false.
+ * Marks stale every query the updates name and refetches the active ones, all
+ * at once and each query once.
  */
 export const refreshFor = async (
   queryClient: QueryClient,
   { chain, txs, stats }: FrameUpdates,
-  current: () => boolean = () => true,
 ): Promise<void> => {
-  const refreshed = new Set<Query>();
-  const take = (queryKey: QueryKey) => {
-    const queries = queryClient
-      .getQueryCache()
-      .findAll({ queryKey })
-      .filter((query) => !refreshed.has(query));
-    queries.forEach((query) => refreshed.add(query));
-    return queries;
-  };
-  const refetch = async (queries: Query[]) => {
-    if (queries.length > 0) {
-      await queryClient.invalidateQueries({
-        predicate: (query) => queries.includes(query),
-      });
-    }
-  };
-  const lookups = (chain ? TX_LOOKUPS : []).map(take);
-  const hashOf = (query: Query) => query.queryKey[1];
-  const inOrder = async (hash: unknown) => {
-    for (const queries of lookups) {
-      if (!current()) {
-        return;
-      }
-      await refetch(queries.filter((query) => hashOf(query) === hash));
-    }
-  };
-  const others = [
+  const keys: QueryKey[] = [
     ...(chain ? CHAIN_QUERIES : []),
     ...(txs
       ? [queryKeyGenerator.latestTableTxEffects, queryKeyGenerator.pendingTxs]
       : []),
     ...(stats ? [[statsKey]] : []),
-  ].flatMap(take);
-  const hashes = new Set(lookups.flat().map(hashOf));
-  await Promise.all([refetch(others), ...[...hashes].map(inOrder)]);
+  ];
+  const queries = new Set(
+    keys.flatMap((queryKey) =>
+      queryClient.getQueryCache().findAll({ queryKey }),
+    ),
+  );
+  if (queries.size > 0) {
+    await queryClient.invalidateQueries({
+      predicate: (query) => queries.has(query),
+    });
+  }
 };
 
 /**
  * How long a kind's next refresh waits for the one running. Past it, the
- * next starts and the running one stops before its next tx lookup: a read
- * that never answers (a stalled connection; the client sets no timeout) would
- * otherwise hold every later refresh of its kind, and the next refresh sends
- * it again. A slow read with no newer refresh waiting is still waited for.
+ * next starts: a read that never answers (a stalled connection; the client
+ * sets no timeout) would otherwise hold every later refresh of its kind, and
+ * the next refresh sends it again. A slow read with no newer refresh waiting
+ * is still waited for.
  */
 export const REFRESH_WAIT_MS = 10_000;
 
@@ -139,13 +106,7 @@ export const REFRESH_WAIT_MS = 10_000;
  */
 export const FRAME_MERGE_MS = 250;
 
-type Lane = {
-  waiting: boolean;
-  due: boolean;
-  running: boolean;
-  /** The latest refresh started; an older one stops before its next tx lookup. */
-  pass: number;
-};
+type Lane = { waiting: boolean; due: boolean; running: boolean };
 
 /**
  * The websocket's message handler: refreshes once per burst of frames of a
@@ -164,7 +125,6 @@ export const createFrameHandler = (
     waiting: false,
     due: false,
     running: false,
-    pass: 0,
   });
   const lanes: Record<keyof FrameUpdates, Lane> = {
     chain: newLane(),
@@ -179,7 +139,6 @@ export const createFrameHandler = (
     lane.waiting = false;
     lane.due = false;
     lane.running = true;
-    const pass = ++lane.pass;
     let released = false;
     const release = () => {
       if (!released) {
@@ -189,15 +148,11 @@ export const createFrameHandler = (
       }
     };
     const wait = setTimeout(release, waitMs);
-    void refreshFor(
-      queryClient,
-      {
-        chain: kind === "chain",
-        txs: kind === "txs",
-        stats: kind === "stats",
-      },
-      () => lane.pass === pass,
-    )
+    void refreshFor(queryClient, {
+      chain: kind === "chain",
+      txs: kind === "txs",
+      stats: kind === "stats",
+    })
       .catch((error: unknown) => {
         console.error("WS refresh error", error);
       })

@@ -24,7 +24,6 @@ afterAll(() => {
 });
 
 const TX = `0x${"cd".repeat(32)}`;
-const OTHER_TX = `0x${"ef".repeat(32)}`;
 
 // One query under each key a frame refreshes, as the pages build them.
 const CHAIN_VIEWS = [
@@ -154,37 +153,6 @@ describe("createFrameHandler", () => {
     });
   });
 
-  it("reads a tx's effect before its pending and dropped rows, and starts a block's refresh only once the one before it has answered", async () => {
-    const { queryClient, events, start, stop } = await watchTimed([
-      [keys.pendingTxsByHash(TX), "pending", 20],
-      [keys.droppedTxByHash(TX), "dropped", 20],
-      [keys.txEffectByHash(TX), "effect", 400],
-    ]);
-    const onFrame = createFrameHandler(queryClient);
-
-    start();
-    onFrame(JSON.stringify({ block: {} }));
-    await vi.advanceTimersByTimeAsync(300);
-    onFrame(JSON.stringify({ block: {} }));
-    await vi.advanceTimersByTimeAsync(1_500);
-    stop();
-
-    expect(events).toEqual([
-      "250 effect sent",
-      "650 effect answered",
-      "650 pending sent",
-      "670 pending answered",
-      "670 dropped sent",
-      "690 dropped answered",
-      "690 effect sent",
-      "1090 effect answered",
-      "1090 pending sent",
-      "1110 pending answered",
-      "1110 dropped sent",
-      "1130 dropped answered",
-    ]);
-  });
-
   it("refreshes the pending list on a txs frame without waiting for a slow block read", async () => {
     const { queryClient, events, start, stop } = await watchTimed([
       [keys.latestTableBlocks, "blocks", 700],
@@ -260,112 +228,6 @@ describe("createFrameHandler", () => {
       `${next + 2_000} blocks answered`,
       `${next + 2_000} blocks sent`,
       `${next + 2_020} blocks answered`,
-    ]);
-  });
-
-  it("waits for a slow read when no newer refresh is waiting, and reads the tx's rows after it", async () => {
-    const { queryClient, events, start, stop } = await watchTimed([
-      [keys.txEffectByHash(TX), "effect", 20],
-      [keys.pendingTxsByHash(TX), "pending", (call) => (call ? 12_000 : 20)],
-      [keys.droppedTxByHash(TX), "dropped", 20],
-    ]);
-    const onFrame = createFrameHandler(queryClient);
-
-    start();
-    onFrame(JSON.stringify({ l2Tips: {} }));
-    await vi.advanceTimersByTimeAsync(13_000);
-    stop();
-
-    expect(events).toEqual([
-      "250 effect sent",
-      "270 effect answered",
-      "270 pending sent",
-      "12270 pending answered",
-      "12270 dropped sent",
-      "12290 dropped answered",
-    ]);
-  });
-
-  it("leaves a tx's pending and dropped rows to the next refresh while its effect read is still out", async () => {
-    const { queryClient, events, start, stop } = await watchTimed([
-      [keys.txEffectByHash(TX), "effect", (call) => (call === 1 ? NEVER : 20)],
-      [keys.pendingTxsByHash(TX), "pending", 20],
-      [keys.droppedTxByHash(TX), "dropped", 20],
-    ]);
-    const onFrame = createFrameHandler(queryClient);
-
-    start();
-    onFrame(JSON.stringify({ block: {} }));
-    await vi.advanceTimersByTimeAsync(REFRESH_WAIT_MS + 1_000);
-    onFrame(JSON.stringify({ block: {} }));
-    await vi.advanceTimersByTimeAsync(1_000);
-    stop();
-
-    const next = REFRESH_WAIT_MS + 1_250;
-    expect(events).toEqual([
-      "250 effect sent",
-      `${next} effect sent`,
-      `${next + 20} effect answered`,
-      `${next + 20} pending sent`,
-      `${next + 40} pending answered`,
-      `${next + 40} dropped sent`,
-      `${next + 60} dropped answered`,
-    ]);
-  });
-
-  it("holds back only its own tx's lookups behind a read that never answers, not another tx's or the pending list", async () => {
-    const { queryClient, events, start, stop } = await watchTimed([
-      [keys.txEffectByHash(TX), "effect", (call) => (call ? NEVER : 20)],
-      [keys.pendingTxsByHash(TX), "pending", 20],
-      [keys.pendingTxsByHash(OTHER_TX), "other pending", 20],
-      [keys.pendingTxs, "pending list", 20],
-    ]);
-    const onFrame = createFrameHandler(queryClient);
-
-    start();
-    onFrame(JSON.stringify({ block: {} }));
-    await vi.advanceTimersByTimeAsync(1_000);
-    stop();
-
-    expect(events).toEqual([
-      "250 effect sent",
-      "250 other pending sent",
-      "250 pending list sent",
-      "270 other pending answered",
-      "270 pending list answered",
-    ]);
-  });
-
-  it("leaves a tx's dropped row to the next refresh while its pending read is still out", async () => {
-    const { queryClient, events, start, stop } = await watchTimed([
-      [keys.txEffectByHash(TX), "effect", 20],
-      [
-        keys.pendingTxsByHash(TX),
-        "pending",
-        (call) => (call === 1 ? NEVER : 20),
-      ],
-      [keys.droppedTxByHash(TX), "dropped", 20],
-    ]);
-    const onFrame = createFrameHandler(queryClient);
-
-    start();
-    onFrame(JSON.stringify({ l2Tips: {} }));
-    await vi.advanceTimersByTimeAsync(REFRESH_WAIT_MS + 1_000);
-    onFrame(JSON.stringify({ l2Tips: {} }));
-    await vi.advanceTimersByTimeAsync(1_000);
-    stop();
-
-    const next = REFRESH_WAIT_MS + 1_250;
-    expect(events).toEqual([
-      "250 effect sent",
-      "270 effect answered",
-      "270 pending sent",
-      `${next} effect sent`,
-      `${next + 20} effect answered`,
-      `${next + 20} pending sent`,
-      `${next + 40} pending answered`,
-      `${next + 40} dropped sent`,
-      `${next + 60} dropped answered`,
     ]);
   });
 
