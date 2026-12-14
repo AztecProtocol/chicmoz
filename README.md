@@ -429,14 +429,14 @@ With the header configured, a request whose header is absent, repeated or not
 one address in that format is refused with 400. `X-Forwarded-For` and
 `Forwarded` are refused at start-up: they hold lists.
 
-The API stores no client address. It counts each client under an
-HMAC-SHA-256 digest of its address, keyed with `CLIENT_ADDRESS_DIGEST_KEY`.
-Set the key to a secret of at least 32 characters (`openssl rand -base64 32`),
-the same on every replica, before or together with the header settings: with
-the header set and no key, the API refuses to start. Without a key, each
-process draws its own at start, so each replica counts apart and a restart
-starts every count again; changing the key does the same. Each request checked
-against the limit also clears any address an earlier release stored.
+The API counts each client under an HMAC-SHA-256 digest of its address,
+keyed with `CLIENT_ADDRESS_DIGEST_KEY`, and stores the digest, never the
+address; at start it clears any address an earlier release stored. Set the key
+to a secret of at least 32 characters (`openssl rand -base64 32`), the same on
+every replica, before or together with the header settings: with the header
+set and no key, the API refuses to start. Without a key, each process draws
+its own at start, so each replica counts apart and a restart starts every
+count again; changing the key does the same.
 
 A request that has no result `SOURCE_VERIFICATION_DEADLINE_MINUTES` after it
 was made stops counting toward its client's limit, and its status reads

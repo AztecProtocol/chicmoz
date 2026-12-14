@@ -39,14 +39,23 @@ describe("client address and deadline settings", () => {
   });
 
   it.each([
-    ["unset", ""],
-    ["shorter than 32 characters", "short-digest-key-value"],
+    ["the header set and the digest key unset", "X-Client", ""],
+    [
+      "the header set and the digest key shorter than 32 characters",
+      "X-Client",
+      "short-digest-key-value",
+    ],
+    [
+      "no header and the digest key shorter than 32 characters",
+      "",
+      "short-digest-key-value",
+    ],
   ])(
-    "refuses to start with the header set and the digest key %s, naming the setting and no value",
-    async (_, key) => {
+    "refuses to start with %s, naming the setting and no value",
+    async (_, header, key) => {
       const error: unknown = await load({
-        CLIENT_ADDRESS_HEADER: "X-Client",
-        CLIENT_ADDRESS_HEADER_FORMAT: "ip",
+        CLIENT_ADDRESS_HEADER: header,
+        CLIENT_ADDRESS_HEADER_FORMAT: header === "" ? "" : "ip",
         CLIENT_ADDRESS_DIGEST_KEY: key,
       }).then(
         () => undefined,

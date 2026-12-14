@@ -118,8 +118,6 @@ describe("requesterOf", () => {
   });
 });
 
-// Only the digest is stored: it must be the key's, not the raw value's, and
-// depend on the secret.
 describe("requesterDigest", () => {
   const secret = createSecretKey(randomBytes(32));
   const digestOf = (address: string, format: "ip" | "ip:port") => {

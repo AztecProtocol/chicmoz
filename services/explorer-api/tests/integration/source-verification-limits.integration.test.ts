@@ -179,7 +179,7 @@ describe("source verification request limits", () => {
     expect(JSON.stringify(job)).not.toContain("203.0.113.40");
   });
 
-  it("takes the previous release's insert and count, and clears the address it stored at the next request, keeping updated_at", async () => {
+  it("takes the previous release's insert and count, and the start-up clear removes the address it stored, keeping updated_at", async () => {
     const { getDb } = await import("@chicmoz-pkg/postgres-helper");
     const db = getDb();
     const t = await previousReleaseJobs();
@@ -207,9 +207,14 @@ describe("source verification request limits", () => {
         ),
       );
     expect(counted?.jobs).toBe(1);
+    // Older than any timestamp the clear could write.
+    await db
+      .update(t)
+      .set({ updatedAt: sql`localtimestamp - interval '1 hour'` })
+      .where(eq(t.id, id));
     const { updatedAt } = await readJob(id);
 
-    expect((await submit("203.0.113.60:40001")).status).toBe(202);
+    expect(await (await controllers()).clearStoredClientAddresses()).toBe(1);
 
     const cleared = await readJob(id);
     expect(cleared.clientIp).toBeNull();

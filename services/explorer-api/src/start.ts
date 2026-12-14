@@ -12,6 +12,7 @@ import { removeMinedDroppedTxs } from "./svcs/database/controllers/dropped-tx/re
 import { fillCheckpointsAtStartUp } from "./svcs/database/controllers/l2-checkpoint/place.js";
 import { updateContractInstanceAztecScanNotes } from "./svcs/database/controllers/l2/aztec-scan-notes.js";
 import { initializeRollupVersionCache } from "./svcs/database/controllers/l2/chain-info/rollup-version-cache.js";
+import { clearStoredClientAddresses } from "./svcs/database/controllers/l2contract/source-verification.js";
 import { deleteAllTxs } from "./svcs/database/controllers/l2Tx/delete-all-txs.js";
 import { initializeProtocolContracts } from "./utils/protocol-contracts.js";
 import {
@@ -26,6 +27,10 @@ import {
 export const start = async () => {
   await deleteAllTxs(); // TODO: perhaps a more specific deleteAllTxs should be created, also some logs could be good.
   await removeMinedDroppedTxs();
+  const cleared = await clearStoredClientAddresses();
+  if (cleared > 0) {
+    logger.info(`Cleared ${cleared} stored client addresses`);
+  }
   await initializeRollupVersionCache();
   await initializeProtocolContracts();
   const aztecScanNotes = AZTEC_SCAN_NOTES[L2_NETWORK_ID];

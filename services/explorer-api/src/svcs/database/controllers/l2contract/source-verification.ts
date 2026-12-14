@@ -10,6 +10,7 @@ import {
   desc,
   eq,
   getTableColumns,
+  inArray,
   isNotNull,
   isNull,
   notInArray,
@@ -54,7 +55,7 @@ const REQUESTER_LOCK_CLASS = 1_702_133_587;
  * Records the job as PENDING unless `requester` already has `limit`
  * unfinished jobs within the deadline. Returns whether a job was inserted.
  * `requester` is a digest from `requesterDigest`, as stored in
- * requester_digest. It also clears any client_ip an earlier release wrote.
+ * requester_digest.
  *
  * Under READ COMMITTED the count, a statement after the requester's lock is
  * granted, sees every job an earlier holder committed. Each call holds one
@@ -86,14 +87,6 @@ export const createSourceVerificationJobWithinLimit = ({
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(${REQUESTER_LOCK_CLASS}::int4, hashtext(${requester}))`,
       );
-      // updated_at orders a class's verified jobs, so the clear keeps it.
-      await tx
-        .update(sourceVerificationJobs)
-        .set({
-          clientIp: null,
-          updatedAt: sql`${sourceVerificationJobs.updatedAt}`,
-        })
-        .where(isNotNull(sourceVerificationJobs.clientIp));
       const [row] = await tx
         .select({ jobs: count() })
         .from(sourceVerificationJobs)
@@ -122,6 +115,27 @@ export const createSourceVerificationJobWithinLimit = ({
     },
     { isolationLevel: "read committed" },
   );
+
+/**
+ * Clears the client addresses earlier releases stored in client_ip, keeping
+ * updated_at, which orders a class's verified jobs. Rows another transaction
+ * holds are skipped, left for the next call. Returns how many it cleared.
+ */
+export const clearStoredClientAddresses = async (): Promise<number> => {
+  const stored = db()
+    .select({ id: sourceVerificationJobs.id })
+    .from(sourceVerificationJobs)
+    .where(isNotNull(sourceVerificationJobs.clientIp))
+    .for("update", { skipLocked: true });
+  const { rowCount } = await db()
+    .update(sourceVerificationJobs)
+    .set({
+      clientIp: null,
+      updatedAt: sql`${sourceVerificationJobs.updatedAt}`,
+    })
+    .where(inArray(sourceVerificationJobs.id, stored));
+  return rowCount ?? 0;
+};
 
 /**
  * The job as stored, with `expired` set when it is unfinished and older than

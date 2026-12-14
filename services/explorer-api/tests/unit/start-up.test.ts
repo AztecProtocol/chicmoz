@@ -25,6 +25,10 @@ vi.mock("../../src/svcs/database/controllers/dropped-tx/remove.js", () => ({
   removeMinedDroppedTxs: steps.step("sweep"),
 }));
 vi.mock(
+  "../../src/svcs/database/controllers/l2contract/source-verification.js",
+  () => ({ clearStoredClientAddresses: steps.step("clear") }),
+);
+vi.mock(
   "../../src/svcs/database/controllers/l2/chain-info/rollup-version-cache.js",
   () => ({ initializeRollupVersionCache: vi.fn() }),
 );
@@ -62,6 +66,12 @@ describe("explorer-api start-up", () => {
   it("bumps the chain revision after the dropped-tx sweep and the checkpoint fill, before it consumes", async () => {
     await start();
 
-    expect(steps.order).toEqual(["sweep", "fill", "bump", "subscribe"]);
+    expect(steps.order).toEqual([
+      "sweep",
+      "clear",
+      "fill",
+      "bump",
+      "subscribe",
+    ]);
   });
 });
