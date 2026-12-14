@@ -188,6 +188,9 @@ const createCompileJob = async (
   logger.info(`Created K8s Job: ${state.backendJobName}`);
 };
 
+/** The listing found no pod for a job: a finished job's goes with its Job, which its TTL deletes. */
+class NoJobPod extends Error {}
+
 /** The job's pod: its name, and its status as the listing returned it. */
 const getJobPod = async (
   state: JobState,
@@ -200,7 +203,7 @@ const getJobPod = async (
   const pod = pods.items[0];
   const name = pod?.metadata?.name;
   if (!name) {
-    throw new Error(
+    throw new NoJobPod(
       `No pod found for job ${state.backendJobName} (jobId=${state.jobId})`,
     );
   }
@@ -211,6 +214,22 @@ const getJobPod = async (
 const getJobPodName = async (state: JobState): Promise<string> =>
   (await getJobPod(state)).name;
 
+const readContainerLog = async (
+  podName: string,
+  container: string,
+): Promise<{ log: string; overLimit: boolean }> => {
+  const logs = await coreApi.readNamespacedPodLog({
+    name: podName,
+    namespace: K8S_NAMESPACE,
+    container,
+    // The kubelet may stop a little short of the limit it is given.
+    limitBytes: MAX_JOB_LOG_BYTES + 64 * 1024,
+  });
+  const log = typeof logs === "string" ? logs : String(logs);
+  return { log, overLimit: Buffer.byteLength(log) > MAX_JOB_LOG_BYTES };
+};
+
+/** A container's log, or none when the call fails: a failed job's logs are read as far as they can be. */
 const readPodContainerLog = async ({
   podName,
   container,
@@ -221,16 +240,7 @@ const readPodContainerLog = async ({
   abortSignal: AbortSignal;
 }): Promise<{ log?: string; overLimit: boolean }> => {
   try {
-    const logs = await coreApi.readNamespacedPodLog({
-      name: podName,
-      namespace: K8S_NAMESPACE,
-      container,
-      // The kubelet may stop a little short of the limit it is given.
-      limitBytes: MAX_JOB_LOG_BYTES + 64 * 1024,
-    });
-
-    const log = typeof logs === "string" ? logs : String(logs);
-    return { log, overLimit: Buffer.byteLength(log) > MAX_JOB_LOG_BYTES };
+    return await readContainerLog(podName, container);
   } catch (error) {
     if (!abortSignal.aborted) {
       logger.warn(
@@ -303,26 +313,36 @@ const fetchArtifact = async (
   return withDeadline(
     LOG_READ_DEADLINE_MS,
     `Kubernetes artifact read for jobId=${state.jobId}`,
+    // Missing only when the pod is gone or its log holds no artifact; a failed
+    // call is any other error, which the caller may read again.
     async (abortSignal) => {
-      const podName = await getJobPodName(state);
-      abortSignal.throwIfAborted();
-      const { log, overLimit } = await readPodContainerLog({
-        podName,
-        container: "reader",
-        abortSignal,
-      });
-      abortSignal.throwIfAborted();
-      if (log === undefined) {
-        throw new JobOutputMissing(
-          `Could not read the reader log of jobId=${state.jobId}`,
-        );
+      let podName: string;
+      try {
+        podName = await getJobPodName(state);
+      } catch (error) {
+        if (error instanceof NoJobPod) {
+          throw new JobOutputMissing(error.message);
+        }
+        throw error;
       }
+      abortSignal.throwIfAborted();
+      const { log, overLimit } = await readContainerLog(podName, "reader");
+      abortSignal.throwIfAborted();
       if (overLimit) {
         throw new JobOutputTooLarge(
           `The reader log of jobId=${state.jobId} is over ${MAX_JOB_LOG_BYTES} bytes`,
         );
       }
-      return parseArtifactLog(log, readerNonce);
+      try {
+        return parseArtifactLog(log, readerNonce);
+      } catch (error) {
+        if (error instanceof JobOutputTooLarge) {
+          throw error;
+        }
+        throw new JobOutputMissing(
+          `The reader log of jobId=${state.jobId} holds no readable artifact: ${describeError(error)}`,
+        );
+      }
     },
     signal,
   );

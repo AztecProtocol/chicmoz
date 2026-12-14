@@ -161,10 +161,7 @@ describe("compile request consumer on a real broker", () => {
     const slow = request("slow");
     const next = request("next");
     for (const event of [slow, next]) {
-      await modules.messageBus.publishMessage(
-        "COMPILE_SOURCE_REQUEST_EVENT",
-        event,
-      );
+      await modules.bus.publishMessage(handler.topic, event);
     }
 
     // The service's own handler, on a consumer whose session the clone outlasts.

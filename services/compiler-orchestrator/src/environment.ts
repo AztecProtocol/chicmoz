@@ -28,9 +28,12 @@ export const JOB_TIMEOUT_SECONDS = z.coerce
   .default(300)
   .parse(process.env.JOB_TIMEOUT_SECONDS);
 
+// A Kubernetes job's result is read from its pod's log, read again and taken
+// back by restart recovery until 40 minutes after the job finished: keep the
+// Job longer, or its result is lost when its first read or publication fails.
 export const JOB_TTL_AFTER_FINISHED_SECONDS = z.coerce
   .number()
-  .default(300)
+  .default(45 * 60)
   .parse(process.env.JOB_TTL_AFTER_FINISHED_SECONDS);
 
 export const JOB_POLL_INTERVAL_MS = z.coerce

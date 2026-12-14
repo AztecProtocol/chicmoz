@@ -1,9 +1,14 @@
 import { type Logger } from "@chicmoz-pkg/logger-server";
 import { BSON } from "bson";
-import { type Consumer, type ConsumerConfig, type Producer } from "kafkajs";
+import kafkaJS, {
+  type Consumer,
+  type ConsumerConfig,
+  type Producer,
+} from "kafkajs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type Heartbeat,
+  isRefusedForGood,
   type MBOptions,
   MessageBus,
   MessageSerializationError,
@@ -107,6 +112,57 @@ describe("MessageBus", () => {
     expect(error).toBeInstanceOf(MessageSerializationError);
     expect((error as Error).cause).toBeInstanceOf(Error);
     expect(producer.send).not.toHaveBeenCalled();
+  });
+
+  it("tells a publish the same message can never pass from one a later attempt may clear", async () => {
+    const mb = newMessageBus();
+    const refusedForGood = async (message: object, sendError?: Error) => {
+      if (sendError) {
+        producer.send.mockRejectedValueOnce(sendError);
+      }
+      const error: unknown = await mb
+        .publish("topic", message)
+        .catch((e: unknown) => e);
+      return isRefusedForGood(error);
+    };
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    // What KafkaJS rejects with when the broker refuses a message's size.
+    const sizeRefusal = (type: string, code: number) =>
+      new kafkaJS.KafkaJSProtocolError(
+        Object.assign(new Error("larger than the broker accepts"), {
+          type,
+          code,
+          retriable: false,
+        }),
+      );
+    const listRefusal = sizeRefusal("RECORD_LIST_TOO_LARGE", 18);
+
+    expect([
+      await refusedForGood(circular),
+      await refusedForGood({ n: 1 }, sizeRefusal("MESSAGE_TOO_LARGE", 10)),
+      // As KafkaJS's retrier passes it on when the cluster had disconnected.
+      await refusedForGood(
+        { n: 2 },
+        Object.assign(new kafkaJS.KafkaJSNonRetriableError(listRefusal), {
+          cause: listRefusal,
+        }),
+      ),
+      await refusedForGood(
+        { n: 3 },
+        new kafkaJS.KafkaJSNumberOfRetriesExceeded(
+          new Error("Request timed out"),
+          {
+            retryCount: 5,
+            retryTime: 9_300,
+          },
+        ),
+      ),
+      await refusedForGood(
+        { n: 4 },
+        new kafkaJS.KafkaJSConnectionError("ECONNREFUSED"),
+      ),
+    ]).toEqual([true, true, true, false, false]);
   });
 
   it("sends nothing once disconnect starts during the producer's connect", async () => {

@@ -67,10 +67,13 @@ vi.mock("../../src/svcs/job-manager/backends/k8s.js", () => ({
 vi.mock("../../src/svcs/job-manager/backends/aws-batch.js", () => ({
   createAwsBatchBackend: () => mocks.backend,
 }));
+// Every result goes to the one topic; calls are recorded as (topic, result).
 vi.mock("../../src/svcs/message-bus/index.js", () => ({
-  publishMessage: mocks.publishMessage,
+  publishResult: (result: unknown): unknown =>
+    mocks.publishMessage("COMPILE_SOURCE_RESULT_EVENT", result),
 }));
-vi.mock("@chicmoz-pkg/message-bus", () => ({
+vi.mock("@chicmoz-pkg/message-bus", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@chicmoz-pkg/message-bus")>()),
   startSubscribe: mocks.startSubscribe,
 }));
 vi.mock("child_process", () => ({ execFile: mocks.execFile }));
@@ -1287,11 +1290,6 @@ describe("job completion", () => {
       compileOutput: TOO_LARGE,
     },
     {
-      failure: "the artifact read fails otherwise",
-      fetch: () => Promise.resolve(new Error("synthetic-internal-marker")),
-      failureStage: "INTERNAL",
-    },
-    {
       failure: "the remote no longer serves the commit",
       list: async () => new (await listing()).CommitUnavailable("not served"),
       failureStage: "CHECKOUT",
@@ -1352,28 +1350,342 @@ describe("job completion", () => {
     },
   );
 
-  it("publishes one INTERNAL failure when the success publication fails", async () => {
-    const handler = await subscribedHandler();
-    await handler.cb(request(), noHeartbeat);
-    mocks.backend.checkStatus.mockResolvedValue("succeeded");
-    mocks.publishMessage
-      .mockRejectedValueOnce(new Error("broker unavailable"))
-      .mockResolvedValue(undefined);
+  describe("a result that could not be read or published", () => {
+    const RETRY_MS = 60_000;
+    const WINDOW_MS = 40 * 60_000;
+    const unavailable = () => Promise.reject(new Error("broker unavailable"));
 
-    jobManager?.startJobPoller();
-    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
-    await vi.waitFor(() =>
-      expect(mocks.publishMessage).toHaveBeenCalledTimes(2),
+    beforeEach(() => {
+      vi.useRealTimers();
+      vi.useFakeTimers({
+        toFake: [
+          "setInterval",
+          "clearInterval",
+          "setTimeout",
+          "clearTimeout",
+          "Date",
+          "performance",
+        ],
+      });
+    });
+
+    /** Started jobs the backend reports `status`, with the first poll run. */
+    const finished = async (
+      status: "succeeded" | "failed",
+      count = 1,
+    ): Promise<string[]> => {
+      mocks.backend.getFailureReason.mockResolvedValue("exit code 1");
+      mocks.backend.readLogs.mockResolvedValue({ compileLog: COMPILE_LOG });
+      const handler = await subscribedHandler();
+      const events = Array.from({ length: count }, () => request());
+      for (const event of events) {
+        await handler.cb(event, noHeartbeat);
+      }
+      mocks.backend.checkStatus.mockResolvedValue(status);
+      jobManager?.startJobPoller();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+      return events.map(({ jobId }) => jobId);
+    };
+
+    it.each([
+      ["succeeded", "success"],
+      ["failed", "compilation_failed"],
+    ] as const)(
+      "publishes a %s job's result again a minute after its publication failed, and once it is taken, no more",
+      async (status, published) => {
+        let busUp = false;
+        mocks.publishMessage.mockImplementation(() =>
+          busUp ? Promise.resolve() : unavailable(),
+        );
+        const [jobId] = await finished(status);
+        expect(mocks.publishMessage).toHaveBeenCalledTimes(1);
+        busUp = true;
+
+        await vi.advanceTimersByTimeAsync(RETRY_MS - POLL_INTERVAL_MS);
+        expect(mocks.publishMessage).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(2 * POLL_INTERVAL_MS);
+        const [first, again] = publishedResults();
+        expect(first).toMatchObject({ jobId, status: published });
+        expect(again).toEqual(first);
+        await vi.advanceTimersByTimeAsync(5 * RETRY_MS);
+        expect(mocks.publishMessage).toHaveBeenCalledTimes(2);
+        expect(mocks.backend.checkStatus).toHaveBeenCalledTimes(1);
+      },
     );
-    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
 
-    expect(publishedResults()).toEqual([
-      expect.objectContaining({ status: "success" }),
-      expect.objectContaining({
-        status: "compilation_failed",
-        failureStage: "INTERNAL",
-      }),
-    ]);
+    it("publishes a succeeded job's success a minute after its artifact read failed", async () => {
+      mocks.backend.fetchArtifact.mockRejectedValueOnce(
+        new Error("socket hang up"),
+      );
+      const [jobId] = await finished("succeeded");
+      expect(publishedResults()).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(RETRY_MS + POLL_INTERVAL_MS);
+
+      expect(mocks.backend.fetchArtifact).toHaveBeenCalledTimes(2);
+      expect(publishedResults()).toEqual([
+        expect.objectContaining({ jobId, status: "success" }),
+      ]);
+    });
+
+    it("retries each waiting job at most once a minute, starting one try per poll", async () => {
+      mocks.publishMessage.mockImplementation(unavailable);
+      const jobIds = await finished("failed", 3);
+      const tries = () => mocks.publishMessage.mock.calls.length;
+      expect(tries()).toBe(3);
+
+      // All three are due a minute after the first poll, at 65 s.
+      await vi.advanceTimersByTimeAsync(RETRY_MS - POLL_INTERVAL_MS);
+      expect(tries()).toBe(3);
+      const perPoll: number[] = [];
+      for (let poll = 0; poll < 15; poll++) {
+        await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+        perPoll.push(tries());
+      }
+
+      expect(perPoll).toEqual([4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 7, 8, 9]);
+      expect(publishedResults().map(({ jobId }) => jobId)).toEqual([
+        ...jobIds,
+        ...jobIds,
+        ...jobIds,
+      ]);
+    });
+
+    it("gives up a job with nothing left to send without taking a due job's try", async () => {
+      jobManager = await import("../../src/svcs/job-manager/index.js");
+      mocks.backend.getFailureReason.mockResolvedValue("exit code 1");
+      mocks.backend.readLogs.mockResolvedValue({ compileLog: COMPILE_LOG });
+      // Two whose window ends at 60 s, before a third due at 65 s.
+      const recovered = [39, 39, 30].map((minutesAgo) => ({
+        ...request(),
+        backendJobName: `compile-${minutesAgo}`,
+        aztecVersion: "v6.0.0",
+        compilerImage: "contract-compiler:6.0.0",
+        createdAt: new Date(),
+        commitHash: COMMIT_HASH,
+        finished: {
+          status: "failed",
+          at: new Date(Date.now() - minutesAgo * 60_000),
+        },
+      }));
+      mocks.backend.recoverActiveJobs.mockResolvedValue(recovered);
+      mocks.publishMessage.mockImplementation(unavailable);
+      await jobManager.recoverActiveJobs();
+      jobManager.startJobPoller();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+      mocks.publishMessage.mockResolvedValue(undefined);
+
+      await vi.advanceTimersByTimeAsync(RETRY_MS);
+
+      expect(publishedResults().map(({ jobId }) => jobId)).toEqual([
+        ...recovered.map(({ jobId }) => jobId),
+        recovered[2]?.jobId,
+      ]);
+      expect(
+        loggedLines().filter((line) => line.startsWith("Gave up publishing")),
+      ).toHaveLength(2);
+    });
+
+    it("shuts down without waiting for jobs whose result waits for a try", async () => {
+      mocks.publishMessage.mockImplementation(unavailable);
+      await finished("failed");
+      let shutDown = false;
+
+      void jobManager?.jobManagerService
+        .shutdown()
+        .then(() => (shutDown = true));
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(shutDown).toBe(true);
+      await vi.advanceTimersByTimeAsync(5 * RETRY_MS);
+      expect(mocks.publishMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("starts no try while another is under way", async () => {
+      mocks.publishMessage.mockImplementation(unavailable);
+      await finished("failed", 2);
+      let settle!: () => void;
+      mocks.publishMessage.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            settle = resolve;
+          }),
+      );
+
+      await vi.advanceTimersByTimeAsync(RETRY_MS + 10 * POLL_INTERVAL_MS);
+      expect(mocks.publishMessage).toHaveBeenCalledTimes(3);
+      settle();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+      expect(mocks.publishMessage).toHaveBeenCalledTimes(4);
+    });
+
+    it("tries again for 40 minutes after a job finished however the wall clock steps", async () => {
+      mocks.publishMessage.mockImplementation(unavailable);
+      await finished("succeeded");
+      vi.setSystemTime(Date.now() + 2 * WINDOW_MS);
+
+      await vi.advanceTimersByTimeAsync(RETRY_MS + POLL_INTERVAL_MS);
+
+      expect(publishedResults()).toEqual([
+        expect.objectContaining({ status: "success" }),
+        expect.objectContaining({ status: "success" }),
+      ]);
+    });
+
+    it("acknowledges a redelivered request for a job whose result waits, and starts new jobs beside it", async () => {
+      mocks.publishMessage.mockImplementation(unavailable);
+      const handler = await subscribedHandler();
+      const event = request();
+      await handler.cb(event, noHeartbeat);
+      mocks.backend.checkStatus.mockResolvedValue("failed");
+      mocks.backend.getFailureReason.mockResolvedValue("exit code 1");
+      mocks.backend.readLogs.mockResolvedValue({ compileLog: COMPILE_LOG });
+      jobManager?.startJobPoller();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+      expect(mocks.publishMessage).toHaveBeenCalledTimes(1);
+      mocks.backend.checkStatus.mockResolvedValue("running");
+
+      await handler.cb(event, noHeartbeat);
+      for (let started = 0; started < 3; started++) {
+        await handler.cb(request(), noHeartbeat);
+      }
+
+      // The redelivered one, then three new ones under MAX_CONCURRENT_JOBS.
+      expect(mocks.backend.launch).toHaveBeenCalledTimes(4);
+      expect(mocks.publishMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["", () => Promise.resolve()],
+      [", tried once even when it cannot be published", unavailable],
+    ])(
+      "gives up 40 minutes after a recovered job finished, with one internal failure when only its artifact reads failed%s",
+      async (_, publish) => {
+        mocks.publishMessage.mockImplementation(publish);
+        jobManager = await import("../../src/svcs/job-manager/index.js");
+        const jobId = randomUUID();
+        mocks.backend.recoverActiveJobs.mockResolvedValue([
+          {
+            ...request({ jobId }),
+            backendJobName: `compile-${jobId}`,
+            aztecVersion: "v6.0.0",
+            compilerImage: "contract-compiler:6.0.0",
+            createdAt: new Date(),
+            commitHash: COMMIT_HASH,
+            finished: {
+              status: "succeeded",
+              at: new Date(Date.now() - WINDOW_MS + 10 * RETRY_MS),
+            },
+          },
+        ]);
+        mocks.backend.fetchArtifact.mockRejectedValue(
+          new Error("socket hang up"),
+        );
+        await jobManager.recoverActiveJobs();
+        jobManager.startJobPoller();
+
+        await vi.advanceTimersByTimeAsync(10 * RETRY_MS - POLL_INTERVAL_MS);
+        expect(publishedResults()).toEqual([]);
+        expect(mocks.backend.fetchArtifact).toHaveBeenCalledTimes(10);
+        await vi.advanceTimersByTimeAsync(2 * POLL_INTERVAL_MS);
+        await vi.advanceTimersByTimeAsync(5 * RETRY_MS);
+
+        expect(publishedResults()).toEqual([
+          expect.objectContaining({
+            jobId,
+            status: "compilation_failed",
+            failureStage: "INTERNAL",
+          }),
+        ]);
+        expect(mocks.backend.fetchArtifact).toHaveBeenCalledTimes(10);
+      },
+    );
+
+    it("publishes nothing but its success, and nothing after 40 minutes, for a job whose success publication keeps failing", async () => {
+      mocks.publishMessage.mockImplementation(unavailable);
+      await finished("succeeded");
+
+      await vi.advanceTimersByTimeAsync(WINDOW_MS + 5 * RETRY_MS);
+
+      const statuses = publishedResults().map(({ status }) => status);
+      expect(new Set(statuses)).toEqual(new Set(["success"]));
+      // The first try, then one a minute until 40 minutes after it.
+      expect(statuses).toHaveLength(40);
+      expect(loggedLines()).toContainEqual(
+        expect.stringContaining("Gave up publishing the result of jobId="),
+      );
+    });
+
+    // Imported per test: each test's job manager loads these modules afresh.
+    const jobOutput = () => import("../../src/svcs/job-manager/job-output.js");
+    const listing = () =>
+      import("../../src/svcs/job-manager/source-listing.js");
+    it.each([
+      [
+        "its artifact is then missing",
+        async () =>
+          mocks.backend.fetchArtifact.mockRejectedValue(
+            new (await jobOutput()).JobOutputMissing("missing"),
+          ),
+      ],
+      [
+        "its artifact then reads differently",
+        () =>
+          Promise.resolve(
+            mocks.backend.fetchArtifact.mockResolvedValue(
+              Buffer.from('{"name":"Other"}'),
+            ),
+          ),
+      ],
+      [
+        "its sources can then no longer be listed",
+        async () =>
+          mocks.listSourcesAt.mockRejectedValue(
+            new (await listing()).SourceListingRefused("refused"),
+          ),
+      ],
+    ])(
+      "publishes no other result for a job whose success may have reached the broker, when %s",
+      async (_, then) => {
+        mocks.publishMessage.mockImplementationOnce(unavailable);
+        const [jobId] = await finished("succeeded");
+        await then();
+
+        await vi.advanceTimersByTimeAsync(RETRY_MS + POLL_INTERVAL_MS);
+        await vi.advanceTimersByTimeAsync(5 * RETRY_MS);
+
+        expect(publishedResults()).toEqual([
+          expect.objectContaining({ jobId, status: "success" }),
+        ]);
+        expect(mocks.backend.fetchArtifact).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it("publishes a success the broker refuses for its size as one failure saying so, at once", async () => {
+      mocks.publishMessage.mockImplementationOnce(() =>
+        Promise.reject(
+          Object.assign(new Error("The request included a message larger"), {
+            name: "KafkaJSProtocolError",
+            type: "MESSAGE_TOO_LARGE",
+          }),
+        ),
+      );
+      const [jobId] = await finished("succeeded");
+      const results = [
+        expect.objectContaining({ jobId, status: "success" }),
+        expect.objectContaining({
+          jobId,
+          status: "compilation_failed",
+          failureStage: "SOURCE_EXTRACTION",
+          compileOutput:
+            "The compile job's result is larger than the message broker accepts.",
+        }),
+      ];
+      expect(publishedResults()).toEqual(results);
+
+      await vi.advanceTimersByTimeAsync(5 * RETRY_MS);
+      expect(publishedResults()).toEqual(results);
+    });
   });
 
   describe("a finished job's turn and the shutdown drain", () => {
@@ -1709,6 +2021,46 @@ describe("job completion", () => {
       ]);
     });
 
+    it("reads the next job only once the failure a read ended in is published", async () => {
+      await finishedJobs(2);
+      const { JobOutputMissing } = await import(
+        "../../src/svcs/job-manager/job-output.js"
+      );
+      const publication = Promise.withResolvers<undefined>();
+      mocks.backend.fetchArtifact
+        .mockRejectedValueOnce(new JobOutputMissing("missing"))
+        .mockResolvedValue(ARTIFACT);
+      mocks.publishMessage.mockReturnValueOnce(publication.promise);
+
+      await firstPoll();
+      await vi.advanceTimersByTimeAsync(2 * POLL_INTERVAL_MS);
+      expect.soft(reads()).toBe(1);
+      publication.resolve(undefined);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(reads()).toBe(2);
+    });
+
+    it("publishes no failure in place of a success the broker refuses once the drain ended", async () => {
+      const publication = Promise.withResolvers<undefined>();
+      mocks.publishMessage.mockReturnValueOnce(publication.promise);
+      await fetchingJob(() => Promise.resolve(ARTIFACT));
+
+      const shutdown = jobManager?.jobManagerService.shutdown();
+      await vi.advanceTimersByTimeAsync(jobManager?.SHUTDOWN_DRAIN_MS ?? 0);
+      await shutdown;
+      publication.reject(
+        Object.assign(new Error("larger than the broker accepts"), {
+          type: "MESSAGE_TOO_LARGE",
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(publishedResults()).toEqual([
+        expect.objectContaining({ status: "success" }),
+      ]);
+    });
+
     it("reads no job whose turn comes after shutdown stopped waiting, and publishes none after it", async () => {
       const [held, failed, last] = await finishedJobs(3, 1);
       const heldRead = Promise.withResolvers<Buffer>();
@@ -1765,8 +2117,8 @@ describe("job completion", () => {
       expect.soft(podsRead()).toEqual([hung]);
       await vi.advanceTimersByTimeAsync(1);
       expect.soft(podsRead()).toContain(next);
+      // The cut-off read is tried again later.
       expect.soft(publishedResults()).toEqual([
-        expect.objectContaining({ jobId: hung, failureStage: "INTERNAL" }),
         expect.objectContaining({
           jobId: next,
           status: "success",
