@@ -4,6 +4,7 @@ import {
   createErrorMiddleware,
 } from "@chicmoz-pkg/error-middleware";
 import express from "express";
+import { inspect, stripVTControlCharacters } from "node:util";
 import { runInNewContext } from "node:vm";
 import supertest from "supertest";
 import {
@@ -15,6 +16,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { z } from "zod";
 
 const db = vi.hoisted(() => ({
   getDroppedTxByHash: vi.fn<() => Promise<unknown>>(),
@@ -84,6 +86,43 @@ const ISSUES = [
     message: "Expected a hex string",
   },
 ];
+// A bigint bound is answered and logged as its decimal string.
+const bigintIssues = (path: string[]) => [
+  {
+    origin: "bigint",
+    code: "too_small",
+    minimum: "0",
+    inclusive: true,
+    path,
+    message: "Too small: expected bigint to be >=0",
+  },
+];
+const HEIGHT_ISSUES = bigintIssues(["query", "from"]);
+const postJson = (
+  body: string,
+  contentType = "application/json",
+  path = "/l2/search",
+) => supertest(app).post(path).set("content-type", contentType).send(body);
+
+/** Everything the process writes to stdout and stderr, the access log included. */
+const captureWrites = () => {
+  const chunks: string[] = [];
+  for (const stream of [process.stdout, process.stderr]) {
+    vi.spyOn(stream, "write").mockImplementation(
+      (chunk: unknown, ...rest: unknown[]) => {
+        chunks.push(String(chunk));
+        // A writer may wait on the callback, in either argument position;
+        // Node calls it after write returns.
+        const callback = rest.find((arg) => typeof arg === "function");
+        if (callback) {
+          process.nextTick(callback as () => void);
+        }
+        return true;
+      },
+    );
+  }
+  return chunks;
+};
 
 // A client's own outcome is answered with a 4xx and is not a fault: a line at
 // warn or error must mean the server failed. Status, type and body are pinned
@@ -129,6 +168,82 @@ describe("a 4xx writes no line at warn or error", () => {
       answer: [404, JSON_TYPE, JSON.stringify({ message: "no such class" })],
       info: [],
     },
+    {
+      outcome: "a body that is not JSON",
+      send: () => postJson("{bad"),
+      answer: [
+        400,
+        JSON_TYPE,
+        JSON.stringify({ message: "Request body could not be parsed" }),
+      ],
+      info: [],
+    },
+    {
+      outcome: "a JSON body in an unsupported charset",
+      send: () => postJson("{}", "application/json; charset=klingon"),
+      answer: [
+        415,
+        JSON_TYPE,
+        JSON.stringify({ message: "Unsupported request body charset" }),
+      ],
+      info: [],
+    },
+    {
+      outcome: "a form body in an unsupported charset",
+      send: () =>
+        postJson("a=1", "application/x-www-form-urlencoded; charset=klingon"),
+      answer: [
+        415,
+        JSON_TYPE,
+        JSON.stringify({ message: "Unsupported request body charset" }),
+      ],
+      info: [],
+    },
+    {
+      outcome: "a path parameter that is not valid percent-encoded UTF-8",
+      send: () => supertest(app).get("/l2/dropped-txs/%E0%A4%A"),
+      answer: [
+        400,
+        JSON_TYPE,
+        JSON.stringify({
+          message: "Request path parameter is not valid percent-encoded UTF-8",
+        }),
+      ],
+      info: [],
+    },
+    {
+      outcome: "a negative block height",
+      send: () => supertest(app).get("/l2/blocks?from=-1"),
+      answer: [
+        400,
+        JSON_TYPE,
+        JSON.stringify({
+          message: "Schema validation error",
+          errors: HEIGHT_ISSUES,
+        }),
+      ],
+      info: [JSON.stringify(HEIGHT_ISSUES)],
+    },
+    {
+      outcome: "a bigint-bounded schema error in an app with no JSON replacer",
+      send: () =>
+        supertest(
+          appPassing(
+            z
+              .object({ height: z.coerce.bigint().nonnegative() })
+              .safeParse({ height: "-1" }).error,
+          ),
+        ).get("/fails"),
+      answer: [
+        400,
+        JSON_TYPE,
+        JSON.stringify({
+          message: "Schema validation error",
+          errors: bigintIssues(["height"]),
+        }),
+      ],
+      info: [JSON.stringify(bigintIssues(["height"]))],
+    },
   ])("$outcome", async ({ send, answer, info }) => {
     db.getDroppedTxByHash.mockResolvedValue(null);
 
@@ -137,6 +252,49 @@ describe("a 4xx writes no line at warn or error", () => {
     expect([res.status, res.headers["content-type"], res.text]).toEqual(answer);
     expect(faultLines()).toEqual([]);
     expect(lines(infoSpy)).toEqual(info);
+  });
+
+  // The JSON parser's message quotes the start of the body, newlines included.
+  it("a body that is not JSON leaves none of its text in any log line", async () => {
+    const debugSpy = vi
+      .spyOn(logger, "debug")
+      .mockImplementation(() => undefined);
+    const written = captureWrites();
+
+    await postJson("BODYTEXT\nerror: forged");
+
+    // Inspected whole, so text inside an object argument is seen too.
+    const logged = [
+      inspect(
+        [errorSpy, warnSpy, infoSpy, debugSpy].map((spy) => spy.mock.calls),
+        { depth: Infinity },
+      ),
+      ...written,
+    ].join("\n");
+    for (const bodyText of ["BODYTEXT", "forged"]) {
+      expect(logged).not.toContain(bodyText);
+    }
+  });
+
+  // The whole line is pinned, so it carries no header and no body.
+  it("a request the body parser rejects has its access line", async () => {
+    const written = captureWrites();
+    const accessLine = () =>
+      written
+        .map(stripVTControlCharacters)
+        .find((line) => line.includes("/l2/search?access-log"));
+
+    await postJson(
+      "BODYTEXT\nerror: forged",
+      "application/json",
+      "/l2/search?access-log",
+    ).set("x-marker", "HEADERTEXT");
+
+    // Written when the response finishes, which the client may see first.
+    await vi.waitFor(() => expect(accessLine()).toBeDefined());
+    expect(accessLine()).toMatch(
+      /^POST \/l2\/search\?access-log 400 \d+\.\d+ ms - \d+\n$/,
+    );
   });
 });
 
@@ -156,16 +314,6 @@ describe("a 5xx is logged at error with its route", () => {
         "cause name: Error, message: socket closed",
         "stack: Error: store unreachable\n    at ",
       ],
-    },
-    {
-      outcome: "a body that is not JSON",
-      send: () =>
-        supertest(app)
-          .post("/l2/search")
-          .set("content-type", "application/json")
-          .send("{bad"),
-      answer: [500, JSON_TYPE, INTERNAL],
-      logged: ["name: SyntaxError", "(for route: POST /l2/search)"],
     },
     {
       outcome: "an empty index, with a cause that cannot be stringified",
@@ -230,6 +378,15 @@ describe("a 5xx is logged at error with its route", () => {
       ],
     },
     {
+      outcome: "a URIError the app raises itself",
+      send: () =>
+        supertest(appPassing(new URIError("URI malformed"))).get("/fails"),
+      answer: [500, JSON_TYPE, INTERNAL],
+      logged: [
+        "name: URIError, message: URI malformed (for route: GET /fails)",
+      ],
+    },
+    {
       outcome: "an error value that is not an Error",
       send: () => supertest(appPassing("socket closed")).get("/fails"),
       answer: [500, JSON_TYPE, INTERNAL],
@@ -243,30 +400,5 @@ describe("a 5xx is logged at error with its route", () => {
     for (const part of logged) {
       expect(record).toContain(part);
     }
-  });
-
-  // An issue with a bigint bound cannot be stringified for the info line;
-  // Express then answers 500 itself. Outside production its page carries the
-  // stack, so the production page is the one pinned.
-  it("a schema error that cannot be stringified", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const production = express();
-    production.set("env", "production");
-    setup(production, {
-      BODY_LIMIT: "1kb",
-      PARAMETER_LIMIT: 10,
-      NODE_ENV: "test",
-    });
-
-    const res = await supertest(production).get("/l2/blocks?from=-1");
-
-    expect([res.status, res.headers["content-type"], res.text]).toEqual([
-      500,
-      "text/html; charset=utf-8",
-      '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Error</title>\n</head>\n<body>\n<pre>Internal Server Error</pre>\n</body>\n</html>\n',
-    ]);
-    expect(lines(errorSpy).join("\n")).toContain(
-      "BigInt (for route: GET /l2/blocks?from=-1)",
-    );
   });
 });

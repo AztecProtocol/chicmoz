@@ -43,6 +43,7 @@ export const openapi_GET_L2_TX_EFFECTS_BY_BLOCK_HEIGHT: OpenAPIObject["paths"] =
             required: true,
             schema: {
               type: "integer",
+              minimum: 0,
             },
           },
         ],
@@ -75,6 +76,7 @@ export const openapi_GET_L2_TX_EFFECT_BY_BLOCK_HEIGHT_AND_INDEX: OpenAPIObject["
             required: true,
             schema: {
               type: "integer",
+              minimum: 0,
             },
           },
           {

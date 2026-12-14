@@ -8,7 +8,7 @@
       "name": "Github",
       "url": "https://github.com/AztecProtocol/chicmoz"
     },
-    "description": "API for exploring Aztec Network. Please note that this is a work in progress and the API is subject to change.\n\nCurrently there is no sign-up process for an API key. There will however be rate limits in place.\n\nThis is also subject to change, and the latest updates on this will always be available here.\n\nExperimental SDK can be found here: [aztec-scan-sdk](https://github.com/aztec-scan/aztec-scan-sdk)",
+    "description": "API for exploring Aztec Network. Please note that this is a work in progress and the API is subject to change.\n\nCurrently there is no sign-up process for an API key. There will however be rate limits in place.\n\nThis is also subject to change, and the latest updates on this will always be available here.\n\nA JSON body (`Content-Type: application/json`) that is not a valid JSON object or array, or a path parameter that is not valid percent-encoded UTF-8, answers 400 with a `message`. A body in an unsupported charset, of a media type the route parses, answers 415 with a `message`. A parameter that fails schema validation, such as a negative block height, answers 400 with `{\"message\": \"Schema validation error\", \"errors\": [...]}`; a bigint bound in an issue is given as a decimal string.\n\nExperimental SDK can be found here: [aztec-scan-sdk](https://github.com/aztec-scan/aztec-scan-sdk)",
     "title": "Aztec Scan API",
     "version": "SNAPSHOT"
   },
@@ -917,6 +917,7 @@
             "in": "query",
             "name": "from",
             "schema": {
+              "minimum": 0,
               "type": "integer"
             }
           },
@@ -924,6 +925,7 @@
             "in": "query",
             "name": "to",
             "schema": {
+              "minimum": 0,
               "type": "integer"
             }
           }
@@ -2951,6 +2953,7 @@
             "name": "blockHeight",
             "required": true,
             "schema": {
+              "minimum": 0,
               "type": "integer"
             }
           }
@@ -3246,6 +3249,7 @@
             "name": "blockHeight",
             "required": true,
             "schema": {
+              "minimum": 0,
               "type": "integer"
             }
           },
@@ -3552,6 +3556,7 @@
                   "type": "string"
                 },
                 {
+                  "minimum": 0,
                   "type": "integer"
                 }
               ]
@@ -6060,6 +6065,7 @@
             "in": "query",
             "name": "fromHeight",
             "schema": {
+              "minimum": 0,
               "type": "integer"
             }
           },
@@ -6067,6 +6073,7 @@
             "in": "query",
             "name": "toHeight",
             "schema": {
+              "minimum": 0,
               "type": "integer"
             }
           }
@@ -11525,6 +11532,7 @@
             "in": "query",
             "name": "from",
             "schema": {
+              "minimum": 0,
               "type": "integer"
             }
           },
@@ -11532,6 +11540,7 @@
             "in": "query",
             "name": "to",
             "schema": {
+              "minimum": 0,
               "type": "integer"
             }
           },
@@ -11630,6 +11639,7 @@
             "in": "query",
             "name": "from",
             "schema": {
+              "minimum": 0,
               "type": "integer"
             }
           },
@@ -11637,6 +11647,7 @@
             "in": "query",
             "name": "to",
             "schema": {
+              "minimum": 0,
               "type": "integer"
             }
           }
@@ -11693,6 +11704,7 @@
             "name": "blockHeight",
             "required": true,
             "schema": {
+              "minimum": 0,
               "type": "integer"
             }
           }

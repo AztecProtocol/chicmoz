@@ -60,6 +60,8 @@ export function setup(
     app.use(helmet());
   }
   app.use(cors({ credentials: true }));
+  // Ahead of the body parsers, so a request they reject is in the access log.
+  app.use(morgan("dev"));
 
   // NOTE: Artifact routes skip global body parsing because they use route-specific parsers with ARTIFACT_BODY_LIMIT
   app.use((req, res, next) => {
@@ -81,7 +83,8 @@ export function setup(
       parameterLimit: options.PARAMETER_LIMIT,
     })(req, res, next);
   });
-  app.use(morgan("dev"));
+  // After the global body parsers: it restarts the timer both morgan lines
+  // read, so a request they parse is timed from after that parsing.
   app.use(morgan(morganUnacceptableResponseTimeMiddleware));
 
   const router = express.Router();
