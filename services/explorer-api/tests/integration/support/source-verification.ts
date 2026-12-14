@@ -18,12 +18,12 @@ export const seedJob = async (
   {
     status = "COMPILING",
     error,
-    clientIp,
+    requesterDigest,
     secondsAgo = 0,
   }: {
     status?: JobStatus;
     error?: string;
-    clientIp?: string | null;
+    requesterDigest?: string | null;
     secondsAgo?: number;
   } = {},
 ): Promise<SeededJob> => {
@@ -47,7 +47,7 @@ export const seedJob = async (
       gitRef: job.gitRef,
       status,
       error: error ?? null,
-      clientIp: clientIp ?? null,
+      requesterDigest: requesterDigest ?? null,
       createdAt: sql`localtimestamp - make_interval(secs => ${secondsAgo})`,
     });
   return job;

@@ -4,6 +4,7 @@ import {
   l2NetworkIdSchema,
   type L2NetworkId,
 } from "@chicmoz-pkg/types";
+import { type KeyObject, createSecretKey, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { type ClientAddressSource } from "./svcs/http-server/requester-key.js";
 
@@ -161,6 +162,29 @@ export const CLIENT_ADDRESS: ClientAddressSource | undefined = z
     header: unlessEmpty(process.env.CLIENT_ADDRESS_HEADER),
     format: unlessEmpty(process.env.CLIENT_ADDRESS_HEADER_FORMAT),
   });
+
+const digestKey = unlessEmpty(process.env.CLIENT_ADDRESS_DIGEST_KEY);
+// Plain errors: a Zod issue could echo the value.
+if (digestKey !== undefined && digestKey.length < 32) {
+  throw new Error("CLIENT_ADDRESS_DIGEST_KEY must be at least 32 characters");
+}
+if (CLIENT_ADDRESS && digestKey === undefined) {
+  throw new Error(
+    "CLIENT_ADDRESS_DIGEST_KEY must be set, at least 32 characters, when CLIENT_ADDRESS_HEADER is set",
+  );
+}
+
+/** Whether CLIENT_ADDRESS_DIGEST_KEY is set, rather than drawn per process. */
+export const CLIENT_ADDRESS_DIGEST_KEY_SET = digestKey !== undefined;
+
+/**
+ * The HMAC key requesters are digested under (`requesterDigest`): the
+ * setting's UTF-8 bytes, or 32 random bytes drawn at start. Every replica
+ * needs the same one to share counts, and a new one restarts every count.
+ */
+export const CLIENT_ADDRESS_DIGEST_KEY: KeyObject = createSecretKey(
+  digestKey === undefined ? randomBytes(32) : Buffer.from(digestKey, "utf8"),
+);
 
 /**
  * Age at which an unfinished source verification request reads as failed

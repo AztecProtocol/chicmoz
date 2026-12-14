@@ -1,3 +1,6 @@
+import { and, count, eq, notInArray, sql } from "drizzle-orm";
+import { integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import {
   afterAll,
   beforeAll,
@@ -54,6 +57,38 @@ const jobsOf = async ({ contractClassId, version }: SeededClass) => {
 const ADDRESS_HEADER = "X-Test-Client-Address";
 const DEADLINE_MINUTES = 60;
 const DEADLINE_SECONDS = DEADLINE_MINUTES * 60;
+// Non-ASCII, so the stored digests pin the key to its UTF-8 bytes.
+const DIGEST_KEY = `${randomBytes(32).toString("base64")}é`;
+
+const digestOf = (requester: string) =>
+  createHmac("sha256", DIGEST_KEY).update(requester).digest("hex");
+
+// source_verification_jobs as the release before requester_digest declares
+// it; that release must keep running against the migrated schema.
+const previousReleaseJobs = async () => {
+  const { sourceVerificationFailureStageEnum, sourceVerificationStatusEnum } =
+    await import("../../src/svcs/database/schema/l2contract/index.js");
+  return pgTable("source_verification_jobs", {
+    id: uuid("id").primaryKey().defaultRandom(),
+    contractClassId: text("contract_class_id").notNull(),
+    version: integer("version").notNull(),
+    githubUrl: text("github_url").notNull(),
+    gitRef: text("git_ref"),
+    subPath: text("sub_path"),
+    aztecVersion: text("aztec_version"),
+    commitHash: text("commit_hash"),
+    clientIp: text("client_ip"),
+    status: sourceVerificationStatusEnum("status").notNull().default("PENDING"),
+    error: text("error"),
+    failureStage: sourceVerificationFailureStageEnum("failure_stage"),
+    compileOutput: text("compile_output"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at")
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  });
+};
 
 const controllers = async () =>
   (await import("../../src/svcs/database/index.js")).controllers.l2Contract;
@@ -80,6 +115,7 @@ describe("source verification request limits", () => {
     process.env.CLIENT_ADDRESS_HEADER = ADDRESS_HEADER;
     process.env.CLIENT_ADDRESS_HEADER_FORMAT = "ip:port";
     process.env.SOURCE_VERIFICATION_DEADLINE_MINUTES = String(DEADLINE_MINUTES);
+    process.env.CLIENT_ADDRESS_DIGEST_KEY = DIGEST_KEY;
     api = await startExplorerApiForTest();
     unverified = await seedClass(rawArtifact("auth_contract-Auth"));
   });
@@ -122,7 +158,7 @@ describe("source verification request limits", () => {
       .map(({ body }) => (body as { jobId: string }).jobId)
       .sort();
     const recorded = (await jobsOf(unverified))
-      .filter(({ clientIp }) => clientIp === client)
+      .filter(({ requesterDigest }) => requesterDigest === digestOf(client))
       .map(({ id }) => id)
       .sort();
     const published = (await publishCalls())
@@ -130,6 +166,70 @@ describe("source verification request limits", () => {
       .sort();
     expect(recorded).toEqual(accepted);
     expect(published).toEqual(accepted);
+  });
+
+  it("records a request under its client's keyed digest, with the address in no column", async () => {
+    const created = await submit("203.0.113.40:40001");
+    expect(created.status).toBe(202);
+
+    const job = await readJob((created.body as { jobId: string }).jobId);
+
+    expect(job.requesterDigest).toBe(digestOf("203.0.113.40"));
+    expect(job.clientIp).toBeNull();
+    expect(JSON.stringify(job)).not.toContain("203.0.113.40");
+  });
+
+  it("takes the previous release's insert and count, and the start-up clear removes the addresses it stored, keeping updated_at and skipping held rows", async () => {
+    const { getDb } = await import("@chicmoz-pkg/postgres-helper");
+    const db = getDb();
+    const t = await previousReleaseJobs();
+    const address = "198.51.100.23";
+    const free = randomUUID();
+    const held = randomUUID();
+
+    for (const id of [free, held]) {
+      await db.insert(t).values({
+        id,
+        ...unverified,
+        githubUrl: body.githubUrl,
+        gitRef: null,
+        subPath: null,
+        aztecVersion: null,
+        clientIp: address,
+        status: "PENDING",
+      });
+    }
+    const [counted] = await db
+      .select({ jobs: count() })
+      .from(t)
+      .where(
+        and(
+          eq(t.clientIp, address),
+          notInArray(t.status, ["VERIFIED", "FAILED"]),
+          sql`${t.createdAt} > localtimestamp - make_interval(mins => ${DEADLINE_MINUTES}::int)`,
+        ),
+      );
+    expect(counted?.jobs).toBe(2);
+    // Older than any timestamp the clear could write.
+    await db
+      .update(t)
+      .set({ updatedAt: sql`localtimestamp - interval '1 hour'` })
+      .where(eq(t.id, free));
+    const { updatedAt } = await readJob(free);
+    const { clearStoredClientAddresses } = await controllers();
+
+    // Waiting on the held row would never end: its holder awaits the clear.
+    await db.transaction(async (tx) => {
+      await tx.select({ id: t.id }).from(t).where(eq(t.id, held)).for("update");
+      expect(await clearStoredClientAddresses()).toBe(1);
+    });
+    expect((await readJob(held)).clientIp).toBe(address);
+    expect(await clearStoredClientAddresses()).toBe(1);
+
+    const cleared = await readJob(free);
+    expect(cleared.clientIp).toBeNull();
+    expect(cleared.updatedAt).toEqual(updatedAt);
+    expect((await readJob(held)).clientIp).toBeNull();
   });
 
   it("refuses a request whose client address header is absent, repeated or malformed, creating no job", async () => {
@@ -156,18 +256,21 @@ describe("source verification request limits", () => {
     const clientAddress = "203.0.113.30:40001";
     const created = await submit(clientAddress);
     expect(created.status).toBe(202);
-    const { clientIp } = await readJob(
+    const { requesterDigest } = await readJob(
       (created.body as { jobId: string }).jobId,
     );
     for (let i = 0; i < 3; i++) {
       await seedJob(unverified, {
-        clientIp,
+        requesterDigest,
         secondsAgo: DEADLINE_SECONDS + 60,
       });
     }
 
     expect((await submit(clientAddress)).status).toBe(202);
-    await seedJob(unverified, { clientIp, secondsAgo: DEADLINE_SECONDS - 60 });
+    await seedJob(unverified, {
+      requesterDigest,
+      secondsAgo: DEADLINE_SECONDS - 60,
+    });
     expect((await submit(clientAddress)).status).toBe(429);
   });
 
