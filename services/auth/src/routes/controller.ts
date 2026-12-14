@@ -43,10 +43,7 @@ export class Controller {
       normalizePath(req.headers["x-auth-request-redirect"]);
 
     if (!originalRoute) {
-      this.logger.error("Missing forwarded headers for API key extraction", {
-        headers: req.headers,
-        url: req.url,
-      });
+      this.logger.info("Missing forwarded headers for API key extraction");
       res.status(400).send("API key not provided");
       return;
     }
@@ -54,7 +51,8 @@ export class Controller {
     const [found, apiKey] = this.core.extractApiKey(originalRoute);
     if (!found) {
       res.status(400).send("API key not provided");
-      this.logger.error(`Did not find api-key in ${originalRoute}`);
+      // Not the path: a key placed where auth does not read it would be in it.
+      this.logger.info("Did not find api-key in the request path");
       return;
     }
 
