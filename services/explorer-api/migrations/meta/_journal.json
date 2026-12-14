@@ -330,6 +330,13 @@
       "when": 1779960000025,
       "tag": "0046_chain_info_slot_timing",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1779960000026,
+      "tag": "0047_source_verification_requester_digest",
+      "breakpoints": true
     }
   ]
 }

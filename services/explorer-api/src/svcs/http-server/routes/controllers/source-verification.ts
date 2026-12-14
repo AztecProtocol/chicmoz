@@ -5,12 +5,13 @@ import { OpenAPIObject } from "openapi3-ts/oas31";
 import {
   ARCHIVE_MODE,
   CLIENT_ADDRESS,
+  CLIENT_ADDRESS_DIGEST_KEY,
   SOURCE_VERIFICATION_DEADLINE_MINUTES,
 } from "../../../../environment.js";
 import { logger } from "../../../../logger.js";
 import { controllers as db } from "../../../database/index.js";
 import { publishMessage } from "../../../message-bus/index.js";
-import { requesterOf } from "../../requester-key.js";
+import { requesterDigest, requesterOf } from "../../requester-key.js";
 import {
   getContractClassSourceSchema,
   getVerifySourceJobSchema,
@@ -160,7 +161,7 @@ export const POST_VERIFY_SOURCE = asyncHandler(async (req, res) => {
     githubUrl,
     gitRef,
     subPath,
-    requester,
+    requester: requesterDigest(requester, CLIENT_ADDRESS_DIGEST_KEY),
     limit: MAX_UNFINISHED_JOBS_PER_REQUESTER,
   });
   if (!created) {

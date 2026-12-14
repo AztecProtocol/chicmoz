@@ -319,7 +319,10 @@ export const sourceVerificationJobs = pgTable("source_verification_jobs", {
   subPath: text("sub_path"),
   aztecVersion: text("aztec_version"),
   commitHash: text("commit_hash"),
+  // Written by earlier releases only, and cleared at start; kept, nullable,
+  // so those releases still run against this schema.
   clientIp: text("client_ip"),
+  requesterDigest: text("requester_digest"),
   status: sourceVerificationStatusEnum("status").notNull().default("PENDING"),
   error: text("error"),
   failureStage: sourceVerificationFailureStageEnum("failure_stage"),
