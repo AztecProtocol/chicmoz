@@ -406,8 +406,7 @@ warning that names the variable, never its value.
 
 Each client may have 3 unfinished source verification requests; a fourth is
 answered 429. A client is one IPv4 address, or one IPv6 /64. The limit is
-per address and best-effort: concurrent submissions can pass it, and clients
-behind one NAT share it.
+per address, so clients behind one NAT share it.
 
 Behind a reverse proxy or CDN the connection's address is the proxy's, so
 every client shares one limit. Set `CLIENT_ADDRESS_HEADER` to the header in
