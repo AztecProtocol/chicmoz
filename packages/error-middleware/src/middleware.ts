@@ -5,14 +5,54 @@ import { ZodError } from "zod";
 import { CHICMOZ_ERRORS } from "./errors.js";
 
 type ErrorResponse =
-  | { status: number; json: unknown; issues?: ZodError["issues"] }
+  | { status: number; json: unknown; issuesJson?: string }
   | { status: number; text: string };
+
+// A bigint, such as the bound in a bigint schema's `too_small` issue, has no
+// JSON form; the answer and the log line both carry its decimal string.
+const issuesToJson = (issues: ZodError["issues"]): string =>
+  JSON.stringify(issues, (_key, value: unknown) =>
+    typeof value === "bigint" ? value.toString() : value,
+  );
+
+// An Error made in another realm fails `instanceof Error`.
+const isError = (value: unknown): value is Error =>
+  value instanceof Error || types.isNativeError(value);
+
+// The `type` and `status` body-parser sets on the http-errors it raises.
+const isBodyParserError = (err: unknown, type: string, status: number) =>
+  isError(err) &&
+  (err as { type?: unknown }).type === type &&
+  (err as { status?: unknown }).status === status;
 
 const toErrorResponse = (err: unknown): ErrorResponse => {
   if ((err as Error).name === "PayloadTooLargeError") {
     return {
       status: 413,
       json: { name: (err as Error).name, message: (err as Error).message },
+    };
+  }
+  // Fixed messages: the parser's own message quotes the start of the body.
+  if (isBodyParserError(err, "entity.parse.failed", 400)) {
+    return {
+      status: 400,
+      json: { message: "Request body could not be parsed" },
+    };
+  }
+  if (isBodyParserError(err, "charset.unsupported", 415)) {
+    return {
+      status: 415,
+      json: { message: "Unsupported request body charset" },
+    };
+  }
+  // Express raises a URIError with status 400 when a path parameter cannot be
+  // decoded; the one decodeURIComponent throws has no status and stays a 500.
+  if (err instanceof URIError && (err as { status?: unknown }).status === 400) {
+    return {
+      status: 400,
+      json: {
+        message: "Request path parameter is not valid percent-encoded UTF-8",
+      },
     };
   }
   if (
@@ -38,10 +78,14 @@ const toErrorResponse = (err: unknown): ErrorResponse => {
   }
   // Every zod 4 copy's ZodError passes this check, the Aztec SDK's included.
   if (err instanceof ZodError) {
+    const issuesJson = issuesToJson(err.issues);
     return {
       status: 400,
-      json: { message: "Schema validation error", errors: err.issues },
-      issues: err.issues,
+      json: {
+        message: "Schema validation error",
+        errors: JSON.parse(issuesJson) as unknown,
+      },
+      issuesJson,
     };
   }
   for (const ChicmozError of CHICMOZ_ERRORS) {
@@ -59,10 +103,6 @@ const render = (value: unknown): string => {
     return "<unserializable>";
   }
 };
-
-// An Error made in another realm fails `instanceof Error`.
-const isError = (value: unknown): value is Error =>
-  value instanceof Error || types.isNativeError(value);
 
 const describeFault = (logger: Logger, route: string, err: unknown) => {
   if (!isError(err)) {
@@ -104,23 +144,6 @@ const logFault = (logger: Logger, req: Request, err: unknown) => {
   }
 };
 
-const logIssues = (
-  logger: Logger,
-  req: Request,
-  issues: ZodError["issues"],
-) => {
-  let line: string;
-  try {
-    line = JSON.stringify(issues);
-  } catch (serializationError) {
-    // An issue with a bigint bound cannot be stringified; the throw reaches
-    // Express's final handler, which answers 500, so it is a fault.
-    logFault(logger, req, serializationError);
-    throw serializationError;
-  }
-  logger.info(line);
-};
-
 /**
  * Answers a request that ended in an error. Only an answer of 500 or above is
  * logged at error level, with the route, cause and stack; a 4xx is the
@@ -138,8 +161,8 @@ export const createErrorMiddleware = (logger: Logger): ErrorRequestHandler => {
       res.status(response.status).send(response.text);
       return;
     }
-    if (response.issues) {
-      logIssues(logger, req, response.issues);
+    if (response.issuesJson !== undefined) {
+      logger.info(response.issuesJson);
     }
     res.status(response.status).json(response.json);
   };

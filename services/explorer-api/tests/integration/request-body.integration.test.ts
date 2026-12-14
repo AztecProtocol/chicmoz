@@ -52,8 +52,11 @@ describe("request body parsing", () => {
       .post(path)
       .set("Content-Type", "application/json")
       .send('{"githubUrl":');
-    // The error middleware has no case for parse errors; an unparsed body would fail validation with 400.
-    expect(res.status).toBe(500);
+    // Validation's 400 would carry the schema issues instead of this message.
+    expect([res.status, res.body]).toEqual([
+      400,
+      { message: "Request body could not be parsed" },
+    ]);
   });
 
   it("rejects a JSON body over the limit", async () => {

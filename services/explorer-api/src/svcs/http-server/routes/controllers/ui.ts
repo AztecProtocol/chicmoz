@@ -24,6 +24,7 @@ export const openapi_GET_BLOCK_UI_TABLE_DATA: OpenAPIObject["paths"] = {
           in: "query",
           schema: {
             type: "integer",
+            minimum: 0,
           },
         },
         {
@@ -31,6 +32,7 @@ export const openapi_GET_BLOCK_UI_TABLE_DATA: OpenAPIObject["paths"] = {
           in: "query",
           schema: {
             type: "integer",
+            minimum: 0,
           },
         },
         {
@@ -74,6 +76,7 @@ export const openapi_GET_TX_EFFECTS_UI_TABLE_DATA: OpenAPIObject["paths"] = {
           in: "query",
           schema: {
             type: "integer",
+            minimum: 0,
           },
         },
         {
@@ -81,6 +84,7 @@ export const openapi_GET_TX_EFFECTS_UI_TABLE_DATA: OpenAPIObject["paths"] = {
           in: "query",
           schema: {
             type: "integer",
+            minimum: 0,
           },
         },
       ],
@@ -111,6 +115,7 @@ export const openapi_GET_TX_EFFECTS_BY_BLOCK_HEIGHT_UI_TABLE: OpenAPIObject["pat
             required: true,
             schema: {
               type: "integer",
+              minimum: 0,
             },
           },
         ],
