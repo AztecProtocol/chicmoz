@@ -141,6 +141,10 @@ export const paths = {
   uiTxEffectTableByBlockHeight: "/l2/ui/tx-effects-for-table/:blockHeight",
 };
 
+/** An Express route path as an OpenAPI path template: `:name` is `{name}`. */
+export const toOpenApiPath = (path: string) =>
+  path.replace(/:([A-Za-z0-9_]+)/g, "{$1}");
+
 export const getBlockByHeightOrHashSchema = z.object({
   params: z.object({
     [heightOrHash]: hexStringSchema.or(chicmozL2BlockSchema.shape.height),

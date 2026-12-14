@@ -60,7 +60,7 @@ export const GET_L1_L2_VALIDATORS = asyncHandler(async (req, res) => {
 });
 
 export const openapi_GET_L1_L2_VALIDATOR: OpenAPIObject["paths"] = {
-  "/l1/l2-validators/:attesterAddress": {
+  "/l1/l2-validators/{attesterAddress}": {
     get: {
       tags: ["L1", "l2-validators"],
       summary: "Get L1L2Validator",
@@ -90,7 +90,7 @@ export const GET_L1_L2_VALIDATOR = asyncHandler(async (req, res) => {
 });
 
 export const openapi_GET_L1_L2_VALIDATOR_HISTORY: OpenAPIObject["paths"] = {
-  "/l1/l2-validators/:attesterAddress/history": {
+  "/l1/l2-validators/{attesterAddress}/history": {
     get: {
       tags: ["L1", "l2-validators"],
       summary: "Get L1L2Validator history",
@@ -169,6 +169,8 @@ export const GET_L1_L2_VALIDATOR_TOTALS = asyncHandler(async (_req, res) => {
   const totals = await dbWrapper.get(["l1", "l2-validators", "totals"], () =>
     db.l1.getValidatorTotals(),
   );
-  const parsedTotals = chicmozL1L2ValidatorTotalsSchema.parse(JSON.parse(totals));
+  const parsedTotals = chicmozL1L2ValidatorTotalsSchema.parse(
+    JSON.parse(totals),
+  );
   res.status(200).json(JSON.parse(jsonStringify(parsedTotals)));
 });

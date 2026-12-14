@@ -32,7 +32,7 @@ export const GET_L2_TX_EFFECTS = asyncHandler(async (_req, res) => {
 
 export const openapi_GET_L2_TX_EFFECTS_BY_BLOCK_HEIGHT: OpenAPIObject["paths"] =
   {
-    "/l2/blocks/{blockHeight}/txEffects": {
+    "/l2/blocks/{blockHeight}/tx-effects": {
       get: {
         tags: ["L2", "tx-effects"],
         summary: "Get transaction effects by block height",
@@ -65,7 +65,7 @@ export const GET_L2_TX_EFFECTS_BY_BLOCK_HEIGHT = asyncHandler(
 
 export const openapi_GET_L2_TX_EFFECT_BY_BLOCK_HEIGHT_AND_INDEX: OpenAPIObject["paths"] =
   {
-    "/l2/blocks/{blockHeight}/txEffects/{txEffectIndex}": {
+    "/l2/blocks/{blockHeight}/tx-effects/{txEffectIndex}": {
       get: {
         tags: ["L2", "tx-effects"],
         summary: "Get a specific transaction effect by block height and index",
@@ -111,7 +111,7 @@ export const GET_L2_TX_EFFECT_BY_BLOCK_HEIGHT_AND_INDEX = asyncHandler(
 
 export const openapi_GET_L2_TX_EFFECT_BY_TX_EFFECT_HASH: OpenAPIObject["paths"] =
   {
-    "/l2/txEffects/{hash}": {
+    "/l2/tx-effects/{hash}": {
       get: {
         tags: ["L2", "tx-effects"],
         summary: "Get transaction effects by tx effect hash",

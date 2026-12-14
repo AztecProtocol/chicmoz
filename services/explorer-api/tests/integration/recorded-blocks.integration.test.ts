@@ -184,7 +184,7 @@ describe("recorded chain data read back through Postgres and Redis", () => {
 
         const txEffects = await get(
           `/l2/blocks/${expected.height}/tx-effects`,
-          "/l2/blocks/{blockHeight}/txEffects",
+          "/l2/blocks/{blockHeight}/tx-effects",
         );
         expect(txEffects).toHaveLength(expected.txHashes.length);
         expect(snapshotOf(txEffects, TX_EFFECT_DB)).toMatchSnapshot(
@@ -193,7 +193,7 @@ describe("recorded chain data read back through Postgres and Redis", () => {
         for (const txHash of expected.txHashes) {
           const txEffect = await get(
             `/l2/tx-effects/${txHash}`,
-            "/l2/txEffects/{hash}",
+            "/l2/tx-effects/{hash}",
           );
           expect(snapshotOf(txEffect, TX_EFFECT_DB)).toMatchSnapshot(
             `tx effect ${txHash}`,
@@ -582,7 +582,7 @@ describe("recorded chain data read back through Postgres and Redis", () => {
         await chainKeys(["l2", "rpc-nodes", rpcNodeName, LOCAL_TIP]),
       );
       await entry.remove();
-      await get(path, "/l2/rpc-nodes/:rpcNodeName");
+      await get(path, "/l2/rpc-nodes/{rpcNodeName}");
       // The node's own times come from its payload and the frozen clock; only
       // its error rows are stamped by Postgres (`defaultNow()`).
       const committed = await pinCacheString(entry, "rpc-node", [
@@ -595,7 +595,7 @@ describe("recorded chain data read back through Postgres and Redis", () => {
       await get(path, undefined, 404);
       await entry.seed(committed);
       expect(
-        snapshotOf(await get(path, "/l2/rpc-nodes/:rpcNodeName")),
+        snapshotOf(await get(path, "/l2/rpc-nodes/{rpcNodeName}")),
       ).toMatchSnapshot("answer");
     });
 
