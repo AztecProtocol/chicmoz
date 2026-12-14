@@ -29,7 +29,7 @@ const deadline = () =>
 const unfinishedStatus = () =>
   notInArray(sourceVerificationJobs.status, ["VERIFIED", "FAILED"]);
 
-/** Created less than the deadline ago, as of the reading statement's start. */
+/** Created less than the deadline ago, as of the reading transaction's start. */
 const withinDeadline = () =>
   sql`${sourceVerificationJobs.createdAt} > localtimestamp - ${deadline()}`;
 
@@ -45,7 +45,22 @@ const unfinishedJob = (jobId: string) =>
     sql`${sourceVerificationJobs.createdAt} > clock_timestamp()::timestamp - ${deadline()} + interval '10 seconds'`,
   );
 
-export const createSourceVerificationJob = async ({
+// Advisory lock class of one requester's submissions; it differs from the
+// chain lock's and the migrator's.
+const REQUESTER_LOCK_CLASS = 1_702_133_587;
+
+/**
+ * Records the job as PENDING unless `requester` already has `limit`
+ * unfinished jobs within the deadline. Returns whether a job was inserted.
+ * `requester` is a key from `requesterKey`, as stored in client_ip.
+ *
+ * Under READ COMMITTED the count, a statement after the requester's lock is
+ * granted, sees every job an earlier holder committed. Each call holds one
+ * pooled connection and needs no other, so waiters cannot keep the holder
+ * from finishing; `lock_timeout` bounds each lock wait.
+ */
+export const createSourceVerificationJobWithinLimit = ({
+  limit,
   id,
   contractClassId,
   version,
@@ -54,6 +69,7 @@ export const createSourceVerificationJob = async ({
   subPath,
   requester,
 }: {
+  limit: number;
   id: string;
   contractClassId: string;
   version: number;
@@ -61,21 +77,41 @@ export const createSourceVerificationJob = async ({
   gitRef?: string;
   subPath?: string;
   requester: string;
-}): Promise<void> => {
-  await db()
-    .insert(sourceVerificationJobs)
-    .values({
-      id,
-      contractClassId,
-      version,
-      githubUrl,
-      gitRef: gitRef ?? null,
-      subPath: subPath ?? null,
-      aztecVersion: null,
-      clientIp: requester,
-      status: "PENDING",
-    });
-};
+}): Promise<boolean> =>
+  db().transaction(
+    async (tx) => {
+      await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(${REQUESTER_LOCK_CLASS}::int4, hashtext(${requester}))`,
+      );
+      const [row] = await tx
+        .select({ jobs: count() })
+        .from(sourceVerificationJobs)
+        .where(
+          and(
+            eq(sourceVerificationJobs.clientIp, requester),
+            unfinishedStatus(),
+            withinDeadline(),
+          ),
+        );
+      if ((row?.jobs ?? 0) >= limit) {
+        return false;
+      }
+      await tx.insert(sourceVerificationJobs).values({
+        id,
+        contractClassId,
+        version,
+        githubUrl,
+        gitRef: gitRef ?? null,
+        subPath: subPath ?? null,
+        aztecVersion: null,
+        clientIp: requester,
+        status: "PENDING",
+      });
+      return true;
+    },
+    { isolationLevel: "read committed" },
+  );
 
 /**
  * The job as stored, with `expired` set when it is unfinished and older than
@@ -223,23 +259,6 @@ export const storeVerifiedSource = async ({
     }
     throw error;
   }
-};
-
-/** `requester` is a key from `requesterKey`, as stored in client_ip. */
-export const countUnfinishedJobsOfRequester = async (
-  requester: string,
-): Promise<number> => {
-  const [row] = await db()
-    .select({ jobs: count() })
-    .from(sourceVerificationJobs)
-    .where(
-      and(
-        eq(sourceVerificationJobs.clientIp, requester),
-        unfinishedStatus(),
-        withinDeadline(),
-      ),
-    );
-  return row?.jobs ?? 0;
 };
 
 export const getContractClassSourceCode = async (
