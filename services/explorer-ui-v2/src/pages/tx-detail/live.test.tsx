@@ -75,6 +75,8 @@ const DROPPED = (dropReason: string) => ({
 });
 
 type Lookup = "effect" | "pending" | "dropped";
+/** A lookup the API fails with a 503. */
+const DOWN = Symbol("down");
 /** The rows the API holds for the tx; a missing one answers 404. */
 type Rows = Partial<Record<Lookup, unknown>>;
 const LOOKUP_OF: Record<string, Lookup> = {
@@ -95,25 +97,28 @@ const mountPage = (rows: Rows, latency = EVEN) => {
     const row = held[lookup];
     return new Promise((resolve, reject) =>
       setTimeout(() => {
+        const status = row === DOWN ? 503 : row === undefined ? 404 : 200;
         const response: AxiosResponse = {
-          data: row ?? "not found",
-          status: row === undefined ? 404 : 200,
+          data: status === 200 ? row : "failed",
+          status,
           statusText: "",
           headers: {},
           config,
         };
-        if (row === undefined) {
+        if (status === 200) {
+          resolve(response);
+        } else {
           reject(
             new AxiosError(
-              "Request failed with status code 404",
-              AxiosError.ERR_BAD_REQUEST,
+              `Request failed with status code ${status}`,
+              status === 404
+                ? AxiosError.ERR_BAD_REQUEST
+                : AxiosError.ERR_BAD_RESPONSE,
               config,
               {},
               response,
             ),
           );
-        } else {
-          resolve(response);
         }
       }, latency[lookup]),
     );
@@ -121,11 +126,12 @@ const mountPage = (rows: Rows, latency = EVEN) => {
   const queryClient = createQueryClient();
   const onFrame = createFrameHandler(queryClient);
   const container = new FakeDocument().createElement("div");
-  let root = createRoot(container as unknown as Element);
+  let root: ReturnType<typeof createRoot> | undefined;
   const visit = () => {
-    root = createRoot(container as unknown as Element);
+    const next = createRoot(container as unknown as Element);
+    root = next;
     act(() => {
-      root.render(
+      next.render(
         <QueryClientProvider client={queryClient}>
           <TxDetailPage />
         </QueryClientProvider>,
@@ -175,16 +181,17 @@ const mountPage = (rows: Rows, latency = EVEN) => {
       return seen;
     },
     sent: () => sent.effect + sent.pending + sent.dropped,
+    sentTo: () => ({ ...sent }),
     /** Leaves the page and comes back, with what the cache kept. */
     revisit: () => {
       act(() => {
-        root.unmount();
+        root?.unmount();
       });
       visit();
     },
     unmount: () => {
       act(() => {
-        root.unmount();
+        root?.unmount();
       });
       queryClient.clear();
     },
@@ -208,17 +215,23 @@ describe("the tx page, live", () => {
     });
   });
 
-  it("shows a pending tx's drop on the next tips frame, though a drop sends no frame", async () => {
+  it("shows a pending tx's drop on the next tips frame, though a drop sends no frame, reading the dropped row once", async () => {
     const page = mountPage({ pending: PENDING });
     await page.advance(1_000);
+    const before = page.sentTo();
 
     page.hold({ dropped: DROPPED("expired") });
     page.frame({ l2Tips: {} });
-    await page.advance(1_000);
+    // In 1 ms steps, so the page reacts to each answer as it lands.
+    await page.watch(1_000);
     const shown = page.shown();
+    const after = page.sentTo();
     page.unmount();
 
-    expect(shown).toBe("dropped");
+    expect({ shown, dropReads: after.dropped - before.dropped }).toEqual({
+      shown: "dropped",
+      dropReads: 1,
+    });
   });
 
   it("shows a pending tx as mined when its block is stored between a refresh's effect and pending reads, not as not found until the next block", async () => {
@@ -249,6 +262,26 @@ describe("the tx page, live", () => {
 
     expect({ back, seen }).toEqual({
       back: ["mined"],
+      seen: ["mined", "dropped"],
+    });
+  });
+
+  it("keeps the drop of a tx orphaned while the visitor was away while the effect cannot be read, and shows it once the effect reads orphaned", async () => {
+    const page = mountPage({ effect: EFFECT(false) });
+    await page.advance(1_000);
+
+    page.hold({ effect: DOWN, dropped: DROPPED("orphaned") });
+    page.revisit();
+    await page.block();
+    // The effect fails, is retried a second later, and fails again.
+    const failing = await page.watch(3_000);
+    page.hold({ effect: EFFECT(true), dropped: DROPPED("orphaned") });
+    await page.block();
+    const seen = await page.watch(1_000);
+    page.unmount();
+
+    expect({ failing, seen }).toEqual({
+      failing: ["mined"],
       seen: ["mined", "dropped"],
     });
   });

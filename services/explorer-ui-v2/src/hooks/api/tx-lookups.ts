@@ -30,9 +30,13 @@ export const useTxLookups = (hash: string): TxLookups => {
   const effectQuery = useGetTxEffectByHash(hash, pendingShown);
   const effect = effectQuery.data;
   // An effect cached from an earlier visit may have been orphaned since, so
-  // the other two lookups run until this visit has read it.
+  // the other two lookups run until a read in this visit succeeds; a failed
+  // read keeps the cached effect without confirming it.
   const mined =
-    !!effect && !effect.isOrphaned && effectQuery.isFetchedAfterMount;
+    !!effect &&
+    !effect.isOrphaned &&
+    effectQuery.isFetchedAfterMount &&
+    effectQuery.isSuccess;
   const pending = usePendingTxsByHash(hash, !mined).data;
   const dropped = useDroppedTxByHash(hash, !mined).data;
 
@@ -59,12 +63,15 @@ export const useTxLookups = (hash: string): TxLookups => {
     if (!gone || mined) {
       return;
     }
-    for (const queryKey of [
-      queryKeyGenerator.txEffectByHash(hash),
-      queryKeyGenerator.droppedTxByHash(hash),
-    ]) {
-      void queryClient.refetchQueries({ queryKey, exact: true });
-    }
+    void queryClient.refetchQueries({
+      queryKey: queryKeyGenerator.txEffectByHash(hash),
+      exact: true,
+    });
+    // A refresh that read the pending miss reads the dropped row next.
+    void queryClient.refetchQueries(
+      { queryKey: queryKeyGenerator.droppedTxByHash(hash), exact: true },
+      { cancelRefetch: false },
+    );
   }, [pending, mined, hash, queryClient]);
 
   return mined
