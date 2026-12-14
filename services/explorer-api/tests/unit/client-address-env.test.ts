@@ -7,6 +7,9 @@ describe("client address and deadline settings", () => {
     vi.resetModules();
     vi.stubEnv("PUBLIC_API_KEY", "temporary-api-key");
     vi.stubEnv("L2_NETWORK_ID", "TESTNET");
+    vi.stubEnv("CLIENT_ADDRESS_HEADER", undefined);
+    vi.stubEnv("CLIENT_ADDRESS_HEADER_FORMAT", undefined);
+    vi.stubEnv("SOURCE_VERIFICATION_DEADLINE_MINUTES", undefined);
   });
 
   afterEach(() => {
@@ -53,11 +56,17 @@ describe("client address and deadline settings", () => {
     ["a format without its header", { CLIENT_ADDRESS_HEADER_FORMAT: "ip" }],
     [
       "X-Forwarded-For",
-      { CLIENT_ADDRESS_HEADER: "X-Forwarded-For", CLIENT_ADDRESS_HEADER_FORMAT: "ip" },
+      {
+        CLIENT_ADDRESS_HEADER: "X-Forwarded-For",
+        CLIENT_ADDRESS_HEADER_FORMAT: "ip",
+      },
     ],
     [
       "Forwarded",
-      { CLIENT_ADDRESS_HEADER: "FORWARDED", CLIENT_ADDRESS_HEADER_FORMAT: "ip" },
+      {
+        CLIENT_ADDRESS_HEADER: "FORWARDED",
+        CLIENT_ADDRESS_HEADER_FORMAT: "ip",
+      },
     ],
     [
       "a name that is not a header token",
@@ -65,10 +74,19 @@ describe("client address and deadline settings", () => {
     ],
     [
       "an unknown format",
-      { CLIENT_ADDRESS_HEADER: "X-Client", CLIENT_ADDRESS_HEADER_FORMAT: "port" },
+      {
+        CLIENT_ADDRESS_HEADER: "X-Client",
+        CLIENT_ADDRESS_HEADER_FORMAT: "port",
+      },
     ],
-    ["a deadline under 10 minutes", { SOURCE_VERIFICATION_DEADLINE_MINUTES: "9" }],
-    ["a deadline over 30 days", { SOURCE_VERIFICATION_DEADLINE_MINUTES: "43201" }],
+    [
+      "a deadline under 10 minutes",
+      { SOURCE_VERIFICATION_DEADLINE_MINUTES: "9" },
+    ],
+    [
+      "a deadline over 30 days",
+      { SOURCE_VERIFICATION_DEADLINE_MINUTES: "43201" },
+    ],
     ["a fractional deadline", { SOURCE_VERIFICATION_DEADLINE_MINUTES: "10.5" }],
   ])("refuses to start with %s", async (_, env) => {
     await expect(load(env)).rejects.toThrow();
