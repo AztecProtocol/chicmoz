@@ -7,6 +7,24 @@ export const REQUEST_DEADLINE_MS = 30_000;
 
 export class DeadlinePassed extends Error {}
 
+/** Resolves after `ms`, or rejects with `signal`'s reason once it aborts. */
+export const pause = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+
 /**
  * Runs `read` with a signal that aborts after `ms` or when `signal` does, and
  * rejects then even if `read` has not settled: the AWS SDK awaits credentials
