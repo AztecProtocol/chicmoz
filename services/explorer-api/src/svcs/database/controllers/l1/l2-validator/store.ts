@@ -52,13 +52,7 @@ export async function updateValidatorsState(
     const currentValues = found
       ? found
       : await getL1L2Validator(validator.attester, validator.rollupAddress);
-    try {
-      await _store(validator, currentValues);
-    } catch (error) {
-      logger.error(
-        `Error storing L1L2 validator ${validator.attester}: ${(error as Error).message}`,
-      );
-    }
+    await _store(validator, currentValues);
   }
 }
 
