@@ -98,7 +98,8 @@ const finalStage = (file: string) => {
   const refuse = (what: string): never => {
     throw new Error(`${file}: ${what} is not supported by this test`);
   };
-  if (lines.some((l) => /<<-?\s*["']?\w/.test(l))) {
+  // Any `<<`, whatever the delimiter: a heredoc's lines are file content.
+  if (lines.some((l) => l.includes("<<"))) {
     refuse("a heredoc");
   }
   const from = lines.findLastIndex((l) => /^FROM\s/i.test(l));
