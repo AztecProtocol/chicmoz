@@ -244,7 +244,7 @@ const createJob = async (
 ): Promise<void> => {
   for (let tries = 1; ; tries++) {
     try {
-      await withDeadline(
+      const created = await withDeadline(
         REQUEST_DEADLINE_MS,
         `Kubernetes Job creation for jobId=${state.jobId}`,
         () =>
@@ -253,6 +253,11 @@ const createJob = async (
             body: job,
           }),
       );
+      // The client decodes a 200 that is not the Job, such as `{}` or a text
+      // page from something in front of the API server, without complaint.
+      if (created?.metadata?.name !== state.backendJobName) {
+        throw new Error(`The answer is not the Job ${state.backendJobName}`);
+      }
       return;
     } catch (error) {
       if (isJobAnswer(error, state.backendJobName, 409, "AlreadyExists")) {

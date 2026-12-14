@@ -44,6 +44,7 @@ vi.mock("@kubernetes/client-node", () => ({
 
 const MINUTE = 60_000;
 const NETWORK = L2_NETWORK_ID.toLowerCase();
+const BUCKET = process.env.AWS_BATCH_OUTPUT_BUCKET ?? "";
 const running = new AbortController().signal;
 
 const jobState = (): JobState => {
@@ -159,9 +160,11 @@ describe("a Batch launch", () => {
     return Promise.resolve(json(200, { jobId: job.jobId, jobName: name }));
   };
 
-  /** How each SubmitJob and RegisterJobDefinition request is answered. */
+  /** How each request of these operations is answered. */
   let onSubmit: (request: BatchRequest) => Promise<StubResponse>;
   let onRegister: (request: BatchRequest) => Promise<StubResponse>;
+  let onList: (request: BatchRequest) => Promise<StubResponse>;
+  let onDescribe: (request: BatchRequest) => Promise<StubResponse>;
 
   /** `first` for the first request, `accept` for every later one. */
   const firstThen =
@@ -175,20 +178,30 @@ describe("a Batch launch", () => {
   const listByName = ({ body }: BatchRequest) => {
     const [filter] = body.filters as { name: string; values: string[] }[];
     expect(filter.name).toBe("JOB_NAME");
-    return json(200, {
-      jobSummaryList: Array.from(batchJobs.values())
-        .filter(
-          (job) => job.jobName.toLowerCase() === filter.values[0].toLowerCase(),
-        )
-        .sort((a, b) => b.createdAt - a.createdAt)
-        .map(({ jobId, jobName: name, status, createdAt }) => ({
-          jobId,
-          jobName: name,
-          status,
-          createdAt,
-        })),
-    });
+    return Promise.resolve(
+      json(200, {
+        jobSummaryList: Array.from(batchJobs.values())
+          .filter(
+            (job) =>
+              job.jobName.toLowerCase() === filter.values[0].toLowerCase(),
+          )
+          .sort((a, b) => b.createdAt - a.createdAt)
+          .map(({ jobId, jobName: name, status, createdAt }) => ({
+            jobId,
+            jobName: name,
+            status,
+            createdAt,
+          })),
+      }),
+    );
   };
+
+  const describeById = ({ body }: BatchRequest) =>
+    Promise.resolve(
+      json(200, {
+        jobs: (body.jobs as string[]).flatMap((id) => batchJobs.get(id) ?? []),
+      }),
+    );
 
   const transport = {
     handle: (
@@ -209,15 +222,9 @@ describe("a Batch launch", () => {
         case "/v1/submitjob":
           return onSubmit(sentRequest);
         case "/v1/listjobs":
-          return Promise.resolve(listByName(sentRequest));
+          return onList(sentRequest);
         case "/v1/describejobs":
-          return Promise.resolve(
-            json(200, {
-              jobs: (sentRequest.body.jobs as string[]).flatMap(
-                (id) => batchJobs.get(id) ?? [],
-              ),
-            }),
-          );
+          return onDescribe(sentRequest);
       }
       return refused(400, "ClientException");
     },
@@ -232,6 +239,8 @@ describe("a Batch launch", () => {
     onSubmit = accept;
     onRegister = () =>
       Promise.resolve(json(200, { jobDefinitionArn: "arn:job-definition" }));
+    onList = listByName;
+    onDescribe = describeById;
     const backend = createAwsBatchBackend({
       s3ClientConfig: { region: "us-east-1", credentials },
       // Pinned, so no setting of the machine running the test changes them.
@@ -305,6 +314,21 @@ describe("a Batch launch", () => {
     ],
     ["loses its connection", () => Promise.reject(socketError("ECONNRESET"))],
     ["is never answered", unanswered],
+    [
+      "is answered with a 503 ThrottlingException",
+      () => refused(503, "ThrottlingException"),
+    ],
+    [
+      "is answered with a 500 whose body names ECONNREFUSED",
+      () =>
+        Promise.resolve(
+          json(
+            500,
+            { message: "Upstream refused", code: "ECONNREFUSED" },
+            "ServerException",
+          ),
+        ),
+    ],
   ])(
     "whose SubmitJob %s after Batch accepted it sends it once and tracks the job it submitted",
     async (_, lose) => {
@@ -404,6 +428,88 @@ describe("a Batch launch", () => {
     expect((error as Error).message).toContain("ClientException");
     expect(sentTo("/v1/submitjob")).toHaveLength(1);
     expect(sentTo("/v1/listjobs")).toEqual([]);
+  });
+
+  it("whose first look for a SubmitJob whose answer was lost is never answered looks again and tracks the job", async () => {
+    const backend = await startBatch();
+    onSubmit = firstThen(async (request) => {
+      await accept(request);
+      return refused(500, "ServerException");
+    });
+    onList = (request) => {
+      onList = listByName;
+      return unanswered(request);
+    };
+    const state = jobState();
+
+    expect(await settle(backend.launch(state, "compile", running))).toBe(
+      undefined,
+    );
+
+    expect(sentTo("/v1/listjobs").length).toBeGreaterThan(1);
+    expect(await trackedJob(backend, state)).toEqual(
+      jobsOf(state).map(({ jobId }) => jobId),
+    );
+  });
+
+  it("names neither the upload URL nor the bucket when its looks for a SubmitJob whose answer was lost fail", async () => {
+    const backend = await startBatch();
+    let uploadUrl = "";
+    onSubmit = firstThen(async (request) => {
+      await accept(request);
+      uploadUrl =
+        (
+          request.body.containerOverrides as {
+            environment: { name: string; value: string }[];
+          }
+        ).environment.find(({ name }) => name === "RESULT_UPLOAD_URL")?.value ??
+        "";
+      return refused(500, "ServerException");
+    });
+    // A refusal quoting the job, as a description carries it.
+    onDescribe = () =>
+      Promise.resolve(
+        json(
+          400,
+          { message: `Refused ${uploadUrl} in ${BUCKET}` },
+          "ClientException",
+        ),
+      );
+
+    const error = await settle(backend.launch(jobState(), "compile", running));
+
+    expect(error).toBeInstanceOf(Error);
+    expect(sentTo("/v1/describejobs")).toHaveLength(3);
+    const signature = new URL(uploadUrl).searchParams.get("X-Amz-Signature");
+    expect(signature).toBeTruthy();
+    const written = [
+      ...[...mocks.logger.warn.mock.calls, ...mocks.logger.info.mock.calls].map(
+        (call: unknown[]) => call.map(String).join(" "),
+      ),
+      (error as Error).message,
+    ].join("\n");
+    expect(written).not.toContain(signature);
+    expect(written).not.toContain(BUCKET);
+  });
+
+  it("whose signal aborts while it registers its job definition rejects at once with the signal's reason, the request aborted, and submits nothing", async () => {
+    const backend = await startBatch();
+    onRegister = unanswered;
+    const membership = new AbortController();
+    const lost = new Error("member lost its partition");
+
+    const launching = backend.launch(jobState(), "compile", membership.signal);
+    void launching.catch(() => undefined);
+    await runUntil(() => sentTo("/v1/registerjobdefinition").length === 1);
+    membership.abort(lost);
+
+    expect(await settle(launching)).toBe(lost);
+    expect(
+      sentTo("/v1/registerjobdefinition").map(
+        ({ abortSignal }) => abortSignal?.aborted,
+      ),
+    ).toEqual([true]);
+    expect(sentTo("/v1/submitjob")).toEqual([]);
   });
 
   it.each([
@@ -536,6 +642,10 @@ describe("a Kubernetes launch", () => {
       (args: { body: V1Job }) => create(args).then(never),
     ],
     ["is never answered before the Job was created", never],
+    [
+      "is answered with something other than the Job",
+      () => Promise.resolve({} as V1Job),
+    ],
     [
       "loses its connection after the Job was created",
       (args: { body: V1Job }) =>

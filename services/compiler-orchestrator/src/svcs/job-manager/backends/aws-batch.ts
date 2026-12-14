@@ -57,6 +57,7 @@ import {
 } from "../job-output.js";
 import { ARTIFACT_FILE } from "../scripts.js";
 import {
+  DeadlinePassed,
   LOG_READ_DEADLINE_MS,
   pause,
   REQUEST_DEADLINE_MS,
@@ -202,6 +203,7 @@ const ensureJobDefinition = async (
         }),
         { abortSignal },
       ),
+    signal,
   );
   const match = (existing.jobDefinitions ?? [])
     .sort((a, b) => (b.revision ?? 0) - (a.revision ?? 0))
@@ -253,6 +255,7 @@ const ensureJobDefinition = async (
         }),
         { abortSignal },
       ),
+    signal,
   );
 
   if (!registered.jobDefinitionArn) {
@@ -488,9 +491,11 @@ const signUploadUrl = async (
 // answer is looked for under its name, never sent again.
 const SUBMIT_TRIES = 3;
 const SUBMIT_RETRY_PAUSE_MS = 500;
-// A job Batch has just accepted may not be listed yet: the looks come 5, 15
-// and 30 s after the failure, all within the lookup's deadline.
-const LOOKUP_PAUSES_MS = [5_000, 10_000, 15_000];
+// A job Batch has just accepted may not be listed yet: the looks come at these
+// times after the failure, each request under its own deadline, so one that
+// stalls leaves the later looks their turn, all within the lookup's deadline.
+const LOOKUP_AT_MS = [5_000, 15_000, 30_000];
+const LOOKUP_REQUEST_DEADLINE_MS = 10_000;
 const LOOKUP_DEADLINE_MS = 60_000;
 
 const THROTTLING_ERRORS = new Set([
@@ -503,7 +508,8 @@ const UNSENT_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"]);
 /**
  * What a failed SubmitJob shows: that Batch did not accept it, throttled or
  * never reached; that Batch refused it; or nothing about whether Batch
- * accepted it.
+ * accepted it. The SDK copies an answer's `code` and error type onto the
+ * error, so a name or code counts only with the status it belongs with.
  */
 const submitFailure = (
   error: unknown,
@@ -514,23 +520,26 @@ const submitFailure = (
     $metadata?: { httpStatusCode?: unknown };
   };
   const status = $metadata?.httpStatusCode;
-  if (
-    status === 429 ||
-    (typeof name === "string" && THROTTLING_ERRORS.has(name)) ||
-    (typeof code === "string" && UNSENT_CODES.has(code))
-  ) {
-    return "unaccepted";
+  if (typeof status !== "number") {
+    return typeof code === "string" && UNSENT_CODES.has(code)
+      ? "unaccepted"
+      : "unknown";
   }
-  if (typeof status === "number" && status >= 400 && status < 500) {
-    return "refused";
+  if (status >= 400 && status < 500) {
+    return status === 429 ||
+      (typeof name === "string" && THROTTLING_ERRORS.has(name))
+      ? "unaccepted"
+      : "refused";
   }
   return "unknown";
 };
 
 /**
  * Whether `job` is the one this launch of `state` submitted: its tags carry
- * the request and this network, and its environment the upload URL that this
- * launch alone signed, which an earlier launch of the request does not have.
+ * the request and this network, and its environment the upload URL this
+ * launch signed. An earlier launch of the request signed another URL, unless
+ * it signed the same key in the same second: its job then compiles the same
+ * commit into the same object and stands in for this one.
  */
 const submittedBy = (
   job: JobDetail,
@@ -551,14 +560,20 @@ const lookForSubmittedJob = async (
   const listedIds: string[] = [];
   let nextToken: string | undefined;
   do {
-    const listed = await batchClient.send(
-      new ListJobsCommand({
-        jobQueue: AWS_BATCH_JOB_QUEUE,
-        // Jobs in every status, newest first.
-        filters: [{ name: "JOB_NAME", values: [state.backendJobName] }],
-        nextToken,
-      }),
-      { abortSignal },
+    const listed = await withDeadline(
+      LOOKUP_REQUEST_DEADLINE_MS,
+      `Batch listing of ${state.backendJobName}`,
+      (requestSignal) =>
+        batchClient.send(
+          new ListJobsCommand({
+            jobQueue: AWS_BATCH_JOB_QUEUE,
+            // Jobs in every status, newest first.
+            filters: [{ name: "JOB_NAME", values: [state.backendJobName] }],
+            nextToken,
+          }),
+          { abortSignal: requestSignal },
+        ),
+      abortSignal,
     );
     for (const summary of listed.jobSummaryList ?? []) {
       // The filter ignores case.
@@ -571,9 +586,15 @@ const lookForSubmittedJob = async (
 
   const ours: JobDetail[] = [];
   for (let i = 0; i < listedIds.length; i += 100) {
-    const described = await batchClient.send(
-      new DescribeJobsCommand({ jobs: listedIds.slice(i, i + 100) }),
-      { abortSignal },
+    const described = await withDeadline(
+      LOOKUP_REQUEST_DEADLINE_MS,
+      `Batch description of ${state.backendJobName}`,
+      (requestSignal) =>
+        batchClient.send(
+          new DescribeJobsCommand({ jobs: listedIds.slice(i, i + 100) }),
+          { abortSignal: requestSignal },
+        ),
+      abortSignal,
     );
     ours.push(
       ...(described.jobs ?? []).filter((job) =>
@@ -594,8 +615,19 @@ const lookForSubmittedJob = async (
 };
 
 /**
+ * A failed lookup request by its error's name alone: a message can quote the
+ * answer, whose job descriptions carry the upload URL.
+ */
+const lookupFailure = (error: unknown): string =>
+  error instanceof DeadlinePassed
+    ? error.message
+    : error instanceof Error
+      ? error.name
+      : "a non-error";
+
+/**
  * The Batch job id of the job this launch submitted, looked for under its
- * name at each of LOOKUP_PAUSES_MS; undefined when none is listed by then.
+ * name at each of LOOKUP_AT_MS; undefined when none is listed by then.
  * Rejects with `signal`'s reason once it aborts.
  */
 const findSubmittedJob = async (
@@ -603,13 +635,14 @@ const findSubmittedJob = async (
   uploadUrl: string,
   signal: AbortSignal,
 ): Promise<string | undefined> => {
+  const start = performance.now();
   try {
     return await withDeadline(
       LOOKUP_DEADLINE_MS,
       `Batch lookup of the job of jobId=${state.jobId}`,
       async (abortSignal) => {
-        for (const wait of LOOKUP_PAUSES_MS) {
-          await pause(wait, abortSignal);
+        for (const at of LOOKUP_AT_MS) {
+          await pause(Math.max(0, start + at - performance.now()), abortSignal);
           try {
             const found = await lookForSubmittedJob(
               state,
@@ -624,7 +657,7 @@ const findSubmittedJob = async (
               throw error;
             }
             logger.warn(
-              `Batch lookup of the job of jobId=${state.jobId} failed (${(error as Error).name}: ${(error as Error).message}); looking again`,
+              `Batch lookup of the job of jobId=${state.jobId} failed (${lookupFailure(error)}); looking again`,
             );
           }
         }
@@ -635,7 +668,7 @@ const findSubmittedJob = async (
   } catch (error) {
     signal.throwIfAborted();
     logger.warn(
-      `Batch lookup of the job of jobId=${state.jobId} failed: ${(error as Error).message}`,
+      `Batch lookup of the job of jobId=${state.jobId} failed (${lookupFailure(error)})`,
     );
     return undefined;
   }
@@ -671,7 +704,13 @@ const submitJob = async (
       failure = error;
     }
     const kind = submitFailure(failure);
-    const reason = `${failure instanceof Error ? failure.name : "Error"}: ${redacted(failure, uploadUrl).message}`;
+    // The name comes from the answer too.
+    const reason = redacted(
+      failure instanceof Error
+        ? `${failure.name}: ${failure.message}`
+        : String(failure),
+      uploadUrl,
+    ).message;
     if (kind === "unaccepted" && tries < SUBMIT_TRIES) {
       logger.warn(
         `Batch did not accept the SubmitJob of jobId=${state.jobId} (${reason}); sending it again`,
@@ -695,7 +734,7 @@ const submitJob = async (
       return found;
     }
     throw new Error(
-      `Batch SubmitJob for jobId=${state.jobId} failed (${reason}), and no job it submitted was listed within ${LOOKUP_PAUSES_MS.reduce((sum, ms) => sum + ms, 0) / 1000} s`,
+      `Batch SubmitJob for jobId=${state.jobId} failed (${reason}), and no job it submitted was listed within ${(LOOKUP_AT_MS.at(-1) ?? 0) / 1000} s`,
     );
   }
 };
@@ -720,7 +759,9 @@ const launch = async (
     `Result upload signing for jobId=${state.jobId}`,
     (abortSignal) =>
       signUploadUrl(state, artifactKey({ ...state, commitHash }), abortSignal),
+    signal,
   ).catch((error: unknown) => {
+    signal.throwIfAborted();
     throw redacted(error);
   });
 

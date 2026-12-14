@@ -64,7 +64,10 @@ const mocks = vi.hoisted(() => {
     "arn:aws:iam::000000000000:role/compile";
   process.env.AWS_BATCH_OUTPUT_BUCKET = "compile-output-test-bucket";
   return {
-    createNamespacedJob: vi.fn(),
+    // The API server answers a create with the Job it created.
+    createNamespacedJob: vi.fn(({ body }: { body: unknown }) =>
+      Promise.resolve(body),
+    ),
     listNamespacedJob: vi.fn(),
     listNamespacedPod: vi.fn(),
     readNamespacedJob: vi.fn(),
