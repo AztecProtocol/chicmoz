@@ -1,5 +1,9 @@
-import type { QueryClient } from "@tanstack/react-query";
-import { queryKeyGenerator } from "~/hooks/api";
+import {
+  type Query,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
+import { queryKeyGenerator, statsKey } from "~/hooks/api";
 
 const prefixOf = (queryKey: readonly unknown[]) => queryKey.slice(0, 1);
 
@@ -28,57 +32,107 @@ const CHAIN_QUERIES = [
   queryKeyGenerator.latestContractInstances,
 ];
 
+/** What a frame, or a burst of frames, asks to refresh. */
+export type FrameUpdates = { chain: boolean; txs: boolean; stats: boolean };
+
 /**
  * The websocket publisher sends compact payloads such as `{ block }` and
  * `{ txs }`. Older/alternate publishers may send a `{ topic }` envelope, so we
- * keep a case-insensitive topic fallback as well.
+ * keep a case-insensitive topic fallback as well. `undefined` for a frame that
+ * is not a JSON object.
  */
-export const handleWebSocketMessage = async (
-  queryClient: QueryClient,
-  raw: string,
-): Promise<void> => {
-  let parsed: {
-    block?: unknown;
-    l2Tips?: unknown;
-    topic?: string;
-    txs?: unknown;
-  };
+export const readFrame = (raw: string): FrameUpdates | undefined => {
+  let parsed: unknown;
   try {
-    parsed = JSON.parse(raw) as {
-      block?: unknown;
-      l2Tips?: unknown;
-      topic?: string;
-      txs?: unknown;
-    };
+    parsed = JSON.parse(raw);
   } catch {
-    return;
+    return undefined;
   }
+  if (typeof parsed !== "object" || parsed === null) {
+    return undefined;
+  }
+  const frame = parsed as Record<string, unknown>;
+  const topic =
+    typeof frame.topic === "string" ? frame.topic.toLowerCase() : "";
+  return {
+    chain:
+      frame.block !== undefined ||
+      frame.l2Tips !== undefined ||
+      topic.includes("block") ||
+      topic.includes("tips"),
+    txs: frame.txs !== undefined || topic.includes("tx"),
+    stats: topic.includes("stats"),
+  };
+};
 
-  const topic = parsed.topic?.toLowerCase();
-  const hasBlockUpdate =
-    parsed.block !== undefined || (topic?.includes("block") ?? false);
-  const hasTipsUpdate =
-    parsed.l2Tips !== undefined || (topic?.includes("tips") ?? false);
-  const hasTxUpdate =
-    parsed.txs !== undefined || (topic?.includes("tx") ?? false);
-  const hasStatsUpdate = topic?.includes("stats") ?? false;
+const merge = (a: FrameUpdates, b: FrameUpdates): FrameUpdates => ({
+  chain: a.chain || b.chain,
+  txs: a.txs || b.txs,
+  stats: a.stats || b.stats,
+});
 
-  if (hasBlockUpdate || hasTipsUpdate) {
-    for (const queryKey of CHAIN_QUERIES) {
-      await queryClient.invalidateQueries({ queryKey });
+/**
+ * Marks stale every query the updates name and refetches the active ones, one
+ * key after the other in the order listed, each query once. The order matters:
+ * a tx's effect is refetched before its pending and dropped rows, so a mined
+ * tx never shows as not found between them.
+ */
+export const refreshFor = async (
+  queryClient: QueryClient,
+  { chain, txs, stats }: FrameUpdates,
+): Promise<void> => {
+  const keys: QueryKey[] = [
+    ...(chain ? CHAIN_QUERIES : []),
+    ...(txs
+      ? [queryKeyGenerator.latestTableTxEffects, queryKeyGenerator.pendingTxs]
+      : []),
+    ...(stats ? [[statsKey]] : []),
+  ];
+  const refreshed = new Set<Query>();
+  for (const queryKey of keys) {
+    const queries = queryClient
+      .getQueryCache()
+      .findAll({ queryKey })
+      .filter((query) => !refreshed.has(query));
+    queries.forEach((query) => refreshed.add(query));
+    if (queries.length > 0) {
+      await queryClient.invalidateQueries({
+        predicate: (query) => queries.includes(query),
+      });
     }
   }
+};
 
-  if (hasTxUpdate) {
-    await queryClient.invalidateQueries({
-      queryKey: queryKeyGenerator.latestTableTxEffects,
-    });
-    await queryClient.invalidateQueries({
-      queryKey: queryKeyGenerator.pendingTxs,
-    });
-  }
+/**
+ * Within this long of a frame, later frames join its refresh. A block frame
+ * and the tips frame it causes travel on separate topics and arrive a moment
+ * apart; one refresh after both fetches each query once, and every request
+ * still leaves after the frames it answers.
+ */
+export const FRAME_MERGE_MS = 250;
 
-  if (hasStatsUpdate) {
-    await queryClient.invalidateQueries({ queryKey: ["stats"] });
-  }
+/** The websocket's message handler: refreshes once per burst of frames. */
+export const createFrameHandler = (
+  queryClient: QueryClient,
+  mergeMs = FRAME_MERGE_MS,
+): ((raw: string) => void) => {
+  let waiting: FrameUpdates | undefined;
+  return (raw) => {
+    const updates = readFrame(raw);
+    if (!updates) {
+      return;
+    }
+    if (waiting) {
+      waiting = merge(waiting, updates);
+      return;
+    }
+    waiting = updates;
+    setTimeout(() => {
+      const burst = waiting;
+      waiting = undefined;
+      if (burst) {
+        void refreshFor(queryClient, burst);
+      }
+    }, mergeMs);
+  };
 };

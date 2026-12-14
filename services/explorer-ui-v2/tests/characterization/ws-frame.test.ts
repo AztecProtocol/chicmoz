@@ -7,7 +7,7 @@ vi.stubEnv("VITE_L2_NETWORK_ID", "SANDBOX");
 vi.stubEnv("VITE_API_URL", "https://api.test");
 vi.stubEnv("VITE_API_KEY", "dev-api-key");
 
-const { handleWebSocketMessage } = await import(
+const { readFrame, refreshFor } = await import(
   "~/hooks/websocket/message-callbacks"
 );
 const { queryKeyGenerator } = await import("~/hooks/api");
@@ -45,7 +45,11 @@ const staleAfter = async (frame: string, views: unknown[][]) => {
   for (const key of [...views, UNRELATED]) {
     queryClient.setQueryData(key, []);
   }
-  await handleWebSocketMessage(queryClient, frame);
+  const updates = readFrame(frame);
+  if (!updates) {
+    throw new Error("unreadable frame");
+  }
+  await refreshFor(queryClient, updates);
   return {
     views: views.map((key) => queryClient.getQueryState(key)?.isInvalidated),
     unrelated: queryClient.getQueryState(UNRELATED)?.isInvalidated,

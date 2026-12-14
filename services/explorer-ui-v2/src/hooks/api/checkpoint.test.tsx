@@ -21,7 +21,7 @@ vi.stubEnv("VITE_API_URL", "https://api.test");
 vi.stubEnv("VITE_API_KEY", "dev-api-key");
 
 const { useFirstCheckpointEpoch } = await import("./checkpoint");
-const { handleWebSocketMessage } = await import(
+const { readFrame, refreshFor } = await import(
   "~/hooks/websocket/message-callbacks"
 );
 
@@ -108,7 +108,11 @@ describe("useFirstCheckpointEpoch", () => {
     "stays fresh, so it is not read again, on %j",
     async (frame) => {
       const { query, queryClient } = firstEpochWith({ epoch: 7 });
-      await handleWebSocketMessage(queryClient, JSON.stringify(frame));
+      const updates = readFrame(JSON.stringify(frame));
+      if (!updates) {
+        throw new Error("unreadable frame");
+      }
+      await refreshFor(queryClient, updates);
       expect(query.state.isInvalidated).toBe(false);
     },
   );
