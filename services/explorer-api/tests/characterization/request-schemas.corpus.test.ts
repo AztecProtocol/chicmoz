@@ -15,7 +15,7 @@ const UUID_V4 = "3f1b8a6e-2c4d-4e8f-9a1b-7c6d5e4f3a2b";
 const deploymentArguments = {
   salt: HASH,
   deployer: HASH,
-  publicKeysString: "0x01",
+  publicKeysString: `0x${"00".repeat(224)}`,
   constructorArgs: ["0x1", "2"],
 };
 

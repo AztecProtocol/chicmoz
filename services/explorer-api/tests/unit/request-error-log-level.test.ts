@@ -4,6 +4,10 @@ import {
   createErrorMiddleware,
 } from "@chicmoz-pkg/error-middleware";
 import express from "express";
+import { once } from "node:events";
+import { type Server } from "node:http";
+import { type AddressInfo, connect } from "node:net";
+import { Readable } from "node:stream";
 import { inspect, stripVTControlCharacters } from "node:util";
 import { runInNewContext } from "node:vm";
 import supertest from "supertest";
@@ -104,6 +108,18 @@ const postJson = (
   path = "/l2/search",
 ) => supertest(app).post(path).set("content-type", contentType).send(body);
 
+// The error express.json() raises for a body shorter than its Content-Length.
+const sizeMismatch = await new Promise<unknown>((resolve) => {
+  const req = Object.assign(Readable.from([Buffer.from("{}")]), {
+    headers: { "content-type": "application/json", "content-length": "5" },
+  });
+  express.json()(
+    req as unknown as express.Request,
+    {} as express.Response,
+    resolve,
+  );
+});
+
 /** Everything the process writes to stdout and stderr, the access log included. */
 const captureWrites = () => {
   const chunks: string[] = [];
@@ -196,6 +212,39 @@ describe("a 4xx writes no line at warn or error", () => {
         415,
         JSON_TYPE,
         JSON.stringify({ message: "Unsupported request body charset" }),
+      ],
+      info: [],
+    },
+    {
+      outcome: "a body in an unsupported content encoding",
+      send: () => postJson("{}").set("content-encoding", "br"),
+      answer: [
+        415,
+        JSON_TYPE,
+        JSON.stringify({
+          message: "Unsupported request body content encoding",
+        }),
+      ],
+      info: [],
+    },
+    {
+      outcome: "a form body nested deeper than the parser reads",
+      send: () =>
+        postJson(`a${"[a]".repeat(40)}=1`, "application/x-www-form-urlencoded"),
+      answer: [
+        400,
+        JSON_TYPE,
+        JSON.stringify({ message: "Request body is nested too deeply" }),
+      ],
+      info: [],
+    },
+    {
+      outcome: "a body shorter than its declared length",
+      send: () => supertest(appPassing(sizeMismatch)).get("/fails"),
+      answer: [
+        400,
+        JSON_TYPE,
+        JSON.stringify({ message: "Request body could not be read" }),
       ],
       info: [],
     },
@@ -295,6 +344,34 @@ describe("a 4xx writes no line at warn or error", () => {
     expect(accessLine()).toMatch(
       /^POST \/l2\/search\?access-log 400 \d+\.\d+ ms - \d+\n$/,
     );
+  });
+
+  // No client receives this answer, and the access line is written when the
+  // connection closes, before it: the server's response object is what shows it.
+  it("a request whose client leaves mid-body is answered 400", async () => {
+    const server = await new Promise<Server>((resolve) => {
+      const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
+    });
+    const socket = connect((server.address() as AddressInfo).port, "127.0.0.1");
+    try {
+      await once(socket, "connect");
+      // Express runs up to the body parser within the request event.
+      const requested = once(server, "request") as Promise<
+        [express.Request, express.Response]
+      >;
+      socket.write(
+        "POST /l2/search HTTP/1.1\r\nHost: test\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{",
+      );
+      const [, res] = await requested;
+      socket.destroy();
+
+      await vi.waitFor(() => expect(res.headersSent).toBe(true));
+      expect(res.statusCode).toBe(400);
+      expect(faultLines()).toEqual([]);
+    } finally {
+      socket.destroy();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });
 

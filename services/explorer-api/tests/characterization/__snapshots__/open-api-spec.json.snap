@@ -8,7 +8,7 @@
       "name": "Github",
       "url": "https://github.com/AztecProtocol/chicmoz"
     },
-    "description": "API for exploring Aztec Network. Please note that this is a work in progress and the API is subject to change.\n\nCurrently there is no sign-up process for an API key. There will however be rate limits in place.\n\nThis is also subject to change, and the latest updates on this will always be available here.\n\nA JSON body (`Content-Type: application/json`) that is not a valid JSON object or array, or a path parameter that is not valid percent-encoded UTF-8, answers 400 with a `message`. A body in an unsupported charset, of a media type the route parses, answers 415 with a `message`. A parameter that fails schema validation, such as a negative block height, answers 400 with `{\"message\": \"Schema validation error\", \"errors\": [...]}`; a bigint bound in an issue is given as a decimal string.\n\nExperimental SDK can be found here: [aztec-scan-sdk](https://github.com/aztec-scan/aztec-scan-sdk)",
+    "description": "API for exploring Aztec Network. Please note that this is a work in progress and the API is subject to change.\n\nCurrently there is no sign-up process for an API key. There will however be rate limits in place.\n\nThis is also subject to change, and the latest updates on this will always be available here.\n\nA JSON body (`Content-Type: application/json`) that is not a valid JSON object or array, or a path parameter that is not valid percent-encoded UTF-8, answers 400 with a `message`. A body of a media type the route parses, in an unsupported charset or with a `Content-Encoding` other than `gzip`, `deflate` or `identity`, answers 415 with a `message`. A form body (`application/x-www-form-urlencoded`) nested more than 32 levels deep answers 400 with a `message`. A parameter that fails schema validation, such as a negative block height, answers 400 with `{\"message\": \"Schema validation error\", \"errors\": [...]}`; a bigint bound in an issue is given as a decimal string.\n\nExperimental SDK can be found here: [aztec-scan-sdk](https://github.com/aztec-scan/aztec-scan-sdk)",
     "title": "Aztec Scan API",
     "version": "SNAPSHOT"
   },
@@ -320,7 +320,7 @@
         ]
       }
     },
-    "/l1/governance/proposals/:proposalId": {
+    "/l1/governance/proposals/{proposalId}": {
       "get": {
         "parameters": [
           {
@@ -347,7 +347,7 @@
         ]
       }
     },
-    "/l1/governance/proposals/:proposalId/signals": {
+    "/l1/governance/proposals/{proposalId}/signals": {
       "get": {
         "parameters": [
           {
@@ -391,7 +391,7 @@
         ]
       }
     },
-    "/l1/governance/proposals/:proposalId/votes": {
+    "/l1/governance/proposals/{proposalId}/votes": {
       "get": {
         "parameters": [
           {
@@ -526,7 +526,7 @@
         ]
       }
     },
-    "/l1/governance/signals/payload/:payloadAddress": {
+    "/l1/governance/signals/payload/{payloadAddress}": {
       "get": {
         "parameters": [
           {
@@ -550,7 +550,7 @@
         ]
       }
     },
-    "/l1/governance/signals/round/:round": {
+    "/l1/governance/signals/round/{round}": {
       "get": {
         "parameters": [
           {
@@ -675,7 +675,70 @@
         ]
       }
     },
-    "/l1/l2-validators/:attesterAddress": {
+    "/l1/l2-validators/totals": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "maxStake": {
+                      "description": "uint256",
+                      "type": "string"
+                    },
+                    "nonValidating": {
+                      "type": "integer"
+                    },
+                    "stakeByStatus": {
+                      "additionalProperties": {
+                        "description": "uint256",
+                        "type": "string"
+                      },
+                      "type": "object"
+                    },
+                    "statusCounts": {
+                      "additionalProperties": {
+                        "type": "integer"
+                      },
+                      "type": "object"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "totalStake": {
+                      "description": "uint256",
+                      "type": "string"
+                    },
+                    "validating": {
+                      "type": "integer"
+                    },
+                    "validatingStake": {
+                      "description": "uint256",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "total",
+                    "validating",
+                    "nonValidating",
+                    "statusCounts"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Validator totals"
+          }
+        },
+        "summary": "Get validator totals by status",
+        "tags": [
+          "L1",
+          "l2-validators"
+        ]
+      }
+    },
+    "/l1/l2-validators/{attesterAddress}": {
       "get": {
         "parameters": [
           {
@@ -763,7 +826,7 @@
         ]
       }
     },
-    "/l1/l2-validators/:attesterAddress/history": {
+    "/l1/l2-validators/{attesterAddress}/history": {
       "get": {
         "parameters": [
           {
@@ -807,69 +870,6 @@
           }
         },
         "summary": "Get L1L2Validator history",
-        "tags": [
-          "L1",
-          "l2-validators"
-        ]
-      }
-    },
-    "/l1/l2-validators/totals": {
-      "get": {
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "maxStake": {
-                      "description": "uint256",
-                      "type": "string"
-                    },
-                    "nonValidating": {
-                      "type": "integer"
-                    },
-                    "stakeByStatus": {
-                      "additionalProperties": {
-                        "description": "uint256",
-                        "type": "string"
-                      },
-                      "type": "object"
-                    },
-                    "statusCounts": {
-                      "additionalProperties": {
-                        "type": "integer"
-                      },
-                      "type": "object"
-                    },
-                    "total": {
-                      "type": "integer"
-                    },
-                    "totalStake": {
-                      "description": "uint256",
-                      "type": "string"
-                    },
-                    "validating": {
-                      "type": "integer"
-                    },
-                    "validatingStake": {
-                      "description": "uint256",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "total",
-                    "validating",
-                    "nonValidating",
-                    "statusCounts"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Validator totals"
-          }
-        },
-        "summary": "Get validator totals by status",
         "tags": [
           "L1",
           "l2-validators"
@@ -2945,7 +2945,489 @@
         ]
       }
     },
-    "/l2/blocks/{blockHeight}/txEffects": {
+    "/l2/blocks/{blockHash}/contract-instances": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "blockHash",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "includeArtifactJson",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "properties": {
+                      "address": {
+                        "maxLength": 66,
+                        "minLength": 66,
+                        "pattern": "^0x[0-9a-fA-F]+$",
+                        "type": "string"
+                      },
+                      "artifactContractName": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "artifactHash": {
+                        "maxLength": 66,
+                        "minLength": 66,
+                        "pattern": "^0x[0-9a-fA-F]+$",
+                        "type": "string"
+                      },
+                      "artifactJson": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "aztecScanNotes": {
+                        "properties": {
+                          "category": {
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "defi",
+                                  "bridge",
+                                  "privacy",
+                                  "infra",
+                                  "nft",
+                                  "gaming",
+                                  "social",
+                                  "dev"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "comment": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "origin": {
+                            "type": "string"
+                          },
+                          "relatedL1ContractAddresses": {
+                            "anyOf": [
+                              {
+                                "items": {
+                                  "anyOf": [
+                                    {
+                                      "properties": {
+                                        "address": {
+                                          "type": "string"
+                                        },
+                                        "note": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "address",
+                                        "note"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "type": "array"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "updatedAt": {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "uploadedAt": {
+                            "format": "date-time",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "origin",
+                          "comment"
+                        ],
+                        "type": "object"
+                      },
+                      "blockHash": {},
+                      "blockHeight": {
+                        "description": "Height of the deploying block, `blockHash`",
+                        "type": "string"
+                      },
+                      "contractClassId": {
+                        "maxLength": 66,
+                        "minLength": 66,
+                        "pattern": "^0x[0-9a-fA-F]+$",
+                        "type": "string"
+                      },
+                      "currentContractClassId": {
+                        "maxLength": 66,
+                        "minLength": 66,
+                        "pattern": "^0x[0-9a-fA-F]+$",
+                        "type": "string"
+                      },
+                      "deployer": {
+                        "maxLength": 66,
+                        "minLength": 66,
+                        "pattern": "^0x[0-9a-fA-F]+$",
+                        "type": "string"
+                      },
+                      "deployerMetadata": {
+                        "properties": {
+                          "address": {
+                            "maxLength": 66,
+                            "minLength": 66,
+                            "pattern": "^0x[0-9a-fA-F]+$",
+                            "type": "string"
+                          },
+                          "appUrl": {
+                            "type": "string"
+                          },
+                          "aztecScanNotes": {
+                            "anyOf": [
+                              {
+                                "properties": {
+                                  "category": {
+                                    "anyOf": [
+                                      {
+                                        "enum": [
+                                          "defi",
+                                          "bridge",
+                                          "privacy",
+                                          "infra",
+                                          "nft",
+                                          "gaming",
+                                          "social",
+                                          "dev"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "comment": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "origin": {
+                                    "type": "string"
+                                  },
+                                  "relatedL1ContractAddresses": {
+                                    "anyOf": [
+                                      {
+                                        "items": {
+                                          "anyOf": [
+                                            {
+                                              "properties": {
+                                                "address": {
+                                                  "type": "string"
+                                                },
+                                                "note": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "address",
+                                                "note"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "type": "array"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "updatedAt": {
+                                    "format": "date-time",
+                                    "type": "string"
+                                  },
+                                  "uploadedAt": {
+                                    "format": "date-time",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "origin",
+                                  "comment"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "contractIdentifier": {
+                            "type": "string"
+                          },
+                          "contractType": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "creatorContact": {
+                            "type": "string"
+                          },
+                          "creatorName": {
+                            "type": "string"
+                          },
+                          "details": {
+                            "type": "string"
+                          },
+                          "repoUrl": {
+                            "type": "string"
+                          },
+                          "reviewedAt": {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "uploadedAt": {
+                            "format": "date-time",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "address",
+                          "contractIdentifier",
+                          "details",
+                          "creatorName",
+                          "creatorContact",
+                          "appUrl",
+                          "repoUrl",
+                          "uploadedAt"
+                        ],
+                        "type": "object"
+                      },
+                      "immutablesHash": {
+                        "maxLength": 66,
+                        "minLength": 66,
+                        "pattern": "^0x[0-9a-fA-F]+$",
+                        "type": "string"
+                      },
+                      "initializationHash": {
+                        "maxLength": 66,
+                        "minLength": 66,
+                        "pattern": "^0x[0-9a-fA-F]+$",
+                        "type": "string"
+                      },
+                      "isOrphaned": {
+                        "type": "boolean"
+                      },
+                      "originalContractClassId": {
+                        "maxLength": 66,
+                        "minLength": 66,
+                        "pattern": "^0x[0-9a-fA-F]+$",
+                        "type": "string"
+                      },
+                      "packedBytecode": {},
+                      "privateFunctionsRoot": {
+                        "maxLength": 66,
+                        "minLength": 66,
+                        "pattern": "^0x[0-9a-fA-F]+$",
+                        "type": "string"
+                      },
+                      "publicKeys": {
+                        "properties": {
+                          "masterIncomingViewingPublicKey": {
+                            "maxLength": 130,
+                            "minLength": 130,
+                            "pattern": "^0x[0-9a-fA-F]+$",
+                            "type": "string"
+                          },
+                          "masterNullifierPublicKey": {
+                            "maxLength": 130,
+                            "minLength": 130,
+                            "pattern": "^0x[0-9a-fA-F]+$",
+                            "type": "string"
+                          },
+                          "masterOutgoingViewingPublicKey": {
+                            "maxLength": 130,
+                            "minLength": 130,
+                            "pattern": "^0x[0-9a-fA-F]+$",
+                            "type": "string"
+                          },
+                          "masterTaggingPublicKey": {
+                            "maxLength": 130,
+                            "minLength": 130,
+                            "pattern": "^0x[0-9a-fA-F]+$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "masterNullifierPublicKey",
+                          "masterIncomingViewingPublicKey",
+                          "masterOutgoingViewingPublicKey",
+                          "masterTaggingPublicKey"
+                        ],
+                        "type": "object"
+                      },
+                      "salt": {
+                        "maxLength": 66,
+                        "minLength": 66,
+                        "pattern": "^0x[0-9a-fA-F]+$",
+                        "type": "string"
+                      },
+                      "selectorMap": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": {
+                              "type": "string"
+                            },
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "sourceCodeUrl": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "standardContractType": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "standardContractVersion": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "verifiedDeploymentArguments": {
+                        "properties": {
+                          "address": {
+                            "maxLength": 66,
+                            "minLength": 66,
+                            "pattern": "^0x[0-9a-fA-F]+$",
+                            "type": "string"
+                          },
+                          "constructorArgs": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "maxItems": 4096,
+                            "type": "array"
+                          },
+                          "deployer": {
+                            "maxLength": 66,
+                            "minLength": 66,
+                            "pattern": "^0x[0-9a-fA-F]+$",
+                            "type": "string"
+                          },
+                          "id": {
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                            "type": "string"
+                          },
+                          "immutablesHash": {
+                            "maxLength": 66,
+                            "minLength": 66,
+                            "pattern": "^0x[0-9a-fA-F]+$",
+                            "type": "string"
+                          },
+                          "publicKeysString": {
+                            "type": "string"
+                          },
+                          "salt": {
+                            "maxLength": 66,
+                            "minLength": 66,
+                            "pattern": "^0x[0-9a-fA-F]+$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "address",
+                          "salt",
+                          "deployer",
+                          "publicKeysString",
+                          "constructorArgs"
+                        ],
+                        "type": "object"
+                      },
+                      "version": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "address",
+                      "blockHash",
+                      "version",
+                      "salt",
+                      "currentContractClassId",
+                      "originalContractClassId",
+                      "initializationHash",
+                      "immutablesHash",
+                      "deployer",
+                      "publicKeys",
+                      "contractClassId",
+                      "artifactHash",
+                      "privateFunctionsRoot",
+                      "packedBytecode",
+                      "isOrphaned"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful response"
+          }
+        },
+        "summary": "Get contract instances by block hash",
+        "tags": [
+          "L2",
+          "contract-instances"
+        ]
+      }
+    },
+    "/l2/blocks/{blockHeight}/tx-effects": {
       "get": {
         "parameters": [
           {
@@ -3241,7 +3723,7 @@
         ]
       }
     },
-    "/l2/blocks/{blockHeight}/txEffects/{txEffectIndex}": {
+    "/l2/blocks/{blockHeight}/tx-effects/{txEffectIndex}": {
       "get": {
         "parameters": [
           {
@@ -6541,488 +7023,6 @@
         ]
       }
     },
-    "/l2/contract-instances/block/{blockHash}": {
-      "get": {
-        "parameters": [
-          {
-            "in": "path",
-            "name": "blockHash",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "includeArtifactJson",
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "properties": {
-                      "address": {
-                        "maxLength": 66,
-                        "minLength": 66,
-                        "pattern": "^0x[0-9a-fA-F]+$",
-                        "type": "string"
-                      },
-                      "artifactContractName": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "artifactHash": {
-                        "maxLength": 66,
-                        "minLength": 66,
-                        "pattern": "^0x[0-9a-fA-F]+$",
-                        "type": "string"
-                      },
-                      "artifactJson": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "aztecScanNotes": {
-                        "properties": {
-                          "category": {
-                            "anyOf": [
-                              {
-                                "enum": [
-                                  "defi",
-                                  "bridge",
-                                  "privacy",
-                                  "infra",
-                                  "nft",
-                                  "gaming",
-                                  "social",
-                                  "dev"
-                                ],
-                                "type": "string"
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          },
-                          "comment": {
-                            "type": "string"
-                          },
-                          "name": {
-                            "type": "string"
-                          },
-                          "origin": {
-                            "type": "string"
-                          },
-                          "relatedL1ContractAddresses": {
-                            "anyOf": [
-                              {
-                                "items": {
-                                  "anyOf": [
-                                    {
-                                      "properties": {
-                                        "address": {
-                                          "type": "string"
-                                        },
-                                        "note": {
-                                          "type": "string"
-                                        }
-                                      },
-                                      "required": [
-                                        "address",
-                                        "note"
-                                      ],
-                                      "type": "object"
-                                    },
-                                    {
-                                      "type": "null"
-                                    }
-                                  ]
-                                },
-                                "type": "array"
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          },
-                          "updatedAt": {
-                            "format": "date-time",
-                            "type": "string"
-                          },
-                          "uploadedAt": {
-                            "format": "date-time",
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "name",
-                          "origin",
-                          "comment"
-                        ],
-                        "type": "object"
-                      },
-                      "blockHash": {},
-                      "blockHeight": {
-                        "description": "Height of the deploying block, `blockHash`",
-                        "type": "string"
-                      },
-                      "contractClassId": {
-                        "maxLength": 66,
-                        "minLength": 66,
-                        "pattern": "^0x[0-9a-fA-F]+$",
-                        "type": "string"
-                      },
-                      "currentContractClassId": {
-                        "maxLength": 66,
-                        "minLength": 66,
-                        "pattern": "^0x[0-9a-fA-F]+$",
-                        "type": "string"
-                      },
-                      "deployer": {
-                        "maxLength": 66,
-                        "minLength": 66,
-                        "pattern": "^0x[0-9a-fA-F]+$",
-                        "type": "string"
-                      },
-                      "deployerMetadata": {
-                        "properties": {
-                          "address": {
-                            "maxLength": 66,
-                            "minLength": 66,
-                            "pattern": "^0x[0-9a-fA-F]+$",
-                            "type": "string"
-                          },
-                          "appUrl": {
-                            "type": "string"
-                          },
-                          "aztecScanNotes": {
-                            "anyOf": [
-                              {
-                                "properties": {
-                                  "category": {
-                                    "anyOf": [
-                                      {
-                                        "enum": [
-                                          "defi",
-                                          "bridge",
-                                          "privacy",
-                                          "infra",
-                                          "nft",
-                                          "gaming",
-                                          "social",
-                                          "dev"
-                                        ],
-                                        "type": "string"
-                                      },
-                                      {
-                                        "type": "null"
-                                      }
-                                    ]
-                                  },
-                                  "comment": {
-                                    "type": "string"
-                                  },
-                                  "name": {
-                                    "type": "string"
-                                  },
-                                  "origin": {
-                                    "type": "string"
-                                  },
-                                  "relatedL1ContractAddresses": {
-                                    "anyOf": [
-                                      {
-                                        "items": {
-                                          "anyOf": [
-                                            {
-                                              "properties": {
-                                                "address": {
-                                                  "type": "string"
-                                                },
-                                                "note": {
-                                                  "type": "string"
-                                                }
-                                              },
-                                              "required": [
-                                                "address",
-                                                "note"
-                                              ],
-                                              "type": "object"
-                                            },
-                                            {
-                                              "type": "null"
-                                            }
-                                          ]
-                                        },
-                                        "type": "array"
-                                      },
-                                      {
-                                        "type": "null"
-                                      }
-                                    ]
-                                  },
-                                  "updatedAt": {
-                                    "format": "date-time",
-                                    "type": "string"
-                                  },
-                                  "uploadedAt": {
-                                    "format": "date-time",
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "name",
-                                  "origin",
-                                  "comment"
-                                ],
-                                "type": "object"
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          },
-                          "contractIdentifier": {
-                            "type": "string"
-                          },
-                          "contractType": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          },
-                          "creatorContact": {
-                            "type": "string"
-                          },
-                          "creatorName": {
-                            "type": "string"
-                          },
-                          "details": {
-                            "type": "string"
-                          },
-                          "repoUrl": {
-                            "type": "string"
-                          },
-                          "reviewedAt": {
-                            "format": "date-time",
-                            "type": "string"
-                          },
-                          "uploadedAt": {
-                            "format": "date-time",
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "address",
-                          "contractIdentifier",
-                          "details",
-                          "creatorName",
-                          "creatorContact",
-                          "appUrl",
-                          "repoUrl",
-                          "uploadedAt"
-                        ],
-                        "type": "object"
-                      },
-                      "immutablesHash": {
-                        "maxLength": 66,
-                        "minLength": 66,
-                        "pattern": "^0x[0-9a-fA-F]+$",
-                        "type": "string"
-                      },
-                      "initializationHash": {
-                        "maxLength": 66,
-                        "minLength": 66,
-                        "pattern": "^0x[0-9a-fA-F]+$",
-                        "type": "string"
-                      },
-                      "isOrphaned": {
-                        "type": "boolean"
-                      },
-                      "originalContractClassId": {
-                        "maxLength": 66,
-                        "minLength": 66,
-                        "pattern": "^0x[0-9a-fA-F]+$",
-                        "type": "string"
-                      },
-                      "packedBytecode": {},
-                      "privateFunctionsRoot": {
-                        "maxLength": 66,
-                        "minLength": 66,
-                        "pattern": "^0x[0-9a-fA-F]+$",
-                        "type": "string"
-                      },
-                      "publicKeys": {
-                        "properties": {
-                          "masterIncomingViewingPublicKey": {
-                            "maxLength": 130,
-                            "minLength": 130,
-                            "pattern": "^0x[0-9a-fA-F]+$",
-                            "type": "string"
-                          },
-                          "masterNullifierPublicKey": {
-                            "maxLength": 130,
-                            "minLength": 130,
-                            "pattern": "^0x[0-9a-fA-F]+$",
-                            "type": "string"
-                          },
-                          "masterOutgoingViewingPublicKey": {
-                            "maxLength": 130,
-                            "minLength": 130,
-                            "pattern": "^0x[0-9a-fA-F]+$",
-                            "type": "string"
-                          },
-                          "masterTaggingPublicKey": {
-                            "maxLength": 130,
-                            "minLength": 130,
-                            "pattern": "^0x[0-9a-fA-F]+$",
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "masterNullifierPublicKey",
-                          "masterIncomingViewingPublicKey",
-                          "masterOutgoingViewingPublicKey",
-                          "masterTaggingPublicKey"
-                        ],
-                        "type": "object"
-                      },
-                      "salt": {
-                        "maxLength": 66,
-                        "minLength": 66,
-                        "pattern": "^0x[0-9a-fA-F]+$",
-                        "type": "string"
-                      },
-                      "selectorMap": {
-                        "anyOf": [
-                          {
-                            "additionalProperties": {
-                              "type": "string"
-                            },
-                            "propertyNames": {
-                              "type": "string"
-                            },
-                            "type": "object"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "sourceCodeUrl": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "standardContractType": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "standardContractVersion": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "verifiedDeploymentArguments": {
-                        "properties": {
-                          "address": {
-                            "maxLength": 66,
-                            "minLength": 66,
-                            "pattern": "^0x[0-9a-fA-F]+$",
-                            "type": "string"
-                          },
-                          "constructorArgs": {
-                            "items": {
-                              "type": "string"
-                            },
-                            "maxItems": 4096,
-                            "type": "array"
-                          },
-                          "deployer": {
-                            "maxLength": 66,
-                            "minLength": 66,
-                            "pattern": "^0x[0-9a-fA-F]+$",
-                            "type": "string"
-                          },
-                          "id": {
-                            "format": "uuid",
-                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
-                            "type": "string"
-                          },
-                          "immutablesHash": {
-                            "maxLength": 66,
-                            "minLength": 66,
-                            "pattern": "^0x[0-9a-fA-F]+$",
-                            "type": "string"
-                          },
-                          "publicKeysString": {
-                            "type": "string"
-                          },
-                          "salt": {
-                            "maxLength": 66,
-                            "minLength": 66,
-                            "pattern": "^0x[0-9a-fA-F]+$",
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "address",
-                          "salt",
-                          "deployer",
-                          "publicKeysString",
-                          "constructorArgs"
-                        ],
-                        "type": "object"
-                      },
-                      "version": {
-                        "type": "number"
-                      }
-                    },
-                    "required": [
-                      "address",
-                      "blockHash",
-                      "version",
-                      "salt",
-                      "currentContractClassId",
-                      "originalContractClassId",
-                      "initializationHash",
-                      "immutablesHash",
-                      "deployer",
-                      "publicKeys",
-                      "contractClassId",
-                      "artifactHash",
-                      "privateFunctionsRoot",
-                      "packedBytecode",
-                      "isOrphaned"
-                    ],
-                    "type": "object"
-                  },
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful response"
-          }
-        },
-        "summary": "Get contract instances by block hash",
-        "tags": [
-          "L2",
-          "contract-instances"
-        ]
-      }
-    },
     "/l2/contract-instances/with-aztec-scan-notes": {
       "get": {
         "parameters": [
@@ -9851,7 +9851,7 @@
         ]
       }
     },
-    "/l2/rpc-nodes/:rpcNodeName": {
+    "/l2/rpc-nodes/{rpcNodeName}": {
       "get": {
         "parameters": [
           {
@@ -10821,7 +10821,7 @@
         ]
       }
     },
-    "/l2/txEffects/{hash}": {
+    "/l2/tx-effects/{hash}": {
       "get": {
         "parameters": [
           {

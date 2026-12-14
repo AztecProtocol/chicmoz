@@ -42,7 +42,7 @@ export const GET_L2_RPC_NODES = asyncHandler(async (_req, res) => {
 });
 
 export const openapi_GET_L2_RPC_NODE: OpenAPIObject["paths"] = {
-  "/l2/rpc-nodes/:rpcNodeName": {
+  "/l2/rpc-nodes/{rpcNodeName}": {
     get: {
       tags: ["L2", "rpc-nodes"],
       summary: "Get L2 rpc node by name",

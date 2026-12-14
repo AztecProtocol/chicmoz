@@ -249,7 +249,7 @@ export const GET_L2_CONTRACT_INSTANCES = asyncHandler(async (req, res) => {
 
 export const openapi_GET_L2_CONTRACT_INSTANCES_BY_BLOCK_HASH: OpenAPIObject["paths"] =
   {
-    "/l2/contract-instances/block/{blockHash}": {
+    "/l2/blocks/{blockHash}/contract-instances": {
       get: {
         tags: ["L2", "contract-instances"],
         summary: "Get contract instances by block hash",

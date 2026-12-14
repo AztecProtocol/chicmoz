@@ -1,4 +1,5 @@
 import { canonicalJson } from "@chicmoz/test-harness";
+import express from "express";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 type Spec = {
@@ -80,5 +81,38 @@ describe("OpenAPI document", () => {
   // A failed generation is logged and replaced by a non-empty placeholder.
   it("documents every response without the generation fallback", () => {
     expect(JSON.stringify(spec)).not.toContain("Schema generation failed");
+  });
+
+  it("documents only operations the API mounts", async () => {
+    const { init } = await import("../../src/svcs/http-server/routes/index.js");
+    const router = express.Router();
+    init({ router });
+    // Parameter names aside, a document's `{name}` is Express's `:name`; a
+    // `:name` in the document is a literal segment, which matches no route.
+    const fromDocument = (path: string) => path.replace(/\{[^}]+\}/g, "{}");
+    const fromExpress = (path: string) => path.replace(/:[A-Za-z0-9_]+/g, "{}");
+    const mounted = new Set(
+      router.stack.flatMap((layer) =>
+        layer.route
+          ? Object.keys(
+              (layer.route as unknown as { methods: Record<string, true> })
+                .methods,
+            ).map(
+              (method) => `${method} ${fromExpress(layer.route?.path ?? "")}`,
+            )
+          : [],
+      ),
+    );
+
+    const documented = Object.entries(spec.paths).flatMap(
+      ([path, operations]) =>
+        Object.keys(operations).map((method) => `${method} ${path}`),
+    );
+    expect(
+      documented.filter((operation) => {
+        const [method, path] = operation.split(" ");
+        return !mounted.has(`${method} ${fromDocument(path)}`);
+      }),
+    ).toEqual([]);
   });
 });
