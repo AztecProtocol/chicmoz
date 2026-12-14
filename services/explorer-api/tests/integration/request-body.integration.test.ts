@@ -22,7 +22,7 @@ const jsonOfSize = (pad: (filler: string) => unknown, bytes: number) => {
 const verifiedDeploymentArguments = {
   salt: `0x${"ab".repeat(32)}`,
   deployer: `0x${"ab".repeat(32)}`,
-  publicKeysString: "0x01",
+  publicKeysString: `0x${"00".repeat(224)}`,
   constructorArgs: [],
 };
 

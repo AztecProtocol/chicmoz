@@ -1,3 +1,4 @@
+import { Fr } from "@aztec-labs/aztec.js/fields";
 import { verifyInstanceDeploymentPayloadSchema } from "@chicmoz-pkg/contract-verification";
 import {
   NODE_ENV,
@@ -366,6 +367,32 @@ export const getContractInstancesByCurrentContractClassIdSchema =
 
 export const getVerifiedContractInstanceSchema = getContractInstanceSchema;
 
+// The seven 32-byte fields PublicKeys.fromString reads: it hex-decodes what
+// follows an optional 0x up to the first character that is not hex, and needs
+// 224 bytes, each field below the field modulus. What follows is not read, by
+// it or here. Node's decoder reads a non-ASCII character by its low byte, so it
+// takes some as hex digits; only ASCII ones pass here. Empty passes and is
+// refused, as before, with the payload.
+const PUBLIC_KEYS_FIELDS = /^(?:0x)?([0-9a-fA-F]{448})/;
+const publicKeysStringSchema = z.string().refine(
+  (value) => {
+    if (value === "") {
+      return true;
+    }
+    const fields = PUBLIC_KEYS_FIELDS.exec(value)?.[1];
+    return (
+      fields !== undefined &&
+      Array.from({ length: 7 }, (_, i) =>
+        BigInt(`0x${fields.slice(64 * i, 64 * i + 64)}`),
+      ).every((field) => field < Fr.MODULUS)
+    );
+  },
+  {
+    message:
+      "Expected seven 32-byte hex fields after an optional 0x, each below the field modulus",
+  },
+);
+
 export const postVerifiedContractInstanceSchema = z.lazy(() => {
   let overrideAztecOriginNotes = {};
   if (NODE_ENV === NodeEnv.PROD) {
@@ -384,7 +411,9 @@ export const postVerifiedContractInstanceSchema = z.lazy(() => {
           ...overrideAztecOriginNotes,
         })
         .optional(),
-      verifiedDeploymentArguments: verifyInstanceDeploymentPayloadSchema,
+      verifiedDeploymentArguments: verifyInstanceDeploymentPayloadSchema
+        .unwrap()
+        .extend({ publicKeysString: publicKeysStringSchema }),
     }),
   });
 });

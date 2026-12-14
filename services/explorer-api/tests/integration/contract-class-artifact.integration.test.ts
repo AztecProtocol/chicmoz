@@ -7,6 +7,7 @@ import {
   checkArtifactShape,
 } from "@chicmoz-pkg/contract-verification";
 import { type ContractStandard } from "@chicmoz-pkg/types";
+import { inspect } from "node:util";
 import {
   afterAll,
   afterEach,
@@ -383,6 +384,88 @@ describe("contract class artifact uploads", () => {
         [],
       );
       expect(linesAbout(spies.info)).toEqual([expect.stringContaining(info)]);
+    });
+  });
+
+  // The SDK's message for a field at or above the modulus quotes the field.
+  describe("a public keys string the SDK cannot read is refused before it is read", () => {
+    const MODULUS =
+      "30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001";
+    const ISSUES = [
+      {
+        code: "custom",
+        path: ["body", "verifiedDeploymentArguments", "publicKeysString"],
+        message:
+          "Expected seven 32-byte hex fields after an optional 0x, each below the field modulus",
+      },
+    ];
+    const atModulus = (stored: string) => `0x${MODULUS}${stored.slice(66)}`;
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it.each([
+      {
+        refusal: "a field at the field modulus",
+        replace: atModulus,
+        bodyText: MODULUS,
+        toUnusedAddress: false,
+      },
+      {
+        refusal: "text that is not hex, at full length",
+        replace: (stored: string) => `0xBODYTEXT${stored.slice(10)}`,
+        bodyText: "BODYTEXT",
+        toUnusedAddress: false,
+      },
+      // Checked before the instance is looked up.
+      {
+        refusal:
+          "a field at the field modulus, for an address with no instance",
+        replace: atModulus,
+        bodyText: MODULUS,
+        toUnusedAddress: true,
+      },
+    ])("$refusal", async ({ replace, bodyText, toUnusedAddress }) => {
+      const { logger } = await import("../../src/logger.js");
+      const artifact = rawArtifact("card_game_contract-CardGame");
+      await seedStoredArtifact(await seedClass(artifact), artifact);
+      const seeded = await seedInstance(artifact);
+      const { deploymentArguments } = seeded;
+      const address = toUnusedAddress
+        ? await unusedAddress(artifact)
+        : seeded.address;
+      const spies = {
+        error: vi.spyOn(logger, "error"),
+        warn: vi.spyOn(logger, "warn"),
+        info: vi.spyOn(logger, "info"),
+      };
+      const lines = (spy: (typeof spies)["info"]) =>
+        spy.mock.calls.map((args) => args.join(" "));
+
+      const res = await verifyDeployment(address, {
+        ...deploymentArguments,
+        publicKeysString: replace(deploymentArguments.publicKeysString),
+      });
+
+      expect([res.status, res.headers["content-type"], res.text]).toEqual([
+        400,
+        "application/json; charset=utf-8",
+        JSON.stringify({ message: "Schema validation error", errors: ISSUES }),
+      ]);
+      // Other services in this process log too; a fault line names the address.
+      expect(
+        [...lines(spies.error), ...lines(spies.warn)].filter((line) =>
+          line.includes(address),
+        ),
+      ).toEqual([]);
+      expect(lines(spies.info)).toContain(JSON.stringify(ISSUES));
+      expect(
+        inspect(
+          Object.values(spies).map((spy) => spy.mock.calls),
+          { depth: Infinity },
+        ),
+      ).not.toContain(bodyText);
     });
   });
 });

@@ -79,7 +79,7 @@ describe("request limits", () => {
           verifiedDeploymentArguments: {
             salt: `0x${"ab".repeat(32)}`,
             deployer: `0x${"ab".repeat(32)}`,
-            publicKeysString: "0x01",
+            publicKeysString: `0x${"00".repeat(224)}`,
             constructorArgs: Array<string>(count).fill("1"),
           },
         },
