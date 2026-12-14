@@ -167,9 +167,10 @@ export const CLIENT_ADDRESS: ClientAddressSource | undefined = z
  * (TIMEOUT), stops counting toward its requester's limit, and has any later
  * result dropped. It must exceed how long the compiler orchestrator can take
  * to report a result: with its defaults, up to 3 min before launch, the
- * upload URL's life of 2 × JOB_TIMEOUT_SECONDS + 60 min, 40 min of restart
- * recovery after the job stops and about 3 min to read and publish the
- * result, 116 min in all, plus waits behind other finished jobs.
+ * upload URL's life of 2 × JOB_TIMEOUT_SECONDS + 60 min, up to 10 min of
+ * unreadable status, 40 min of restart recovery after the job stops and about
+ * 3 min to read and publish the result, 126 min in all, plus waits behind
+ * other finished jobs.
  */
 export const SOURCE_VERIFICATION_DEADLINE_MINUTES = z.coerce
   .number()

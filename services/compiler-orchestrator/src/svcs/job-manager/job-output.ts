@@ -55,6 +55,7 @@ export const detectFailureStage = ({
   readerLog,
   podStatusOutput,
   platformStopped,
+  cancelledWhileWaiting,
   fallbackStage,
 }: {
   reason?: string;
@@ -63,12 +64,19 @@ export const detectFailureStage = ({
   readerLog?: string;
   podStatusOutput?: string;
   platformStopped?: boolean;
+  cancelledWhileWaiting?: boolean;
   fallbackStage?: SourceVerificationFailureStage;
 }): SourceVerificationFailureStage => {
   const jobOutput = [compileLog, readerLog].filter(Boolean).join("\n");
   const combinedOutput = [jobOutput, podStatusOutput, reason]
     .filter(Boolean)
     .join("\n");
+
+  // An earlier attempt's reason or log tells how that attempt ended, not why
+  // the job did.
+  if (cancelledWhileWaiting) {
+    return "INTERNAL";
+  }
 
   if (reason === "timeout") {
     return "TIMEOUT";
@@ -162,6 +170,16 @@ export const detectFailureStage = ({
 
   return fallbackStage ?? "INTERNAL";
 };
+
+const plural = (count: number, unit: string): string =>
+  `${count} ${unit}${count === 1 ? "" : "s"}`;
+
+/**
+ * Public output for a job cancelled after waiting `seconds` to run. It names
+ * no cause: a long wait alone does not show which one.
+ */
+export const queueCancelOutput = (seconds: number): string =>
+  `The compile job was cancelled after waiting ${seconds % 60 === 0 ? plural(seconds / 60, "minute") : plural(seconds, "second")} to run. Please try again later.`;
 
 /** A succeeded job's result, its artifact and listed sources, is over MAX_JOB_OUTPUT_BYTES. */
 export class JobOutputTooLarge extends Error {
