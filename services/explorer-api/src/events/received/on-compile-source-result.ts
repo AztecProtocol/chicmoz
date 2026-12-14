@@ -4,6 +4,7 @@ import {
   verifyArtifactPayload,
 } from "@chicmoz-pkg/contract-verification";
 import { EventHandler } from "@chicmoz-pkg/message-bus";
+import { isDatabaseConnectionError } from "@chicmoz-pkg/postgres-helper";
 import {
   CompileSourceResultEvent,
   generateL2TopicName,
@@ -203,6 +204,12 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
       `Source verification job ${jobId} completed successfully for contract class ${contractClassId}@${version}`,
     );
   } catch (outerError) {
+    // A lost database connection is rethrown, so the result is delivered again
+    // once the database answers. Any other error would fail again: the job
+    // fails as internal instead of holding up every later result.
+    if (isDatabaseConnectionError(outerError)) {
+      throw outerError;
+    }
     logger.error(
       `Unexpected error processing compile source result for job ${jobId}:`,
       outerError,
@@ -213,6 +220,9 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
         failureStage: "INTERNAL",
       });
     } catch (updateError) {
+      if (isDatabaseConnectionError(updateError)) {
+        throw updateError;
+      }
       logger.error(
         `Failed to update job ${jobId} status after error:`,
         updateError,
