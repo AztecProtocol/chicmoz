@@ -78,34 +78,31 @@ const watch = async (views: readonly (readonly unknown[])[]) => {
   };
 };
 
+const NEVER = Number.POSITIVE_INFINITY;
+
 /**
- * Mounted queries that answer `null` after their latency, logging each
- * request's start and answer in ms since `start()`. A view's `stalls`-th
- * request (the mount's is 0) never answers.
+ * Mounted queries that answer `null` after their latency, by request (the
+ * mount's is 0), logging each request's start and answer in ms since
+ * `start()`. A request whose latency is NEVER never answers.
  */
 const watchTimed = async (
-  views: [
-    readonly unknown[],
-    string,
-    number | ((call: number) => number),
-    number?,
-  ][],
+  views: [readonly unknown[], string, number | ((call: number) => number)][],
 ) => {
   const queryClient = new QueryClient();
   const events: string[] = [];
   let since = Date.now();
-  const unsubscribes = views.map(([queryKey, name, latency, stalls]) => {
+  const unsubscribes = views.map(([queryKey, name, latency]) => {
     let sent = 0;
     return new QueryObserver(queryClient, {
       queryKey,
       queryFn: async () => {
         events.push(`${Date.now() - since} ${name} sent`);
-        const call = sent++;
-        if (call === stalls) {
-          await new Promise(() => undefined);
-        }
-        const ms = typeof latency === "number" ? latency : latency(call);
-        await new Promise((resolve) => setTimeout(resolve, ms));
+        const ms = typeof latency === "number" ? latency : latency(sent++);
+        await new Promise((resolve) => {
+          if (ms !== NEVER) {
+            setTimeout(resolve, ms);
+          }
+        });
         events.push(`${Date.now() - since} ${name} answered`);
         return null;
       },
@@ -203,17 +200,17 @@ describe("createFrameHandler", () => {
 
     expect(events).toEqual([
       "250 blocks sent",
+      "250 pending list sent",
+      "270 pending list answered",
       "300 pending list sent",
       "320 pending list answered",
       "950 blocks answered",
-      "950 pending list sent",
-      "970 pending list answered",
     ]);
   });
 
-  it("starts the next block's refresh REFRESH_WAIT_MS after one whose read never answers, which sends that read again and reaches the rest", async () => {
+  it("starts the next block's refresh REFRESH_WAIT_MS after one whose read never answers, and a read that never answers holds back no other query", async () => {
     const { queryClient, events, start, stop } = await watchTimed([
-      [keys.latestTableBlocks, "blocks", 20, 1],
+      [keys.latestTableBlocks, "blocks", (call) => (call ? NEVER : 20)],
       [keys.reorgs, "reorgs", 20],
     ]);
     const onFrame = createFrameHandler(queryClient);
@@ -228,10 +225,40 @@ describe("createFrameHandler", () => {
     const next = 250 + REFRESH_WAIT_MS;
     expect(events).toEqual([
       "250 blocks sent",
+      "250 reorgs sent",
+      "270 reorgs answered",
       `${next} blocks sent`,
-      `${next + 20} blocks answered`,
-      `${next + 20} reorgs sent`,
-      `${next + 40} reorgs answered`,
+      `${next} reorgs sent`,
+      `${next + 20} reorgs answered`,
+    ]);
+  });
+
+  it("keeps a refresh that outlasted its wait, and settles once the next one sends its read again, from starting a third beside the next", async () => {
+    const { queryClient, events, start, stop } = await watchTimed([
+      [
+        keys.latestTableBlocks,
+        "blocks",
+        (call) => [20, NEVER, 2_000][call] ?? 20,
+      ],
+    ]);
+    const onFrame = createFrameHandler(queryClient);
+
+    start();
+    onFrame(JSON.stringify({ block: {} }));
+    await vi.advanceTimersByTimeAsync(1_000);
+    onFrame(JSON.stringify({ block: {} }));
+    await vi.advanceTimersByTimeAsync(REFRESH_WAIT_MS);
+    onFrame(JSON.stringify({ block: {} }));
+    await vi.advanceTimersByTimeAsync(3_000);
+    stop();
+
+    const next = 250 + REFRESH_WAIT_MS;
+    expect(events).toEqual([
+      "250 blocks sent",
+      `${next} blocks sent`,
+      `${next + 2_000} blocks answered`,
+      `${next + 2_000} blocks sent`,
+      `${next + 2_020} blocks answered`,
     ]);
   });
 
@@ -260,7 +287,7 @@ describe("createFrameHandler", () => {
 
   it("leaves a tx's pending and dropped rows to the next refresh while its effect read is still out", async () => {
     const { queryClient, events, start, stop } = await watchTimed([
-      [keys.txEffectByHash(TX), "effect", 20, 1],
+      [keys.txEffectByHash(TX), "effect", (call) => (call === 1 ? NEVER : 20)],
       [keys.pendingTxsByHash(TX), "pending", 20],
       [keys.droppedTxByHash(TX), "dropped", 20],
     ]);
@@ -288,7 +315,11 @@ describe("createFrameHandler", () => {
   it("leaves a tx's dropped row to the next refresh while its pending read is still out", async () => {
     const { queryClient, events, start, stop } = await watchTimed([
       [keys.txEffectByHash(TX), "effect", 20],
-      [keys.pendingTxsByHash(TX), "pending", 20, 1],
+      [
+        keys.pendingTxsByHash(TX),
+        "pending",
+        (call) => (call === 1 ? NEVER : 20),
+      ],
       [keys.droppedTxByHash(TX), "dropped", 20],
     ]);
     const onFrame = createFrameHandler(queryClient);

@@ -24,12 +24,19 @@ const CHAIN_QUERIES = [
   prefixOf(queryKeyGenerator.epoch("")),
   prefixOf(queryKeyGenerator.epochs(undefined, 0)),
   prefixOf(queryKeyGenerator.txEffectsByBlockHeight(undefined)),
-  prefixOf(queryKeyGenerator.txEffectByHash("")),
-  prefixOf(queryKeyGenerator.pendingTxsByHash("")),
-  prefixOf(queryKeyGenerator.droppedTxByHash("")),
   prefixOf(queryKeyGenerator.contractInstance("")),
   prefixOf(queryKeyGenerator.deployedContractInstances("")),
   queryKeyGenerator.latestContractInstances,
+];
+
+// Also refreshed on a block or tips frame, one after the other: a tx's effect
+// before its pending row (and the pending list) and that before its dropped
+// row, so a tx that is mined or resubmitted never shows as not found between
+// them.
+const TX_LOOKUPS = [
+  prefixOf(queryKeyGenerator.txEffectByHash("")),
+  prefixOf(queryKeyGenerator.pendingTxsByHash("")),
+  prefixOf(queryKeyGenerator.droppedTxByHash("")),
 ];
 
 /** What a frame, or a burst of frames, asks to refresh. */
@@ -67,46 +74,56 @@ export const readFrame = (raw: string): FrameUpdates | undefined => {
 };
 
 /**
- * Marks stale every query the updates name and refetches the active ones, one
- * key after the other in the order listed, each query once. The order matters:
- * a tx's effect is refetched before its pending row and that before its
- * dropped row, so a tx that is mined or resubmitted never shows as not found
- * between them. Stops before its next key once `current` answers false.
+ * Marks stale every query the updates name and refetches the active ones, each
+ * query once: the tx lookups one key after the other (see TX_LOOKUPS), every
+ * other query at once beside them, so a read that never answers holds back
+ * only the lookups after it. The tx lookups stop before their next key once
+ * `current` answers false.
  */
 export const refreshFor = async (
   queryClient: QueryClient,
   { chain, txs, stats }: FrameUpdates,
   current: () => boolean = () => true,
 ): Promise<void> => {
-  const keys: QueryKey[] = [
-    ...(chain ? CHAIN_QUERIES : []),
-    ...(txs
-      ? [queryKeyGenerator.latestTableTxEffects, queryKeyGenerator.pendingTxs]
-      : []),
-    ...(stats ? [[statsKey]] : []),
-  ];
   const refreshed = new Set<Query>();
-  for (const queryKey of keys) {
-    if (!current()) {
-      return;
-    }
+  const take = (queryKey: QueryKey) => {
     const queries = queryClient
       .getQueryCache()
       .findAll({ queryKey })
       .filter((query) => !refreshed.has(query));
     queries.forEach((query) => refreshed.add(query));
+    return queries;
+  };
+  const refetch = async (queries: Query[]) => {
     if (queries.length > 0) {
       await queryClient.invalidateQueries({
         predicate: (query) => queries.includes(query),
       });
     }
-  }
+  };
+  const lookups = (chain ? TX_LOOKUPS : []).map(take);
+  const inOrder = async () => {
+    for (const queries of lookups) {
+      if (!current()) {
+        return;
+      }
+      await refetch(queries);
+    }
+  };
+  const others = [
+    ...(chain ? CHAIN_QUERIES : []),
+    ...(txs
+      ? [queryKeyGenerator.latestTableTxEffects, queryKeyGenerator.pendingTxs]
+      : []),
+    ...(stats ? [[statsKey]] : []),
+  ].flatMap(take);
+  await Promise.all([refetch(others), inOrder()]);
 };
 
 /**
  * How long a kind's next refresh waits for the one running. Past it, the
- * next starts and the running one stops before its next key: a read that
- * never answers (a stalled connection; the client sets no timeout) would
+ * next starts and the running one stops before its next tx lookup: a read
+ * that never answers (a stalled connection; the client sets no timeout) would
  * otherwise hold every later refresh of its kind, and the next refresh sends
  * it again. A slow read with no newer refresh waiting is still waited for.
  */
@@ -124,7 +141,7 @@ type Lane = {
   waiting: boolean;
   due: boolean;
   running: boolean;
-  /** The latest refresh started; an older one stops before its next key. */
+  /** The latest refresh started; an older one stops before its next tx lookup. */
   pass: number;
 };
 
