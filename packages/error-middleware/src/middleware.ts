@@ -19,11 +19,45 @@ const issuesToJson = (issues: ZodError["issues"]): string =>
 const isError = (value: unknown): value is Error =>
   value instanceof Error || types.isNativeError(value);
 
-// The `type` and `status` body-parser sets on the http-errors it raises.
-const isBodyParserError = (err: unknown, type: string, status: number) =>
-  isError(err) &&
-  (err as { type?: unknown }).type === type &&
-  (err as { status?: unknown }).status === status;
+// The refusals body-parser and raw-body raise, by the `type` and status they
+// set on the error. The messages are fixed: theirs can quote the body or a
+// request header.
+const BODY_PARSER_REFUSALS = new Map([
+  [
+    "entity.parse.failed",
+    { status: 400, message: "Request body could not be parsed" },
+  ],
+  [
+    "charset.unsupported",
+    { status: 415, message: "Unsupported request body charset" },
+  ],
+  [
+    "encoding.unsupported",
+    { status: 415, message: "Unsupported request body content encoding" },
+  ],
+  [
+    "querystring.parse.rangeError",
+    { status: 400, message: "Request body is nested too deeply" },
+  ],
+  [
+    "request.size.invalid",
+    { status: 400, message: "Request body could not be read" },
+  ],
+  [
+    "request.aborted",
+    { status: 400, message: "Request body could not be read" },
+  ],
+]);
+
+const bodyParserRefusal = (err: unknown) => {
+  if (!isError(err)) {
+    return undefined;
+  }
+  const { type, status } = err as { type?: unknown; status?: unknown };
+  const refusal =
+    typeof type === "string" ? BODY_PARSER_REFUSALS.get(type) : undefined;
+  return refusal?.status === status ? refusal : undefined;
+};
 
 const toErrorResponse = (err: unknown): ErrorResponse => {
   if ((err as Error).name === "PayloadTooLargeError") {
@@ -32,18 +66,9 @@ const toErrorResponse = (err: unknown): ErrorResponse => {
       json: { name: (err as Error).name, message: (err as Error).message },
     };
   }
-  // Fixed messages: the parser's own message quotes the start of the body.
-  if (isBodyParserError(err, "entity.parse.failed", 400)) {
-    return {
-      status: 400,
-      json: { message: "Request body could not be parsed" },
-    };
-  }
-  if (isBodyParserError(err, "charset.unsupported", 415)) {
-    return {
-      status: 415,
-      json: { message: "Unsupported request body charset" },
-    };
+  const refusal = bodyParserRefusal(err);
+  if (refusal) {
+    return { status: refusal.status, json: { message: refusal.message } };
   }
   // Express raises a URIError with status 400 when a path parameter cannot be
   // decoded; the one decodeURIComponent throws has no status and stays a 500.

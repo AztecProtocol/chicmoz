@@ -13,7 +13,7 @@ Currently there is no sign-up process for an API key. There will however be rate
 
 This is also subject to change, and the latest updates on this will always be available here.
 
-A JSON body (\`Content-Type: application/json\`) that is not a valid JSON object or array, or a path parameter that is not valid percent-encoded UTF-8, answers 400 with a \`message\`. A body in an unsupported charset, of a media type the route parses, answers 415 with a \`message\`. A parameter that fails schema validation, such as a negative block height, answers 400 with \`{"message": "Schema validation error", "errors": [...]}\`; a bigint bound in an issue is given as a decimal string.
+A JSON body (\`Content-Type: application/json\`) that is not a valid JSON object or array, or a path parameter that is not valid percent-encoded UTF-8, answers 400 with a \`message\`. A body of a media type the route parses, in an unsupported charset or with a \`Content-Encoding\` other than \`gzip\`, \`deflate\` or \`identity\`, answers 415 with a \`message\`. A form body (\`application/x-www-form-urlencoded\`) nested more than 32 levels deep answers 400 with a \`message\`. A parameter that fails schema validation, such as a negative block height, answers 400 with \`{"message": "Schema validation error", "errors": [...]}\`; a bigint bound in an issue is given as a decimal string.
 
 Experimental SDK can be found here: [aztec-scan-sdk](https://github.com/aztec-scan/aztec-scan-sdk)`,
     contact: {
