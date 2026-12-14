@@ -13,7 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { droppedTxByHashQuery } from "./dropped-tx";
 import { pendingTxByHashQuery } from "./tx";
 import { txEffectByHashQuery } from "./tx-effect";
-import { type ReadAnswer, nextRead, queryKeyGenerator } from "./utils";
+import { type ReadAnswer, latestRead, queryKeyGenerator } from "./utils";
 
 /**
  * How long the page waits for a tx's effect alone before asking for its
@@ -70,7 +70,7 @@ export type TxAnswers = {
 export type Shown = { view: TxView; status?: TxStatus; foundBy?: number };
 
 /** A shown row that went, kept until the other lookups answer reads after `since`. */
-export type Hold = { since: number; reread: Set<Lookup> };
+export type Hold = { since: number };
 
 /** The lookup whose row a found status rests on. */
 const ROW_OF = {
@@ -78,6 +78,11 @@ const ROW_OF = {
   dropped: "dropped",
   pending: "pending",
 } as const satisfies Record<Exclude<TxStatus, "orphaned">, Lookup>;
+
+const sameShown = (a: Shown, b: Shown): boolean =>
+  a.status === b.status &&
+  a.foundBy === b.foundBy &&
+  LOOKUPS.every((lookup) => a.view[lookup] === b.view[lookup]);
 
 /**
  * What the page shows next. Answers land one by one, so when the row behind
@@ -87,14 +92,17 @@ const ROW_OF = {
  * no read supports. The shown row stays until another row is found by a read
  * after the one that found it, or every other lookup has answered a read
  * started after the row went; `waiting` names the lookups still owed one.
- * Nothing is shown until enough has answered to say what the tx is.
+ * Nothing is shown until enough has answered to say what the tx is; once
+ * `settled`, a pending row needs no answer from the dropped lookup. Pure: an
+ * unchanged `shown` or `hold` comes back as the same object.
  */
 export const nextShown = (
   shown: Shown | undefined,
   hold: Hold | undefined,
   answers: TxAnswers,
   rowsOn: boolean,
-  takeRead: () => number = nextRead,
+  settled = false,
+  readsSoFar: () => number = latestRead,
 ): { shown?: Shown; hold?: Hold; waiting: Lookup[] } => {
   const effect = answers.effect?.value;
   const onChain = !!effect && !effect.isOrphaned;
@@ -114,6 +122,7 @@ export const nextShown = (
     status,
     foundBy: found && answers[ROW_OF[found]]?.read,
   };
+  const next = shown && sameShown(latest, shown) ? shown : latest;
   const before =
     shown?.status && shown.status !== "orphaned" ? shown.status : undefined;
   const gone =
@@ -124,9 +133,9 @@ export const nextShown = (
       shown.foundBy !== undefined &&
       latest.foundBy > shown.foundBy
     ) {
-      return { shown: latest, waiting: [] };
+      return { shown: next, waiting: [] };
     }
-    const since = hold?.since ?? takeRead();
+    const since = hold?.since ?? readsSoFar();
     const waiting = LOOKUPS.filter(
       (lookup) =>
         lookup !== ROW_OF[before] &&
@@ -134,30 +143,31 @@ export const nextShown = (
         !((answers[lookup]?.read ?? 0) > since),
     );
     return waiting.length === 0
-      ? { shown: latest, waiting }
-      : {
-          shown,
-          hold: { since, reread: hold?.reread ?? new Set() },
-          waiting,
-        };
+      ? { shown: next, waiting }
+      : { shown, hold: hold ?? { since }, waiting };
   }
   // A pending row waits for the dropped lookup, which can outrank it.
   const known =
     found === "mined" ||
     found === "dropped" ||
-    (found === "pending" && view.dropped !== undefined) ||
+    (found === "pending" && (view.dropped !== undefined || settled)) ||
     (view.effect !== undefined &&
       view.pending !== undefined &&
       view.dropped !== undefined);
-  return { shown: known ? latest : shown, waiting: [] };
+  return { shown: known ? next : shown, waiting: [] };
 };
 
-/** The answer this visit can use: a cached not-found counts once read again. */
+/**
+ * The answer this visit can use. A not-found counts only while the lookup's
+ * latest read gave it: a cached one waits for this visit's read, and one
+ * whose next read failed is no answer.
+ */
 const answerOf = <T>(
   query: UseQueryResult<ReadAnswer<T | null>>,
 ): ReadAnswer<T | null> | undefined =>
   query.data === undefined ||
-  (query.data.value === null && query.isFetching && !query.isFetchedAfterMount)
+  (query.data.value === null &&
+    (query.isError || (query.isFetching && !query.isFetchedAfterMount)))
     ? undefined
     : query.data;
 
@@ -172,6 +182,9 @@ export type TxLookups = TxView & {
   retry: () => void;
 };
 
+/** One visit of a hash; coming back to an earlier hash is a new visit. */
+type Visit = { hash: string };
+
 /**
  * The tx page's lookups. The effect is asked first: a mined tx (most pages)
  * needs nothing else, and the API holds no pending or dropped row for it.
@@ -181,6 +194,12 @@ export type TxLookups = TxView & {
  */
 export const useTxLookups = (hash: string): TxLookups => {
   const queryClient = useQueryClient();
+  // Waits, retries and the shown status belong to a visit. A render for a
+  // new hash starts one; React renders again at once, before committing.
+  const [visit, setVisit] = useState<Visit>({ hash });
+  if (visit.hash !== hash) {
+    setVisit({ hash });
+  }
   const keyOf: Record<Lookup, QueryKey> = {
     effect: queryKeyGenerator.txEffectByHash(hash),
     pending: queryKeyGenerator.pendingTxsByHash(hash),
@@ -195,20 +214,27 @@ export const useTxLookups = (hash: string): TxLookups => {
   const effectAnswer = answerOf(effectQuery);
   const onChain = !!effectAnswer?.value && !effectAnswer.value.isOrphaned;
 
-  const [effectLate, setEffectLate] = useState<string>();
+  const [effectLate, setEffectLate] = useState<Visit>();
   useEffect(() => {
-    const timer = setTimeout(() => setEffectLate(hash), EFFECT_WAIT_MS);
+    const timer = setTimeout(() => setEffectLate(visit), EFFECT_WAIT_MS);
     return () => clearTimeout(timer);
-  }, [hash]);
+  }, [visit]);
   // Each retry is a new attempt, with its own wait.
-  const [retried, setRetried] = useState({ hash, count: 0 });
-  const retries = retried.hash === hash ? retried.count : 0;
-  const attempt = `${retries}:${hash}`;
-  const [statusLate, setStatusLate] = useState<string>();
+  const [retried, setRetried] = useState<{ visit: Visit; count: number }>();
+  const retries = retried?.visit === visit ? retried.count : 0;
+  const [statusLate, setStatusLate] = useState<{
+    visit: Visit;
+    retries: number;
+  }>();
   useEffect(() => {
-    const timer = setTimeout(() => setStatusLate(attempt), STATUS_WAIT_MS);
+    const timer = setTimeout(
+      () => setStatusLate({ visit, retries }),
+      STATUS_WAIT_MS,
+    );
     return () => clearTimeout(timer);
-  }, [attempt]);
+  }, [visit, retries]);
+  const waitedOut =
+    statusLate?.visit === visit && statusLate.retries === retries;
 
   const rowsOn =
     !!hash &&
@@ -216,7 +242,7 @@ export const useTxLookups = (hash: string): TxLookups => {
       ? !onChain
       : effectQuery.isError ||
         effectQuery.failureCount > 0 ||
-        effectLate === hash);
+        effectLate === visit);
   const pendingQuery = useQuery({
     ...pendingTxByHashQuery(hash),
     enabled: rowsOn,
@@ -235,39 +261,63 @@ export const useTxLookups = (hash: string): TxLookups => {
     pending: answerOf(pendingQuery),
     dropped: answerOf(droppedQuery),
   };
+  const fetching = LOOKUPS.some(
+    (lookup) => queries[lookup].isFetching && (lookup === "effect" || rowsOn),
+  );
+  const brokeWithNoAnswer = LOOKUPS.some(
+    (lookup) =>
+      queries[lookup].isError &&
+      answers[lookup] === undefined &&
+      (lookup === "effect" || rowsOn),
+  );
+  const droppedBroke =
+    rowsOn &&
+    droppedQuery.isError &&
+    !droppedQuery.isFetching &&
+    answers.dropped === undefined;
 
-  const state = useRef<{ hash: string; shown?: Shown; hold?: Hold }>({
-    hash,
-  });
-  if (state.current.hash !== hash) {
-    state.current = { hash };
-  }
+  // Computed in render from what the visit last committed, and committed
+  // after, so a render React discards changes nothing.
+  const [committed, setCommitted] = useState<{
+    visit: Visit;
+    shown?: Shown;
+    hold?: Hold;
+  }>();
+  const last = committed?.visit === visit ? committed : undefined;
   const next = nextShown(
-    state.current.shown,
-    state.current.hold,
+    last?.shown,
+    last?.hold,
     answers,
     rowsOn,
+    waitedOut || droppedBroke,
   );
-  state.current.shown = next.shown;
-  state.current.hold = next.hold;
-
-  // A held lookup that last answered before the row went, and is not
-  // reading now, is read once more; later reads come from the refresh.
   useEffect(() => {
-    const hold = state.current.hold;
-    for (const lookup of next.waiting) {
-      const query = queries[lookup];
+    if (next.shown !== last?.shown || next.hold !== last?.hold) {
+      setCommitted({ visit, shown: next.shown, hold: next.hold });
+    }
+  }, [next.shown, next.hold, last?.shown, last?.hold, visit]);
+
+  // A held lookup that last answered before the row went, or never did, and
+  // is not reading now, is read once more; later reads come from the refresh.
+  const rereads = useRef(new WeakMap<Hold, Set<Lookup>>());
+  useEffect(() => {
+    const { hold, waiting } = next;
+    if (!hold) {
+      return;
+    }
+    const done = rereads.current.get(hold) ?? new Set<Lookup>();
+    rereads.current.set(hold, done);
+    for (const lookup of waiting) {
+      const queryKey = keyOf[lookup];
       if (
-        !hold ||
-        hold.reread.has(lookup) ||
-        query.isFetching ||
-        answers[lookup] === undefined
+        done.has(lookup) ||
+        queryClient.isFetching({ queryKey, exact: true }) > 0
       ) {
         continue;
       }
-      hold.reread.add(lookup);
+      done.add(lookup);
       void queryClient.refetchQueries(
-        { queryKey: keyOf[lookup], exact: true },
+        { queryKey, exact: true },
         { cancelRefetch: false },
       );
     }
@@ -293,34 +343,30 @@ export const useTxLookups = (hash: string): TxLookups => {
   const pendingRead = answers.pending?.read;
   const pendingFound =
     answers.pending && rowsOn ? answers.pending.value !== null : undefined;
-  const lastPending = useRef<{ hash: string; found?: boolean }>({ hash });
+  const lastPending = useRef<{ visit?: Visit; found?: boolean }>({});
   useEffect(() => {
     const was =
-      lastPending.current.hash === hash ? lastPending.current.found : undefined;
-    lastPending.current = { hash, found: pendingFound };
+      lastPending.current.visit === visit
+        ? lastPending.current.found
+        : undefined;
+    lastPending.current = { visit, found: pendingFound };
     if (was === false && pendingFound === true && shownStatus === "dropped") {
       void queryClient.refetchQueries(
         { queryKey: queryKeyGenerator.droppedTxByHash(hash), exact: true },
         { cancelRefetch: false },
       );
     }
-  }, [pendingRead, pendingFound, shownStatus, hash, queryClient]);
+  }, [pendingRead, pendingFound, shownStatus, visit, hash, queryClient]);
 
-  const fetching = LOOKUPS.some(
-    (lookup) => queries[lookup].isFetching && (lookup === "effect" || rowsOn),
-  );
-  const brokeWithNoAnswer = LOOKUPS.some(
-    (lookup) =>
-      queries[lookup].isError &&
-      answers[lookup] === undefined &&
-      (lookup === "effect" || rowsOn),
-  );
-  const failed =
-    !next.shown && (statusLate === attempt || (brokeWithNoAnswer && !fetching));
+  const failed = !next.shown && (waitedOut || (brokeWithNoAnswer && !fetching));
   const retrying = !next.shown && !failed && retries > 0;
   const retry = () => {
-    setRetried({ hash, count: retries + 1 });
+    setRetried({ visit, count: retries + 1 });
     for (const queryKey of Object.values(keyOf)) {
+      if (queryClient.isFetching({ queryKey, exact: true }) === 0) {
+        void queryClient.refetchQueries({ queryKey, exact: true });
+        continue;
+      }
       // A first read that never answered has no data, so a refetch would
       // join it rather than send a new one.
       void queryClient

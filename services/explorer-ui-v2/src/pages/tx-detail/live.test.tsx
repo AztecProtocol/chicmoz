@@ -1,5 +1,5 @@
 import { AxiosError, type AxiosAdapter, type AxiosResponse } from "axios";
-import { type ReactNode, act } from "react";
+import { type ReactNode, act, startTransition } from "react";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { FakeDocument, click, findAll } from "~/test-support/fake-dom";
 
@@ -9,17 +9,27 @@ import { FakeDocument, click, findAll } from "~/test-support/fake-dom";
 // in flight.
 
 const TX = vi.hoisted(() => `0x${"cd".repeat(32)}`);
+/** The hash in the URL, and a promise the page's header suspends on. */
+const route = vi.hoisted(() => ({
+  hash: "",
+  suspend: undefined as Promise<never> | undefined,
+}));
 // react-dom reads `window`; react-query decides at import whether it runs on
 // a server, where it never polls.
 vi.stubGlobal("window", { event: undefined, HTMLIFrameElement: class {} });
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => children,
-  useParams: () => ({ hash: TX }),
+  useParams: () => ({ hash: route.hash }),
 }));
 vi.mock("~/components/layout", () => ({
   Shell: ({ children }: { children: ReactNode }) => children,
-  ConsoleHead: () => null,
+  ConsoleHead: () => {
+    if (route.suspend) {
+      throw route.suspend;
+    }
+    return null;
+  },
 }));
 vi.mock("~/hooks/api", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -74,8 +84,9 @@ const DROPPED = (dropReason: string) => ({
   dropReason,
 });
 
+const OTHER_HASH = `0x${"99".repeat(32)}`;
 /** A `txs` frame about another tx. */
-const OTHER_TX = { txs: [{ ...PENDING, txHash: `0x${"99".repeat(32)}` }] };
+const OTHER_TX = { txs: [{ ...PENDING, txHash: OTHER_HASH }] };
 
 type Lookup = "effect" | "pending" | "dropped";
 /** A lookup the API fails with a 503. */
@@ -96,55 +107,64 @@ const EFFECT_SLOWEST = { effect: 40, pending: 5, dropped: 5 };
 
 const mountPage = (rows: Rows, latency = EVEN) => {
   let held = rows;
+  route.hash = TX;
+  route.suspend = undefined;
   const sent = { effect: 0, pending: 0, dropped: 0 };
   client.defaults.adapter = ((config) => {
-    const lookup = LOOKUP_OF[config.url ?? ""];
-    sent[lookup] += 1;
-    const row = held[lookup];
+    // Another tx's lookups find nothing.
+    const lookup: Lookup | undefined = LOOKUP_OF[config.url ?? ""];
+    if (lookup) {
+      sent[lookup] += 1;
+    }
+    const row = lookup && held[lookup];
     if (row === STALL) {
       return new Promise<never>(() => undefined);
     }
     return new Promise((resolve, reject) =>
-      setTimeout(() => {
-        const status = row === DOWN ? 503 : row === undefined ? 404 : 200;
-        const response: AxiosResponse = {
-          data: status === 200 ? row : "failed",
-          status,
-          statusText: "",
-          headers: {},
-          config,
-        };
-        if (status === 200) {
-          resolve(response);
-        } else {
-          reject(
-            new AxiosError(
-              `Request failed with status code ${status}`,
-              status === 404
-                ? AxiosError.ERR_BAD_REQUEST
-                : AxiosError.ERR_BAD_RESPONSE,
-              config,
-              {},
-              response,
-            ),
-          );
-        }
-      }, latency[lookup]),
+      setTimeout(
+        () => {
+          const status = row === DOWN ? 503 : row === undefined ? 404 : 200;
+          const response: AxiosResponse = {
+            data: status === 200 ? row : "failed",
+            status,
+            statusText: "",
+            headers: {},
+            config,
+          };
+          if (status === 200) {
+            resolve(response);
+          } else {
+            reject(
+              new AxiosError(
+                `Request failed with status code ${status}`,
+                status === 404
+                  ? AxiosError.ERR_BAD_REQUEST
+                  : AxiosError.ERR_BAD_RESPONSE,
+                config,
+                {},
+                response,
+              ),
+            );
+          }
+        },
+        latency[lookup ?? "effect"],
+      ),
     );
   }) as AxiosAdapter;
   const queryClient = createQueryClient();
   const onFrame = createFrameHandler(queryClient);
   const container = new FakeDocument().createElement("div");
   let root: ReturnType<typeof createRoot> | undefined;
+  const tree = () => (
+    <QueryClientProvider client={queryClient}>
+      <TxDetailPage />
+    </QueryClientProvider>
+  );
   const visit = () => {
     const next = createRoot(container as unknown as Element);
     root = next;
     act(() => {
-      next.render(
-        <QueryClientProvider client={queryClient}>
-          <TxDetailPage />
-        </QueryClientProvider>,
-      );
+      next.render(tree());
     });
   };
   visit();
@@ -222,6 +242,26 @@ const mountPage = (rows: Rows, latency = EVEN) => {
         }
       }
       return seen;
+    },
+    /** Shows another hash in the same page, as a link or going back does. */
+    goTo: (hash: string) => {
+      route.hash = hash;
+      act(() => {
+        root?.render(tree());
+      });
+    },
+    /** Starts showing `hash` in a transition that suspends, so React never commits it. */
+    abandonedGoTo: (hash: string) => {
+      const shownHash = route.hash;
+      route.hash = hash;
+      route.suspend = new Promise<never>(() => undefined);
+      act(() => {
+        startTransition(() => {
+          root?.render(tree());
+        });
+      });
+      route.hash = shownHash;
+      route.suspend = undefined;
     },
     sent: () => sent.effect + sent.pending + sent.dropped,
     sentTo: () => ({ ...sent }),
@@ -345,22 +385,25 @@ describe("the tx page, live", () => {
     expect(seen).toEqual(["mined", "pending"]);
   });
 
-  it("keeps the drop of a tx orphaned while the visitor was away while the effect cannot be read, and shows it once the effect reads orphaned", async () => {
+  it("shows a mined tx that a reorg orphaned while the visitor was away as mined, reading no row, while its effect cannot be read, and as dropped once the effect reads orphaned", async () => {
     const page = mountPage({ effect: EFFECT(false) });
     await page.advance(1_000);
 
     page.hold({ effect: DOWN, dropped: DROPPED("orphaned") });
     page.revisit();
+    const before = page.sentTo().dropped;
     await page.block();
     // The effect fails, is retried a second later, and fails again.
     const failing = await page.watch(3_000);
+    const dropReads = page.sentTo().dropped - before;
     page.hold({ effect: EFFECT(true), dropped: DROPPED("orphaned") });
     await page.block();
     const seen = await page.watch(1_000);
     page.unmount();
 
-    expect({ failing, seen }).toEqual({
+    expect({ failing, dropReads, seen }).toEqual({
       failing: ["mined"],
+      dropReads: 0,
       seen: ["mined", "dropped"],
     });
   });
@@ -501,10 +544,42 @@ describe("the tx page, live", () => {
     expect(seen).toEqual(["dropped", "pending"]);
   });
 
+  it("shows a pending tx as mined when its pending row goes after every read of its effect failed", async () => {
+    const page = mountPage({ effect: DOWN, pending: PENDING });
+    await page.advance(3_000);
+
+    page.hold({ effect: EFFECT(false) });
+    page.frame(OTHER_TX);
+    const seen = await page.watch(1_000);
+    page.unmount();
+
+    expect(seen).toEqual(["pending", "mined"]);
+  });
+
+  it("keeps a held status when React abandons a render of the page for another tx", async () => {
+    const page = mountPage({ pending: PENDING });
+    await page.advance(1_000);
+    // The pending row goes while every effect read stalls: pending is held.
+    page.hold({ effect: STALL });
+    page.frame(OTHER_TX);
+    await page.advance(1_000);
+    const held = page.shown();
+
+    page.abandonedGoTo(OTHER_HASH);
+    page.goTo(TX);
+    await page.advance(100);
+    const back = page.shown();
+    page.unmount();
+
+    expect({ held, back }).toEqual({ held: "pending", back: "pending" });
+  });
+
   it("reads no drop again for txs frames about other txs while a drop is shown over the pending row the API still serves", async () => {
     const page = mountPage({ pending: PENDING, dropped: DROPPED("expired") });
     await page.advance(1_000);
     const before = page.sentTo().dropped;
+
+    const pendingBefore = page.sentTo().pending;
 
     for (let frame = 0; frame < 3; frame++) {
       page.frame(OTHER_TX);
@@ -512,9 +587,14 @@ describe("the tx page, live", () => {
     }
     const shown = page.shown();
     const dropReads = page.sentTo().dropped - before;
+    const pendingReads = page.sentTo().pending - pendingBefore;
     page.unmount();
 
-    expect({ shown, dropReads }).toEqual({ shown: "dropped", dropReads: 0 });
+    expect({ shown, dropReads, pendingReads }).toEqual({
+      shown: "dropped",
+      dropReads: 0,
+      pendingReads: 3,
+    });
   });
 });
 
@@ -569,22 +649,11 @@ describe("the tx page's first load", () => {
   );
 
   it.each([
-    [
-      "never answers",
-      STALL,
-      ["0 loading", "10000 couldn't load"],
-      ["retrying", "not found"],
-    ],
-    [
-      "fails",
-      DOWN,
-      ["0 loading", "1050 couldn't load"],
-      // Until the retry's reads start, the page shows what it showed.
-      ["couldn't load", "retrying", "not found"],
-    ],
+    ["never answers", STALL, ["0 loading", "10000 couldn't load"]],
+    ["fails", DOWN, ["0 loading", "1050 couldn't load"]],
   ])(
-    "offers a retry, not an endless loading line, when nothing is found and the first effect read %s; the retry reads it again",
-    async (_, effect, expected, expectedRetry) => {
+    "offers a retry, not an endless loading line, when nothing is found and the first effect read %s; the retry shows at once that it is retrying, and reads it again",
+    async (_, effect, expected) => {
       const page = mountPage({ effect });
       const seen = await page.timeline(11_000, 10);
       const before = page.sentTo().effect;
@@ -596,11 +665,59 @@ describe("the tx page's first load", () => {
 
       expect({ seen, retried, reads }).toEqual({
         seen: expected,
-        retried: expectedRetry,
+        retried: ["retrying", "not found"],
         reads: 1,
       });
     },
   );
+
+  it.each([
+    ["never answers", STALL, ["0 loading", "10000 pending"]],
+    ["fails", DOWN, ["0 loading", "1080 pending"]],
+  ])(
+    "shows a pending tx as pending, not as couldn't load, when its dropped read %s",
+    async (_, dropped, expected) => {
+      const page = mountPage({ pending: PENDING, dropped });
+      const seen = await page.timeline(11_000, 10);
+      page.unmount();
+
+      expect(seen).toEqual(expected);
+    },
+  );
+
+  it("offers a retry, not 'tx not found', when the visitor comes back to a hash nothing was found for and every read fails", async () => {
+    const page = mountPage({});
+    await page.advance(1_000);
+    const first = page.shown();
+
+    page.hold({ effect: DOWN, pending: DOWN, dropped: DOWN });
+    page.revisit();
+    const back = await page.watch(3_000);
+    page.unmount();
+
+    expect({ first, back }).toEqual({
+      first: "not found",
+      back: ["loading", "couldn't load"],
+    });
+  });
+
+  it("starts a new wait when the visitor comes back to a tx the page could not load", async () => {
+    const page = mountPage({ effect: DOWN });
+    await page.advance(11_000);
+    const left = page.shown();
+
+    page.goTo(OTHER_HASH);
+    await page.advance(1_000);
+    page.hold({ effect: EFFECT(false) });
+    page.goTo(TX);
+    const back = await page.watch(1_000);
+    page.unmount();
+
+    expect({ left, back }).toEqual({
+      left: "couldn't load",
+      back: ["loading", "mined"],
+    });
+  });
 
   it("shows a tx mined between its first two reads as not found until the next block's refresh, with no reload", async () => {
     const page = mountPage({});

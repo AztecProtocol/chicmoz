@@ -29,6 +29,8 @@ export type ReadAnswer<T> = { value: T; read: number };
 let lastRead = 0;
 /** A read number larger than every one taken before it. */
 export const nextRead = (): number => ++lastRead;
+/** The latest read number taken; every read taken later is larger. */
+export const latestRead = (): number => lastRead;
 
 /** Runs `lookup`, numbering its answer with a read taken as it starts. */
 export const readAnswer = async <T>(
