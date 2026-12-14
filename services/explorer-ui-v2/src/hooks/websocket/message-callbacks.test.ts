@@ -84,7 +84,12 @@ const watch = async (views: readonly (readonly unknown[])[]) => {
  * request (the mount's is 0) never answers.
  */
 const watchTimed = async (
-  views: [readonly unknown[], string, number, number?][],
+  views: [
+    readonly unknown[],
+    string,
+    number | ((call: number) => number),
+    number?,
+  ][],
 ) => {
   const queryClient = new QueryClient();
   const events: string[] = [];
@@ -95,10 +100,12 @@ const watchTimed = async (
       queryKey,
       queryFn: async () => {
         events.push(`${Date.now() - since} ${name} sent`);
-        if (sent++ === stalls) {
+        const call = sent++;
+        if (call === stalls) {
           await new Promise(() => undefined);
         }
-        await new Promise((resolve) => setTimeout(resolve, latency));
+        const ms = typeof latency === "number" ? latency : latency(call);
+        await new Promise((resolve) => setTimeout(resolve, ms));
         events.push(`${Date.now() - since} ${name} answered`);
         return null;
       },
@@ -204,7 +211,7 @@ describe("createFrameHandler", () => {
     ]);
   });
 
-  it("waits at most REFRESH_WAIT_MS for a read that never answers, then refreshes the rest, and the next block's refresh sends it again", async () => {
+  it("starts the next block's refresh REFRESH_WAIT_MS after one whose read never answers, which sends that read again and reaches the rest", async () => {
     const { queryClient, events, start, stop } = await watchTimed([
       [keys.latestTableBlocks, "blocks", 20, 1],
       [keys.reorgs, "reorgs", 20],
@@ -218,17 +225,36 @@ describe("createFrameHandler", () => {
     await vi.advanceTimersByTimeAsync(REFRESH_WAIT_MS + 1_000);
     stop();
 
-    // Past its wait, the first refresh sends the reorg read without waiting,
-    // and the second block's refresh starts at once.
-    const end = 250 + REFRESH_WAIT_MS;
+    const next = 250 + REFRESH_WAIT_MS;
     expect(events).toEqual([
       "250 blocks sent",
-      `${end} reorgs sent`,
-      `${end + 1} blocks sent`,
-      `${end + 20} reorgs answered`,
-      `${end + 21} blocks answered`,
-      `${end + 21} reorgs sent`,
-      `${end + 41} reorgs answered`,
+      `${next} blocks sent`,
+      `${next + 20} blocks answered`,
+      `${next + 20} reorgs sent`,
+      `${next + 40} reorgs answered`,
+    ]);
+  });
+
+  it("waits for a slow read when no newer refresh is waiting, and reads the tx's rows after it", async () => {
+    const { queryClient, events, start, stop } = await watchTimed([
+      [keys.txEffectByHash(TX), "effect", 20],
+      [keys.pendingTxsByHash(TX), "pending", (call) => (call ? 12_000 : 20)],
+      [keys.droppedTxByHash(TX), "dropped", 20],
+    ]);
+    const onFrame = createFrameHandler(queryClient);
+
+    start();
+    onFrame(JSON.stringify({ l2Tips: {} }));
+    await vi.advanceTimersByTimeAsync(13_000);
+    stop();
+
+    expect(events).toEqual([
+      "250 effect sent",
+      "270 effect answered",
+      "270 pending sent",
+      "12270 pending answered",
+      "12270 dropped sent",
+      "12290 dropped answered",
     ]);
   });
 

@@ -67,42 +67,16 @@ export const readFrame = (raw: string): FrameUpdates | undefined => {
 };
 
 /**
- * How long one refresh waits, in all, for its reads; after that it sends the
- * rest without waiting. A read that never answers (a stalled connection)
- * would otherwise hold every later refresh of its kind, and the next refresh
- * replaces it.
- */
-export const REFRESH_WAIT_MS = 10_000;
-
-// A tx's lookups in the order a refresh reads them; the pending prefix also
-// names the pending list, which has no hash and is no tx's lookup.
-const EFFECT = queryKeyGenerator.txEffectByHash("")[0];
-const PENDING = queryKeyGenerator.pendingTxsByHash("")[0];
-const DROPPED = queryKeyGenerator.droppedTxByHash("")[0];
-const isTxLookup = (query: Query, ...prefixes: unknown[]) =>
-  prefixes.includes(query.queryKey[0]) && query.queryKey.length > 1;
-
-const settledWithin = (work: Promise<unknown>, ms: number): Promise<void> =>
-  new Promise((resolve) => {
-    const timer = setTimeout(resolve, Math.max(0, ms));
-    void work.finally(() => {
-      clearTimeout(timer);
-      resolve();
-    });
-  });
-
-/**
  * Marks stale every query the updates name and refetches the active ones, one
  * key after the other in the order listed, each query once. The order matters:
  * a tx's effect is refetched before its pending row and that before its
  * dropped row, so a tx that is mined or resubmitted never shows as not found
- * between them; a tx whose read is still out when the wait ends keeps its
- * later lookups for the next refresh.
+ * between them. Stops before its next key once `current` answers false.
  */
 export const refreshFor = async (
   queryClient: QueryClient,
   { chain, txs, stats }: FrameUpdates,
-  waitMs = REFRESH_WAIT_MS,
+  current: () => boolean = () => true,
 ): Promise<void> => {
   const keys: QueryKey[] = [
     ...(chain ? CHAIN_QUERIES : []),
@@ -111,37 +85,32 @@ export const refreshFor = async (
       : []),
     ...(stats ? [[statsKey]] : []),
   ];
-  const deadline = Date.now() + waitMs;
   const refreshed = new Set<Query>();
-  const held = new Set<unknown>();
   for (const queryKey of keys) {
+    if (!current()) {
+      return;
+    }
     const queries = queryClient
       .getQueryCache()
       .findAll({ queryKey })
-      .filter(
-        (query) =>
-          !refreshed.has(query) &&
-          !(isTxLookup(query, PENDING, DROPPED) && held.has(query.queryKey[1])),
-      );
+      .filter((query) => !refreshed.has(query));
     queries.forEach((query) => refreshed.add(query));
     if (queries.length > 0) {
-      await settledWithin(
-        queryClient.invalidateQueries({
-          predicate: (query) => queries.includes(query),
-        }),
-        deadline - Date.now(),
-      );
-      for (const query of queries) {
-        if (
-          isTxLookup(query, EFFECT, PENDING) &&
-          query.state.fetchStatus !== "idle"
-        ) {
-          held.add(query.queryKey[1]);
-        }
-      }
+      await queryClient.invalidateQueries({
+        predicate: (query) => queries.includes(query),
+      });
     }
   }
 };
+
+/**
+ * How long a kind's next refresh waits for the one running. Past it, the
+ * next starts and the running one stops before its next key: a read that
+ * never answers (a stalled connection; the client sets no timeout) would
+ * otherwise hold every later refresh of its kind, and the next refresh sends
+ * it again. A slow read with no newer refresh waiting is still waited for.
+ */
+export const REFRESH_WAIT_MS = 10_000;
 
 /**
  * Within this long of a frame, later frames of its kind join its refresh. A
@@ -151,23 +120,37 @@ export const refreshFor = async (
  */
 export const FRAME_MERGE_MS = 250;
 
-type Lane = { waiting: boolean; due: boolean; running: boolean };
+type Lane = {
+  waiting: boolean;
+  due: boolean;
+  running: boolean;
+  /** The latest refresh started; an older one stops before its next key. */
+  pass: number;
+};
 
 /**
  * The websocket's message handler: refreshes once per burst of frames of a
  * kind. Each kind refreshes on its own, so a slow block read never holds back
  * the pending lists, and one refresh at a time: a second would cancel the
  * first's reads of any query that has an answer, not-found included, which
- * then settle out of order or, under steady frames, never.
+ * then settle out of order or, under steady frames, never. A refresh still
+ * running after `waitMs` lets the next one start (see REFRESH_WAIT_MS).
  */
 export const createFrameHandler = (
   queryClient: QueryClient,
   mergeMs = FRAME_MERGE_MS,
+  waitMs = REFRESH_WAIT_MS,
 ): ((raw: string) => void) => {
+  const newLane = (): Lane => ({
+    waiting: false,
+    due: false,
+    running: false,
+    pass: 0,
+  });
   const lanes: Record<keyof FrameUpdates, Lane> = {
-    chain: { waiting: false, due: false, running: false },
-    txs: { waiting: false, due: false, running: false },
-    stats: { waiting: false, due: false, running: false },
+    chain: newLane(),
+    txs: newLane(),
+    stats: newLane(),
   };
   const drain = (kind: keyof FrameUpdates): void => {
     const lane = lanes[kind];
@@ -177,17 +160,31 @@ export const createFrameHandler = (
     lane.waiting = false;
     lane.due = false;
     lane.running = true;
-    void refreshFor(queryClient, {
-      chain: kind === "chain",
-      txs: kind === "txs",
-      stats: kind === "stats",
-    })
+    const pass = ++lane.pass;
+    let released = false;
+    const release = () => {
+      if (!released) {
+        released = true;
+        lane.running = false;
+        drain(kind);
+      }
+    };
+    const wait = setTimeout(release, waitMs);
+    void refreshFor(
+      queryClient,
+      {
+        chain: kind === "chain",
+        txs: kind === "txs",
+        stats: kind === "stats",
+      },
+      () => lane.pass === pass,
+    )
       .catch((error: unknown) => {
         console.error("WS refresh error", error);
       })
       .finally(() => {
-        lane.running = false;
-        drain(kind);
+        clearTimeout(wait);
+        release();
       });
   };
   return (raw) => {
