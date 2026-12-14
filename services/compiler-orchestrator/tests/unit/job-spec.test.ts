@@ -865,9 +865,17 @@ describe("job spec", () => {
         const overrides = JSON.stringify(command.input.containerOverrides);
         // The overrides whole, then the URL's query alone, as signed and decoded.
         const { search } = uploadUrlOf(command.input);
+        // As the SDK raises Batch's refusal.
         return Promise.reject(
-          new Error(
-            `Refused ${overrides}; at ${search}; ${decodeURIComponent(search)}`,
+          Object.assign(
+            new Error(
+              `Refused ${overrides}; at ${search}; ${decodeURIComponent(search)}`,
+            ),
+            {
+              name: "ClientException",
+              $fault: "client",
+              $metadata: { httpStatusCode: 400 },
+            },
           ),
         );
       },
@@ -1463,11 +1471,12 @@ describe("job log size", () => {
       }
       // The stalled call was handed the deadline's signal, which aborted.
       expect(stallSignals.map((signal) => signal?.aborted)).toEqual(aborted);
-      // Writes get no request timeout: one retried after it was sent could
-      // submit a job twice.
+      // Each handler bounds only the connection: a request's deadline is its
+      // own. Cancellations and SubmitJob are sent once per call.
       expect(mocks.awsClientConfigs).toEqual([
         { requestHandler: { connectionTimeout: 10_000 } },
         { requestHandler: { connectionTimeout: 10_000 } },
+        { requestHandler: { connectionTimeout: 10_000 }, maxAttempts: 1 },
         { requestHandler: { connectionTimeout: 10_000 }, maxAttempts: 1 },
         { requestHandler: { connectionTimeout: 10_000 } },
       ]);

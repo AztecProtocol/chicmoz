@@ -736,7 +736,7 @@ describe("a CancelJob that fails", () => {
         expect(cancelWarnings()[0]).toContain(named);
       }
 
-      // A launch keeps its SDK retries.
+      // A throttled launch is sent again.
       submitThrottles = 1;
       await launch(manager);
       expect(sentTo("/v1/submitjob")).toHaveLength(4);

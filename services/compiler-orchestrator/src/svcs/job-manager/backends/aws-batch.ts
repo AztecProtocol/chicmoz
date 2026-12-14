@@ -10,6 +10,7 @@ import {
   type JobDetail,
   type JobStatus,
   type RetryStrategy,
+  type SubmitJobCommandInput,
 } from "@aws-sdk/client-batch";
 import {
   CloudWatchLogsClient,
@@ -57,6 +58,7 @@ import {
 import { ARTIFACT_FILE } from "../scripts.js";
 import {
   LOG_READ_DEADLINE_MS,
+  pause,
   REQUEST_DEADLINE_MS,
   withDeadline,
 } from "./deadline.js";
@@ -81,9 +83,8 @@ const NETWORK_TAG_VALUE = L2_NETWORK_ID.toLowerCase();
 
 const FINISHED_JOB_STATUSES: JobStatus[] = ["SUCCEEDED", "FAILED"];
 
-// The SDK's handler timeouts do not bound a response body, so each read has
-// its own deadline. Writes get only a connection timeout: one cut off after it
-// was sent could be retried and submit a job twice.
+// The SDK's handler bounds only the connection, neither an answer nor its
+// body, so each request has a deadline of its own.
 const CONNECTION_TIMEOUT_MS = 10_000;
 
 type BatchJobHandle = {
@@ -108,10 +109,11 @@ type BatchJobHandle = {
 // tracked job's status every few seconds and outlasts a failed read, has a
 // client of its own, so a throttled poll leaves launches and a failed job's
 // reads their retries. Restart recovery uses it too, before the poll starts.
-// Cancellations have a third, which never retries.
+// Cancellations have a third and SubmitJob a fourth, neither of which retries.
 let batchClient: BatchClient;
 let pollClient: BatchClient;
 let cancelClient: BatchClient;
+let submitClient: BatchClient;
 let logsClient: CloudWatchLogsClient;
 let s3Client: S3Client;
 // Added to every S3 client's configuration; empty in production.
@@ -216,33 +218,41 @@ const ensureJobDefinition = async (
   logger.info(
     `Registering Batch job definition ${definitionName} (image=${compilerImage} vcpu=${vcpu} memoryMib=${memoryMib})`,
   );
-  const registered = await batchClient.send(
-    new RegisterJobDefinitionCommand({
-      jobDefinitionName: definitionName,
-      type: "container",
-      platformCapabilities: ["FARGATE"],
-      // Every SubmitJob sends RETRY_STRATEGY, which overrides this.
-      retryStrategy: { attempts: 1 },
-      containerProperties: {
-        image: compilerImage,
-        executionRoleArn: AWS_BATCH_EXECUTION_ROLE_ARN,
-        // Placeholder; the real compile command arrives via containerOverrides.
-        command: ["echo chicmoz-compiler-placeholder"],
-        resourceRequirements: [
-          { type: "VCPU", value: String(vcpu) },
-          { type: "MEMORY", value: String(memoryMib) },
-        ],
-        networkConfiguration: { assignPublicIp: "ENABLED" },
-        fargatePlatformConfiguration: { platformVersion: "LATEST" },
-        logConfiguration: {
-          logDriver: "awslogs",
-          options: {
-            "awslogs-group": AWS_BATCH_LOG_GROUP,
-            "awslogs-stream-prefix": "compile",
+  // With the SDK's retries: a registration carried out twice only adds a
+  // revision, and the next launch reuses either.
+  const registered = await withDeadline(
+    REQUEST_DEADLINE_MS,
+    `Batch job definition registration for ${definitionName}`,
+    (abortSignal) =>
+      batchClient.send(
+        new RegisterJobDefinitionCommand({
+          jobDefinitionName: definitionName,
+          type: "container",
+          platformCapabilities: ["FARGATE"],
+          // Every SubmitJob sends RETRY_STRATEGY, which overrides this.
+          retryStrategy: { attempts: 1 },
+          containerProperties: {
+            image: compilerImage,
+            executionRoleArn: AWS_BATCH_EXECUTION_ROLE_ARN,
+            // Placeholder; the real compile command arrives via containerOverrides.
+            command: ["echo chicmoz-compiler-placeholder"],
+            resourceRequirements: [
+              { type: "VCPU", value: String(vcpu) },
+              { type: "MEMORY", value: String(memoryMib) },
+            ],
+            networkConfiguration: { assignPublicIp: "ENABLED" },
+            fargatePlatformConfiguration: { platformVersion: "LATEST" },
+            logConfiguration: {
+              logDriver: "awslogs",
+              options: {
+                "awslogs-group": AWS_BATCH_LOG_GROUP,
+                "awslogs-stream-prefix": "compile",
+              },
+            },
           },
-        },
-      },
-    }),
+        }),
+        { abortSignal },
+      ),
   );
 
   if (!registered.jobDefinitionArn) {
@@ -472,6 +482,224 @@ const signUploadUrl = async (
   }
 };
 
+// SubmitJob takes no idempotency token, and the SDK would send again one whose
+// answer was lost after Batch accepted it. So each try is one request: one
+// Batch turned away unaccepted is tried again, and one that ends with no
+// answer is looked for under its name, never sent again.
+const SUBMIT_TRIES = 3;
+const SUBMIT_RETRY_PAUSE_MS = 500;
+// A job Batch has just accepted may not be listed yet: the looks come 5, 15
+// and 30 s after the failure, all within the lookup's deadline.
+const LOOKUP_PAUSES_MS = [5_000, 10_000, 15_000];
+const LOOKUP_DEADLINE_MS = 60_000;
+
+const THROTTLING_ERRORS = new Set([
+  "ThrottlingException",
+  "TooManyRequestsException",
+]);
+// Node raises these before any byte of the request is sent.
+const UNSENT_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"]);
+
+/**
+ * What a failed SubmitJob shows: that Batch did not accept it, throttled or
+ * never reached; that Batch refused it; or nothing about whether Batch
+ * accepted it.
+ */
+const submitFailure = (
+  error: unknown,
+): "unaccepted" | "refused" | "unknown" => {
+  const { name, code, $metadata } = (error ?? {}) as {
+    name?: unknown;
+    code?: unknown;
+    $metadata?: { httpStatusCode?: unknown };
+  };
+  const status = $metadata?.httpStatusCode;
+  if (
+    status === 429 ||
+    (typeof name === "string" && THROTTLING_ERRORS.has(name)) ||
+    (typeof code === "string" && UNSENT_CODES.has(code))
+  ) {
+    return "unaccepted";
+  }
+  if (typeof status === "number" && status >= 400 && status < 500) {
+    return "refused";
+  }
+  return "unknown";
+};
+
+/**
+ * Whether `job` is the one this launch of `state` submitted: its tags carry
+ * the request and this network, and its environment the upload URL that this
+ * launch alone signed, which an earlier launch of the request does not have.
+ */
+const submittedBy = (
+  job: JobDetail,
+  state: JobState,
+  uploadUrl: string,
+): boolean =>
+  job.tags?.[TAG_JOB_ID] === state.jobId &&
+  job.tags[TAG_NETWORK_ID] === NETWORK_TAG_VALUE &&
+  valueOf(job.container?.environment ?? [], RESULT_UPLOAD_URL_ENV) ===
+    uploadUrl;
+
+/** The Batch job id of the job this launch submitted, if it is listed under its name now. */
+const lookForSubmittedJob = async (
+  state: JobState,
+  uploadUrl: string,
+  abortSignal: AbortSignal,
+): Promise<string | undefined> => {
+  const listedIds: string[] = [];
+  let nextToken: string | undefined;
+  do {
+    const listed = await batchClient.send(
+      new ListJobsCommand({
+        jobQueue: AWS_BATCH_JOB_QUEUE,
+        // Jobs in every status, newest first.
+        filters: [{ name: "JOB_NAME", values: [state.backendJobName] }],
+        nextToken,
+      }),
+      { abortSignal },
+    );
+    for (const summary of listed.jobSummaryList ?? []) {
+      // The filter ignores case.
+      if (summary.jobId && summary.jobName === state.backendJobName) {
+        listedIds.push(summary.jobId);
+      }
+    }
+    nextToken = listed.nextToken;
+  } while (nextToken);
+
+  const ours: JobDetail[] = [];
+  for (let i = 0; i < listedIds.length; i += 100) {
+    const described = await batchClient.send(
+      new DescribeJobsCommand({ jobs: listedIds.slice(i, i + 100) }),
+      { abortSignal },
+    );
+    ours.push(
+      ...(described.jobs ?? []).filter((job) =>
+        submittedBy(job, state, uploadUrl),
+      ),
+    );
+  }
+  ours.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+  if (ours.length > 1) {
+    logger.warn(
+      `Batch lists ${ours.length} jobs this launch of jobId=${state.jobId} submitted: tracking batchJobId=${ours[0].jobId}, not ${ours
+        .slice(1)
+        .map((job) => job.jobId)
+        .join(", ")}`,
+    );
+  }
+  return ours[0]?.jobId;
+};
+
+/**
+ * The Batch job id of the job this launch submitted, looked for under its
+ * name at each of LOOKUP_PAUSES_MS; undefined when none is listed by then.
+ * Rejects with `signal`'s reason once it aborts.
+ */
+const findSubmittedJob = async (
+  state: JobState,
+  uploadUrl: string,
+  signal: AbortSignal,
+): Promise<string | undefined> => {
+  try {
+    return await withDeadline(
+      LOOKUP_DEADLINE_MS,
+      `Batch lookup of the job of jobId=${state.jobId}`,
+      async (abortSignal) => {
+        for (const wait of LOOKUP_PAUSES_MS) {
+          await pause(wait, abortSignal);
+          try {
+            const found = await lookForSubmittedJob(
+              state,
+              uploadUrl,
+              abortSignal,
+            );
+            if (found) {
+              return found;
+            }
+          } catch (error) {
+            if (abortSignal.aborted) {
+              throw error;
+            }
+            logger.warn(
+              `Batch lookup of the job of jobId=${state.jobId} failed (${(error as Error).name}: ${(error as Error).message}); looking again`,
+            );
+          }
+        }
+        return undefined;
+      },
+      signal,
+    );
+  } catch (error) {
+    signal.throwIfAborted();
+    logger.warn(
+      `Batch lookup of the job of jobId=${state.jobId} failed: ${(error as Error).message}`,
+    );
+    return undefined;
+  }
+};
+
+/**
+ * The Batch job id of the job `input` submits. Rejects, naming neither
+ * `uploadUrl` nor the bucket, when Batch refuses it, when it is turned away
+ * SUBMIT_TRIES times, or when it ends with no answer and its job is not
+ * listed by the end of the lookup. Once `signal` aborts this sends no further
+ * request and rejects with its reason; a request already sent is not recalled.
+ */
+const submitJob = async (
+  state: JobState,
+  input: SubmitJobCommandInput,
+  uploadUrl: string,
+  signal: AbortSignal,
+): Promise<string> => {
+  for (let tries = 1; ; tries++) {
+    let failure: unknown;
+    try {
+      const { jobId } = await withDeadline(
+        REQUEST_DEADLINE_MS,
+        `Batch SubmitJob for jobId=${state.jobId}`,
+        (abortSignal) =>
+          submitClient.send(new SubmitJobCommand(input), { abortSignal }),
+      );
+      if (jobId) {
+        return jobId;
+      }
+      failure = new Error("Batch SubmitJob returned no jobId");
+    } catch (error) {
+      failure = error;
+    }
+    const kind = submitFailure(failure);
+    const reason = `${failure instanceof Error ? failure.name : "Error"}: ${redacted(failure, uploadUrl).message}`;
+    if (kind === "unaccepted" && tries < SUBMIT_TRIES) {
+      logger.warn(
+        `Batch did not accept the SubmitJob of jobId=${state.jobId} (${reason}); sending it again`,
+      );
+      await pause(SUBMIT_RETRY_PAUSE_MS * 2 ** (tries - 1), signal);
+      continue;
+    }
+    if (kind !== "unknown") {
+      throw new Error(
+        `Batch SubmitJob for jobId=${state.jobId} failed (${reason})`,
+      );
+    }
+    logger.warn(
+      `Batch SubmitJob for jobId=${state.jobId} ended with no answer that shows whether Batch accepted it (${reason}); looking for its job rather than sending it again`,
+    );
+    const found = await findSubmittedJob(state, uploadUrl, signal);
+    if (found) {
+      logger.info(
+        `Batch lists the job that the SubmitJob of jobId=${state.jobId} submitted (batchJobId=${found})`,
+      );
+      return found;
+    }
+    throw new Error(
+      `Batch SubmitJob for jobId=${state.jobId} failed (${reason}), and no job it submitted was listed within ${LOOKUP_PAUSES_MS.reduce((sum, ms) => sum + ms, 0) / 1000} s`,
+    );
+  }
+};
+
 const launch = async (
   state: JobState,
   compileScript: string,
@@ -517,39 +745,34 @@ const launch = async (
   }
   signal.throwIfAborted();
 
-  const response = await batchClient
-    .send(
-      new SubmitJobCommand({
-        jobName: state.backendJobName,
-        jobQueue: AWS_BATCH_JOB_QUEUE,
-        jobDefinition: jobDefinitionArn,
-        // On the job, not the definition: a revision already registered for
-        // the image is reused as it is.
-        retryStrategy: RETRY_STRATEGY,
-        timeout: { attemptDurationSeconds: JOB_TIMEOUT_SECONDS },
-        propagateTags: true,
-        tags: {
-          [TAG_JOB_ID]: state.jobId,
-          [TAG_NETWORK_ID]: NETWORK_TAG_VALUE,
-          [TAG_CONTRACT_CLASS_ID]: state.contractClassId,
-          [TAG_VERSION]: String(state.version),
-          [TAG_GITHUB_URL]: state.githubUrl,
-          [TAG_AZTEC_VERSION]: state.aztecVersion,
-          [TAG_COMPILER_IMAGE]: state.compilerImage,
-        },
-        containerOverrides,
-      }),
-    )
-    .catch((error: unknown) => {
-      throw redacted(error, uploadUrl);
-    });
-
-  if (!response.jobId) {
-    throw new Error("Batch SubmitJob returned no jobId");
-  }
-  jobHandles.set(state.jobId, { batchJobId: response.jobId });
+  const batchJobId = await submitJob(
+    state,
+    {
+      jobName: state.backendJobName,
+      jobQueue: AWS_BATCH_JOB_QUEUE,
+      jobDefinition: jobDefinitionArn,
+      // On the job, not the definition: a revision already registered for
+      // the image is reused as it is.
+      retryStrategy: RETRY_STRATEGY,
+      timeout: { attemptDurationSeconds: JOB_TIMEOUT_SECONDS },
+      propagateTags: true,
+      tags: {
+        [TAG_JOB_ID]: state.jobId,
+        [TAG_NETWORK_ID]: NETWORK_TAG_VALUE,
+        [TAG_CONTRACT_CLASS_ID]: state.contractClassId,
+        [TAG_VERSION]: String(state.version),
+        [TAG_GITHUB_URL]: state.githubUrl,
+        [TAG_AZTEC_VERSION]: state.aztecVersion,
+        [TAG_COMPILER_IMAGE]: state.compilerImage,
+      },
+      containerOverrides,
+    },
+    uploadUrl,
+    signal,
+  );
+  jobHandles.set(state.jobId, { batchJobId });
   logger.info(
-    `Submitted Batch job: ${state.backendJobName} (batchJobId=${response.jobId}, overrides ${overridesLength} characters)`,
+    `Submitted Batch job: ${state.backendJobName} (batchJobId=${batchJobId}, overrides ${overridesLength} characters)`,
   );
 };
 
@@ -1290,6 +1513,7 @@ export const createAwsBatchBackend = (
     // One request per call: a cancellation that fails is asked again at a
     // later poll.
     cancelClient = new BatchClient({ ...batchConfig(), maxAttempts: 1 });
+    submitClient = new BatchClient({ ...batchConfig(), maxAttempts: 1 });
     logsClient = new CloudWatchLogsClient({ requestHandler });
     s3Config = options.s3ClientConfig ?? {};
     s3Client = new S3Client({ requestHandler, ...s3Config });
