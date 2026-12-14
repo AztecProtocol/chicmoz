@@ -259,6 +259,8 @@ describe("a compile result handled while the database connection fails", () => {
     await locker.connect();
     let stopped = false;
     let terminating = Promise.resolve();
+    // Kept until cleanup, so a failed probe fails the test, not the run.
+    let probeError: unknown;
     try {
       const job = await deliverAround({
         // The handler's first read waits on the lock; its session is ended
@@ -280,11 +282,16 @@ describe("a compile result handled while the database connection fails", () => {
               }
             }
             await locker.query("ROLLBACK");
-          })();
+          })().catch((error: unknown) => {
+            probeError = error;
+          });
         },
         after: async () => {
           stopped = true;
           await terminating;
+          if (probeError !== undefined) {
+            throw new Error("the lock probe failed", { cause: probeError });
+          }
         },
       });
 
