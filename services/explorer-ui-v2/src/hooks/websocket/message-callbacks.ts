@@ -67,14 +67,39 @@ export const readFrame = (raw: string): FrameUpdates | undefined => {
 };
 
 /**
+ * How long one refresh waits, in all, for its reads; after that it sends the
+ * rest without waiting. A read that never answers (a stalled connection)
+ * would otherwise hold every later refresh of its kind, and the next refresh
+ * replaces it.
+ */
+export const REFRESH_WAIT_MS = 10_000;
+
+const EFFECT = queryKeyGenerator.txEffectByHash("")[0];
+const ROWS_AFTER_EFFECT: readonly unknown[] = [
+  queryKeyGenerator.pendingTxsByHash("")[0],
+  queryKeyGenerator.droppedTxByHash("")[0],
+];
+
+const settledWithin = (work: Promise<unknown>, ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    const timer = setTimeout(resolve, Math.max(0, ms));
+    void work.finally(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+
+/**
  * Marks stale every query the updates name and refetches the active ones, one
  * key after the other in the order listed, each query once. The order matters:
  * a tx's effect is refetched before its pending and dropped rows, so a mined
- * tx never shows as not found between them.
+ * tx never shows as not found between them; a tx whose effect read is still
+ * out when the wait ends keeps its rows for the next refresh.
  */
 export const refreshFor = async (
   queryClient: QueryClient,
   { chain, txs, stats }: FrameUpdates,
+  waitMs = REFRESH_WAIT_MS,
 ): Promise<void> => {
   const keys: QueryKey[] = [
     ...(chain ? CHAIN_QUERIES : []),
@@ -83,17 +108,38 @@ export const refreshFor = async (
       : []),
     ...(stats ? [[statsKey]] : []),
   ];
+  const deadline = Date.now() + waitMs;
   const refreshed = new Set<Query>();
+  const effectOut = new Set<unknown>();
   for (const queryKey of keys) {
     const queries = queryClient
       .getQueryCache()
       .findAll({ queryKey })
-      .filter((query) => !refreshed.has(query));
+      .filter(
+        (query) =>
+          !refreshed.has(query) &&
+          !(
+            ROWS_AFTER_EFFECT.includes(query.queryKey[0]) &&
+            query.queryKey.length > 1 &&
+            effectOut.has(query.queryKey[1])
+          ),
+      );
     queries.forEach((query) => refreshed.add(query));
     if (queries.length > 0) {
-      await queryClient.invalidateQueries({
-        predicate: (query) => queries.includes(query),
-      });
+      await settledWithin(
+        queryClient.invalidateQueries({
+          predicate: (query) => queries.includes(query),
+        }),
+        deadline - Date.now(),
+      );
+      for (const query of queries) {
+        if (
+          query.queryKey[0] === EFFECT &&
+          query.state.fetchStatus !== "idle"
+        ) {
+          effectOut.add(query.queryKey[1]);
+        }
+      }
     }
   }
 };

@@ -8,8 +8,13 @@ vi.stubEnv("VITE_API_URL", "https://api.test");
 vi.stubEnv("VITE_API_KEY", "dev-api-key");
 
 const { QueryClient, QueryObserver } = await import("@tanstack/react-query");
-const { createFrameHandler, readFrame, refreshFor, FRAME_MERGE_MS } =
-  await import("./message-callbacks");
+const {
+  createFrameHandler,
+  readFrame,
+  refreshFor,
+  FRAME_MERGE_MS,
+  REFRESH_WAIT_MS,
+} = await import("./message-callbacks");
 const { queryKeyGenerator: keys } = await import("~/hooks/api");
 
 vi.useFakeTimers();
@@ -75,24 +80,31 @@ const watch = async (views: readonly (readonly unknown[])[]) => {
 
 /**
  * Mounted queries that answer `null` after their latency, logging each
- * request's start and answer in ms since `start()`.
+ * request's start and answer in ms since `start()`. A view's `stalls`-th
+ * request (the mount's is 0) never answers.
  */
-const watchTimed = async (views: [readonly unknown[], string, number][]) => {
+const watchTimed = async (
+  views: [readonly unknown[], string, number, number?][],
+) => {
   const queryClient = new QueryClient();
   const events: string[] = [];
   let since = Date.now();
-  const unsubscribes = views.map(([queryKey, name, latency]) =>
-    new QueryObserver(queryClient, {
+  const unsubscribes = views.map(([queryKey, name, latency, stalls]) => {
+    let sent = 0;
+    return new QueryObserver(queryClient, {
       queryKey,
       queryFn: async () => {
         events.push(`${Date.now() - since} ${name} sent`);
+        if (sent++ === stalls) {
+          await new Promise(() => undefined);
+        }
         await new Promise((resolve) => setTimeout(resolve, latency));
         events.push(`${Date.now() - since} ${name} answered`);
         return null;
       },
       staleTime: Infinity,
-    }).subscribe(() => undefined),
-  );
+    }).subscribe(() => undefined);
+  });
   await vi.advanceTimersByTimeAsync(1_000);
   return {
     queryClient,
@@ -189,6 +201,61 @@ describe("createFrameHandler", () => {
       "950 blocks answered",
       "950 pending list sent",
       "970 pending list answered",
+    ]);
+  });
+
+  it("waits at most REFRESH_WAIT_MS for a read that never answers, then refreshes the rest, and the next block's refresh sends it again", async () => {
+    const { queryClient, events, start, stop } = await watchTimed([
+      [keys.latestTableBlocks, "blocks", 20, 1],
+      [keys.reorgs, "reorgs", 20],
+    ]);
+    const onFrame = createFrameHandler(queryClient);
+
+    start();
+    onFrame(JSON.stringify({ block: {} }));
+    await vi.advanceTimersByTimeAsync(1_000);
+    onFrame(JSON.stringify({ block: {} }));
+    await vi.advanceTimersByTimeAsync(REFRESH_WAIT_MS + 1_000);
+    stop();
+
+    // Past its wait, the first refresh sends the reorg read without waiting,
+    // and the second block's refresh starts at once.
+    const end = 250 + REFRESH_WAIT_MS;
+    expect(events).toEqual([
+      "250 blocks sent",
+      `${end} reorgs sent`,
+      `${end + 1} blocks sent`,
+      `${end + 20} reorgs answered`,
+      `${end + 21} blocks answered`,
+      `${end + 21} reorgs sent`,
+      `${end + 41} reorgs answered`,
+    ]);
+  });
+
+  it("leaves a tx's pending and dropped rows to the next refresh while its effect read is still out", async () => {
+    const { queryClient, events, start, stop } = await watchTimed([
+      [keys.txEffectByHash(TX), "effect", 20, 1],
+      [keys.pendingTxsByHash(TX), "pending", 20],
+      [keys.droppedTxByHash(TX), "dropped", 20],
+    ]);
+    const onFrame = createFrameHandler(queryClient);
+
+    start();
+    onFrame(JSON.stringify({ block: {} }));
+    await vi.advanceTimersByTimeAsync(REFRESH_WAIT_MS + 1_000);
+    onFrame(JSON.stringify({ block: {} }));
+    await vi.advanceTimersByTimeAsync(1_000);
+    stop();
+
+    const next = REFRESH_WAIT_MS + 1_250;
+    expect(events).toEqual([
+      "250 effect sent",
+      `${next} effect sent`,
+      `${next + 20} effect answered`,
+      `${next + 20} pending sent`,
+      `${next + 40} pending answered`,
+      `${next + 40} dropped sent`,
+      `${next + 60} dropped answered`,
     ]);
   });
 
