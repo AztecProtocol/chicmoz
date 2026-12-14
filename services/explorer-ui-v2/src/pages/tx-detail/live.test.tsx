@@ -74,6 +74,9 @@ const DROPPED = (dropReason: string) => ({
   dropReason,
 });
 
+/** A `txs` frame about another tx. */
+const OTHER_TX = { txs: [{ ...PENDING, txHash: `0x${"99".repeat(32)}` }] };
+
 type Lookup = "effect" | "pending" | "dropped";
 /** A lookup the API fails with a 503. */
 const DOWN = Symbol("down");
@@ -234,6 +237,19 @@ describe("the tx page, live", () => {
     });
   });
 
+  it("shows a pending tx's drop when a txs frame finds its pending row gone, without waiting for a block", async () => {
+    const page = mountPage({ pending: PENDING });
+    await page.advance(1_000);
+
+    page.hold({ dropped: DROPPED("expired") });
+    page.frame(OTHER_TX);
+    await page.watch(1_000);
+    const shown = page.shown();
+    page.unmount();
+
+    expect(shown).toBe("dropped");
+  });
+
   it("shows a pending tx as mined when its block is stored between a refresh's effect and pending reads, not as not found until the next block", async () => {
     const page = mountPage({ pending: PENDING });
     await page.advance(1_000);
@@ -370,7 +386,6 @@ const STATES: Record<string, { rows: Rows; requests: Requests }> = {
     requests: { mount: 3, block: 3, txsFrame: 1, quietMinute: 6, hour: 700 },
   },
 };
-const OTHER_TX = { txs: [{ ...PENDING, txHash: `0x${"99".repeat(32)}` }] };
 
 const count = async (
   rows: Rows,
