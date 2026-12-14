@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../src/environment.js", () => ({
   ARCHIVE_MODE: true,
   CLIENT_ADDRESS: undefined,
+  SOURCE_VERIFICATION_DEADLINE_MINUTES: 180,
 }));
 vi.mock("../../src/logger.js", () => ({
   logger: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() },

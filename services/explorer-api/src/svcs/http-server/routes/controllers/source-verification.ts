@@ -2,7 +2,11 @@ import { githubRepositoryUrlSchema } from "@chicmoz-pkg/types";
 import asyncHandler from "express-async-handler";
 import { randomUUID } from "crypto";
 import { OpenAPIObject } from "openapi3-ts/oas31";
-import { ARCHIVE_MODE, CLIENT_ADDRESS } from "../../../../environment.js";
+import {
+  ARCHIVE_MODE,
+  CLIENT_ADDRESS,
+  SOURCE_VERIFICATION_DEADLINE_MINUTES,
+} from "../../../../environment.js";
 import { logger } from "../../../../logger.js";
 import { controllers as db } from "../../../database/index.js";
 import { publishMessage } from "../../../message-bus/index.js";
@@ -86,7 +90,7 @@ export const openapi_POST_VERIFY_SOURCE: OpenAPIObject["paths"] = {
         "404": { description: "Contract class not found" },
         "429": {
           description:
-            "The requester already has 3 unfinished verification requests",
+            "The requester already has 3 unfinished verification requests within their deadline",
         },
         "503": { description: "Source verification is unavailable (archived rollup)" },
       },
@@ -237,7 +241,8 @@ export const openapi_GET_VERIFY_SOURCE_JOB: OpenAPIObject["paths"] = {
       ],
       responses: {
         "200": {
-          description: "Verification job status",
+          description:
+            "Verification job status. A request with no result once its deadline has passed reads as FAILED, with failureStage TIMEOUT.",
           content: {
             "application/json": {
               schema: {
@@ -285,6 +290,14 @@ export const GET_VERIFY_SOURCE_JOB = asyncHandler(async (req, res) => {
     return;
   }
 
+  const { status, error, failureStage } = job.expired
+    ? {
+        status: "FAILED" as const,
+        error: `Verification did not finish within ${SOURCE_VERIFICATION_DEADLINE_MINUTES} minutes of the request. Submit it again.`,
+        failureStage: "TIMEOUT" as const,
+      }
+    : job;
+
   res.status(200).json({
     id: job.id,
     contractClassId: job.contractClassId,
@@ -294,9 +307,9 @@ export const GET_VERIFY_SOURCE_JOB = asyncHandler(async (req, res) => {
     subPath: job.subPath,
     aztecVersion: job.aztecVersion,
     commitHash: job.commitHash,
-    status: job.status,
-    error: job.error,
-    failureStage: job.failureStage,
+    status,
+    error,
+    failureStage,
     compileOutput: job.compileOutput,
     createdAt: job.createdAt,
     updatedAt: job.updatedAt,

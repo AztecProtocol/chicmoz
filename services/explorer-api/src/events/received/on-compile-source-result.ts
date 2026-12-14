@@ -40,6 +40,30 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
     `Received compile source result for job ${jobId}: status=${status}`,
   );
 
+  const ignored = () =>
+    logger.warn(
+      `Ignoring compile source result for job ${jobId}: the job is finished or past its deadline`,
+    );
+
+  /** Fails the job unless it is finished or past its deadline; true if it did. */
+  const recordFailure = async (
+    failure: Pick<
+      Parameters<typeof db.l2Contract.updateSourceVerificationJobStatus>[0],
+      "error" | "failureStage" | "compileOutput"
+    >,
+  ): Promise<boolean> => {
+    const { updated } = await db.l2Contract.updateSourceVerificationJobStatus({
+      jobId,
+      status: "FAILED",
+      aztecVersion,
+      ...failure,
+    });
+    if (!updated) {
+      ignored();
+    }
+    return updated;
+  };
+
   try {
     // The job record, not the event, names the class.
     const job = await db.l2Contract.getSourceVerificationJob(jobId);
@@ -49,28 +73,29 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
       );
       return;
     }
+    if (job.expired) {
+      ignored();
+      return;
+    }
     const { contractClassId, version } = job;
 
     if (status !== "success") {
       const errorMessage = error ?? `Compilation ${status.replace("_", " ")}`;
-      await db.l2Contract.updateSourceVerificationJobStatus({
-        jobId,
-        status: "FAILED",
-        error: errorMessage,
-        aztecVersion,
-        failureStage,
-        compileOutput,
-      });
-      logger.warn(`Source verification job ${jobId} failed: ${errorMessage}`);
+      if (
+        await recordFailure({
+          error: errorMessage,
+          failureStage,
+          compileOutput,
+        })
+      ) {
+        logger.warn(`Source verification job ${jobId} failed: ${errorMessage}`);
+      }
       return;
     }
 
     if (!artifactJson) {
-      await db.l2Contract.updateSourceVerificationJobStatus({
-        jobId,
-        status: "FAILED",
+      await recordFailure({
         error: "Compilation succeeded but no artifact was produced",
-        aztecVersion,
         failureStage: "ARTIFACT_DISCOVERY",
         compileOutput,
       });
@@ -83,9 +108,7 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
       aztecVersion,
     });
     if (!updated) {
-      logger.warn(
-        `Ignoring compile source result for job ${jobId}: no unfinished job has that id`,
-      );
+      ignored();
       return;
     }
 
@@ -113,11 +136,8 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
       logger.error(
         `Source verification job ${jobId} verification error: ${errorMsg}${reason} [${digest(artifactJson)}]`,
       );
-      await db.l2Contract.updateSourceVerificationJobStatus({
-        jobId,
-        status: "FAILED",
+      await recordFailure({
         error: `Verification failed: ${errorMsg}`,
-        aztecVersion,
         failureStage: "ARTIFACT_VERIFICATION",
         compileOutput,
       });
@@ -127,11 +147,8 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
       logger.warn(
         `Source verification job ${jobId} artifact does not match: ${verification.reason} [${digest(artifactJson)}]`,
       );
-      await db.l2Contract.updateSourceVerificationJobStatus({
-        jobId,
-        status: "FAILED",
+      await recordFailure({
         error: "Compiled artifact does not match the contract class",
-        aztecVersion,
         failureStage: "ARTIFACT_VERIFICATION",
         compileOutput,
       });
@@ -152,18 +169,17 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
 
     // Store source code and URL
     if (!sourceFiles || sourceFiles.length === 0) {
-      await db.l2Contract.updateSourceVerificationJobStatus({
-        jobId,
-        status: "FAILED",
+      await recordFailure({
         error:
           "Verification succeeded but no source files were produced (reader may have failed to parse output)",
-        aztecVersion,
         failureStage: "SOURCE_EXTRACTION",
         compileOutput,
       });
       return;
     }
 
+    // Kept even if the job passes its deadline before its source is stored:
+    // the artifact was checked against the class id, not against the job.
     if (!registeredClass.artifactJson) {
       await storeArtifactIfAbsent(registeredClass, verification);
     }
@@ -177,11 +193,8 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
       aztecVersion,
     });
     if (!written) {
-      await db.l2Contract.updateSourceVerificationJobStatus({
-        jobId,
-        status: "FAILED",
+      await recordFailure({
         error: "Source code is already verified for this contract class",
-        aztecVersion,
       });
       return;
     }
@@ -195,11 +208,8 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
       outerError,
     );
     try {
-      await db.l2Contract.updateSourceVerificationJobStatus({
-        jobId,
-        status: "FAILED",
+      await recordFailure({
         error: "Internal error processing compilation result",
-        aztecVersion,
         failureStage: "INTERNAL",
       });
     } catch (updateError) {

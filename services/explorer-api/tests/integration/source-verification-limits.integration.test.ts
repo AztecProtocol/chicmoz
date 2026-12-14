@@ -11,12 +11,20 @@ import {
   type SeededClass,
   classPath,
   rawArtifact,
+  readClassRow,
   seedClass,
 } from "./support/contracts.js";
 import {
   type ExplorerApiForTest,
   startExplorerApiForTest,
 } from "./support/explorer-api.js";
+import {
+  type SeededJob,
+  compileResult,
+  deliverCompileResult,
+  readJob,
+  seedJob,
+} from "./support/source-verification.js";
 
 type MessageBus = typeof import("../../src/svcs/message-bus/index.js");
 
@@ -44,6 +52,11 @@ const jobsOf = async ({ contractClassId, version }: SeededClass) => {
 // reverse proxy; only the header tells the clients apart. Each test uses its
 // own addresses.
 const ADDRESS_HEADER = "X-Test-Client-Address";
+const DEADLINE_MINUTES = 60;
+const DEADLINE_SECONDS = DEADLINE_MINUTES * 60;
+
+const controllers = async () =>
+  (await import("../../src/svcs/database/index.js")).controllers.l2Contract;
 
 describe("source verification request limits", () => {
   let api: ExplorerApiForTest;
@@ -60,9 +73,13 @@ describe("source verification request limits", () => {
     ).send(body);
   };
 
+  const statusOf = (job: SeededJob) =>
+    api.request.get(`${classPath(unverified)}/verify-source/${job.jobId}`);
+
   beforeAll(async () => {
     process.env.CLIENT_ADDRESS_HEADER = ADDRESS_HEADER;
     process.env.CLIENT_ADDRESS_HEADER_FORMAT = "ip:port";
+    process.env.SOURCE_VERIFICATION_DEADLINE_MINUTES = String(DEADLINE_MINUTES);
     api = await startExplorerApiForTest();
     unverified = await seedClass(rawArtifact("auth_contract-Auth"));
   });
@@ -108,5 +125,85 @@ describe("source verification request limits", () => {
 
     expect(await jobsOf(unverified)).toEqual(jobsBefore);
     expect(await publishCalls()).toEqual([]);
+  });
+
+  it("stops counting a request toward its requester's limit once it is older than the deadline", async () => {
+    const clientAddress = "203.0.113.30:40001";
+    const created = await submit(clientAddress);
+    expect(created.status).toBe(202);
+    const { clientIp } = await readJob(
+      (created.body as { jobId: string }).jobId,
+    );
+    for (let i = 0; i < 3; i++) {
+      await seedJob(unverified, {
+        clientIp,
+        secondsAgo: DEADLINE_SECONDS + 60,
+      });
+    }
+
+    expect((await submit(clientAddress)).status).toBe(202);
+    await seedJob(unverified, { clientIp, secondsAgo: DEADLINE_SECONDS - 60 });
+    expect((await submit(clientAddress)).status).toBe(429);
+  });
+
+  it("answers an unfinished request older than the deadline as failed by timeout", async () => {
+    const expired = await seedJob(unverified, {
+      status: "VERIFYING",
+      secondsAgo: DEADLINE_SECONDS + 60,
+    });
+    const current = await seedJob(unverified, {
+      secondsAgo: DEADLINE_SECONDS - 60,
+    });
+
+    const expiredRes = await statusOf(expired);
+    const currentRes = await statusOf(current);
+
+    expect(expiredRes.status).toBe(200);
+    expect(expiredRes.body).toMatchObject({
+      id: expired.jobId,
+      status: "FAILED",
+      failureStage: "TIMEOUT",
+      error: `Verification did not finish within ${DEADLINE_MINUTES} minutes of the request. Submit it again.`,
+    });
+    expect(currentRes.body).toMatchObject({
+      id: current.jobId,
+      status: "COMPILING",
+      failureStage: null,
+      error: null,
+    });
+  });
+
+  it("drops a compile result that arrives after the deadline", async () => {
+    const file = "claim_contract-Claim";
+    const late = await seedClass(rawArtifact(file));
+    const job = await seedJob(late, { secondsAgo: DEADLINE_SECONDS + 60 });
+
+    await deliverCompileResult(
+      compileResult(job, JSON.stringify(rawArtifact(file))),
+    );
+
+    expect((await readJob(job.jobId)).status).toBe("COMPILING");
+    expect((await readClassRow(late)).sourceCodeUrl).toBeNull();
+  });
+
+  // Readers report the deadline at its end; writers stop 10 s earlier, so a
+  // passing write has committed before any reader can answer TIMEOUT.
+  it("refuses a job write in the last seconds before the deadline, while the job still reads as unfinished", async () => {
+    const db = await controllers();
+    const closing = await seedJob(unverified, {
+      secondsAgo: DEADLINE_SECONDS - 5,
+    });
+    const open = await seedJob(unverified, {
+      secondsAgo: DEADLINE_SECONDS - 60,
+    });
+    const toVerifying = ({ jobId }: SeededJob) =>
+      db.updateSourceVerificationJobStatus({ jobId, status: "VERIFYING" });
+
+    expect(await toVerifying(closing)).toEqual({ updated: false });
+    // Read after the write: had the test stalled past the deadline, this fails.
+    expect((await db.getSourceVerificationJob(closing.jobId))?.expired).toBe(
+      false,
+    );
+    expect(await toVerifying(open)).toEqual({ updated: true });
   });
 });

@@ -161,3 +161,20 @@ export const CLIENT_ADDRESS: ClientAddressSource | undefined = z
     header: unlessEmpty(process.env.CLIENT_ADDRESS_HEADER),
     format: unlessEmpty(process.env.CLIENT_ADDRESS_HEADER_FORMAT),
   });
+
+/**
+ * Age at which an unfinished source verification request reads as failed
+ * (TIMEOUT), stops counting toward its requester's limit, and has any later
+ * result dropped. It must exceed how long the compiler orchestrator can take
+ * to report a result: with its defaults, up to 3 min before launch, the
+ * upload URL's life of 2 × JOB_TIMEOUT_SECONDS + 60 min, 40 min of restart
+ * recovery after the job stops and about 3 min to read and publish the
+ * result, 116 min in all, plus waits behind other finished jobs.
+ */
+export const SOURCE_VERIFICATION_DEADLINE_MINUTES = z.coerce
+  .number()
+  .int()
+  .min(10)
+  .max(43_200)
+  .default(180)
+  .parse(unlessEmpty(process.env.SOURCE_VERIFICATION_DEADLINE_MINUTES));
