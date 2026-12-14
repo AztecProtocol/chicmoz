@@ -85,6 +85,8 @@ describe("a Batch launch", () => {
     path: string;
     body: Record<string, unknown>;
     abortSignal?: AbortSignal;
+    /** When it was sent, on the faked clock. */
+    at: number;
   };
   type BatchJob = {
     jobId: string;
@@ -212,6 +214,7 @@ describe("a Batch launch", () => {
         path: request.path,
         body: JSON.parse(request.body ?? "{}") as Record<string, unknown>,
         abortSignal: options?.abortSignal,
+        at: performance.now(),
       };
       sent.push(sentRequest);
       switch (request.path) {
@@ -257,7 +260,9 @@ describe("a Batch launch", () => {
     await backend.launch(warmUp, "compile", running);
     await backend.checkStatus(warmUp);
     sent.length = 0;
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "performance"],
+    });
     return backend;
   };
 
@@ -285,6 +290,10 @@ describe("a Batch launch", () => {
     await runUntil(() => settled);
     return outcome;
   };
+
+  /** When each ListJobs request was sent, after the first SubmitJob. */
+  const looksAfterSubmit = () =>
+    sentTo("/v1/listjobs").map(({ at }) => at - sentTo("/v1/submitjob")[0].at);
 
   const jobsOf = (state: JobState) =>
     Array.from(batchJobs.values()).filter(
@@ -385,7 +394,11 @@ describe("a Batch launch", () => {
       expect(error).toBeInstanceOf(Error);
       expect((error as Error).message).toContain("ServerException");
       expect(sentTo("/v1/submitjob")).toHaveLength(1);
-      expect(sentTo("/v1/listjobs")).toHaveLength(3);
+      expect(looksAfterSubmit()).toEqual([
+        expect.closeTo(5_000, -3),
+        expect.closeTo(15_000, -3),
+        expect.closeTo(30_000, -3),
+      ]);
       expect(jobsOf(state).length).toBeLessThan(2);
     },
   );
@@ -446,7 +459,12 @@ describe("a Batch launch", () => {
       undefined,
     );
 
-    expect(sentTo("/v1/listjobs").length).toBeGreaterThan(1);
+    // The second look comes when the first one's request is cut off, 15 s
+    // after the failure, as scheduled, not a pause later.
+    expect(looksAfterSubmit()).toEqual([
+      expect.closeTo(5_000, -3),
+      expect.closeTo(15_000, -3),
+    ]);
     expect(await trackedJob(backend, state)).toEqual(
       jobsOf(state).map(({ jobId }) => jobId),
     );
@@ -466,14 +484,11 @@ describe("a Batch launch", () => {
         "";
       return refused(500, "ServerException");
     });
-    // A refusal quoting the job, as a description carries it.
+    // A refusal quoting the job, as a description carries it, in its
+    // message and its error type, which the SDK makes the error's name.
     onDescribe = () =>
       Promise.resolve(
-        json(
-          400,
-          { message: `Refused ${uploadUrl} in ${BUCKET}` },
-          "ClientException",
-        ),
+        json(400, { message: `Refused ${uploadUrl} in ${BUCKET}` }, BUCKET),
       );
 
     const error = await settle(backend.launch(jobState(), "compile", running));

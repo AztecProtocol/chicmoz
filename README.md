@@ -478,12 +478,12 @@ Each write a launch makes has a 30-second deadline. On AWS Batch, the
 orchestrator sends a `SubmitJob` again only when Batch did not accept it
 (throttled, or the connection refused). One that ends with no answer that shows
 whether Batch accepted it is never sent again: the orchestrator looks for the
-job under its name 5, 15 and 30 seconds later (`ListJobs` and `DescribeJobs`,
-which restart recovery already uses) and tracks it if found. Otherwise the
-request fails at stage `INTERNAL`; a job Batch accepted but had not listed by
-then still runs, untracked. On Kubernetes, a create whose answer is lost is
-sent once more, and a Job of that name that the same launch created counts as
-created.
+job under its name about 5, 15 and 30 seconds later (`ListJobs` and
+`DescribeJobs`, which restart recovery already uses) and tracks it if found.
+Otherwise the request fails at stage `INTERNAL`; a job Batch accepted but had
+not listed by then still runs, untracked. On Kubernetes, a create whose answer
+is lost is sent once more, and a Job of that name that the same launch created
+counts as created.
 
 ### websocket-event-publisher Configuration
 

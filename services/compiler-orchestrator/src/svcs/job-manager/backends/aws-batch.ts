@@ -539,7 +539,8 @@ const submitFailure = (
  * the request and this network, and its environment the upload URL this
  * launch signed. An earlier launch of the request signed another URL, unless
  * it signed the same key in the same second: its job then compiles the same
- * commit into the same object and stands in for this one.
+ * request at the same commit into the same object, so its result, whichever
+ * way it ends, is this request's.
  */
 const submittedBy = (
   job: JobDetail,
@@ -615,15 +616,18 @@ const lookForSubmittedJob = async (
 };
 
 /**
- * A failed lookup request by its error's name alone: a message can quote the
- * answer, whose job descriptions carry the upload URL.
+ * A failed lookup request in words none of which comes from the answer: the
+ * SDK takes an error's message, name and code from it, and a description
+ * carries the upload URL.
  */
-const lookupFailure = (error: unknown): string =>
-  error instanceof DeadlinePassed
-    ? error.message
-    : error instanceof Error
-      ? error.name
-      : "a non-error";
+const lookupFailure = (error: unknown): string => {
+  if (error instanceof DeadlinePassed) {
+    return error.message;
+  }
+  const status = (error as { $metadata?: { httpStatusCode?: unknown } } | null)
+    ?.$metadata?.httpStatusCode;
+  return typeof status === "number" ? `HTTP ${status}` : "no answer";
+};
 
 /**
  * The Batch job id of the job this launch submitted, looked for under its
