@@ -5936,13 +5936,13 @@
             "description": "Verification job created"
           },
           "400": {
-            "description": "Invalid request"
+            "description": "Invalid request, or the request does not identify the client's address"
           },
           "404": {
             "description": "Contract class not found"
           },
           "429": {
-            "description": "Too many concurrent verification requests"
+            "description": "The requester already has 3 unfinished verification requests"
           },
           "503": {
             "description": "Source verification is unavailable (archived rollup)"

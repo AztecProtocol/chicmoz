@@ -6,6 +6,7 @@ import type {
 import {
   TransactionRollbackError,
   and,
+  count,
   desc,
   eq,
   inArray,
@@ -32,7 +33,7 @@ export const createSourceVerificationJob = async ({
   githubUrl,
   gitRef,
   subPath,
-  clientIp,
+  requester,
 }: {
   id: string;
   contractClassId: string;
@@ -40,7 +41,7 @@ export const createSourceVerificationJob = async ({
   githubUrl: string;
   gitRef?: string;
   subPath?: string;
-  clientIp?: string;
+  requester: string;
 }): Promise<void> => {
   await db()
     .insert(sourceVerificationJobs)
@@ -52,7 +53,7 @@ export const createSourceVerificationJob = async ({
       gitRef: gitRef ?? null,
       subPath: subPath ?? null,
       aztecVersion: null,
-      clientIp: clientIp ?? null,
+      clientIp: requester,
       status: "PENDING",
     });
 };
@@ -210,15 +211,16 @@ export const getActiveVerificationJobCount = async (): Promise<number> => {
   return result[0]?.count ?? 0;
 };
 
-export const getActiveJobCountByIp = async (
-  clientIp: string,
+/** How many of `requester`'s jobs are unfinished; `requester` is a key from `requesterKey`, stored in client_ip. */
+export const countUnfinishedJobsOfRequester = async (
+  requester: string,
 ): Promise<number> => {
-  const result = await db()
-    .select({ count: sql<number>`count(*)` })
+  const [row] = await db()
+    .select({ jobs: count() })
     .from(sourceVerificationJobs)
     .where(
       and(
-        eq(sourceVerificationJobs.clientIp, clientIp),
+        eq(sourceVerificationJobs.clientIp, requester),
         inArray(sourceVerificationJobs.status, [
           "PENDING",
           "COMPILING",
@@ -226,7 +228,7 @@ export const getActiveJobCountByIp = async (
         ]),
       ),
     );
-  return result[0]?.count ?? 0;
+  return row?.jobs ?? 0;
 };
 
 export const getContractClassSourceCode = async (

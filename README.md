@@ -398,6 +398,35 @@ warning that names the variable, never its value.
 | `THROTTLE_LIMIT`                       | Rate limit for API calls                                                                           | `100`         |
 | `THROTTLE_TTL`                         | Rate limit time window in seconds                                                                  | `60`          |
 | `CHECKPOINT_FILL_STATEMENT_TIMEOUT_MS` | Statement timeout in milliseconds of the start-up checkpoint fill, which runs under the chain lock | `60000`       |
+| `CLIENT_ADDRESS_HEADER`                | Header in which the edge in front of the API writes each client's address (see below)              | Unset         |
+| `CLIENT_ADDRESS_HEADER_FORMAT`         | How that header writes it: `ip` or `ip:port`; set together with `CLIENT_ADDRESS_HEADER`            | Unset         |
+
+#### Source verification requests per client
+
+Each client may have 3 unfinished source verification requests; a fourth is
+answered 429. A client is one IPv4 address, or one IPv6 /64. The limit is
+per address and best-effort: concurrent submissions can pass it, and clients
+behind one NAT share it.
+
+Behind a reverse proxy or CDN the connection's address is the proxy's, so
+every client shares one limit. Set `CLIENT_ADDRESS_HEADER` to the header in
+which the edge writes the client's address, and `CLIENT_ADDRESS_HEADER_FORMAT`
+to `ip` (the address alone; IPv6 may be bracketed) or `ip:port` (a port is
+required and ignored; IPv6 may be bracketed, or bare with `:port` appended).
+The API trusts that header as it arrives, so before setting them make sure
+that:
+
+- infrastructure the operator controls sets the header on every request, once,
+  replacing any value the client sent, and keeps the client's real address
+  (no substitute IPv4 for IPv6 clients);
+- clients cannot reach the API without passing that infrastructure, and
+  internal callers that do (such as `event-cannon`) send the header too;
+- the format matches what the edge really sends, checked on one IPv4 and one
+  IPv6 request.
+
+With the header configured, a request whose header is absent, repeated or not
+one address in that format is refused with 400. `X-Forwarded-For` and
+`Forwarded` are refused at start-up: they hold lists.
 
 ### websocket-event-publisher Configuration
 

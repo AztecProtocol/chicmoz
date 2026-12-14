@@ -5,6 +5,7 @@ import {
   type L2NetworkId,
 } from "@chicmoz-pkg/types";
 import { z } from "zod";
+import { type ClientAddressSource } from "./svcs/http-server/requester-key.js";
 
 /**
  * Reads a boolean env var as exactly "true" or "false"; unset or empty means
@@ -118,3 +119,45 @@ export const L2_NETWORK_ID: L2NetworkId = l2NetworkIdSchema.parse(
 // Serves a retired rollup's history from Postgres alone: no Kafka, so no
 // event ingest, no reconciliation and no source verification.
 export const ARCHIVE_MODE = parseBooleanEnv(process.env.ARCHIVE_MODE, false);
+
+const unlessEmpty = (value: string | undefined) =>
+  value === "" ? undefined : value;
+
+// RFC 9110 token characters.
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+const LIST_HEADERS = ["x-forwarded-for", "forwarded"];
+
+/**
+ * The request header an edge in front of the API writes each client's address
+ * into, and how it writes it. Unset, a requester is the connection's address,
+ * which behind a proxy is the proxy's. The header is trusted as it arrives;
+ * the README says what the edge must guarantee.
+ */
+export const CLIENT_ADDRESS: ClientAddressSource | undefined = z
+  .object({
+    header: z
+      .string()
+      .regex(HEADER_NAME)
+      .transform((name) => name.toLowerCase())
+      .refine((name) => !LIST_HEADERS.includes(name), {
+        message: "a list-valued header cannot name one client",
+      })
+      .optional(),
+    format: z.enum(["ip", "ip:port"]).optional(),
+  })
+  .refine(
+    ({ header, format }) => (header === undefined) === (format === undefined),
+    {
+      message:
+        "CLIENT_ADDRESS_HEADER and CLIENT_ADDRESS_HEADER_FORMAT are set together",
+    },
+  )
+  .transform(({ header, format }) =>
+    header !== undefined && format !== undefined
+      ? { header, format }
+      : undefined,
+  )
+  .parse({
+    header: unlessEmpty(process.env.CLIENT_ADDRESS_HEADER),
+    format: unlessEmpty(process.env.CLIENT_ADDRESS_HEADER_FORMAT),
+  });
