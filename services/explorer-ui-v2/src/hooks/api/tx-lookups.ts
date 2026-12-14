@@ -220,7 +220,7 @@ export const useTxLookups = (hash: string): TxLookups => {
     return () => clearTimeout(timer);
   }, [visit]);
   // Each retry is a new attempt, judged only by the errors after it starts:
-  // each lookup's error count when it started.
+  // each lookup's error count in the cache at the click.
   const [retried, setRetried] = useState<{
     visit: Visit;
     count: number;
@@ -229,16 +229,18 @@ export const useTxLookups = (hash: string): TxLookups => {
   const retries = retried?.visit === visit ? retried.count : 0;
   const errorsBefore = (lookup: Lookup) =>
     retries > 0 && retried ? retried.errors[lookup] : -1;
-  // An attempt gives up when its wait runs out or a read fails with nothing
-  // found, and stays given up until a status shows or the visitor retries.
-  const [gaveUp, setGaveUp] = useState<{ visit: Visit; retries: number }>();
+  const [waited, setWaited] = useState<{ visit: Visit; retries: number }>();
   useEffect(() => {
     const timer = setTimeout(
-      () => setGaveUp({ visit, retries }),
+      () => setWaited({ visit, retries }),
       STATUS_WAIT_MS,
     );
     return () => clearTimeout(timer);
   }, [visit, retries]);
+  const waitedOut = waited?.visit === visit && waited.retries === retries;
+  // A failed attempt stays failed until a status shows or the visitor
+  // retries, through the refreshes in between.
+  const [gaveUp, setGaveUp] = useState<{ visit: Visit; retries: number }>();
   const gaveUpBefore = gaveUp?.visit === visit && gaveUp.retries === retries;
 
   const rowsOn =
@@ -297,7 +299,7 @@ export const useTxLookups = (hash: string): TxLookups => {
     last?.hold,
     answers,
     rowsOn,
-    gaveUpBefore || droppedBroke,
+    waitedOut || droppedBroke,
   );
   useEffect(() => {
     if (next.shown !== last?.shown || next.hold !== last?.hold) {
@@ -367,21 +369,25 @@ export const useTxLookups = (hash: string): TxLookups => {
   }, [pendingRead, pendingFound, shownStatus, visit, hash, queryClient]);
 
   const failed =
-    !next.shown && (gaveUpBefore || (brokeWithNoAnswer && !fetching));
+    !next.shown &&
+    (waitedOut || gaveUpBefore || (brokeWithNoAnswer && !fetching));
   useEffect(() => {
     if (failed && !gaveUpBefore) {
       setGaveUp({ visit, retries });
     }
   }, [failed, gaveUpBefore, visit, retries]);
   const retrying = !next.shown && !failed && retries > 0;
+  const errorCount = (queryKey: QueryKey) =>
+    queryClient.getQueryState(queryKey)?.errorUpdateCount ?? 0;
   const retry = () => {
     setRetried({
       visit,
       count: retries + 1,
+      // The cache's counts: an error can land before the page renders it.
       errors: {
-        effect: effectQuery.errorUpdateCount,
-        pending: pendingQuery.errorUpdateCount,
-        dropped: droppedQuery.errorUpdateCount,
+        effect: errorCount(keyOf.effect),
+        pending: errorCount(keyOf.pending),
+        dropped: errorCount(keyOf.dropped),
       },
     });
     for (const queryKey of Object.values(keyOf)) {

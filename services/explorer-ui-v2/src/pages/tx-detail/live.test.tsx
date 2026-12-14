@@ -177,6 +177,13 @@ const mountPage = (rows: Rows, latency = EVEN) => {
       });
     }
   };
+  const retryButton = () => {
+    const [button] = findAll(
+      container,
+      (element) => element.getAttribute("class") === "empty-state-retry",
+    );
+    return button;
+  };
   /** The status the page shows, or which of its other lines. */
   const shown = () => {
     const [pill] = findAll(
@@ -224,11 +231,19 @@ const mountPage = (rows: Rows, latency = EVEN) => {
       return seen;
     },
     retry: () => {
-      const [button] = findAll(
-        container,
-        (element) => element.getAttribute("class") === "empty-state-retry",
-      );
       act(() => {
+        click(retryButton());
+      });
+    },
+    /**
+     * Clicks retry at the end of `ms` in which the page does not render, as a
+     * click lands before the page renders what the cache already holds.
+     */
+    retryUnrendered: async (ms: number, next: Rows) => {
+      const button = retryButton();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+        held = next;
         click(button);
       });
     },
@@ -717,6 +732,34 @@ describe("the tx page's first load", () => {
       refreshing: ["0 couldn't load"],
       retried: ["retrying", "not found"],
     });
+  });
+
+  it("counts no failure from before a retry against it, though the page had not shown that failure at the click", async () => {
+    const page = mountPage({ effect: DOWN, pending: DOWN, dropped: DOWN });
+    await page.advance(3_000);
+
+    // A block's refresh fails again; the retry lands before the page renders it.
+    await page.block();
+    await page.retryUnrendered(2_000, {});
+    const retried = await page.watch(1_000);
+    page.unmount();
+
+    expect(retried).toEqual(["retrying", "not found"]);
+  });
+
+  it("shows a dropped tx as dropped, never as pending, when the API still serves its pending row after a failed first load", async () => {
+    const page = mountPage(
+      { effect: DOWN, pending: DOWN, dropped: DOWN },
+      { effect: 20, pending: 5, dropped: 135 },
+    );
+    await page.advance(3_000);
+
+    page.hold({ pending: PENDING, dropped: DROPPED("expired") });
+    await page.block();
+    const seen = await page.watch(1_000);
+    page.unmount();
+
+    expect(seen).toEqual(["couldn't load", "dropped"]);
   });
 
   it("starts a new wait when the visitor comes back to a tx the page could not load", async () => {
