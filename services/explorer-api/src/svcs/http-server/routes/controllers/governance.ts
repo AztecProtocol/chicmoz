@@ -1,5 +1,6 @@
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import { jsonStringify } from "@chicmoz-pkg/types";
 import { queries } from "../../../database/controllers/l1/governance/index.js";
 import {
@@ -57,7 +58,7 @@ export const openapi_GET_L1_GOVERNANCE_PROPOSALS: OpenAPIObject["paths"] = {
 };
 
 export const GET_L1_GOVERNANCE_PROPOSALS = asyncHandler(async (req, res) => {
-  const parsed = getGovernanceProposalsSchema.parse(req);
+  const parsed = parseRequest(getGovernanceProposalsSchema, req);
   const proposals = await queries.getProposals(parsed.query);
   res.status(200).json(safeJson(proposals.map(compactProposalForList)));
 });
@@ -86,7 +87,7 @@ export const openapi_GET_L1_GOVERNANCE_PROPOSAL: OpenAPIObject["paths"] = {
 };
 
 export const GET_L1_GOVERNANCE_PROPOSAL = asyncHandler(async (req, res) => {
-  const parsed = getGovernanceProposalSchema.parse(req);
+  const parsed = parseRequest(getGovernanceProposalSchema, req);
   const proposal = await queries.getProposalById(parsed.params.proposalId);
   if (!proposal) {
     res.status(404).json({ error: "Proposal not found" });
@@ -133,7 +134,7 @@ export const openapi_GET_L1_GOVERNANCE_PROPOSAL_VOTES: OpenAPIObject["paths"] =
 
 export const GET_L1_GOVERNANCE_PROPOSAL_VOTES = asyncHandler(
   async (req, res) => {
-    const parsed = getGovernanceProposalVotesSchema.parse(req);
+    const parsed = parseRequest(getGovernanceProposalVotesSchema, req);
     const votes = await queries.getProposalVotes(
       parsed.params.proposalId,
       parsed.query,
@@ -178,7 +179,7 @@ export const openapi_GET_L1_GOVERNANCE_PROPOSAL_SIGNALS: OpenAPIObject["paths"] 
 
 export const GET_L1_GOVERNANCE_PROPOSAL_SIGNALS = asyncHandler(
   async (req, res) => {
-    const parsed = getGovernanceProposalSignalsSchema.parse(req);
+    const parsed = parseRequest(getGovernanceProposalSignalsSchema, req);
     const proposal = await queries.getProposalById(parsed.params.proposalId);
     if (!proposal) {
       res.status(404).json({ error: "Proposal not found" });
@@ -225,7 +226,7 @@ export const openapi_GET_L1_GOVERNANCE_SIGNALS: OpenAPIObject["paths"] = {
 };
 
 export const GET_L1_GOVERNANCE_SIGNALS = asyncHandler(async (req, res) => {
-  const parsed = getGovernanceSignalsSchema.parse(req);
+  const parsed = parseRequest(getGovernanceSignalsSchema, req);
   const signals = await queries.getSignals(parsed.query);
   res.status(200).json(safeJson(signals));
 });
@@ -253,7 +254,7 @@ export const openapi_GET_L1_GOVERNANCE_SIGNALS_BY_ROUND: OpenAPIObject["paths"] 
 
 export const GET_L1_GOVERNANCE_SIGNALS_BY_ROUND = asyncHandler(
   async (req, res) => {
-    const parsed = getGovernanceSignalsByRoundSchema.parse(req);
+    const parsed = parseRequest(getGovernanceSignalsByRoundSchema, req);
     const signals = await queries.getSignalsByRound(parsed.params.round);
     res.status(200).json(safeJson(signals));
   },
@@ -284,7 +285,7 @@ export const openapi_GET_L1_GOVERNANCE_SIGNALS_BY_PAYLOAD: OpenAPIObject["paths"
 
 export const GET_L1_GOVERNANCE_SIGNALS_BY_PAYLOAD = asyncHandler(
   async (req, res) => {
-    const parsed = getGovernanceSignalsByPayloadSchema.parse(req);
+    const parsed = parseRequest(getGovernanceSignalsByPayloadSchema, req);
     const signals = await queries.getSignalsByPayload(
       parsed.params.payloadAddress,
     );
@@ -319,7 +320,7 @@ export const openapi_GET_L1_GOVERNANCE_CONFIGURATIONS: OpenAPIObject["paths"] =
 
 export const GET_L1_GOVERNANCE_CONFIGURATIONS = asyncHandler(
   async (req, res) => {
-    const parsed = getGovernanceConfigurationsSchema.parse(req);
+    const parsed = parseRequest(getGovernanceConfigurationsSchema, req);
     const configs = await queries.getConfigurations(parsed.query);
     res.status(200).json(safeJson(configs));
   },
@@ -354,7 +355,7 @@ export const openapi_GET_L1_GOVERNANCE_PROPOSER_HISTORY: OpenAPIObject["paths"] 
 
 export const GET_L1_GOVERNANCE_PROPOSER_HISTORY = asyncHandler(
   async (req, res) => {
-    const parsed = getGovernanceProposerHistorySchema.parse(req);
+    const parsed = parseRequest(getGovernanceProposerHistorySchema, req);
     const history = await queries.getProposerHistory(parsed.query);
     res.status(200).json(safeJson(history));
   },

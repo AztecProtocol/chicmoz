@@ -1,3 +1,4 @@
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import { jsonStringify } from "@chicmoz-pkg/types";
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
@@ -83,13 +84,16 @@ export const openapi_L2_SEARCH_PUBLIC_LOGS: OpenAPIObject["paths"] = {
 
 // eslint-disable-next-line @typescript-eslint/require-await
 export const L2_SEARCH = asyncHandler(async (req, res) => {
-  const { q } = getSearchSchema.parse(req).query;
+  const { q } = parseRequest(getSearchSchema, req).query;
   const searchResults = await db.l2.search(q);
   res.status(200).type("json").send(jsonStringify(searchResults));
 });
 
 export const L2_SEARCH_PUBLIC_LOGS = asyncHandler(async (req, res) => {
-  const { frLogEntry, index } = getSearchPublicLogsSchema.parse(req).query;
+  const { frLogEntry, index } = parseRequest(
+    getSearchPublicLogsSchema,
+    req,
+  ).query;
   const txHashes = await db.l2.searchPublicLogs({ frLogEntry, index });
   res.status(200).json(txHashes);
 });

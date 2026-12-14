@@ -1,3 +1,4 @@
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import {
   chicmozL2EpochSchema,
   chicmozL2EpochSummarySchema,
@@ -55,7 +56,7 @@ export const openapi_GET_L2_EPOCHS: OpenAPIObject["paths"] = {
 };
 
 export const GET_L2_EPOCHS = asyncHandler(async (req, res) => {
-  const { from, limit } = getEpochsSchema.parse(req).query;
+  const { from, limit } = parseRequest(getEpochsSchema, req).query;
   const epochs = await dbWrapper.getOnChain(
     ["l2", "epochs", "page", from, limit],
     () => getEpochs({ from, limit }),
@@ -91,7 +92,7 @@ export const openapi_GET_L2_EPOCH: OpenAPIObject["paths"] = {
 };
 
 export const GET_L2_EPOCH = asyncHandler(async (req, res) => {
-  const { epochNumber } = getEpochSchema.parse(req).params;
+  const { epochNumber } = parseRequest(getEpochSchema, req).params;
   const epoch = await dbWrapper.getOnChain(["l2", "epochs", epochNumber], () =>
     getEpoch(epochNumber),
   );

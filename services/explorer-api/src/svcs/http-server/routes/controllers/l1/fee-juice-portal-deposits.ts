@@ -1,3 +1,4 @@
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import asyncHandler from "express-async-handler";
 import { type OpenAPIObject } from "openapi3-ts/oas31";
 import { controllers as db } from "../../../../database/index.js";
@@ -56,7 +57,7 @@ export const openapi_GET_L1_FEE_JUICE_PORTAL_DEPOSITS_BY_ADDRESS: OpenAPIObject[
 export const GET_L1_FEE_JUICE_PORTAL_DEPOSITS_BY_ADDRESS = asyncHandler(
   async (req, res) => {
     const { address } =
-      getFeeJuicePortalDepositsByAddressSchema.parse(req).params;
+      parseRequest(getFeeJuicePortalDepositsByAddressSchema, req).params;
     const data = await dbWrapper.getLatest(
       ["l1", "fee-juice-portal-deposits", address],
       () => db.l1.feeJuicePortalDeposits.getByL2Address(address),

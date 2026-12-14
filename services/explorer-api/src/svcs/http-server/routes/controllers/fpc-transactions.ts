@@ -1,4 +1,5 @@
 import asyncHandler from "express-async-handler";
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import { jsonStringify } from "@chicmoz-pkg/types";
 import { OpenAPIObject } from "openapi3-ts/oas31";
 import { getFpcTransactions } from "../../../database/controllers/l2TxEffect/index.js";
@@ -74,7 +75,7 @@ export const GET_L2_CONTRACT_INSTANCE_FPC_TRANSACTIONS = asyncHandler(
   async (req, res) => {
     const {
       params: { address },
-    } = getContractInstanceFpcRelationshipsSchema.parse(req);
+    } = parseRequest(getContractInstanceFpcRelationshipsSchema, req);
 
     const data = await getFpcTransactions(address);
     res.status(200).json(JSON.parse(jsonStringify(data)));

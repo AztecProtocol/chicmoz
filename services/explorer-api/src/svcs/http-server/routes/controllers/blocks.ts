@@ -1,4 +1,4 @@
-import { BadRequestError } from "@chicmoz-pkg/error-middleware";
+import { BadRequestError, parseRequest } from "@chicmoz-pkg/error-middleware";
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
 import { DB_MAX_BLOCKS } from "../../../../environment.js";
@@ -89,7 +89,10 @@ export const openapi_GET_BLOCK: OpenAPIObject["paths"] = {
 };
 
 export const GET_BLOCK = asyncHandler(async (req, res) => {
-  const { heightOrHash } = getBlockByHeightOrHashSchema.parse(req).params;
+  const { heightOrHash } = parseRequest(
+    getBlockByHeightOrHashSchema,
+    req,
+  ).params;
   const blockData = await dbWrapper.getOnChain(
     ["l2", "blocks", heightOrHash],
     () => db.l2Block.getBlock(heightOrHash),
@@ -128,7 +131,7 @@ export const openapi_GET_BLOCKS: OpenAPIObject["paths"] = {
 export const GET_BLOCKS = asyncHandler(async (req, res) => {
   let parsedReq: ReturnType<typeof getBlocksSchema.parse>;
   try {
-    parsedReq = getBlocksSchema.parse(req);
+    parsedReq = parseRequest(getBlocksSchema, req);
   } catch (error) {
     if (error instanceof SyntaxError) {
       throw new BadRequestError("Invalid block range parameters");

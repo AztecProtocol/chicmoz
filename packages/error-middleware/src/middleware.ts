@@ -1,8 +1,9 @@
 import { type Logger } from "@chicmoz-pkg/logger-server";
 import { type ErrorRequestHandler, type Request } from "express";
 import { types } from "node:util";
-import { ZodError } from "zod";
+import { type ZodError } from "zod";
 import { CHICMOZ_ERRORS } from "./errors.js";
+import { RequestValidationError } from "./request-validation.js";
 
 type ErrorResponse =
   | { status: number; json: unknown; issuesJson?: string }
@@ -101,8 +102,9 @@ const toErrorResponse = (err: unknown): ErrorResponse => {
       return { status: err.code, json: { message: err.message } };
     }
   }
-  // Every zod 4 copy's ZodError passes this check, the Aztec SDK's included.
-  if (err instanceof ZodError) {
+  // Only a route's request parse marks its refusal; a bare ZodError is the
+  // server's own data failing its schema and stays a 500.
+  if (err instanceof RequestValidationError) {
     const issuesJson = issuesToJson(err.issues);
     return {
       status: 400,
@@ -184,8 +186,8 @@ const logFault = (
 /**
  * Answers a request that ended in an error. Only an answer of 500 or above is
  * logged at error level, with the route, cause and stack; a 4xx is the
- * client's own outcome and is not logged here, apart from schema issues at
- * info. `urlForLog` rewrites the request URL in those lines, for a path that
+ * client's own outcome and is not logged here, apart from a request's schema
+ * issues at info. `urlForLog` rewrites the request URL in those lines, for a path that
  * carries a credential; if it throws, the lines leave the URL out.
  */
 export const createErrorMiddleware = (

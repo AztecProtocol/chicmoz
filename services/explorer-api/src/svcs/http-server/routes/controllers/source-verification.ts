@@ -1,3 +1,4 @@
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import { githubRepositoryUrlSchema } from "@chicmoz-pkg/types";
 import asyncHandler from "express-async-handler";
 import { randomUUID } from "crypto";
@@ -103,7 +104,7 @@ export const POST_VERIFY_SOURCE = asyncHandler(async (req, res) => {
   const {
     params: { contractClassId, version },
     body: { githubUrl, gitRef, subPath },
-  } = postVerifySourceSchema.parse(req);
+  } = parseRequest(postVerifySourceSchema, req);
 
   if (ARCHIVE_MODE) {
     res.status(503).json({
@@ -275,7 +276,7 @@ export const openapi_GET_VERIFY_SOURCE_JOB: OpenAPIObject["paths"] = {
 export const GET_VERIFY_SOURCE_JOB = asyncHandler(async (req, res) => {
   const {
     params: { contractClassId, version, jobId },
-  } = getVerifySourceJobSchema.parse(req);
+  } = parseRequest(getVerifySourceJobSchema, req);
 
   const job = await db.l2Contract.getSourceVerificationJob(jobId);
   if (!job) {
@@ -374,7 +375,7 @@ export const openapi_GET_CONTRACT_CLASS_SOURCE: OpenAPIObject["paths"] = {
 export const GET_CONTRACT_CLASS_SOURCE = asyncHandler(async (req, res) => {
   const {
     params: { contractClassId, version },
-  } = getContractClassSourceSchema.parse(req);
+  } = parseRequest(getContractClassSourceSchema, req);
 
   const contractClass = await db.l2Contract.getL2RegisteredContractClass(
     contractClassId,
