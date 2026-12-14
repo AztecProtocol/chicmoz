@@ -1446,6 +1446,7 @@ describe("job log size", () => {
       expect(mocks.awsClientConfigs).toEqual([
         { requestHandler: { connectionTimeout: 10_000 } },
         { requestHandler: { connectionTimeout: 10_000 } },
+        { requestHandler: { connectionTimeout: 10_000 } },
       ]);
     },
   );
