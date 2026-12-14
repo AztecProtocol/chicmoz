@@ -74,11 +74,13 @@ export const readFrame = (raw: string): FrameUpdates | undefined => {
  */
 export const REFRESH_WAIT_MS = 10_000;
 
+// A tx's lookups in the order a refresh reads them; the pending prefix also
+// names the pending list, which has no hash and is no tx's lookup.
 const EFFECT = queryKeyGenerator.txEffectByHash("")[0];
-const ROWS_AFTER_EFFECT: readonly unknown[] = [
-  queryKeyGenerator.pendingTxsByHash("")[0],
-  queryKeyGenerator.droppedTxByHash("")[0],
-];
+const PENDING = queryKeyGenerator.pendingTxsByHash("")[0];
+const DROPPED = queryKeyGenerator.droppedTxByHash("")[0];
+const isTxLookup = (query: Query, ...prefixes: unknown[]) =>
+  prefixes.includes(query.queryKey[0]) && query.queryKey.length > 1;
 
 const settledWithin = (work: Promise<unknown>, ms: number): Promise<void> =>
   new Promise((resolve) => {
@@ -92,9 +94,10 @@ const settledWithin = (work: Promise<unknown>, ms: number): Promise<void> =>
 /**
  * Marks stale every query the updates name and refetches the active ones, one
  * key after the other in the order listed, each query once. The order matters:
- * a tx's effect is refetched before its pending and dropped rows, so a mined
- * tx never shows as not found between them; a tx whose effect read is still
- * out when the wait ends keeps its rows for the next refresh.
+ * a tx's effect is refetched before its pending row and that before its
+ * dropped row, so a tx that is mined or resubmitted never shows as not found
+ * between them; a tx whose read is still out when the wait ends keeps its
+ * later lookups for the next refresh.
  */
 export const refreshFor = async (
   queryClient: QueryClient,
@@ -110,7 +113,7 @@ export const refreshFor = async (
   ];
   const deadline = Date.now() + waitMs;
   const refreshed = new Set<Query>();
-  const effectOut = new Set<unknown>();
+  const held = new Set<unknown>();
   for (const queryKey of keys) {
     const queries = queryClient
       .getQueryCache()
@@ -118,11 +121,7 @@ export const refreshFor = async (
       .filter(
         (query) =>
           !refreshed.has(query) &&
-          !(
-            ROWS_AFTER_EFFECT.includes(query.queryKey[0]) &&
-            query.queryKey.length > 1 &&
-            effectOut.has(query.queryKey[1])
-          ),
+          !(isTxLookup(query, PENDING, DROPPED) && held.has(query.queryKey[1])),
       );
     queries.forEach((query) => refreshed.add(query));
     if (queries.length > 0) {
@@ -134,10 +133,10 @@ export const refreshFor = async (
       );
       for (const query of queries) {
         if (
-          query.queryKey[0] === EFFECT &&
+          isTxLookup(query, EFFECT, PENDING) &&
           query.state.fetchStatus !== "idle"
         ) {
-          effectOut.add(query.queryKey[1]);
+          held.add(query.queryKey[1]);
         }
       }
     }

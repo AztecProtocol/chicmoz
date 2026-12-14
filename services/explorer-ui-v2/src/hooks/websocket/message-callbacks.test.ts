@@ -259,6 +259,35 @@ describe("createFrameHandler", () => {
     ]);
   });
 
+  it("leaves a tx's dropped row to the next refresh while its pending read is still out", async () => {
+    const { queryClient, events, start, stop } = await watchTimed([
+      [keys.txEffectByHash(TX), "effect", 20],
+      [keys.pendingTxsByHash(TX), "pending", 20, 1],
+      [keys.droppedTxByHash(TX), "dropped", 20],
+    ]);
+    const onFrame = createFrameHandler(queryClient);
+
+    start();
+    onFrame(JSON.stringify({ l2Tips: {} }));
+    await vi.advanceTimersByTimeAsync(REFRESH_WAIT_MS + 1_000);
+    onFrame(JSON.stringify({ l2Tips: {} }));
+    await vi.advanceTimersByTimeAsync(1_000);
+    stop();
+
+    const next = REFRESH_WAIT_MS + 1_250;
+    expect(events).toEqual([
+      "250 effect sent",
+      "270 effect answered",
+      "270 pending sent",
+      `${next} effect sent`,
+      `${next + 20} effect answered`,
+      `${next + 20} pending sent`,
+      `${next + 40} pending answered`,
+      `${next + 40} dropped sent`,
+      `${next + 60} dropped answered`,
+    ]);
+  });
+
   it("fetches each query once for a block frame and its tips frame after a frame that asks for nothing", async () => {
     const { queryClient, fetchesOf, stop } = await watch(CHAIN_VIEWS);
     const onFrame = createFrameHandler(queryClient);
