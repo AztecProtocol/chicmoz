@@ -1005,12 +1005,45 @@ export const handleCompileRequest = async (
 
 // --- Recovery ---
 
+// Tries in all, and the pause after each failed one.
+export const RECOVERY_ATTEMPTS = 3;
+export const RECOVERY_RETRY_DELAY_MS = 30_000;
+
+/**
+ * Tracks the jobs the backend still holds, trying RECOVERY_ATTEMPTS times
+ * RECOVERY_RETRY_DELAY_MS apart. Rejects, naming the last failure, when no try
+ * completes; tracks nothing from a failed one.
+ */
 export const recoverActiveJobs = async (): Promise<void> => {
-  const recovered = await backend.recoverActiveJobs(
-    new Date(Date.now() - RECOVERY_LOOKBACK_MS),
-  );
-  for (const state of recovered) {
-    activeJobs.set(state.jobId, state);
+  // One window for every try, so no job leaves it during the pauses.
+  const finishedSince = new Date(Date.now() - RECOVERY_LOOKBACK_MS);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const recovered = await backend.recoverActiveJobs(finishedSince);
+      for (const state of recovered) {
+        activeJobs.set(state.jobId, state);
+      }
+      return;
+    } catch (error) {
+      // On one line: a Kubernetes client error's message spans several.
+      const cause = (
+        error instanceof Error
+          ? `${error.name}: ${error.message}`
+          : String(error)
+      ).replace(/\s*\r?\n\s*/g, " ");
+      if (attempt === RECOVERY_ATTEMPTS) {
+        throw new Error(
+          `Restart recovery failed ${attempt} times, last with ${cause}`,
+          { cause: error },
+        );
+      }
+      logger.warn(
+        `Restart recovery failed (${cause}); trying again in ${RECOVERY_RETRY_DELAY_MS / 1000} s`,
+      );
+      await new Promise((resolve) =>
+        setTimeout(resolve, RECOVERY_RETRY_DELAY_MS),
+      );
+    }
   }
 };
 

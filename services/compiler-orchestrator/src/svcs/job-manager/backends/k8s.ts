@@ -531,76 +531,72 @@ const recoverActiveJobsFromK8s = async (
   const recoveredJobs: JobState[] = [];
   logger.info("Recovering active compile jobs from K8s...");
 
-  try {
-    const jobList = await batchApi.listNamespacedJob({
-      namespace: K8S_NAMESPACE,
-      labelSelector: `app=${LABEL_APP},${LABEL_NETWORK_ID}=${NETWORK_LABEL_VALUE}`,
-    });
+  // Rejects on a failed or stalled listing: its jobs would go untracked.
+  const jobList = await withDeadline(
+    REQUEST_DEADLINE_MS,
+    "Kubernetes recovery job listing",
+    () =>
+      batchApi.listNamespacedJob({
+        namespace: K8S_NAMESPACE,
+        labelSelector: `app=${LABEL_APP},${LABEL_NETWORK_ID}=${NETWORK_LABEL_VALUE}`,
+      }),
+  );
 
-    let recovered = 0;
-    for (const job of jobList.items) {
-      const jobId = job.metadata?.labels?.[LABEL_JOB_ID];
-      if (!jobId) {
-        continue;
-      }
-
-      // The same conditions checkJobStatus reads.
-      const terminal = (job.status?.conditions ?? []).find(
-        (c: k8s.V1JobCondition) =>
-          (c.type === "Complete" || c.type === "Failed") && c.status === "True",
-      );
-      const finished = terminal?.lastTransitionTime
-        ? {
-            status:
-              terminal.type === "Complete"
-                ? ("succeeded" as const)
-                : ("failed" as const),
-            at: new Date(terminal.lastTransitionTime),
-          }
-        : undefined;
-
-      if (
-        terminal === undefined ||
-        (finished && finished.at >= finishedSince)
-      ) {
-        const annotations = job.metadata?.annotations ?? {};
-        const podSpec = job.spec?.template.spec;
-        const compilerEnv =
-          podSpec?.initContainers?.find(({ name }) => name === "compiler")
-            ?.env ?? [];
-        const readerEnv =
-          podSpec?.containers.find(({ name }) => name === "reader")?.env ?? [];
-        const state: JobState = {
-          jobId,
-          backendJobName: job.metadata?.name ?? jobName(jobId),
-          contractClassId:
-            annotations[ANNOTATION_CONTRACT_CLASS_ID] ?? "unknown-recovery",
-          version: Number(annotations[ANNOTATION_VERSION]) || 0,
-          githubUrl: annotations[ANNOTATION_GITHUB_URL] ?? "unknown-recovery",
-          aztecVersion:
-            annotations[ANNOTATION_AZTEC_VERSION] ?? "unknown-recovery",
-          compilerImage:
-            annotations[ANNOTATION_COMPILER_IMAGE] ?? COMPILER_IMAGE,
-          createdAt: job.metadata?.creationTimestamp
-            ? new Date(job.metadata.creationTimestamp)
-            : new Date(),
-          finished,
-          commitHash: valueOf(compilerEnv, GIT_COMMIT_ENV),
-          subPath: valueOf(compilerEnv, SUB_PATH_ENV),
-          readerNonce: valueOf(readerEnv, READER_NONCE_ENV),
-        };
-        recoveredJobs.push(state);
-        recovered++;
-        logger.info(
-          `Recovered active job: ${state.backendJobName} (jobId=${jobId})`,
-        );
-      }
+  for (const job of jobList.items) {
+    const jobId = job.metadata?.labels?.[LABEL_JOB_ID];
+    if (!jobId) {
+      continue;
     }
 
-    logger.info(`Recovery complete. ${recovered} active jobs found.`);
-  } catch (e) {
-    logger.error(`Failed to recover active jobs: ${(e as Error).message}`);
+    // The same conditions checkJobStatus reads.
+    const terminal = (job.status?.conditions ?? []).find(
+      (c: k8s.V1JobCondition) =>
+        (c.type === "Complete" || c.type === "Failed") && c.status === "True",
+    );
+    const finished = terminal?.lastTransitionTime
+      ? {
+          status:
+            terminal.type === "Complete"
+              ? ("succeeded" as const)
+              : ("failed" as const),
+          at: new Date(terminal.lastTransitionTime),
+        }
+      : undefined;
+
+    if (terminal === undefined || (finished && finished.at >= finishedSince)) {
+      const annotations = job.metadata?.annotations ?? {};
+      const podSpec = job.spec?.template.spec;
+      const compilerEnv =
+        podSpec?.initContainers?.find(({ name }) => name === "compiler")?.env ??
+        [];
+      const readerEnv =
+        podSpec?.containers.find(({ name }) => name === "reader")?.env ?? [];
+      const state: JobState = {
+        jobId,
+        backendJobName: job.metadata?.name ?? jobName(jobId),
+        contractClassId:
+          annotations[ANNOTATION_CONTRACT_CLASS_ID] ?? "unknown-recovery",
+        version: Number(annotations[ANNOTATION_VERSION]) || 0,
+        githubUrl: annotations[ANNOTATION_GITHUB_URL] ?? "unknown-recovery",
+        aztecVersion:
+          annotations[ANNOTATION_AZTEC_VERSION] ?? "unknown-recovery",
+        compilerImage: annotations[ANNOTATION_COMPILER_IMAGE] ?? COMPILER_IMAGE,
+        createdAt: job.metadata?.creationTimestamp
+          ? new Date(job.metadata.creationTimestamp)
+          : new Date(),
+        finished,
+        commitHash: valueOf(compilerEnv, GIT_COMMIT_ENV),
+        subPath: valueOf(compilerEnv, SUB_PATH_ENV),
+        readerNonce: valueOf(readerEnv, READER_NONCE_ENV),
+      };
+      recoveredJobs.push(state);
+      logger.info(
+        `Recovered active job: ${state.backendJobName} (jobId=${jobId})`,
+      );
+    }
   }
+
+  logger.info(`Recovery complete. ${recoveredJobs.length} active jobs found.`);
   return recoveredJobs;
 };
 
