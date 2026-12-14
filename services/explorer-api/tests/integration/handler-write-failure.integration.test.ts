@@ -2,7 +2,9 @@ import {
   type ContractInstanceBalanceEvent,
   type L1L2ValidatorEvent,
 } from "@chicmoz-pkg/message-registry";
+import { L1L2ValidatorStatus } from "@chicmoz-pkg/types";
 import { deliver } from "@chicmoz/test-harness";
+import { asc, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   type ExplorerApiForTest,
@@ -13,8 +15,12 @@ import { chainInfoEvent } from "./support/fixtures.js";
 const BALANCE_ADDRESS = `0x${"0d".repeat(32)}`;
 const FIRST_ATTESTER = `0x${"a1".repeat(20)}`;
 const SECOND_ATTESTER = `0x${"a2".repeat(20)}`;
+const THIRD_ATTESTER = `0x${"a3".repeat(20)}`;
 const WITHDRAWER = `0x${"b1".repeat(20)}`;
 const T0 = Date.UTC(2026, 0, 1);
+
+// The CHECK constraint's SQLSTATE: the handler rejects with the database's error.
+const CHECK_VIOLATION = { code: "23514" };
 
 /**
  * Runs `run` while the database refuses a row of `table` whose `column` is
@@ -27,7 +33,6 @@ const whileRefusing = async (
   run: () => Promise<void>,
 ) => {
   const { getDb } = await import("@chicmoz-pkg/postgres-helper");
-  const { sql } = await import("drizzle-orm");
   const constraint = `refuse_${table}_${value.slice(2, 10)}`;
   await getDb().execute(
     sql.raw(
@@ -43,8 +48,42 @@ const whileRefusing = async (
   }
 };
 
-// The CHECK constraint's SQLSTATE: the handler rejects with the database's error.
-const CHECK_VIOLATION = { code: "23514" };
+const validator = (attester: string, stake: string, changedAt: number) => ({
+  rollupAddress: chainInfoEvent.chainInfo.l1ContractAddresses.rollupAddress,
+  attester,
+  withdrawer: WITHDRAWER,
+  proposer: WITHDRAWER,
+  stake,
+  status: L1L2ValidatorStatus.VALIDATING,
+  firstSeenAt: T0,
+  latestSeenChangeAt: changedAt,
+});
+
+/** Per validator history table, the attester of each row among `attesters`, sorted. */
+const historyRowsOf = async (attesters: string[]) => {
+  const { getDb } = await import("@chicmoz-pkg/postgres-helper");
+  const schema = await import(
+    "../../src/svcs/database/schema/l1/l2-validator.js"
+  );
+  return Promise.all(
+    [
+      schema.l1L2ValidatorRollupAddress,
+      schema.l1L2ValidatorStakeTable,
+      schema.l1L2ValidatorStatusTable,
+      schema.l1L2ValidatorWithdrawerTable,
+      schema.l1L2ValidatorProposerTable,
+    ].map(async (table) =>
+      (
+        await getDb()
+          .select({ attester: table.attesterAddress })
+          .from(table)
+          .where(inArray(table.attesterAddress, attesters))
+      )
+        .map(({ attester }) => attester)
+        .sort(),
+    ),
+  );
+};
 
 describe("a handler whose database write fails", () => {
   let api: ExplorerApiForTest;
@@ -59,7 +98,6 @@ describe("a handler whose database write fails", () => {
 
   it("rejects a contract instance balance it could not store, so it is delivered again, and stores it once", async () => {
     const { getDb } = await import("@chicmoz-pkg/postgres-helper");
-    const { eq } = await import("drizzle-orm");
     const { contractInstanceBalance } = await import(
       "../../src/svcs/database/schema/contract-instance-balance/index.js"
     );
@@ -96,11 +134,6 @@ describe("a handler whose database write fails", () => {
   });
 
   it("rejects a validator event one of whose validators it could not store, so it is delivered again, and stores each validator once", async () => {
-    const { getDb } = await import("@chicmoz-pkg/postgres-helper");
-    const { L1L2ValidatorStatus } = await import("@chicmoz-pkg/types");
-    const schema = await import(
-      "../../src/svcs/database/schema/l1/l2-validator.js"
-    );
     const { chainInfoHandler } = await import(
       "../../src/events/received/on-chain-info.js"
     );
@@ -109,21 +142,11 @@ describe("a handler whose database write fails", () => {
     );
     // The handler stores nothing before the chain's info is known.
     await deliver(chainInfoHandler, chainInfoEvent);
-    const validator = (attester: string) => ({
-      rollupAddress: chainInfoEvent.chainInfo.l1ContractAddresses.rollupAddress,
-      attester,
-      withdrawer: WITHDRAWER,
-      proposer: WITHDRAWER,
-      stake: "200000000000000000000000",
-      status: L1L2ValidatorStatus.VALIDATING,
-      firstSeenAt: T0,
-      latestSeenChangeAt: T0,
-    });
+    const attesters = [FIRST_ATTESTER, SECOND_ATTESTER];
     const event: L1L2ValidatorEvent = {
-      validators: [validator(FIRST_ATTESTER), validator(SECOND_ATTESTER)],
+      validators: attesters.map((attester) => validator(attester, "200", T0)),
     };
 
-    // The first validator is stored, then the second's write fails.
     await whileRefusing(
       "l1_l2_validator_stake",
       "attester_address",
@@ -133,23 +156,48 @@ describe("a handler whose database write fails", () => {
           CHECK_VIOLATION,
         ),
     );
+    const afterFailure = await historyRowsOf(attesters);
     await deliver(l1L2ValidatorHandler, event);
     await deliver(l1L2ValidatorHandler, event);
 
-    for (const table of [
-      schema.l1L2ValidatorRollupAddress,
-      schema.l1L2ValidatorStakeTable,
-      schema.l1L2ValidatorStatusTable,
-      schema.l1L2ValidatorWithdrawerTable,
-      schema.l1L2ValidatorProposerTable,
-    ]) {
-      const rows = await getDb()
-        .select({ attester: table.attesterAddress })
-        .from(table);
-      expect(rows.map(({ attester }) => attester).sort()).toEqual([
-        FIRST_ATTESTER,
-        SECOND_ATTESTER,
-      ]);
+    expect([afterFailure, await historyRowsOf(attesters)]).toEqual([
+      Array(5).fill([FIRST_ATTESTER]),
+      Array(5).fill([FIRST_ATTESTER, SECOND_ATTESTER]),
+    ]);
+  });
+
+  it("stores a validator event delivered again after a newer one without failing on the rows it already wrote", async () => {
+    const { getDb } = await import("@chicmoz-pkg/postgres-helper");
+    const { l1L2ValidatorStakeTable } = await import(
+      "../../src/svcs/database/schema/l1/l2-validator.js"
+    );
+    const { chainInfoHandler } = await import(
+      "../../src/events/received/on-chain-info.js"
+    );
+    const { l1L2ValidatorHandler } = await import(
+      "../../src/events/received/on-l1-l2-validator.js"
+    );
+    await deliver(chainInfoHandler, chainInfoEvent);
+    const older = { validators: [validator(THIRD_ATTESTER, "100", T0)] };
+    const newer = { validators: [validator(THIRD_ATTESTER, "300", T0 + 1)] };
+
+    // Both events stored, then both delivered again, as a batch whose offsets were not committed.
+    for (const event of [older, newer, older, newer]) {
+      await deliver(l1L2ValidatorHandler, event);
     }
+
+    expect(
+      await getDb()
+        .select({
+          stake: l1L2ValidatorStakeTable.stake,
+          timestamp: l1L2ValidatorStakeTable.timestamp,
+        })
+        .from(l1L2ValidatorStakeTable)
+        .where(eq(l1L2ValidatorStakeTable.attesterAddress, THIRD_ATTESTER))
+        .orderBy(asc(l1L2ValidatorStakeTable.timestamp)),
+    ).toEqual([
+      { stake: "100", timestamp: T0 },
+      { stake: "300", timestamp: T0 + 1 },
+    ]);
   });
 });

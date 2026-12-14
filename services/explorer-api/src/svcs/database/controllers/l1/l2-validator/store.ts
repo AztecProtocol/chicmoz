@@ -71,6 +71,9 @@ async function _store(
     latestSeenChangeAt,
   } = toStore;
 
+  // Changes are found against the newest stored values, so an event delivered
+  // again after a newer one writes its own rows again: a row already at its
+  // attester and time is that change.
   await db().transaction(async (tx) => {
     if (!currentDbValues) {
       await tx
@@ -83,52 +86,67 @@ async function _store(
       !currentDbValues ||
       (currentDbValues && currentDbValues.rollupAddress !== rollupAddress)
     ) {
-      await tx.insert(l1L2ValidatorRollupAddress).values({
-        attesterAddress: attester,
-        rollupAddress,
-        timestamp: latestSeenChangeAt,
-      });
+      await tx
+        .insert(l1L2ValidatorRollupAddress)
+        .values({
+          attesterAddress: attester,
+          rollupAddress,
+          timestamp: latestSeenChangeAt,
+        })
+        .onConflictDoNothing();
     }
 
     if (
       !currentDbValues ||
       (currentDbValues && currentDbValues.stake !== stake)
     ) {
-      await tx.insert(l1L2ValidatorStakeTable).values({
-        attesterAddress: attester,
-        stake: stake.toString(),
-        timestamp: latestSeenChangeAt,
-      });
+      await tx
+        .insert(l1L2ValidatorStakeTable)
+        .values({
+          attesterAddress: attester,
+          stake: stake.toString(),
+          timestamp: latestSeenChangeAt,
+        })
+        .onConflictDoNothing();
     }
     if (
       !currentDbValues ||
       (currentDbValues && currentDbValues.status !== status)
     ) {
-      await tx.insert(l1L2ValidatorStatusTable).values({
-        attesterAddress: attester,
-        status,
-        timestamp: latestSeenChangeAt,
-      });
+      await tx
+        .insert(l1L2ValidatorStatusTable)
+        .values({
+          attesterAddress: attester,
+          status,
+          timestamp: latestSeenChangeAt,
+        })
+        .onConflictDoNothing();
     }
     if (
       !currentDbValues ||
       (currentDbValues && currentDbValues.withdrawer !== withdrawer)
     ) {
-      await tx.insert(l1L2ValidatorWithdrawerTable).values({
-        attesterAddress: attester,
-        withdrawer,
-        timestamp: latestSeenChangeAt,
-      });
+      await tx
+        .insert(l1L2ValidatorWithdrawerTable)
+        .values({
+          attesterAddress: attester,
+          withdrawer,
+          timestamp: latestSeenChangeAt,
+        })
+        .onConflictDoNothing();
     }
     if (
       !currentDbValues ||
       (currentDbValues && currentDbValues.proposer !== proposer)
     ) {
-      await tx.insert(l1L2ValidatorProposerTable).values({
-        attesterAddress: attester,
-        proposer,
-        timestamp: latestSeenChangeAt,
-      });
+      await tx
+        .insert(l1L2ValidatorProposerTable)
+        .values({
+          attesterAddress: attester,
+          proposer,
+          timestamp: latestSeenChangeAt,
+        })
+        .onConflictDoNothing();
     }
   });
 }
