@@ -1,0 +1,344 @@
+import { AxiosError, type AxiosAdapter, type AxiosResponse } from "axios";
+import { type ReactNode, act } from "react";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { FakeDocument, findAll } from "~/test-support/fake-dom";
+
+// The page mounted with its real lookups, query defaults and websocket
+// handler; only the API answers and the frames are made up. Render-only
+// tests cannot show what a page fetches, or what it shows while a lookup is
+// in flight.
+
+const TX = vi.hoisted(() => `0x${"cd".repeat(32)}`);
+// react-dom reads `window`; react-query decides at import whether it runs on
+// a server, where it never polls.
+vi.stubGlobal("window", { event: undefined, HTMLIFrameElement: class {} });
+vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children }: { children: ReactNode }) => children,
+  useParams: () => ({ hash: TX }),
+}));
+vi.mock("~/components/layout", () => ({
+  Shell: ({ children }: { children: ReactNode }) => children,
+  ConsoleHead: () => null,
+}));
+vi.mock("~/hooks/api", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useChainInfo: () => ({ data: undefined }),
+  usePublicCallRequestsByTxHash: () => ({ data: [] }),
+}));
+vi.stubEnv("VITE_L2_NETWORK_ID", "SANDBOX");
+vi.stubEnv("VITE_API_URL", "https://api.test");
+vi.stubEnv("VITE_API_KEY", "dev-api-key");
+
+const { QueryClientProvider } = await import("@tanstack/react-query");
+const { createRoot } = await import("react-dom/client");
+const { TxDetailPage } = await import("./index");
+const { default: client } = await import("~/api/client");
+const { createFrameHandler } = await import(
+  "~/hooks/websocket/message-callbacks"
+);
+const { createQueryClient } = await import("~/providers/query-client");
+
+vi.useFakeTimers({ now: 1_800_000_000_000 });
+afterAll(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const EFFECT = (isOrphaned: boolean, blockByte = "ab") => ({
+  txHash: TX,
+  blockHash: `0x${blockByte.repeat(32)}`,
+  blockHeight: "7",
+  isOrphaned,
+  timestamp: 1_700_000_000_000,
+  txBirthTimestamp: 1_699_999_000_000,
+  transactionFee: "1000",
+  revertCode: { code: 0 },
+  noteHashes: [],
+  nullifiers: [],
+  l2ToL1Msgs: [],
+  publicDataWrites: [],
+  privateLogs: [],
+  publicLogs: [],
+  contractClassLogs: [],
+});
+const PENDING = {
+  txHash: TX,
+  feePayer: `0x${"0e".repeat(32)}`,
+  birthTimestamp: 1_699_999_000_000,
+};
+const DROPPED = (dropReason: string) => ({
+  txHash: TX,
+  createdAsPendingAt: 1_699_999_000_000,
+  droppedAt: 1_700_000_100_000,
+  dropReason,
+});
+
+type Lookup = "effect" | "pending" | "dropped";
+/** The rows the API holds for the tx; a missing one answers 404. */
+type Rows = Partial<Record<Lookup, unknown>>;
+const LOOKUP_OF: Record<string, Lookup> = {
+  [`/l2/tx-effects/${TX}`]: "effect",
+  [`/l2/txs/${TX}`]: "pending",
+  [`/l2/dropped-txs/${TX}`]: "dropped",
+};
+const EVEN = { effect: 20, pending: 20, dropped: 20 };
+// The pending and dropped rows answer before the effect does.
+const EFFECT_SLOWEST = { effect: 40, pending: 5, dropped: 5 };
+
+const mountPage = (rows: Rows, latency = EVEN) => {
+  let held = rows;
+  const sent = { effect: 0, pending: 0, dropped: 0 };
+  client.defaults.adapter = ((config) => {
+    const lookup = LOOKUP_OF[config.url ?? ""];
+    sent[lookup] += 1;
+    const row = held[lookup];
+    return new Promise((resolve, reject) =>
+      setTimeout(() => {
+        const response: AxiosResponse = {
+          data: row ?? "not found",
+          status: row === undefined ? 404 : 200,
+          statusText: "",
+          headers: {},
+          config,
+        };
+        if (row === undefined) {
+          reject(
+            new AxiosError(
+              "Request failed with status code 404",
+              AxiosError.ERR_BAD_REQUEST,
+              config,
+              {},
+              response,
+            ),
+          );
+        } else {
+          resolve(response);
+        }
+      }, latency[lookup]),
+    );
+  }) as AxiosAdapter;
+  const queryClient = createQueryClient();
+  const onFrame = createFrameHandler(queryClient);
+  const container = new FakeDocument().createElement("div");
+  const root = createRoot(container as unknown as Element);
+  act(() => {
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <TxDetailPage />
+      </QueryClientProvider>,
+    );
+  });
+  const advance = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  /** The status the page shows, "not found", or "" while it shows neither. */
+  const shown = () => {
+    const [pill] = findAll(
+      container,
+      (element) =>
+        element.getAttribute("class")?.startsWith("status-pill ") ?? false,
+    );
+    return (
+      pill?.getAttribute("class")?.slice("status-pill ".length) ??
+      (container.textContent.includes("tx not found") ? "not found" : "")
+    );
+  };
+  return {
+    advance,
+    shown,
+    text: () => container.textContent,
+    hold: (next: Rows) => {
+      held = next;
+    },
+    frame: (body: unknown) => onFrame(JSON.stringify(body)),
+    /** A new block: its block frame, then its tips frame 50 ms later. */
+    block: async () => {
+      onFrame(JSON.stringify({ block: {} }));
+      await advance(50);
+      onFrame(JSON.stringify({ l2Tips: {} }));
+    },
+    /** Every change of what the page shows over the next `ms`. */
+    watch: async (ms: number) => {
+      const seen = [shown()];
+      for (let elapsed = 0; elapsed < ms; elapsed++) {
+        await advance(1);
+        if (shown() !== seen[seen.length - 1]) {
+          seen.push(shown());
+        }
+      }
+      return seen;
+    },
+    sent: () => sent.effect + sent.pending + sent.dropped,
+    unmount: () => {
+      act(() => {
+        root.unmount();
+      });
+      queryClient.clear();
+    },
+  };
+};
+
+describe("the tx page, live", () => {
+  it("shows a pending tx as mined on the block that mines it, never as not found in between", async () => {
+    const page = mountPage({ pending: PENDING }, EFFECT_SLOWEST);
+    await page.advance(1_000);
+    const before = page.shown();
+
+    page.hold({ effect: EFFECT(false) });
+    await page.block();
+    const seen = await page.watch(1_000);
+    page.unmount();
+
+    expect({ before, seen }).toEqual({
+      before: "pending",
+      seen: ["pending", "mined"],
+    });
+  });
+
+  it("shows a pending tx's drop on the next tips frame, though a drop sends no frame", async () => {
+    const page = mountPage({ pending: PENDING });
+    await page.advance(1_000);
+
+    page.hold({ dropped: DROPPED("expired") });
+    page.frame({ l2Tips: {} });
+    await page.advance(1_000);
+    const shown = page.shown();
+    page.unmount();
+
+    expect(shown).toBe("dropped");
+  });
+
+  it("shows a mined tx that a reorg orphans with its drop, never with the pending row it had before it was mined, and as mined again when a block takes it back", async () => {
+    const page = mountPage({ pending: PENDING }, EFFECT_SLOWEST);
+    await page.advance(1_000);
+    // Mined in a catch-up block, which sends no frame: the effect's own poll
+    // finds it, and nothing asks for the pending row again.
+    page.hold({ effect: EFFECT(false) });
+    await page.advance(6_000);
+    const mined = page.shown();
+
+    page.hold({ effect: EFFECT(true), dropped: DROPPED("orphaned") });
+    await page.block();
+    const reorged = await page.watch(1_000);
+    const orphanedPanel = page.text().includes("in an orphaned block");
+    page.hold({ effect: EFFECT(false, "ef") });
+    await page.block();
+    const remined = await page.watch(1_000);
+    page.unmount();
+
+    expect({ mined, reorged, orphanedPanel, remined }).toEqual({
+      mined: "mined",
+      reorged: ["mined", "orphaned", "dropped"],
+      orphanedPanel: true,
+      remined: ["dropped", "mined"],
+    });
+  });
+
+  it("shows an unknown hash as pending on the txs frame that announces it, then as mined on the block that mines it", async () => {
+    const page = mountPage({});
+    await page.advance(1_000);
+    const unknown = page.shown();
+
+    page.hold({ pending: PENDING });
+    page.frame({ txs: [PENDING] });
+    await page.advance(1_000);
+    const announced = page.shown();
+    page.hold({ effect: EFFECT(false) });
+    await page.block();
+    await page.advance(1_000);
+    const mined = page.shown();
+    page.unmount();
+
+    expect([unknown, announced, mined]).toEqual([
+      "not found",
+      "pending",
+      "mined",
+    ]);
+  });
+});
+
+// By-hash requests one page view sends, each count from its own mount:
+// on mount, for one block (its block and tips frames 50 ms apart), for one
+// txs frame about another tx, in a minute without frames, and in an hour
+// with a block every 36 s and a txs frame about another tx between blocks.
+type Requests = {
+  mount: number;
+  block: number;
+  txsFrame: number;
+  quietMinute: number;
+  hour: number;
+};
+const STATES: Record<string, { rows: Rows; requests: Requests }> = {
+  // Pending and dropped are not asked while the effect is on the chain.
+  mined: {
+    rows: { effect: EFFECT(false) },
+    requests: { mount: 3, block: 1, txsFrame: 0, quietMinute: 1, hour: 100 },
+  },
+  // The effect's 5 s poll looks for a catch-up block, which sends no frame.
+  pending: {
+    rows: { pending: PENDING },
+    requests: { mount: 3, block: 3, txsFrame: 1, quietMinute: 11, hour: 1100 },
+  },
+  dropped: {
+    rows: { dropped: DROPPED("expired") },
+    requests: { mount: 3, block: 3, txsFrame: 1, quietMinute: 1, hour: 400 },
+  },
+  unknown: {
+    rows: {},
+    requests: { mount: 3, block: 3, txsFrame: 1, quietMinute: 1, hour: 400 },
+  },
+  "orphaned by a reorg": {
+    rows: { effect: EFFECT(true), dropped: DROPPED("orphaned") },
+    requests: { mount: 3, block: 3, txsFrame: 1, quietMinute: 6, hour: 700 },
+  },
+};
+const OTHER_TX = { txs: [{ ...PENDING, txHash: `0x${"99".repeat(32)}` }] };
+
+const count = async (
+  rows: Rows,
+  run: (page: ReturnType<typeof mountPage>) => Promise<void>,
+) => {
+  const page = mountPage(rows);
+  await page.advance(3_000);
+  const before = page.sent();
+  await run(page);
+  const sent = page.sent() - before;
+  page.unmount();
+  return sent;
+};
+
+const requestsOf = async (rows: Rows): Promise<Requests> => {
+  const page = mountPage(rows);
+  await page.advance(3_000);
+  const mount = page.sent();
+  page.unmount();
+  return {
+    mount,
+    block: await count(rows, async (page) => {
+      await page.block();
+      await page.advance(2_950);
+    }),
+    txsFrame: await count(rows, async (page) => {
+      page.frame(OTHER_TX);
+      await page.advance(3_000);
+    }),
+    quietMinute: await count(rows, (page) => page.advance(60_000)),
+    hour: await count(rows, async (page) => {
+      for (let block = 0; block < 100; block++) {
+        await page.block();
+        await page.advance(17_950);
+        page.frame(OTHER_TX);
+        await page.advance(18_000);
+      }
+    }),
+  };
+};
+
+describe("the tx page's requests", () => {
+  it.each(Object.keys(STATES))("%s", async (state) => {
+    const { rows, requests } = STATES[state];
+    expect(await requestsOf(rows)).toEqual(requests);
+  });
+});

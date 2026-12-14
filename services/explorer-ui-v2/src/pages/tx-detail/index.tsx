@@ -15,11 +15,9 @@ import { ConsoleHead, Shell } from "~/components/layout";
 import { HashList } from "./hash-list";
 import { LogsPanel } from "./logs-panel";
 import {
-  useDroppedTxByHash,
-  useGetTxEffectByHash,
-  usePendingTxsByHash,
   usePublicCallRequestsByTxHash,
   useChainInfo,
+  useTxLookups,
 } from "~/hooks/api";
 import {
   ageStr,
@@ -46,9 +44,7 @@ export const TxDetailPage: FC = () => {
   const { hash = "" } = useParams({ strict: false });
   const [tab, setTab] = useState<Tab>("notes");
 
-  const { data: pending } = usePendingTxsByHash(hash);
-  const { data: effect } = useGetTxEffectByHash(hash, !!pending);
-  const { data: dropped } = useDroppedTxByHash(hash);
+  const { effect, pending, dropped } = useTxLookups(hash);
   const { data: chainInfo } = useChainInfo();
   const { data: minedPublicCalls } = usePublicCallRequestsByTxHash(
     effect ? hash : "",

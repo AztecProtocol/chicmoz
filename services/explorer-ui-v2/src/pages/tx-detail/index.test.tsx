@@ -40,9 +40,7 @@ vi.mock("~/components/layout", () => ({
   ConsoleHead: () => null,
 }));
 vi.mock("~/hooks/api", () => ({
-  usePendingTxsByHash: () => ({ data: found.pending }),
-  useGetTxEffectByHash: () => ({ data: found.effect }),
-  useDroppedTxByHash: () => ({ data: found.dropped }),
+  useTxLookups: () => found,
   usePublicCallRequestsByTxHash: () => ({ data: [] }),
   useChainInfo: () => ({ data: undefined }),
 }));
