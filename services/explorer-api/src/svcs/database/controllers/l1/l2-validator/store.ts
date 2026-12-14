@@ -1,6 +1,7 @@
 import { L1L2ValidatorEvent } from "@chicmoz-pkg/message-registry";
 import { getDb as db } from "@chicmoz-pkg/postgres-helper";
 import { ChicmozL1L2Validator, L1L2ValidatorStatus } from "@chicmoz-pkg/types";
+import { and, eq } from "drizzle-orm";
 import { logger } from "../../../../../logger.js";
 import {
   l1L2ValidatorProposerTable,
@@ -12,6 +13,14 @@ import {
 } from "../../../schema/l1/l2-validator.js";
 import { getAllL1L2Validators } from "./get-multiple.js";
 import { getL1L2Validator } from "./get-single.js";
+
+const historyTables = [
+  l1L2ValidatorRollupAddress,
+  l1L2ValidatorStakeTable,
+  l1L2ValidatorStatusTable,
+  l1L2ValidatorWithdrawerTable,
+  l1L2ValidatorProposerTable,
+];
 
 export async function updateValidatorsState(
   event: L1L2ValidatorEvent,
@@ -70,83 +79,78 @@ async function _store(
     proposer,
     latestSeenChangeAt,
   } = toStore;
+  const changes = {
+    rollupAddress:
+      !currentDbValues || currentDbValues.rollupAddress !== rollupAddress,
+    stake: !currentDbValues || currentDbValues.stake !== stake,
+    status: !currentDbValues || currentDbValues.status !== status,
+    withdrawer: !currentDbValues || currentDbValues.withdrawer !== withdrawer,
+    proposer: !currentDbValues || currentDbValues.proposer !== proposer,
+  };
+  if (!Object.values(changes).some(Boolean)) {
+    return;
+  }
 
-  // Changes are found against the newest stored values, so an event delivered
-  // again after a newer one writes its own rows again: a row already at its
-  // attester and time is that change.
   await db().transaction(async (tx) => {
+    // Changes are found against the newest stored values, so an event delivered
+    // again after a newer one finds its changes again. The history holds one
+    // change per validator and time, written whole: one already there is kept.
+    for (const table of historyTables) {
+      const [stored] = await tx
+        .select({ attester: table.attesterAddress })
+        .from(table)
+        .where(
+          and(
+            eq(table.attesterAddress, attester),
+            eq(table.timestamp, latestSeenChangeAt),
+          ),
+        )
+        .limit(1);
+      if (stored) {
+        return;
+      }
+    }
+
     if (!currentDbValues) {
       await tx
         .insert(l1L2ValidatorTable)
         .values({ attester, firstSeenAt })
         .onConflictDoNothing();
     }
-
-    if (
-      !currentDbValues ||
-      (currentDbValues && currentDbValues.rollupAddress !== rollupAddress)
-    ) {
-      await tx
-        .insert(l1L2ValidatorRollupAddress)
-        .values({
-          attesterAddress: attester,
-          rollupAddress,
-          timestamp: latestSeenChangeAt,
-        })
-        .onConflictDoNothing();
+    if (changes.rollupAddress) {
+      await tx.insert(l1L2ValidatorRollupAddress).values({
+        attesterAddress: attester,
+        rollupAddress,
+        timestamp: latestSeenChangeAt,
+      });
     }
-
-    if (
-      !currentDbValues ||
-      (currentDbValues && currentDbValues.stake !== stake)
-    ) {
-      await tx
-        .insert(l1L2ValidatorStakeTable)
-        .values({
-          attesterAddress: attester,
-          stake: stake.toString(),
-          timestamp: latestSeenChangeAt,
-        })
-        .onConflictDoNothing();
+    if (changes.stake) {
+      await tx.insert(l1L2ValidatorStakeTable).values({
+        attesterAddress: attester,
+        stake: stake.toString(),
+        timestamp: latestSeenChangeAt,
+      });
     }
-    if (
-      !currentDbValues ||
-      (currentDbValues && currentDbValues.status !== status)
-    ) {
-      await tx
-        .insert(l1L2ValidatorStatusTable)
-        .values({
-          attesterAddress: attester,
-          status,
-          timestamp: latestSeenChangeAt,
-        })
-        .onConflictDoNothing();
+    if (changes.status) {
+      await tx.insert(l1L2ValidatorStatusTable).values({
+        attesterAddress: attester,
+        status,
+        timestamp: latestSeenChangeAt,
+      });
     }
-    if (
-      !currentDbValues ||
-      (currentDbValues && currentDbValues.withdrawer !== withdrawer)
-    ) {
-      await tx
-        .insert(l1L2ValidatorWithdrawerTable)
-        .values({
-          attesterAddress: attester,
-          withdrawer,
-          timestamp: latestSeenChangeAt,
-        })
-        .onConflictDoNothing();
+    if (changes.withdrawer) {
+      await tx.insert(l1L2ValidatorWithdrawerTable).values({
+        attesterAddress: attester,
+        withdrawer,
+        timestamp: latestSeenChangeAt,
+      });
     }
-    if (
-      !currentDbValues ||
-      (currentDbValues && currentDbValues.proposer !== proposer)
-    ) {
-      await tx
-        .insert(l1L2ValidatorProposerTable)
-        .values({
-          attesterAddress: attester,
-          proposer,
-          timestamp: latestSeenChangeAt,
-        })
-        .onConflictDoNothing();
+    if (changes.proposer) {
+      await tx.insert(l1L2ValidatorProposerTable).values({
+        attesterAddress: attester,
+        proposer,
+        timestamp: latestSeenChangeAt,
+      });
     }
   });
 }

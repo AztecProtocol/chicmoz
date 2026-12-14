@@ -166,9 +166,9 @@ describe("a handler whose database write fails", () => {
     ]);
   });
 
-  it("stores a validator event delivered again after a newer one without failing on the rows it already wrote", async () => {
+  it("adds nothing for validator events delivered again after a newer one", async () => {
     const { getDb } = await import("@chicmoz-pkg/postgres-helper");
-    const { l1L2ValidatorStakeTable } = await import(
+    const { l1L2ValidatorStakeTable, l1L2ValidatorStatusTable } = await import(
       "../../src/svcs/database/schema/l1/l2-validator.js"
     );
     const { chainInfoHandler } = await import(
@@ -178,15 +178,25 @@ describe("a handler whose database write fails", () => {
       "../../src/events/received/on-l1-l2-validator.js"
     );
     await deliver(chainInfoHandler, chainInfoEvent);
-    const older = { validators: [validator(THIRD_ATTESTER, "100", T0)] };
-    const newer = { validators: [validator(THIRD_ATTESTER, "300", T0 + 1)] };
+    const first = { validators: [validator(THIRD_ATTESTER, "300", T0)] };
+    // Changes only the stake.
+    const second = { validators: [validator(THIRD_ATTESTER, "200", T0 + 1)] };
+    // Changes the stake and the status.
+    const third = {
+      validators: [
+        {
+          ...validator(THIRD_ATTESTER, "100", T0 + 2),
+          status: L1L2ValidatorStatus.LIVING,
+        },
+      ],
+    };
 
-    // Both events stored, then both delivered again, as a batch whose offsets were not committed.
-    for (const event of [older, newer, older, newer]) {
+    // All three stored, then the last two delivered again, as a batch whose offsets were not committed.
+    for (const event of [first, second, third, second, third]) {
       await deliver(l1L2ValidatorHandler, event);
     }
 
-    expect(
+    expect([
       await getDb()
         .select({
           stake: l1L2ValidatorStakeTable.stake,
@@ -195,9 +205,24 @@ describe("a handler whose database write fails", () => {
         .from(l1L2ValidatorStakeTable)
         .where(eq(l1L2ValidatorStakeTable.attesterAddress, THIRD_ATTESTER))
         .orderBy(asc(l1L2ValidatorStakeTable.timestamp)),
-    ).toEqual([
-      { stake: "100", timestamp: T0 },
-      { stake: "300", timestamp: T0 + 1 },
+      await getDb()
+        .select({
+          status: l1L2ValidatorStatusTable.status,
+          timestamp: l1L2ValidatorStatusTable.timestamp,
+        })
+        .from(l1L2ValidatorStatusTable)
+        .where(eq(l1L2ValidatorStatusTable.attesterAddress, THIRD_ATTESTER))
+        .orderBy(asc(l1L2ValidatorStatusTable.timestamp)),
+    ]).toEqual([
+      [
+        { stake: "300", timestamp: T0 },
+        { stake: "200", timestamp: T0 + 1 },
+        { stake: "100", timestamp: T0 + 2 },
+      ],
+      [
+        { status: L1L2ValidatorStatus.VALIDATING, timestamp: T0 },
+        { status: L1L2ValidatorStatus.LIVING, timestamp: T0 + 2 },
+      ],
     ]);
   });
 });
