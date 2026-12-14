@@ -1,9 +1,4 @@
-import { createErrorMiddleware } from "@chicmoz-pkg/error-middleware";
-import cors from "cors";
-import express from "express";
-import helmet from "helmet";
 import http from "http";
-import morgan from "morgan";
 import { Sequelize } from "sequelize";
 import {
   BODY_LIMIT,
@@ -18,38 +13,12 @@ import {
   REDIS_HOST,
   REDIS_PORT,
 } from "./constants.js";
+import { createApp } from "./app.js";
 import { Core } from "./core.js";
 import { DB } from "./database/db.js";
 import { RateLimitDb } from "./database/rate-limit.js";
 import { newRouter } from "./routes/index.js";
 import { logger } from "./utils/logger.js";
-
-const config = () => {
-  const app = express();
-
-  app.disable("etag");
-
-  if (NODE_ENV === "production") {
-    app.use(helmet());
-  }
-  app.use(cors({ credentials: true }));
-
-  app.use(
-    express.json({
-      limit: BODY_LIMIT,
-    })
-  );
-  app.use(
-    express.urlencoded({
-      extended: true,
-      limit: BODY_LIMIT,
-      parameterLimit: PARAMETER_LIMIT,
-    })
-  );
-  app.use(morgan("common"));
-
-  return app;
-};
 
 const shutdown =
   (deps: {
@@ -83,13 +52,11 @@ const startup = async () => {
       dialect: "postgres",
       host: POSTGRES_IP,
       port: POSTGRES_PORT,
-    }
+    },
   );
 
   await sequelize.authenticate();
   const db = new DB({ sequelize, logger });
-  const app = config();
-
   const rateLimitDb = new RateLimitDb({ host: REDIS_HOST, port: REDIS_PORT });
   await rateLimitDb.connect();
 
@@ -97,10 +64,13 @@ const startup = async () => {
   await core.init();
   await db.sync();
 
-  app.use(newRouter({ db, core, logger }));
-
-  const errorMiddleware = createErrorMiddleware(logger);
-  app.use(errorMiddleware);
+  const app = createApp({
+    router: newRouter({ db, core, logger }),
+    logger,
+    bodyLimit: BODY_LIMIT,
+    parameterLimit: PARAMETER_LIMIT,
+    production: NODE_ENV === "production",
+  });
 
   const server = http.createServer(app);
 
