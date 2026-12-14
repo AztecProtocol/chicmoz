@@ -107,9 +107,9 @@ export const requesterKey = (
 
 /**
  * The requester key of a request: from `source.header` when one is given,
- * which must arrive exactly once (`headersDistinct` keeps every occurrence,
- * where `req.get` joins some and drops others), else from the connection's
- * address.
+ * which must arrive exactly once (`headersDistinct` keeps every occurrence the
+ * parser kept, where `req.get` joins some and drops others), else from the
+ * connection's address.
  */
 export const requesterOf = (
   req: {

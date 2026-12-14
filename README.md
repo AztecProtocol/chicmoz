@@ -431,16 +431,18 @@ one address in that format is refused with 400. `X-Forwarded-For` and
 
 A request that has no result `SOURCE_VERIFICATION_DEADLINE_MINUTES` after it
 was made stops counting toward its client's limit, and its status reads
-`FAILED` with failure stage `TIMEOUT`. A result that arrives later is dropped;
-the client submits again. The compile itself is not cancelled. Keep the
-deadline above the longest a compile can take to report its result: with the
+`FAILED` with failure stage `TIMEOUT`. A result that arrives later, or in the
+deadline's last 10 seconds, is dropped; the client submits again. The compile
+itself is not cancelled. Keep the deadline above the longest a compile can
+take to report its result: with the
 compiler orchestrator's defaults that is about 2 × `JOB_TIMEOUT_SECONDS` + 106
 minutes, plus waits behind other finished jobs, so raise the deadline with
 `JOB_TIMEOUT_SECONDS`. The deadline applies to every unfinished request,
 earlier ones included: raising it makes requests that read as timed out
 unfinished again, and lowering it ends requests that are still running. Ages
-are measured on the database's clock, which must keep one time zone without
-daylight saving time (UTC, the Postgres default).
+are measured on the database's clock in the API's session time zone, which
+must be one zone without daylight saving time, such as UTC (Postgres takes
+its default from the host at `initdb`).
 
 ### websocket-event-publisher Configuration
 

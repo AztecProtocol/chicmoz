@@ -96,8 +96,8 @@ describe("source verification request limits", () => {
   });
 
   it("limits each client behind one proxy by the address its header carries, without its port", async () => {
-    // An unbracketed IPv6 address with the port appended, as some edges send.
     const first = "203.0.113.10";
+    // Sent unbracketed with the port appended, as some edges send IPv6.
     const second = "2001:db8:a:b::7";
 
     for (const port of [40001, 40002, 40003]) {
@@ -188,7 +188,7 @@ describe("source verification request limits", () => {
 
   // Readers report the deadline at its end; writers stop 10 s earlier, so a
   // passing write has committed before any reader can answer TIMEOUT.
-  it("refuses a job write in the last seconds before the deadline, while the job still reads as unfinished", async () => {
+  it("refuses job writes in the last seconds before the deadline, while the job still reads as unfinished", async () => {
     const db = await controllers();
     const closing = await seedJob(unverified, {
       secondsAgo: DEADLINE_SECONDS - 5,
@@ -200,7 +200,16 @@ describe("source verification request limits", () => {
       db.updateSourceVerificationJobStatus({ jobId, status: "VERIFYING" });
 
     expect(await toVerifying(closing)).toEqual({ updated: false });
-    // Read after the write: had the test stalled past the deadline, this fails.
+    expect(
+      await db.storeVerifiedSource({
+        jobId: closing.jobId,
+        ...unverified,
+        sourceCode: [{ path: "src/main.nr", content: "contract Auth {}" }],
+        sourceCodeUrl: "https://github.com/example/token",
+      }),
+    ).toEqual({ written: false });
+    expect((await readClassRow(unverified)).sourceCodeUrl).toBeNull();
+    // Read after the writes: had the test stalled past the deadline, this fails.
     expect((await db.getSourceVerificationJob(closing.jobId))?.expired).toBe(
       false,
     );

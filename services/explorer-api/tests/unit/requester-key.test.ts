@@ -10,7 +10,6 @@ describe("requesterKey", () => {
   it.each([
     ["an IPv4 address", "198.51.100.10", "198.51.100.10"],
     ["an IPv4-mapped address", "::ffff:198.51.100.10", "198.51.100.10"],
-    // The last group reads as a port only where the format says there is one.
     ["an IPv4-mapped address in hex", "::FFFF:c633:1012", "198.51.16.18"],
     ["an IPv6 address", "2001:db8:a:b:c:d:e:f", "2001:db8:a:b::/64"],
     [

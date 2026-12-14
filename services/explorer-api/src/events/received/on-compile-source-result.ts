@@ -42,7 +42,7 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
 
   const ignored = () =>
     logger.warn(
-      `Ignoring compile source result for job ${jobId}: the job is finished or past its deadline`,
+      `Ignoring compile source result for job ${jobId}: the job is finished or out of time`,
     );
 
   /** Fails the job unless it is finished or past its deadline; true if it did. */

@@ -225,7 +225,7 @@ export const storeVerifiedSource = async ({
   }
 };
 
-/** How many of `requester`'s jobs are unfinished and within the deadline; `requester` is a key from `requesterKey`, stored in client_ip. */
+/** `requester` is a key from `requesterKey`, as stored in client_ip. */
 export const countUnfinishedJobsOfRequester = async (
   requester: string,
 ): Promise<number> => {
