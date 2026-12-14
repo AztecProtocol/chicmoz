@@ -133,8 +133,20 @@ const describeFault = (logger: Logger, route: string, err: unknown) => {
 
 // Runs before the answer is sent: a throw here would replace that answer
 // with Express's own, so a fault whose fields cannot be read is still logged.
-const logFault = (logger: Logger, req: Request, err: unknown) => {
-  const route = `${req.method} ${req.originalUrl}`;
+const logFault = (
+  logger: Logger,
+  req: Request,
+  err: unknown,
+  urlForLog: (url: string) => string,
+) => {
+  let url: string;
+  try {
+    url = urlForLog(req.originalUrl);
+  } catch {
+    // Never the raw URL: the rewrite exists to keep something out of it.
+    url = "<URL not shown>";
+  }
+  const route = `${req.method} ${url}`;
   try {
     describeFault(logger, route, err);
   } catch {
@@ -148,14 +160,20 @@ const logFault = (logger: Logger, req: Request, err: unknown) => {
  * Answers a request that ended in an error. Only an answer of 500 or above is
  * logged at error level, with the route, cause and stack; a 4xx is the
  * client's own outcome and is not logged here, apart from schema issues at
- * info.
+ * info. `urlForLog` rewrites the request URL in those lines, for a path that
+ * carries a credential; if it throws, the lines leave the URL out.
  */
-export const createErrorMiddleware = (logger: Logger): ErrorRequestHandler => {
+export const createErrorMiddleware = (
+  logger: Logger,
+  {
+    urlForLog = (url: string) => url,
+  }: { urlForLog?: (url: string) => string } = {},
+): ErrorRequestHandler => {
   // Express recognises an error handler by its four parameters.
   return (err, req, res, _next) => {
     const response = toErrorResponse(err);
     if (response.status >= 500) {
-      logFault(logger, req, err);
+      logFault(logger, req, err, urlForLog);
     }
     if ("text" in response) {
       res.status(response.status).send(response.text);

@@ -7,7 +7,15 @@ import {
   checkArtifactShape,
 } from "@chicmoz-pkg/contract-verification";
 import { type ContractStandard } from "@chicmoz-pkg/types";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import {
   classPath,
   instancePath,
@@ -317,6 +325,64 @@ describe("contract class artifact uploads", () => {
       });
       expect((await readClassRow(seeded)).artifactJson).toBeNull();
       expect(await readDeploymentArguments(address)).toBeUndefined();
+    });
+  });
+
+  // A line at warn or error must mean the server failed.
+  describe("a deployment verification refused with 400 writes no line at warn or error", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it.each([
+      {
+        refusal: "an empty publicKeysString",
+        artifactFile: "card_game_contract-CardGame",
+        upload: (args: Record<string, unknown>) => ({
+          ...args,
+          publicKeysString: "",
+        }),
+        text: "Invalid publicKeys length: 0",
+        info: "Failed to generate verification payload for contract instance",
+      },
+      {
+        refusal:
+          "a constructor argument longer than the initializer search reads",
+        artifactFile:
+          "simulated_schnorr_account_contract-SimulatedSchnorrAccount",
+        upload: (args: Record<string, unknown>) => ({
+          ...args,
+          constructorArgs: ["1".repeat(8_193)],
+        }),
+        text: "Uploaded data does not lead to correct contract address",
+        info: "stopped at the argumentLength limit",
+      },
+    ])("$refusal", async ({ artifactFile, upload, text, info }) => {
+      const { logger } = await import("../../src/logger.js");
+      const artifact = rawArtifact(artifactFile);
+      await seedStoredArtifact(await seedClass(artifact), artifact);
+      const { address, deploymentArguments } = await seedInstance(artifact);
+      const spies = {
+        error: vi.spyOn(logger, "error"),
+        warn: vi.spyOn(logger, "warn"),
+        info: vi.spyOn(logger, "info"),
+      };
+      // Other services in this process log too; only this instance's lines count.
+      const linesAbout = (spy: (typeof spies)["info"]) =>
+        spy.mock.calls
+          .map((args) => args.join(" "))
+          .filter((line) => line.includes(address));
+
+      const res = await verifyDeployment(address, upload(deploymentArguments));
+
+      expect({ status: res.status, text: res.text }).toEqual({
+        status: 400,
+        text,
+      });
+      expect([...linesAbout(spies.error), ...linesAbout(spies.warn)]).toEqual(
+        [],
+      );
+      expect(linesAbout(spies.info)).toEqual([expect.stringContaining(info)]);
     });
   });
 });
