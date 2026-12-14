@@ -458,7 +458,7 @@ export const POST_L2_VERIFY_CONTRACT_INSTANCE_DEPLOYMENT = asyncHandler(
         constructorArgs,
       });
     } catch (error) {
-      logger.error(
+      logger.info(
         `Failed to generate verification payload for contract instance ${address}: ${(error as Error).message}`,
       );
       res.status(400).send((error as Error).message);
@@ -487,7 +487,7 @@ export const POST_L2_VERIFY_CONTRACT_INSTANCE_DEPLOYMENT = asyncHandler(
     if (!deploymentVerification.isVerified) {
       const { stoppedAt } = deploymentVerification;
       if (stoppedAt) {
-        logger.warn(
+        logger.info(
           `Initializer search for contract instance ${address} stopped at the ${stoppedAt.limit} limit after ${stoppedAt.candidatesExamined} candidates and ${stoppedAt.encodedFields} encoded fields`,
         );
       }
