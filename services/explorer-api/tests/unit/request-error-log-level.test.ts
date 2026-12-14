@@ -4,7 +4,7 @@ import {
   createErrorMiddleware,
 } from "@chicmoz-pkg/error-middleware";
 import express from "express";
-import { inspect } from "node:util";
+import { inspect, stripVTControlCharacters } from "node:util";
 import { runInNewContext } from "node:vm";
 import supertest from "supertest";
 import {
@@ -98,8 +98,11 @@ const bigintIssues = (path: string[]) => [
   },
 ];
 const HEIGHT_ISSUES = bigintIssues(["query", "from"]);
-const postJson = (body: string, contentType = "application/json") =>
-  supertest(app).post("/l2/search").set("content-type", contentType).send(body);
+const postJson = (
+  body: string,
+  contentType = "application/json",
+  path = "/l2/search",
+) => supertest(app).post(path).set("content-type", contentType).send(body);
 
 /** Everything the process writes to stdout and stderr, the access log included. */
 const captureWrites = () => {
@@ -271,6 +274,27 @@ describe("a 4xx writes no line at warn or error", () => {
     for (const bodyText of ["BODYTEXT", "forged"]) {
       expect(logged).not.toContain(bodyText);
     }
+  });
+
+  // The whole line is pinned, so it carries no header and no body.
+  it("a request the body parser rejects has its access line", async () => {
+    const written = captureWrites();
+    const accessLine = () =>
+      written
+        .map(stripVTControlCharacters)
+        .find((line) => line.includes("/l2/search?access-log"));
+
+    await postJson(
+      "BODYTEXT\nerror: forged",
+      "application/json",
+      "/l2/search?access-log",
+    ).set("x-marker", "HEADERTEXT");
+
+    // Written when the response finishes, which the client may see first.
+    await vi.waitFor(() => expect(accessLine()).toBeDefined());
+    expect(accessLine()).toMatch(
+      /^POST \/l2\/search\?access-log 400 \d+\.\d+ ms - \d+\n$/,
+    );
   });
 });
 
