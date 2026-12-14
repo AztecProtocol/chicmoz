@@ -73,11 +73,50 @@ const watch = async (views: readonly (readonly unknown[])[]) => {
   };
 };
 
+/**
+ * Mounted queries that answer `null` after their latency, logging each
+ * request's start and answer in ms since `start()`.
+ */
+const watchTimed = async (views: [readonly unknown[], string, number][]) => {
+  const queryClient = new QueryClient();
+  const events: string[] = [];
+  let since = Date.now();
+  const unsubscribes = views.map(([queryKey, name, latency]) =>
+    new QueryObserver(queryClient, {
+      queryKey,
+      queryFn: async () => {
+        events.push(`${Date.now() - since} ${name} sent`);
+        await new Promise((resolve) => setTimeout(resolve, latency));
+        events.push(`${Date.now() - since} ${name} answered`);
+        return null;
+      },
+      staleTime: Infinity,
+    }).subscribe(() => undefined),
+  );
+  await vi.advanceTimersByTimeAsync(1_000);
+  return {
+    queryClient,
+    events,
+    start: () => {
+      since = Date.now();
+      events.length = 0;
+    },
+    stop: () => unsubscribes.forEach((unsubscribe) => unsubscribe()),
+  };
+};
+
+// The chain and txs refreshes both read the pending list and rows.
+const READ_BY_BOTH = [keys.pendingTxs, keys.pendingTxsByHash(TX)].map((view) =>
+  JSON.stringify(view),
+);
+
 describe("createFrameHandler", () => {
-  it("fetches each query once for a block frame and the tips frame that follows it", async () => {
+  it("fetches each query once per kind of frame for a block frame, the tips frame that follows it and the txs and stats frames between", async () => {
     const views = [...CHAIN_VIEWS, ...TXS_VIEWS, ...STATS_VIEWS];
     const { queryClient, fetchesOf, stop } = await watch(views);
     const onFrame = createFrameHandler(queryClient);
+    const times = (view: readonly unknown[], n: number) =>
+      READ_BY_BOTH.includes(JSON.stringify(view)) ? n + 1 : n;
 
     onFrame(JSON.stringify({ block: {} }));
     await vi.advanceTimersByTimeAsync(50);
@@ -93,50 +132,86 @@ describe("createFrameHandler", () => {
     stop();
 
     expect({ once, again }).toEqual({
-      once: views.map(() => 1),
-      again: CHAIN_VIEWS.map(() => 2),
+      once: views.map((view) => times(view, 1)),
+      again: CHAIN_VIEWS.map((view) => times(view, 2)),
     });
   });
 
-  it("refetches a tx's effect before its pending and dropped rows, so a mined tx is never shown as not found between them", async () => {
-    const queryClient = new QueryClient();
-    const events: string[] = [];
-    const lookup = (name: string) => async () => {
-      events.push(`${name} sent`);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      events.push(`${name} answered`);
-      return null;
-    };
-    const unsubscribes = [
-      [keys.pendingTxsByHash(TX), "pending"],
-      [keys.droppedTxByHash(TX), "dropped"],
-      [keys.txEffectByHash(TX), "effect"],
-    ].map(([queryKey, name]) =>
-      new QueryObserver(queryClient, {
-        queryKey: queryKey as unknown[],
-        queryFn: lookup(name as string),
-        staleTime: Infinity,
-      }).subscribe(() => undefined),
-    );
-    await vi.advanceTimersByTimeAsync(100);
-    events.length = 0;
+  it("reads a tx's effect before its pending and dropped rows, and starts a block's refresh only once the one before it has answered", async () => {
+    const { queryClient, events, start, stop } = await watchTimed([
+      [keys.pendingTxsByHash(TX), "pending", 20],
+      [keys.droppedTxByHash(TX), "dropped", 20],
+      [keys.txEffectByHash(TX), "effect", 400],
+    ]);
+    const onFrame = createFrameHandler(queryClient);
 
-    createFrameHandler(queryClient)(JSON.stringify({ block: {} }));
-    await vi.advanceTimersByTimeAsync(FRAME_MERGE_MS + 100);
-    unsubscribes.forEach((unsubscribe) => unsubscribe());
+    start();
+    onFrame(JSON.stringify({ block: {} }));
+    await vi.advanceTimersByTimeAsync(300);
+    onFrame(JSON.stringify({ block: {} }));
+    await vi.advanceTimersByTimeAsync(1_500);
+    stop();
 
-    expect(events.slice(0, 3)).toEqual([
-      "effect sent",
-      "effect answered",
-      "pending sent",
+    expect(events).toEqual([
+      "250 effect sent",
+      "650 effect answered",
+      "650 pending sent",
+      "670 pending answered",
+      "670 dropped sent",
+      "690 dropped answered",
+      "690 effect sent",
+      "1090 effect answered",
+      "1090 pending sent",
+      "1110 pending answered",
+      "1110 dropped sent",
+      "1130 dropped answered",
     ]);
   });
 
-  it.each(["null", "[]", JSON.stringify({ topic: 7 }), "not json"])(
+  it("refreshes the pending list on a txs frame without waiting for a slow block read", async () => {
+    const { queryClient, events, start, stop } = await watchTimed([
+      [keys.latestTableBlocks, "blocks", 700],
+      [keys.pendingTxs, "pending list", 20],
+    ]);
+    const onFrame = createFrameHandler(queryClient);
+
+    start();
+    onFrame(JSON.stringify({ block: {} }));
+    await vi.advanceTimersByTimeAsync(50);
+    onFrame(JSON.stringify({ txs: [{ txHash: TX }] }));
+    await vi.advanceTimersByTimeAsync(1_500);
+    stop();
+
+    expect(events).toEqual([
+      "250 blocks sent",
+      "300 pending list sent",
+      "320 pending list answered",
+      "950 blocks answered",
+      "950 pending list sent",
+      "970 pending list answered",
+    ]);
+  });
+
+  it("fetches each query once for a block frame and its tips frame after a frame that asks for nothing", async () => {
+    const { queryClient, fetchesOf, stop } = await watch(CHAIN_VIEWS);
+    const onFrame = createFrameHandler(queryClient);
+
+    onFrame("{}");
+    await vi.advanceTimersByTimeAsync(240);
+    onFrame(JSON.stringify({ block: {} }));
+    await vi.advanceTimersByTimeAsync(50);
+    onFrame(JSON.stringify({ l2Tips: {} }));
+    await vi.advanceTimersByTimeAsync(FRAME_MERGE_MS);
+    const fetched = CHAIN_VIEWS.map(fetchesOf);
+    stop();
+
+    expect(fetched).toEqual(CHAIN_VIEWS.map(() => 1));
+  });
+
+  it.each(["null", "[]", "{}", JSON.stringify({ topic: 7 }), "not json"])(
     "asks for no refresh, and does not throw, on the frame %s",
     (raw) => {
-      const none = { chain: false, txs: false, stats: false };
-      expect(readFrame(raw) ?? none).toEqual(none);
+      expect(readFrame(raw)).toBeUndefined();
     },
   );
 });
