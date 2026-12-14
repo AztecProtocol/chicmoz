@@ -67,13 +67,14 @@ export class Controller {
     try {
       apiKeySchema.parse(apiKey);
       exists = true;
-    } catch (e) {
-      this.logger.info((e as Error).message);
+    } catch {
       exists = false;
     }
 
     if (!exists) {
-      this.logger.info(`API key does not exist: ${apiKey}`);
+      // Neither the submitted key nor the schema's message, which names the
+      // keys it accepts.
+      this.logger.info("API key in the request path is not accepted");
       res.status(403).send("Invalid API key");
       return;
     }

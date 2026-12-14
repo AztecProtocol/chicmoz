@@ -2,7 +2,7 @@ import { Logger } from "@chicmoz-pkg/logger-server";
 import express from "express";
 import { type Server } from "node:http";
 import { type AddressInfo } from "node:net";
-import { inspect } from "node:util";
+import { inspect, isDeepStrictEqual } from "node:util";
 import {
   type MockInstance,
   afterAll,
@@ -102,5 +102,30 @@ describe("a request auth refuses with 400 writes no line at warn or error", () =
         { depth: Infinity },
       ),
     ).not.toContain("SECRETTEXT");
+  });
+});
+
+describe("a key auth does not accept", () => {
+  it("is answered 403 and logged as one fixed info line", async () => {
+    const res = await fetch(
+      `${base}/_external-auth-check/api/SECRETTEXT/l2/blocks`,
+    );
+
+    expect([
+      res.status,
+      res.headers.get("content-type"),
+      await res.text(),
+    ]).toEqual([403, "text/html; charset=utf-8", "Invalid API key"]);
+    // Compared, not diffed: a failure would print what the logger received,
+    // and the schema's message names the keys it accepts.
+    const calls = Object.entries(spies).flatMap(([level, spy]) =>
+      spy.mock.calls.map((args: unknown[]) => [level, ...args]),
+    );
+    expect(
+      isDeepStrictEqual(calls, [
+        ["info", "API key in the request path is not accepted"],
+      ]),
+      "the logger received something other than the one fixed info line",
+    ).toBe(true);
   });
 });
