@@ -1,8 +1,12 @@
 import {
   type ContractArtifact,
+  type FunctionAbi,
+  FunctionType,
+  getAllFunctionAbis,
   loadContractArtifact,
   type NoirCompiledContract,
 } from "@aztec-labs/aztec.js/abi";
+import { decodeFunctionSignature } from "@aztec-labs/stdlib/abi";
 
 // Every JSON value counts as a node; the root is at depth 1.
 export const ARTIFACT_MAX_NODES = 120_000;
@@ -119,6 +123,61 @@ const loadParsed = (parsed: unknown): ContractArtifact => {
 export const loadArtifact = (parsed: unknown): ContractArtifact => {
   checkArtifactShape(parsed);
   return loadParsed(parsed);
+};
+
+// `FunctionSelector.fromSignature` refuses a signature that matches this
+// before it hashes it.
+const SIGNATURE_THE_SDK_DOES_NOT_HASH = /\s/;
+
+type SignatureProblem = { kind: "whitespace" | "unbuildable"; reason: string };
+
+const WHITESPACE: SignatureProblem = {
+  kind: "whitespace",
+  reason: "a signature with whitespace, which the SDK does not hash",
+};
+
+/**
+ * Why the SDK would not compute `fn`'s selector, or undefined when it would:
+ * its `decodeFunctionSignature` throws (`unbuildable`), or the signature has
+ * whitespace. The types it builds carry none, so without a signature the name
+ * decides. Hashes nothing, so a backend failure cannot pass for a problem.
+ */
+export const signatureProblem = (
+  fn: Pick<FunctionAbi, "name" | "parameters">,
+): SignatureProblem | undefined => {
+  let signature: string;
+  try {
+    signature = decodeFunctionSignature(fn.name, fn.parameters);
+  } catch (error) {
+    return SIGNATURE_THE_SDK_DOES_NOT_HASH.test(fn.name)
+      ? WHITESPACE
+      : {
+          kind: "unbuildable",
+          reason: `the SDK did not build a signature: ${quoted(error)}`,
+        };
+  }
+  return SIGNATURE_THE_SDK_DOES_NOT_HASH.test(signature)
+    ? WHITESPACE
+    : undefined;
+};
+
+/**
+ * Throws the refusal when the SDK would not compute the selector of one of a
+ * loaded artifact's functions, except a public function whose signature it
+ * cannot build. aztec-nr builds some signatures the SDK does not, such as a
+ * tuple parameter's; the class id hashes no public selector, and the
+ * deployment check skips such a function.
+ */
+export const checkFunctionSignatures = (artifact: ContractArtifact): void => {
+  for (const fn of getAllFunctionAbis(artifact)) {
+    const problem = signatureProblem(fn);
+    const compilerOnly =
+      problem?.kind === "unbuildable" &&
+      fn.functionType === FunctionType.PUBLIC;
+    if (problem && !compilerOnly) {
+      throw refusal(problem.reason);
+    }
+  }
 };
 
 /** Parses, checks and loads artifact JSON; throws only the refusal. */

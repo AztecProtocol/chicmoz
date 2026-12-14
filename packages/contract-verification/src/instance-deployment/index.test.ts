@@ -143,6 +143,21 @@ describe("v5 instance deployment verification", () => {
     ).resolves.toEqual({ isVerified: false });
   });
 
+  // A stored artifact can carry one, as uploads were not always checked.
+  test("skips a candidate whose selector the SDK would not compute", async () => {
+    const deployment = await deploy(authArtifactJson, [admin]);
+    const stored = copy(authArtifactJson);
+    const fn = stored.functions.find((f) => f.name === "set_authorized");
+    if (!fn) {
+      throw new Error("Auth has no set_authorized");
+    }
+    fn.name = "set authorized";
+
+    await expect(verify(deployment, stored, [other])).resolves.toEqual({
+      isVerified: false,
+    });
+  });
+
   test("refuses an argument longer than the argument length limit", async () => {
     const deployment = await deploy(authArtifactJson, [admin]);
     const padded = (length: number) =>

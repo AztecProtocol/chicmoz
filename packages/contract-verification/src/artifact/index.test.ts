@@ -1,4 +1,6 @@
 import {
+  FunctionSelector,
+  getAllFunctionAbis,
   loadContractArtifact,
   type NoirCompiledContract,
 } from "@aztec-labs/aztec.js/abi";
@@ -8,6 +10,7 @@ import publicChecksArtifactJson from "@aztec-labs/noir-contracts.js/artifacts/pu
 import { type ChicmozL2ContractClassRegisteredEvent } from "@chicmoz-pkg/types";
 import { describe, expect, test } from "vitest";
 import {
+  ArtifactRefusal,
   generateVerifyArtifactPayload,
   verifyArtifactPayload,
 } from "./index.js";
@@ -20,6 +23,27 @@ const functionNamed = (artifact: NoirCompiledContract, name: string) => {
     throw new Error(`${artifact.name} has no function ${name}`);
   }
   return fn;
+};
+
+const outputsEntryOf = (artifact: NoirCompiledContract, name: string) => {
+  const entry = artifact.outputs.structs.functions?.find(
+    (e) => e.kind === "struct" && e.path === `${artifact.name}::${name}_abi`,
+  );
+  if (entry?.kind !== "struct") {
+    throw new Error(`${artifact.name} has no outputs entry for ${name}`);
+  }
+  return entry;
+};
+
+// Renames a function in its list and in `outputs`, so the function list
+// still matches.
+const renameFunction = (
+  artifact: NoirCompiledContract,
+  name: string,
+  newName: string,
+) => {
+  outputsEntryOf(artifact, name).path = `${artifact.name}::${newName}_abi`;
+  functionNamed(artifact, name).name = newName;
 };
 
 // The registered class as the block listener stores it.
@@ -141,6 +165,89 @@ const functionListCases: Array<
   ],
 ];
 
+// The SDK's own selector computation for one function of an upload.
+const sdkSelectorOf = (upload: NoirCompiledContract, name: string) => {
+  const fn = getAllFunctionAbis(loadContractArtifact(copy(upload))).find(
+    (f) => f.name === name,
+  );
+  if (!fn) {
+    throw new Error(`${upload.name} has no function ${name} once loaded`);
+  }
+  return FunctionSelector.fromNameAndParameters(fn.name, fn.parameters);
+};
+
+// Gives one parameter a tuple type in the function list and in `outputs`, so
+// the function list still matches.
+const withTupleParameter = (
+  artifactJson: unknown,
+  name: string,
+  parameter: string,
+) => {
+  const upload = copy(artifactJson);
+  const tuple = {
+    kind: "tuple" as const,
+    fields: [{ kind: "field" as const }],
+  };
+  const param = functionNamed(upload, name).abi.parameters.find(
+    (p) => p.name === parameter,
+  );
+  const declared = outputsEntryOf(upload, name).fields.find(
+    (field) => field.name === "parameters",
+  )?.type;
+  const declaredParam =
+    declared?.kind === "struct"
+      ? declared.fields.find((field) => field.name === parameter)
+      : undefined;
+  if (!param || !declaredParam) {
+    throw new Error(`${upload.name} ${name} has no parameter ${parameter}`);
+  }
+  param.type = tuple;
+  declaredParam.type = tuple;
+  return upload;
+};
+
+// The class id hashes no public function's selector, so the public row keeps
+// it; a private function's selector ends the class computation instead.
+const unhashableSignatureCases: Array<
+  [
+    string,
+    () => {
+      registeredFrom: NoirCompiledContract;
+      upload: NoirCompiledContract;
+      name: string;
+    },
+  ]
+> = [
+  [
+    "whitespace in a public function's name",
+    () => {
+      const upload = copy(publicChecksArtifactJson);
+      renameFunction(upload, "check_timestamp", "check timestamp");
+      return { registeredFrom: copy(upload), upload, name: "check timestamp" };
+    },
+  ],
+  [
+    "whitespace in a private function's name",
+    () => {
+      const upload = copy(escrowArtifactJson);
+      renameFunction(upload, "withdraw", "with draw");
+      return {
+        registeredFrom: copy(escrowArtifactJson),
+        upload,
+        name: "with draw",
+      };
+    },
+  ],
+  [
+    "a tuple parameter in a private function",
+    () => ({
+      registeredFrom: copy(escrowArtifactJson),
+      upload: withTupleParameter(escrowArtifactJson, "withdraw", "amount"),
+      name: "withdraw",
+    }),
+  ],
+];
+
 const notCompilerOutputCases: Array<
   [string, (registered: ChicmozL2ContractClassRegisteredEvent) => string]
 > = [
@@ -228,6 +335,62 @@ describe("artifact verification", () => {
       });
     },
   );
+
+  test.each(unhashableSignatureCases)(
+    "refuses an artifact with a function whose selector the SDK does not compute (%s)",
+    async (_, build) => {
+      const { registeredFrom, upload, name } = build();
+      const registered = await registeredClassOf(registeredFrom);
+      await expect(sdkSelectorOf(upload, name)).rejects.toThrow();
+
+      const outcome = await verifyArtifactPayload(
+        generateVerifyArtifactPayload(upload),
+        registered,
+      ).catch((error: unknown) => error);
+
+      expect(outcome).toBeInstanceOf(ArtifactRefusal);
+      expect((outcome as ArtifactRefusal).reason).toMatch(
+        /^(the SDK did not build a signature: |a signature with whitespace)/,
+      );
+    },
+  );
+
+  test("accepts an artifact whose function names are unusual but have a selector", async () => {
+    const upload = copy(publicChecksArtifactJson);
+    renameFunction(upload, "check_timestamp", "chéck_tímestamp-v2!");
+    const registered = await registeredClassOf(copy(upload));
+    await expect(
+      sdkSelectorOf(upload, "chéck_tímestamp-v2!"),
+    ).resolves.toBeInstanceOf(FunctionSelector);
+
+    const result = await verifyArtifactPayload(
+      generateVerifyArtifactPayload(upload),
+      registered,
+    );
+
+    expect(result).toMatchObject({ isMatchingClassId: true });
+  });
+
+  // aztec-nr builds a tuple parameter's signature; the SDK does not, and the
+  // class id hashes no public selector.
+  test("accepts an artifact with a public function whose signature only the compiler builds", async () => {
+    const upload = withTupleParameter(
+      publicChecksArtifactJson,
+      "check_timestamp",
+      "value",
+    );
+    const registered = await registeredClassOf(copy(upload));
+    await expect(sdkSelectorOf(upload, "check_timestamp")).rejects.toThrow(
+      "Unsupported type: tuple",
+    );
+
+    const result = await verifyArtifactPayload(
+      generateVerifyArtifactPayload(upload),
+      registered,
+    );
+
+    expect(result).toMatchObject({ isMatchingClassId: true });
+  });
 
   test.each(notCompilerOutputCases)(
     "refuses an artifact that is not raw compiler output (%s)",
