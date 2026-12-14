@@ -7,9 +7,9 @@ morgan.token("url-without-api-key", (req: Request) =>
 );
 
 /**
- * morgan's "common" format, with the URL's API key segment replaced, and `-`
- * for the user, which morgan would decode from a Basic `Authorization`
- * header; written to `stream`, stdout by default.
+ * morgan's "common" format, with the URL's API key segment, query and fragment
+ * replaced, and `-` for the user, which morgan would decode from a Basic
+ * `Authorization` header; written to `stream`, stdout by default.
  */
 export const createAccessLog = (stream?: StreamOptions) =>
   morgan(
