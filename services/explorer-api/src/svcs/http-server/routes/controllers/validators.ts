@@ -1,5 +1,6 @@
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import {
   chicmozL1L2ValidatorTotalsSchema,
   jsonStringify,
@@ -48,7 +49,10 @@ export const openapi_GET_L1_L2_VALIDATORS: OpenAPIObject["paths"] = {
 };
 
 export const GET_L1_L2_VALIDATORS = asyncHandler(async (req, res) => {
-  const { limit, offset } = getL1L2ValidatorsPaginatedSchema.parse(req).query;
+  const { limit, offset } = parseRequest(
+    getL1L2ValidatorsPaginatedSchema,
+    req,
+  ).query;
   const validators = await dbWrapper.get(
     ["l1", "l2-validators", limit, offset],
     () => db.l1.getAllL1L2Validators(undefined, { limit, offset }),
@@ -81,7 +85,7 @@ export const openapi_GET_L1_L2_VALIDATOR: OpenAPIObject["paths"] = {
 };
 
 export const GET_L1_L2_VALIDATOR = asyncHandler(async (req, res) => {
-  const { attesterAddress } = getL1L2ValidatorSchema.parse(req).params;
+  const { attesterAddress } = parseRequest(getL1L2ValidatorSchema, req).params;
   const validator = await dbWrapper.get(
     ["l1", "l2-validators", attesterAddress],
     () => db.l1.getL1L2Validator(attesterAddress),
@@ -111,7 +115,7 @@ export const openapi_GET_L1_L2_VALIDATOR_HISTORY: OpenAPIObject["paths"] = {
 };
 
 export const GET_L1_L2_VALIDATOR_HISTORY = asyncHandler(async (req, res) => {
-  const { attesterAddress } = getL1L2ValidatorSchema.parse(req).params;
+  const { attesterAddress } = parseRequest(getL1L2ValidatorSchema, req).params;
   const history = await dbWrapper.get(
     ["l1", "l2-validators", attesterAddress, "history"],
     () => db.l1.getL1L2ValidatorHistory(attesterAddress),

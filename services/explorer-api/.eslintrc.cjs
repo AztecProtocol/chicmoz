@@ -33,6 +33,15 @@ const config = {
     "no-eval": "error",
     "no-implied-eval": "error",
     "no-param-reassign": "error",
+    "no-restricted-syntax": [
+      "error",
+      {
+        selector:
+          "CallExpression[callee.object.name!='JSON'][callee.property.name=/^parse(Async)?$/]:matches([arguments.0.name='req'], [arguments.0.object.name='req'], [arguments.0.object.object.name='req'])",
+        message:
+          "Parse a request with parseRequest(schema, req) from @chicmoz-pkg/error-middleware: a bare ZodError is answered 500.",
+      },
+    ],
     "no-unneeded-ternary": "error",
   },
 };

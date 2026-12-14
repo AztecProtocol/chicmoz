@@ -1,3 +1,4 @@
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
 import { controllers as db } from "../../../database/index.js";
@@ -54,7 +55,10 @@ export const openapi_GET_L2_TX_EFFECTS_BY_BLOCK_HEIGHT: OpenAPIObject["paths"] =
 
 export const GET_L2_TX_EFFECTS_BY_BLOCK_HEIGHT = asyncHandler(
   async (req, res) => {
-    const { blockHeight } = getTxEffectsByBlockHeightSchema.parse(req).params;
+    const { blockHeight } = parseRequest(
+      getTxEffectsByBlockHeightSchema,
+      req,
+    ).params;
     const txEffectsData = await dbWrapper.getOnChain(
       ["l2", "blocks", blockHeight, "txEffects"],
       () => db.l2TxEffect.getTxEffectsByBlockHeight(blockHeight),
@@ -95,8 +99,10 @@ export const openapi_GET_L2_TX_EFFECT_BY_BLOCK_HEIGHT_AND_INDEX: OpenAPIObject["
 
 export const GET_L2_TX_EFFECT_BY_BLOCK_HEIGHT_AND_INDEX = asyncHandler(
   async (req, res) => {
-    const { blockHeight, txEffectIndex } =
-      getTxEffectByBlockHeightAndIndexSchema.parse(req).params;
+    const { blockHeight, txEffectIndex } = parseRequest(
+      getTxEffectByBlockHeightAndIndexSchema,
+      req,
+    ).params;
     const txEffectsData = await dbWrapper.getOnChain(
       ["l2", "blocks", blockHeight, "txEffects", txEffectIndex],
       () =>
@@ -133,7 +139,10 @@ export const openapi_GET_L2_TX_EFFECT_BY_TX_EFFECT_HASH: OpenAPIObject["paths"] 
 
 export const GET_L2_TX_EFFECT_BY_TX_EFFECT_HASH = asyncHandler(
   async (req, res) => {
-    const { txEffectHash } = getTxEffectsByTxHashSchema.parse(req).params;
+    const { txEffectHash } = parseRequest(
+      getTxEffectsByTxHashSchema,
+      req,
+    ).params;
     const txEffectsData = await dbWrapper.getOnChain(
       ["l2", "txEffects", txEffectHash],
       () => db.l2TxEffect.getTxEffectByHash(txEffectHash),

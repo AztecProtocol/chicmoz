@@ -8,6 +8,7 @@ import {
   verifyInstanceDeploymentPayloadSchema,
 } from "@chicmoz-pkg/contract-verification";
 import { PublicKeys } from "@aztec-labs/aztec.js/keys";
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import { setEntry } from "@chicmoz-pkg/redis-helper";
 import {
   NODE_ENV,
@@ -145,8 +146,11 @@ const contractInstanceKeys = (address: string) => [
 ];
 
 export const GET_L2_CONTRACT_INSTANCE = asyncHandler(async (req, res) => {
-  const { address } = getContractInstanceSchema.parse(req).params;
-  const { includeArtifactJson } = getContractInstanceSchema.parse(req).query;
+  const { address } = parseRequest(getContractInstanceSchema, req).params;
+  const { includeArtifactJson } = parseRequest(
+    getContractInstanceSchema,
+    req,
+  ).query;
   const protocolContract = getProtocolContractInstance(address);
   if (protocolContract) {
     res.status(200).json({
@@ -198,7 +202,7 @@ export const openapi_GET_L2_CONTRACT_INSTANCES: OpenAPIObject["paths"] = {
 
 export const GET_L2_CONTRACT_INSTANCES = asyncHandler(async (req, res) => {
   const { fromHeight, toHeight, offset, limit, verified, protocol } =
-    getContractInstancesSchema.parse(req).query;
+    parseRequest(getContractInstancesSchema, req).query;
   const includeArtifactJson = false;
   const instances = await dbWrapper.getLatest(
     [
@@ -277,10 +281,14 @@ export const openapi_GET_L2_CONTRACT_INSTANCES_BY_BLOCK_HASH: OpenAPIObject["pat
 
 export const GET_L2_CONTRACT_INSTANCES_BY_BLOCK_HASH = asyncHandler(
   async (req, res) => {
-    const { blockHash } =
-      getContractInstancesByBlockHashSchema.parse(req).params;
-    const { includeArtifactJson } =
-      getContractInstancesByBlockHashSchema.parse(req).query;
+    const { blockHash } = parseRequest(
+      getContractInstancesByBlockHashSchema,
+      req,
+    ).params;
+    const { includeArtifactJson } = parseRequest(
+      getContractInstancesByBlockHashSchema,
+      req,
+    ).query;
     const instances = await dbWrapper.getOnChain(
       ["l2", "contract-instances", "block", blockHash],
       () =>
@@ -323,8 +331,10 @@ export const openapi_GET_L2_CONTRACT_INSTANCES_BY_CONTRACT_CLASS_ID: OpenAPIObje
 
 export const GET_L2_CONTRACT_INSTANCES_BY_CONTRACT_CLASS_ID = asyncHandler(
   async (req, res) => {
-    const { contractClassId } =
-      getContractInstancesByCurrentContractClassIdSchema.parse(req).params;
+    const { contractClassId } = parseRequest(
+      getContractInstancesByCurrentContractClassIdSchema,
+      req,
+    ).params;
     const includeArtifactJson = false;
     const instances = await dbWrapper.getLatest(
       ["l2", "contract-instances", "class", contractClassId],
@@ -352,7 +362,7 @@ export const POST_L2_VERIFY_CONTRACT_INSTANCE_DEPLOYMENT = asyncHandler(
           stringifiedArtifactJson,
         },
       },
-    } = postVerifiedContractInstanceSchema.parse(req);
+    } = parseRequest(postVerifiedContractInstanceSchema, req);
     const instanceData = await dbWrapper.getOnChain(
       ["l2", "contract-instances", address],
       () => db.l2Contract.getL2DeployedContractInstanceByAddress(address),
@@ -588,8 +598,10 @@ export const openapi_GET_L2_CONTRACT_INSTANCES_WITH_AZTEC_SCAN_NOTES: OpenAPIObj
 
 export const GET_L2_CONTRACT_INSTANCES_WITH_AZTEC_SCAN_NOTES = asyncHandler(
   async (req, res) => {
-    const { includeArtifactJson } =
-      getContractInstancesWithAztecScanNotesSchema.parse(req).query;
+    const { includeArtifactJson } = parseRequest(
+      getContractInstancesWithAztecScanNotesSchema,
+      req,
+    ).query;
     const instances = await dbWrapper.getLatest(
       [
         "l2",

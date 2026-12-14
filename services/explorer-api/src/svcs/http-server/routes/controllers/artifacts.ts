@@ -1,3 +1,4 @@
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
 import { getProtocolContractArtifactByHash } from "../../../../utils/protocol-contracts.js";
@@ -47,7 +48,10 @@ export const openapi_GET_L2_ARTIFACTS_BY_ARTIFACT_HASH: OpenAPIObject["paths"] =
 
 export const GET_L2_ARTIFACTS_BY_ARTIFACT_HASH = asyncHandler(
   async (req, res) => {
-    const { artifactHash } = getArtifactsByArtifactHashSchema.parse(req).params;
+    const { artifactHash } = parseRequest(
+      getArtifactsByArtifactHashSchema,
+      req,
+    ).params;
     const protocolArtifact = getProtocolContractArtifactByHash(artifactHash);
     if (protocolArtifact) {
       res.status(200).json(protocolArtifact);
@@ -73,7 +77,7 @@ export const POST_L2_REGISTERED_CONTRACT_CLASS_STANDARD_ARTIFACT = asyncHandler(
     const {
       params: { contractClassId, version: classVersion },
       body: { name: standardName, version: standardVersion },
-    } = postContrctClassStandardArtifactSchema.parse(req);
+    } = parseRequest(postContrctClassStandardArtifactSchema, req);
 
     try {
       const contractJson = getContractJson({

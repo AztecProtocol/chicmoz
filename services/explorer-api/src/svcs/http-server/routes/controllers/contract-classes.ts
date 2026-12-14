@@ -3,7 +3,7 @@ import {
   type ArtifactVerification,
   verifyArtifactPayload,
 } from "@chicmoz-pkg/contract-verification";
-import { NotFoundError } from "@chicmoz-pkg/error-middleware";
+import { NotFoundError, parseRequest } from "@chicmoz-pkg/error-middleware";
 import { setEntry } from "@chicmoz-pkg/redis-helper";
 import {
   type ChicmozL2ContractClassRegisteredEvent,
@@ -101,8 +101,11 @@ export const openapi_GET_L2_REGISTERED_CONTRACT_CLASS: OpenAPIObject["paths"] =
 export const GET_L2_REGISTERED_CONTRACT_CLASS = asyncHandler(
   async (req, res) => {
     const { contractClassId, version } =
-      getContractClassSchema.parse(req).params;
-    const { includeArtifactJson } = getContractClassSchema.parse(req).query;
+      parseRequest(getContractClassSchema, req).params;
+    const { includeArtifactJson } = parseRequest(
+      getContractClassSchema,
+      req,
+    ).query;
     const protocolContractClass = getProtocolContractByClassId(contractClassId);
     if (protocolContractClass) {
       res.status(200).json(protocolContractClass);
@@ -146,7 +149,7 @@ export const openapi_GET_L2_REGISTERED_CONTRACT_CLASSES_ALL_VERSIONS: OpenAPIObj
 export const GET_L2_REGISTERED_CONTRACT_CLASSES_ALL_VERSIONS = asyncHandler(
   async (req, res) => {
     const { contractClassId } =
-      getContractClassesByCurrentClassIdSchema.parse(req).params;
+      parseRequest(getContractClassesByCurrentClassIdSchema, req).params;
     const includeArtifactJson = false;
     const contractClasses = await dbWrapper.getLatest(
       ["l2", "contract-classes", contractClassId],
@@ -184,7 +187,7 @@ export const GET_L2_REGISTERED_CONTRACT_CLASSES = asyncHandler(
   async (req, res) => {
     const includeArtifactJson = false;
     const { verifiedSourceOnly, offset, limit, verified, protocol } =
-      getContractClassesSchema.parse(req).query;
+      parseRequest(getContractClassesSchema, req).query;
     const contractClasses = await dbWrapper.getLatest(
       [
         "l2",
@@ -380,7 +383,7 @@ export const POST_L2_REGISTERED_CONTRACT_CLASS_ARTIFACT = asyncHandler(
     const {
       params: { contractClassId, version },
       body,
-    } = postContrctClassArtifactSchema.parse(req);
+    } = parseRequest(postContrctClassArtifactSchema, req);
 
     if (!body.stringifiedArtifactJson) {
       res.status(400).send("Missing artifact json");

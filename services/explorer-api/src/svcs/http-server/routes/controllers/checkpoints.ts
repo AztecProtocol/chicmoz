@@ -1,3 +1,4 @@
+import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import {
   chicmozL2CheckpointSchema,
   chicmozL2CheckpointSummarySchema,
@@ -58,7 +59,7 @@ export const openapi_GET_L2_CHECKPOINTS: OpenAPIObject["paths"] = {
 };
 
 export const GET_L2_CHECKPOINTS = asyncHandler(async (req, res) => {
-  const { from, limit } = getCheckpointsSchema.parse(req).query;
+  const { from, limit } = parseRequest(getCheckpointsSchema, req).query;
   const checkpoints = await dbWrapper.getOnChain(
     ["l2", "checkpoints", "page", from, limit],
     () => getCheckpoints({ from, limit }),
@@ -97,7 +98,7 @@ export const openapi_GET_L2_CHECKPOINT: OpenAPIObject["paths"] = {
 };
 
 export const GET_L2_CHECKPOINT = asyncHandler(async (req, res) => {
-  const { checkpointNumber } = getCheckpointSchema.parse(req).params;
+  const { checkpointNumber } = parseRequest(getCheckpointSchema, req).params;
   const checkpoint = await dbWrapper.getOnChain(
     ["l2", "checkpoints", checkpointNumber],
     () => getCheckpoint(checkpointNumber),
