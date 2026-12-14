@@ -191,8 +191,10 @@ const OPERATIONS = [
 
 /** Batch's jobs, by Batch job id. */
 const jobs = new Map<string, BatchJob>();
-/** Batch jobs that ListJobs lists without their status reason, which a summary may omit. */
-const listedWithoutReason = new Set<string>();
+/** Fields ListJobs leaves out of a job's summary, which may omit any of them. */
+const listingOmits = new Map<string, ("statusReason" | "stoppedAt")[]>();
+/** Called with the status of each ListJobs request before it is answered. */
+let onListJobs: (status: string) => void;
 /** Every Batch request, by its operation's path. */
 const sent: { path: string; body: Record<string, unknown> }[] = [];
 const sentTo = (path: string) =>
@@ -288,6 +290,7 @@ const answerBatch = async (
       return ok({ jobs: ids.flatMap((id) => jobs.get(id) ?? []) });
     }
     case "/v1/listjobs":
+      onListJobs(body.jobStatus as string);
       return ok({
         jobSummaryList: Array.from(jobs.values())
           .filter(({ status }) => status === body.jobStatus)
@@ -299,16 +302,19 @@ const answerBatch = async (
               createdAt,
               stoppedAt,
               statusReason,
-            }) => ({
-              jobId,
-              jobName,
-              status,
-              createdAt,
-              stoppedAt,
-              statusReason: listedWithoutReason.has(jobId)
-                ? undefined
-                : statusReason,
-            }),
+            }) => {
+              const omits = listingOmits.get(jobId) ?? [];
+              return {
+                jobId,
+                jobName,
+                status,
+                createdAt,
+                stoppedAt: omits.includes("stoppedAt") ? undefined : stoppedAt,
+                statusReason: omits.includes("statusReason")
+                  ? undefined
+                  : statusReason,
+              };
+            },
           ),
       });
     case "/v1/canceljob":
@@ -434,6 +440,12 @@ const cancellation = (
   compileOutput: `The compile job was cancelled after waiting ${wait} to run. Please try again later.`,
 });
 
+/** The result of a job that failed as internal, as before. */
+const internalFailure = (job: BatchJob): Record<string, unknown> => ({
+  ...cancellation(job),
+  compileOutput: `The compile job failed because of an internal error (job id ${idOf(job)}). Please try again later.`,
+});
+
 const success = (job: BatchJob): unknown =>
   expect.objectContaining({
     jobId: idOf(job),
@@ -458,6 +470,7 @@ beforeEach(() => {
   });
   cancelJob = cancelAsDocumented;
   describeRefused = () => false;
+  onListJobs = () => undefined;
   submitThrottles = 0;
   mocks.batch.mockImplementation(handleBatch);
   mocks.s3.mockImplementation(() =>
@@ -502,7 +515,7 @@ afterEach(async () => {
   jobManager = undefined;
   const paths = sent.map(({ path }) => path);
   jobs.clear();
-  listedWithoutReason.clear();
+  listingOmits.clear();
   sent.length = 0;
   mocks.inFlight.clear();
   vi.useRealTimers();
@@ -514,37 +527,49 @@ afterEach(async () => {
 });
 
 describe("a Batch job waiting to run", () => {
-  it("is cancelled once it has waited 30 minutes, not before, and its cancellation is its one result", async () => {
-    const manager = await startJobManager();
-    const job = await launch(manager);
-    const submittedAt = job.createdAt ?? 0;
-    manager.startJobPoller();
+  it.each(WAITING)(
+    "is cancelled in %s once it has waited 30 minutes, not before, and its cancellation is its one result",
+    async (status) => {
+      const manager = await startJobManager();
+      const job = await launch(manager);
+      job.status = status;
+      const submittedAt = job.createdAt ?? 0;
+      manager.startJobPoller();
 
-    vi.setSystemTime(submittedAt + WAIT_LIMIT_MS - 1 - POLL_MS);
-    await pollFor(POLL_MS);
-    expect(cancelled()).toEqual([]);
-    vi.setSystemTime(submittedAt + WAIT_LIMIT_MS - POLL_MS);
-    await pollFor(POLL_MS);
-    expect(sentTo("/v1/canceljob").map(({ body }) => body)).toEqual([
-      {
-        jobId: job.jobId,
-        reason: queueCancelReason(1800, new Date(submittedAt + WAIT_LIMIT_MS)),
-      },
-    ]);
-    expect(results()).toEqual([]);
+      vi.setSystemTime(submittedAt + WAIT_LIMIT_MS - 1 - POLL_MS);
+      await pollFor(POLL_MS);
+      expect(cancelled()).toEqual([]);
+      vi.setSystemTime(submittedAt + WAIT_LIMIT_MS - POLL_MS);
+      await pollFor(POLL_MS);
+      expect(sentTo("/v1/canceljob").map(({ body }) => body)).toEqual([
+        {
+          jobId: job.jobId,
+          reason: queueCancelReason(
+            1800,
+            new Date(submittedAt + WAIT_LIMIT_MS),
+          ),
+        },
+      ]);
+      expect(results()).toEqual([]);
 
-    await pollFor(3 * POLL_MS);
-    expect(results()).toEqual([cancellation(job)]);
-    expect(cancelled()).toEqual([job.jobId]);
-    expect(mocks.logsSend).not.toHaveBeenCalled();
-  });
+      await pollFor(3 * POLL_MS);
+      expect(results()).toEqual([cancellation(job)]);
+      expect(cancelled()).toEqual([job.jobId]);
+      expect(mocks.logsSend).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
-    ["a platform stop", "Your Spot Task was interrupted."],
-    ["a timeout", "Job attempt duration exceeded timeout"],
+    ["a platform stop", "Your Spot Task was interrupted.", false],
+    ["a timeout", "Job attempt duration exceeded timeout", false],
+    [
+      "a platform stop, its failed description then listing no attempts",
+      "Your Spot Task was interrupted.",
+      true,
+    ],
   ])(
     "is cancelled after %s once its time before and between its attempts' runs reaches 30 minutes, and the cancellation is its one result",
-    async (_, attemptReason) => {
+    async (_, attemptReason, attemptsOmitted) => {
       const manager = await startJobManager();
       const job = await launch(manager);
       const submittedAt = job.createdAt ?? 0;
@@ -562,7 +587,12 @@ describe("a Batch job waiting to run", () => {
       vi.setSystemTime(submittedAt + 32 * MINUTE - 1 - POLL_MS);
       await pollFor(POLL_MS);
       expect(cancelled()).toEqual([]);
-      await pollFor(2 * POLL_MS);
+      await pollFor(POLL_MS);
+      expect(cancelled()).toEqual([job.jobId]);
+      if (attemptsOmitted) {
+        delete job.attempts;
+      }
+      await pollFor(POLL_MS);
 
       expect(cancelled()).toEqual([job.jobId]);
       expect(results()).toEqual([cancellation(job)]);
@@ -600,8 +630,12 @@ describe("a Batch job waiting to run", () => {
     await launch(manager);
     job.createdAt = Date.now() - WAIT_LIMIT_MS;
     manager.startJobPoller();
-    await pollFor(2 * POLL_MS);
+    // Called at 5 s, and again a minute later while it still waits.
+    await pollFor(POLL_MS);
+    await pollFor(MINUTE - POLL_MS);
     expect(cancelled()).toEqual([job.jobId]);
+    await pollFor(POLL_MS);
+    expect(cancelled()).toEqual([job.jobId, job.jobId]);
 
     const turnedAway = request();
     await manager.handleCompileRequest(turnedAway, running);
@@ -636,25 +670,26 @@ describe("a Batch job waiting to run", () => {
 
     expect(descriptions).toBe(3);
     expect(results()).toEqual([cancellation(job)]);
+    expect(
+      mocks.logger.warn.mock.calls.some(([line]) =>
+        String(line).includes("reason=cancelled after waiting 1800 s to run"),
+      ),
+    ).toBe(true);
   });
 
-  it("fails as before, as internal, when someone else cancelled it", async () => {
+  it("fails as before, as internal, when someone else cancelled it, even after an attempt carrying this service's reason", async () => {
     const manager = await startJobManager();
     const job = await launch(manager);
     manager.startJobPoller();
     Object.assign(job, {
       status: "FAILED",
       statusReason: "Cancelled by an operator",
+      attempts: [{ statusReason: queueCancelReason(1800, new Date()) }],
     });
     await pollFor(POLL_MS);
 
     expect(cancelled()).toEqual([]);
-    expect(results()).toEqual([
-      {
-        ...cancellation(job),
-        compileOutput: `The compile job failed because of an internal error (job id ${idOf(job)}). Please try again later.`,
-      },
-    ]);
+    expect(results()).toEqual([internalFailure(job)]);
   });
 });
 
@@ -802,16 +837,30 @@ describe("restart recovery of a job this service cancelled", () => {
       shape: "a listing without its status reason",
       submittedAgo: 50,
       requestedAgo: 5,
-      unlisted: true,
+      listingOmits: ["statusReason" as const],
     },
     {
       shape: "a submission 95 minutes before the restart",
       submittedAgo: 95,
       requestedAgo: 30,
     },
+    {
+      shape:
+        "a stop just inside the window, after a request just before it, that its listing omits",
+      submittedAgo: 95,
+      requestedAgo: 41,
+      stoppedAgo: 39,
+      listingOmits: ["stoppedAt" as const],
+    },
   ])(
-    "takes back one with $shape, dating its end from the request, and publishes its cancellation",
-    async ({ submittedAgo, requestedAgo, attemptStoppedAgo, unlisted }) => {
+    "takes back one with $shape, dating its end from the request or a later stop, and publishes its cancellation",
+    async ({
+      submittedAgo,
+      requestedAgo,
+      attemptStoppedAgo,
+      stoppedAgo,
+      listingOmits: omitted,
+    }) => {
       const restartedAt = Date.now();
       const ago = (minutes: number) => restartedAt - minutes * MINUTE;
       const requestedAt = new Date(ago(requestedAgo));
@@ -819,6 +868,7 @@ describe("restart recovery of a job this service cancelled", () => {
         status: "FAILED",
         createdAt: ago(submittedAgo),
         statusReason: queueCancelReason(1800, requestedAt),
+        ...(stoppedAgo === undefined ? {} : { stoppedAt: ago(stoppedAgo) }),
         ...(attemptStoppedAgo === undefined
           ? {}
           : {
@@ -833,9 +883,11 @@ describe("restart recovery of a job this service cancelled", () => {
               ],
             }),
       });
-      if (unlisted) {
-        listedWithoutReason.add(job.jobId);
+      if (omitted) {
+        listingOmits.set(job.jobId, omitted);
       }
+      const endedAt =
+        stoppedAgo === undefined ? requestedAt : new Date(ago(stoppedAgo));
 
       const manager = await startJobManager();
       // The job manager's own backend module, read directly.
@@ -848,7 +900,7 @@ describe("restart recovery of a job this service cancelled", () => {
             new Date(restartedAt - 40 * MINUTE),
           )
         ).map(({ finished }) => finished),
-      ).toEqual([{ status: "failed", at: requestedAt }]);
+      ).toEqual([{ status: "failed", at: endedAt }]);
 
       await manager.recoverActiveJobs();
       manager.startJobPoller();
@@ -856,6 +908,56 @@ describe("restart recovery of a job this service cancelled", () => {
       expect(results()).toEqual([cancellation(job)]);
     },
   );
+
+  it("takes back a job listed waiting that failed before its description, and not one described only as a possible cancellation", async () => {
+    const restartedAt = Date.now();
+    const ago = (minutes: number) => restartedAt - minutes * MINUTE;
+    const failing = addJob({ createdAt: ago(60) });
+    const failedBefore = addJob({
+      status: "FAILED",
+      createdAt: ago(60),
+      stoppedAt: ago(50),
+      statusReason: "Essential container in task exited",
+    });
+    // It fails before it ran once the RUNNABLE listing has passed it.
+    onListJobs = (status) => {
+      if (status === "STARTING") {
+        Object.assign(failing, {
+          status: "FAILED",
+          statusReason: "CannotPullContainerError: pull access denied",
+        });
+      }
+    };
+    const manager = await startJobManager();
+    await manager.recoverActiveJobs();
+    manager.startJobPoller();
+    await pollFor(POLL_MS);
+
+    expect(
+      sentTo("/v1/describejobs").flatMap(({ body }) => body.jobs as string[]),
+    ).toEqual(expect.arrayContaining([failing.jobId, failedBefore.jobId]));
+    expect(results()).toEqual([
+      expect.objectContaining({
+        jobId: idOf(failing),
+        failureStage: "IMAGE_RESOLUTION",
+      }),
+    ]);
+  });
+
+  it("fails one with no pinned commit as internal, as any job an earlier version launched", async () => {
+    const job = addJob({
+      status: "FAILED",
+      createdAt: Date.now() - 35 * MINUTE,
+      statusReason: queueCancelReason(1800, new Date(Date.now() - MINUTE)),
+      container: { environment: [] },
+    });
+    const manager = await startJobManager();
+    await manager.recoverActiveJobs();
+    manager.startJobPoller();
+    await pollFor(POLL_MS);
+
+    expect(results()).toEqual([internalFailure(job)]);
+  });
 
   it("publishes the wait the reason states after the setting changed, and cancels at the wait now set", async () => {
     vi.stubEnv("JOB_QUEUE_TIMEOUT_SECONDS", "90");

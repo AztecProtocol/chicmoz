@@ -671,6 +671,12 @@ const fetchArtifact = async (
  * attempt's log stream or exit code never stands for another's.
  */
 const recordJob = (handle: BatchJobHandle, job: JobDetail): void => {
+  // The job's own reason, never an attempt's: a cancellation is the job's. A
+  // failure is final, so even a description dropped below as behind holds it.
+  if (job.status === "FAILED") {
+    handle.queueCancel =
+      parseQueueCancelReason(job.statusReason) ?? handle.queueCancel;
+  }
   const attempts = job.attempts ?? [];
   const finished = job.status === "SUCCEEDED" || job.status === "FAILED";
   if (
@@ -705,11 +711,6 @@ const recordJob = (handle: BatchJobHandle, job: JobDetail): void => {
     containers.find((container) => container?.exitCode !== undefined)
       ?.exitCode ?? handle.exitCode;
   handle.statusReason = job.statusReason ?? handle.statusReason;
-  // The job's own reason, never an attempt's: a cancellation is the job's.
-  if (job.status === "FAILED") {
-    handle.queueCancel =
-      parseQueueCancelReason(job.statusReason) ?? handle.queueCancel;
-  }
   handle.attemptStatusReason =
     lastAttempt?.statusReason ?? handle.attemptStatusReason;
   handle.platformStopped = stoppedByPlatform(
@@ -1007,7 +1008,8 @@ const readJobLogs = async (
     exitCode: handle?.exitCode,
     platformStopped: handle?.platformStopped,
   };
-  // Both are published with fixed text, so their logs go unread.
+  // A cancellation and a platform stop are published with fixed text, so their
+  // logs go unread.
   if (handle?.queueCancel) {
     return {
       diagnostics: status.diagnostics,
@@ -1095,10 +1097,14 @@ const CANCELLED_SUBMISSION_LOOKBACK_MS =
   (JOB_QUEUE_TIMEOUT_SECONDS + BATCH_JOB_ATTEMPTS * JOB_TIMEOUT_SECONDS + 600) *
   1000;
 
-/** Whether a finished job listed as `summary` may have ended at or after `since`, so must be described. */
-const mayHaveFinishedSince = (summary: JobDates, since: number): boolean =>
-  finishedAtOf(summary) >= since ||
-  (summary.status === "FAILED" &&
+/**
+ * Whether a failed job listed as `summary` before `since` may be one this
+ * service cancelled at or after it: its listing carries the cancellation's
+ * reason, or it was submitted recently enough. Its description decides.
+ */
+const mayBeCancelledSince = (summary: JobDates, since: number): boolean =>
+  summary.status === "FAILED" &&
+  (parseQueueCancelReason(summary.statusReason) !== undefined ||
     (summary.createdAt ?? 0) >= since - CANCELLED_SUBMISSION_LOOKBACK_MS);
 
 /**
@@ -1126,6 +1132,9 @@ const recoverActiveJobsFromBatch = async (
   // Any read that fails rejects the whole recovery: a status, page or
   // description left unread would leave its jobs untracked.
   const listedIds = new Set<string>();
+  // Finished before the window by their listing, described only to see whether
+  // this service cancelled them within it.
+  const possiblyCancelledIds = new Set<string>();
   for (const jobStatus of RECOVERY_LISTING_ORDER) {
     let nextToken: string | undefined;
     do {
@@ -1148,11 +1157,17 @@ const recoverActiveJobsFromBatch = async (
         }
         if (
           FINISHED_JOB_STATUSES.includes(jobStatus) &&
-          !mayHaveFinishedSince(
-            { ...summary, status: jobStatus },
-            finishedSince.getTime(),
-          )
+          (summary.stoppedAt ?? summary.createdAt ?? 0) <
+            finishedSince.getTime()
         ) {
+          if (
+            mayBeCancelledSince(
+              { ...summary, status: jobStatus },
+              finishedSince.getTime(),
+            )
+          ) {
+            possiblyCancelledIds.add(summary.jobId);
+          }
           continue;
         }
         listedIds.add(summary.jobId);
@@ -1161,7 +1176,7 @@ const recoverActiveJobsFromBatch = async (
     } while (nextToken);
   }
 
-  const ids = Array.from(listedIds);
+  const ids = Array.from(new Set([...listedIds, ...possiblyCancelledIds]));
   for (let i = 0; i < ids.length; i += 100) {
     const described = await withDeadline(
       REQUEST_DEADLINE_MS,
@@ -1179,8 +1194,10 @@ const recoverActiveJobsFromBatch = async (
         continue;
       }
       const finished = job.status === "SUCCEEDED" || job.status === "FAILED";
-      // As one listed for a cancellation it turned out not to be.
-      if (finished && finishedAtOf(job) < finishedSince.getTime()) {
+      if (
+        !listedIds.has(job.jobId) &&
+        finishedAtOf(job) < finishedSince.getTime()
+      ) {
         continue;
       }
 

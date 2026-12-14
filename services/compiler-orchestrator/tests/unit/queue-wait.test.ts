@@ -105,6 +105,7 @@ describe("the queue cancellation reason", () => {
     ["a timeout", "Job attempt duration exceeded timeout"],
     ["no wait", reason.replace("1800 s", "0 s")],
     ["an impossible time", reason.replace("12:30", "25:30")],
+    ["an impossible day", reason.replace("01-01", "02-31")],
   ])("reads %s as none of its own", (_, other) => {
     expect(parseQueueCancelReason(other)).toBeUndefined();
   });

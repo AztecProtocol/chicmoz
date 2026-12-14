@@ -460,9 +460,9 @@ cancelled and Batch's own timeout does not count that time, so it is left to
 Batch and to explorer-api's `SOURCE_VERIFICATION_DEADLINE_MINUTES`. Each job's
 result upload URL lives at most 2 × `JOB_TIMEOUT_SECONDS` + 60 minutes from
 launch: a job that waits nearly that long can no longer upload its result, and
-fails as internal. The
-Kubernetes backend is unaffected: a job's `activeDeadlineSeconds`
-(`JOB_TIMEOUT_SECONDS`) already counts a pod waiting to be scheduled.
+fails as internal. The Kubernetes backend is unaffected: a job's
+`activeDeadlineSeconds` (`JOB_TIMEOUT_SECONDS`) already counts a pod waiting to
+be scheduled.
 
 ### websocket-event-publisher Configuration
 

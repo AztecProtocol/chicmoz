@@ -47,9 +47,12 @@ export const parseQueueCancelReason = (
   }
   const seconds = Number(match[1]);
   const requestedAt = new Date(match[2]);
+  // Date rolls an impossible day over (31 February is 3 March) and refuses an
+  // impossible hour; only a time that writes back the same is read.
   return Number.isSafeInteger(seconds) &&
     seconds > 0 &&
-    !Number.isNaN(requestedAt.getTime())
+    !Number.isNaN(requestedAt.getTime()) &&
+    requestedAt.toISOString() === match[2]
     ? { seconds, requestedAt }
     : undefined;
 };
