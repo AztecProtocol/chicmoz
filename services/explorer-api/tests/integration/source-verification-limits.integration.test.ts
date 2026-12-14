@@ -179,23 +179,26 @@ describe("source verification request limits", () => {
     expect(JSON.stringify(job)).not.toContain("203.0.113.40");
   });
 
-  it("takes the previous release's insert and count, and the start-up clear removes the address it stored, keeping updated_at", async () => {
+  it("takes the previous release's insert and count, and the start-up clear removes the addresses it stored, keeping updated_at and skipping held rows", async () => {
     const { getDb } = await import("@chicmoz-pkg/postgres-helper");
     const db = getDb();
     const t = await previousReleaseJobs();
     const address = "198.51.100.23";
-    const id = randomUUID();
+    const free = randomUUID();
+    const held = randomUUID();
 
-    await db.insert(t).values({
-      id,
-      ...unverified,
-      githubUrl: body.githubUrl,
-      gitRef: null,
-      subPath: null,
-      aztecVersion: null,
-      clientIp: address,
-      status: "PENDING",
-    });
+    for (const id of [free, held]) {
+      await db.insert(t).values({
+        id,
+        ...unverified,
+        githubUrl: body.githubUrl,
+        gitRef: null,
+        subPath: null,
+        aztecVersion: null,
+        clientIp: address,
+        status: "PENDING",
+      });
+    }
     const [counted] = await db
       .select({ jobs: count() })
       .from(t)
@@ -206,19 +209,27 @@ describe("source verification request limits", () => {
           sql`${t.createdAt} > localtimestamp - make_interval(mins => ${DEADLINE_MINUTES}::int)`,
         ),
       );
-    expect(counted?.jobs).toBe(1);
+    expect(counted?.jobs).toBe(2);
     // Older than any timestamp the clear could write.
     await db
       .update(t)
       .set({ updatedAt: sql`localtimestamp - interval '1 hour'` })
-      .where(eq(t.id, id));
-    const { updatedAt } = await readJob(id);
+      .where(eq(t.id, free));
+    const { updatedAt } = await readJob(free);
+    const { clearStoredClientAddresses } = await controllers();
 
-    expect(await (await controllers()).clearStoredClientAddresses()).toBe(1);
+    // Waiting on the held row would never end: its holder awaits the clear.
+    await db.transaction(async (tx) => {
+      await tx.select({ id: t.id }).from(t).where(eq(t.id, held)).for("update");
+      expect(await clearStoredClientAddresses()).toBe(1);
+    });
+    expect((await readJob(held)).clientIp).toBe(address);
+    expect(await clearStoredClientAddresses()).toBe(1);
 
-    const cleared = await readJob(id);
+    const cleared = await readJob(free);
     expect(cleared.clientIp).toBeNull();
     expect(cleared.updatedAt).toEqual(updatedAt);
+    expect((await readJob(held)).clientIp).toBeNull();
   });
 
   it("refuses a request whose client address header is absent, repeated or malformed, creating no job", async () => {
