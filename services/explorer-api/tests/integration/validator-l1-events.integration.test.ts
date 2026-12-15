@@ -15,18 +15,21 @@ const { registryAddress: REGISTRY, rollupAddress: CURRENT } =
   chainInfoEvent.chainInfo.l1ContractAddresses;
 /** Known only from a CanonicalRollupUpdated of the chain-info registry. */
 const EARLIER = hex("eF");
-/** Known only from a roll call that placed a validator in it. */
+/** Known only from a roll call that placed a validator in it; stored in mixed case. */
 const ROLL_CALL_ROLLUP = hex("cD");
 /** Named canonical by a contract that is not the registry. */
 const UNKNOWN = hex("d3");
+/** Named canonical by the registry in a copy that is not finalized. */
+const UNFINALIZED = hex("a7");
 const A = hex("aB");
 const B = hex("bC");
 const C = hex("c1");
 const WITHDRAWER = hex("57");
 const RECIPIENT = hex("9e");
 const ASKED_A = `0x${A.slice(2).toUpperCase()}`;
+const AMOUNT = "200000000000000000000000";
 
-let logIndex = 0;
+let nextLogIndex = 0;
 const frame = (
   eventName: string,
   eventArgs: Record<string, unknown>,
@@ -34,21 +37,31 @@ const frame = (
   {
     emitter = CURRENT,
     isFinalized = true,
-    txHash = word(0x10000 + logIndex),
-  }: { emitter?: string; isFinalized?: boolean; txHash?: string } = {},
-) => ({
-  l1BlockNumber: block,
-  l1BlockHash: word(block),
-  l1BlockTimestamp: 1_790_000_000_000 + block * 12_000,
-  l1ContractAddress: emitter.toLowerCase(),
-  l1TransactionHash: txHash,
-  l1LogIndex: logIndex++,
-  isFinalized,
-  eventName,
-  eventArgs,
-});
+    txHash = word(0x10000 + nextLogIndex),
+    logIndex = nextLogIndex,
+    timestamp = 1_790_000_000_000 + block * 12_000,
+  }: {
+    emitter?: string;
+    isFinalized?: boolean;
+    txHash?: string;
+    logIndex?: number | null;
+    timestamp?: number;
+  } = {},
+) => {
+  nextLogIndex++;
+  return {
+    l1BlockNumber: block,
+    l1BlockHash: word(block),
+    l1BlockTimestamp: timestamp,
+    l1ContractAddress: emitter,
+    l1TransactionHash: txHash,
+    l1LogIndex: logIndex,
+    isFinalized,
+    eventName,
+    eventArgs,
+  };
+};
 
-const AMOUNT = "200000000000000000000000";
 const FRAMES = [
   frame("CanonicalRollupUpdated", { instance: EARLIER, version: "6" }, 10, {
     emitter: REGISTRY,
@@ -56,13 +69,20 @@ const FRAMES = [
   frame("CanonicalRollupUpdated", { instance: UNKNOWN, version: "9" }, 11, {
     emitter: hex("f4"),
   }),
+  frame("CanonicalRollupUpdated", { instance: UNFINALIZED, version: "8" }, 12, {
+    emitter: REGISTRY,
+    isFinalized: false,
+  }),
   frame("Deposit", { attester: A, withdrawer: WITHDRAWER, amount: AMOUNT }, 100, {
     emitter: EARLIER,
   }),
   // Stored before integers travelled as decimal strings: a JSON number.
-  frame("Slashed", { attester: A.toLowerCase(), amount: 2 ** 53 + 1 }, 200, {
-    txHash: "0x1234",
-  }),
+  frame(
+    "Slashed",
+    { attester: A.toLowerCase(), amount: 2 ** 53 + 1, withdrawer: "0x1234" },
+    200,
+    { txHash: "0x1234" },
+  ),
   frame(
     "WithdrawInitiated",
     { attester: A, recipient: RECIPIENT, amount: AMOUNT },
@@ -73,23 +93,45 @@ const FRAMES = [
     isFinalized: false,
   }),
   frame("Slashed", { attester: A, amount: "1" }, 500, { emitter: UNKNOWN }),
+  frame("Slashed", { attester: A, amount: "1" }, 600, { emitter: UNFINALIZED }),
   ...Array.from({ length: 60 }, (_, i) =>
     frame("FailedDeposit", { attester: A, withdrawer: WITHDRAWER }, 1000 + i),
   ),
+  // Shares a block with a queue event, and has no log index, as legacy rows may.
+  frame(
+    "WithdrawInitiatedByAttester",
+    { attester: A, withdrawer: WITHDRAWER, amount: AMOUNT },
+    1030,
+    { logIndex: null },
+  ),
+  // A time the schema cannot serve, on the newest block.
+  frame("Slashed", { attester: A, amount: "1" }, 2000, { timestamp: -1 }),
   frame("Deposit", { attester: B, withdrawer: WITHDRAWER, amount: AMOUNT }, 150),
 ];
-const sent = (block: number) => {
-  const found = FRAMES.find(({ l1BlockNumber }) => l1BlockNumber === block);
+const sent = (eventName: string, block: number) => {
+  const found = FRAMES.find(
+    (copy) => copy.eventName === eventName && copy.l1BlockNumber === block,
+  );
   if (!found) {
-    throw new Error(`no frame at ${block}`);
+    throw new Error(`no ${eventName} at ${block}`);
   }
-  return found;
+  const { l1BlockNumber, l1BlockTimestamp, l1LogIndex, l1TransactionHash } =
+    found;
+  return {
+    eventName,
+    l1BlockNumber: String(l1BlockNumber),
+    l1BlockTimestamp,
+    l1LogIndex,
+    l1TransactionHash,
+    isFinalized: true,
+  };
 };
 
 type Event = Record<string, unknown> & {
   eventName: string;
   l1BlockNumber: string;
 };
+const LATEST = "/l1/l2-validators/l1-events-latest";
 
 // Real Postgres and the mounted router: the attester is a jsonb expression
 // matched by partial indexes, and the latest route shares a prefix with
@@ -129,9 +171,10 @@ describe("a validator's L1 staking events", () => {
     await api?.close();
   });
 
-  // Catches a live or foreign-emitter row listed, queue entries crowding out
-  // the state-changing history, an attester matched in one letter case only,
-  // and an untrusted amount, counterparty or hash passed through.
+  // Catches a live, unknown-emitter or unservable row listed or failing the
+  // answer, queue entries crowding out or misplacing state-changing ones, an
+  // attester or emitter matched in one letter case only, and an untrusted
+  // amount, counterparty or hash passed through.
   it("lists finalized state-changing events and, capped apart, queue events from known rollups only", async () => {
     const res = await api.request.get(`/l1/l2-validators/${ASKED_A}/l1-events`);
     expect(res.status).toBe(200);
@@ -140,40 +183,41 @@ describe("a validator's L1 staking events", () => {
       truncated: unknown;
     };
     expect(truncated).toEqual({ state: false, queue: true });
-    expect(events.map(({ eventName, l1BlockNumber }) => [eventName, l1BlockNumber])).toEqual([
-      ...Array.from({ length: 50 }, (_, i) => ["FailedDeposit", String(1059 - i)]),
+    const queue = Array.from({ length: 50 }, (_, i) => [
+      "FailedDeposit",
+      String(1059 - i),
+    ]);
+    expect(
+      events.map(({ eventName, l1BlockNumber }) => [eventName, l1BlockNumber]),
+    ).toEqual([
+      ...queue.slice(0, 30),
+      ["WithdrawInitiatedByAttester", "1030"],
+      ...queue.slice(30),
       ["WithdrawInitiated", "300"],
       ["Slashed", "200"],
       ["Deposit", "100"],
     ]);
-    const stored = (block: number) => {
-      const { l1BlockNumber, l1BlockTimestamp, l1LogIndex, l1TransactionHash } =
-        sent(block);
-      return {
-        l1BlockNumber: String(l1BlockNumber),
-        l1BlockTimestamp,
-        l1LogIndex,
-        l1TransactionHash,
-        isFinalized: true,
-      };
-    };
-    expect(events.slice(50)).toEqual([
+    const state = events.filter(({ eventName }) => eventName !== "FailedDeposit");
+    expect(state).toEqual([
       {
-        ...stored(300),
-        eventName: "WithdrawInitiated",
+        ...sent("WithdrawInitiatedByAttester", 1030),
+        l1ContractAddress: CURRENT,
+        amount: AMOUNT,
+        counterparty: WITHDRAWER,
+      },
+      {
+        ...sent("WithdrawInitiated", 300),
         l1ContractAddress: ROLL_CALL_ROLLUP.toLowerCase(),
         amount: AMOUNT,
         counterparty: RECIPIENT,
       },
       {
-        ...stored(200),
-        eventName: "Slashed",
+        ...sent("Slashed", 200),
         l1ContractAddress: CURRENT,
         l1TransactionHash: null,
       },
       {
-        ...stored(100),
-        eventName: "Deposit",
+        ...sent("Deposit", 100),
         l1ContractAddress: EARLIER.toLowerCase(),
         amount: AMOUNT,
         counterparty: WITHDRAWER,
@@ -195,11 +239,11 @@ describe("a validator's L1 staking events", () => {
     ]);
   });
 
-  // Catches a queue entry or a live row taken for the newest event, and a
-  // list over the cap reaching the database.
-  it("gives each named attester's newest finalized state-changing event, and refuses more than 50 attesters", async () => {
+  // Catches a queue entry or an unservable row taken for the newest event,
+  // and a malformed or oversized attester list accepted.
+  it("gives each named attester's newest finalized state-changing event, and refuses a bad list", async () => {
     const res = await api.request.get(
-      `/l1/l2-validators/l1-events-latest?attesters=${[C, B, ASKED_A].join(",")}`,
+      `${LATEST}?attesters=${[C, B, ASKED_A].join(",")}`,
     );
     expect(res.status).toBe(200);
     expect(
@@ -211,15 +255,21 @@ describe("a validator's L1 staking events", () => {
         ],
       ),
     ).toEqual([
-      [A.toLowerCase(), "WithdrawInitiated", "300"],
+      [A.toLowerCase(), "WithdrawInitiatedByAttester", "1030"],
       [B.toLowerCase(), "Deposit", "150"],
     ]);
-    const tooMany = Array.from({ length: 51 }, (_, i) =>
-      `0x${(0x100 + i).toString(16).padStart(40, "0")}`,
-    );
-    const refused = await api.request.get(
-      `/l1/l2-validators/l1-events-latest?attesters=${tooMany.join(",")}`,
-    );
-    expect(refused.status).toBe(400);
+    const tooMany = Array.from(
+      { length: 51 },
+      (_, i) => `0x${(0x100 + i).toString(16).padStart(40, "0")}`,
+    ).join(",");
+    for (const query of [
+      `attesters=${tooMany}`,
+      `attesters=${A}&attesters=${B}`,
+      `attesters=${A},`,
+    ]) {
+      expect((await api.request.get(`${LATEST}?${query}`)).status, query).toBe(
+        400,
+      );
+    }
   });
 });

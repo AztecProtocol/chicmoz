@@ -9,7 +9,16 @@ import {
   chicmozL1ValidatorLatestL1EventSchema,
   ethAddressSchema,
 } from "@chicmoz-pkg/types";
-import { type SQL, and, desc, eq, inArray, sql } from "drizzle-orm";
+import {
+  type SQL,
+  and,
+  between,
+  desc,
+  eq,
+  gte,
+  inArray,
+  sql,
+} from "drizzle-orm";
 import { type z } from "zod";
 import { L2_NETWORK_ID } from "../../../../../environment.js";
 import {
@@ -23,10 +32,18 @@ import { l1L2ValidatorRollupAddress } from "../../../schema/l1/l2-validator.js";
 import { getL2ChainInfo } from "../../l2/index.js";
 
 const RECIPIENT_EVENTS = new Set(["WithdrawInitiated", "WithdrawFinalized"]);
-const { amount, counterparty, l1TransactionHash } =
+const { amount, counterparty, l1LogIndex, l1TransactionHash } =
   chicmozL1ValidatorL1EventSchema.shape;
 
 const emitter = sql`lower(${event.l1ContractAddress})`;
+
+// A JSON string of at most `maxLength` characters, else NULL, so an oversized
+// value never leaves the database. A JSON number is never taken: rows stored
+// before integers travelled as decimal strings may hold a wrapped one.
+const stringArg = (key: "amount" | "recipient" | "withdrawer" | "instance", maxLength: number) => {
+  const arg = sql.raw(`'${key}'`);
+  return sql<string | null>`CASE WHEN jsonb_typeof(${event.eventArgs}->${arg}) = 'string' AND length(${event.eventArgs}->>${arg}) <= ${sql.raw(String(maxLength))} THEN ${event.eventArgs}->>${arg} END`;
+};
 
 const columns = {
   eventName: event.eventName,
@@ -36,11 +53,9 @@ const columns = {
   l1LogIndex: event.l1LogIndex,
   l1ContractAddress: event.l1ContractAddress,
   isFinalized: event.isFinalized,
-  // `->`, not `->>`, so a JSON number stays a number: rows stored before
-  // integers travelled as decimal strings may hold a wrapped one.
-  amount: sql<unknown>`${event.eventArgs}->'amount'`,
-  recipient: sql<unknown>`${event.eventArgs}->'recipient'`,
-  withdrawer: sql<unknown>`${event.eventArgs}->'withdrawer'`,
+  amount: stringArg("amount", 77),
+  recipient: stringArg("recipient", 42),
+  withdrawer: stringArg("withdrawer", 42),
 };
 
 type Row = {
@@ -51,10 +66,17 @@ type Row = {
   l1LogIndex: number | null;
   l1ContractAddress: string;
   isFinalized: boolean;
-  amount: unknown;
-  recipient: unknown;
-  withdrawer: unknown;
+  amount: string | null;
+  recipient: string | null;
+  withdrawer: string | null;
 };
+
+// The generic store takes any bigint; a row outside these bounds is left out
+// before the caps, so it can neither fail the answer nor displace a valid row.
+const servable = and(
+  gte(event.l1BlockNumber, 0n),
+  between(event.l1BlockTimestamp, 0, Number.MAX_SAFE_INTEGER),
+);
 
 const newestFirst = [
   desc(event.l1BlockNumber),
@@ -64,7 +86,6 @@ const newestFirst = [
 const isAddress = (value: unknown): value is string =>
   ethAddressSchema.safeParse(value).success;
 
-/** `value` when `schema` takes it, else undefined. */
 const valid = <T>(schema: z.ZodType<T>, value: unknown): T | undefined => {
   const parsed = schema.safeParse(value);
   return parsed.success ? parsed.data : undefined;
@@ -76,7 +97,7 @@ const toEvent = (row: Row): ChicmozL1ValidatorL1Event =>
     l1BlockNumber: row.l1BlockNumber,
     l1BlockTimestamp: row.l1BlockTimestamp,
     l1TransactionHash: valid(l1TransactionHash, row.l1TransactionHash) ?? null,
-    l1LogIndex: row.l1LogIndex,
+    l1LogIndex: valid(l1LogIndex, row.l1LogIndex) ?? null,
     l1ContractAddress: row.l1ContractAddress.toLowerCase(),
     isFinalized: row.isFinalized,
     amount: valid(amount, row.amount),
@@ -86,11 +107,7 @@ const toEvent = (row: Row): ChicmozL1ValidatorL1Event =>
     ),
   });
 
-/**
- * The rollups whose staking events are listed, lowercase: the current one,
- * every rollup a roll call placed a validator in, and every rollup the
- * chain-info registry made canonical. Logs of any other address are ignored.
- */
+/** Lowercase. Logs of any other emitter are never listed. */
 const getKnownRollups = async (): Promise<string[]> => {
   const chainInfo = await getL2ChainInfo(L2_NETWORK_ID);
   const registry = chainInfo?.l1ContractAddresses.registryAddress;
@@ -101,7 +118,7 @@ const getKnownRollups = async (): Promise<string[]> => {
     !isAddress(registry)
       ? []
       : db()
-          .select({ address: sql<unknown>`${event.eventArgs}->>'instance'` })
+          .select({ address: stringArg("instance", 42) })
           .from(event)
           .where(
             and(
@@ -145,14 +162,11 @@ const byNewest = (
   if (a.l1BlockNumber !== b.l1BlockNumber) {
     return a.l1BlockNumber > b.l1BlockNumber ? -1 : 1;
   }
+  // NULLS LAST, as the queries order: a served log index is never negative.
   return (b.l1LogIndex ?? -1) - (a.l1LogIndex ?? -1);
 };
 
-/**
- * One attester's finalized staking events from known rollups, newest first:
- * the newest state-changing events and, capped apart from them, the newest
- * queue events. `attester` is lowercase.
- */
+/** `attester` must be lowercase. */
 export async function getValidatorL1Events(
   attester: string,
 ): Promise<ChicmozL1ValidatorL1Events> {
@@ -161,7 +175,12 @@ export async function getValidatorL1Events(
     return { events: [], truncated: { state: false, queue: false } };
   }
   const ofAttester = (kind: SQL) =>
-    and(eq(l1EventAttester(event), attester), kind, inArray(emitter, known));
+    and(
+      eq(l1EventAttester(event), attester),
+      kind,
+      inArray(emitter, known),
+      servable,
+    );
   const [state, queue] = await Promise.all([
     newest(ofAttester(finalizedStateEvent(event)), L1_VALIDATOR_STATE_EVENTS_MAX),
     newest(ofAttester(finalizedQueueEvent(event)), L1_VALIDATOR_QUEUE_EVENTS_MAX),
@@ -172,10 +191,7 @@ export async function getValidatorL1Events(
   };
 }
 
-/**
- * The newest finalized state-changing event of each attester that has one,
- * from known rollups. `attesters` are lowercase.
- */
+/** `attesters` must be lowercase. */
 export async function getLatestStakingEvents(
   attesters: string[],
 ): Promise<ChicmozL1ValidatorLatestL1Event[]> {
@@ -195,6 +211,7 @@ export async function getLatestStakingEvents(
         inArray(attester, attesters),
         finalizedStateEvent(event),
         inArray(emitter, known),
+        servable,
       ),
     )
     .orderBy(attester, ...newestFirst);

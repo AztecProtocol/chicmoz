@@ -66,6 +66,7 @@ export type ChicmozL1ValidatorL1Events = z.infer<
 
 export const chicmozL1ValidatorLatestL1EventSchema =
   chicmozL1ValidatorL1EventSchema.extend({
+    eventName: z.enum(L1_VALIDATOR_STATE_EVENT_NAMES),
     /** Lowercase. */
     attester: ethAddressSchema,
   });

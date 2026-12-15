@@ -1,7 +1,7 @@
 -- Drops the three partial indexes; no row changes. Migrators built before the
 -- migration lock do not wait for it: stop them first. Stop explorer-api too:
 -- each drop takes an ACCESS EXCLUSIVE lock on l1_generic_contract_event,
--- which every L1 event store writes.
+-- which every generic L1 event write needs.
 BEGIN ISOLATION LEVEL READ COMMITTED;
 SELECT pg_advisory_xact_lock(1634891045::int4, 0::int4);
 DO $$

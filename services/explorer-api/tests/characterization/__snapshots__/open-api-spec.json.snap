@@ -717,9 +717,7 @@
                           "Slashed",
                           "WithdrawInitiated",
                           "WithdrawInitiatedByAttester",
-                          "WithdrawFinalized",
-                          "ValidatorQueued",
-                          "FailedDeposit"
+                          "WithdrawFinalized"
                         ],
                         "type": "string"
                       },

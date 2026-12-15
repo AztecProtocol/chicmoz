@@ -16,6 +16,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { generateEthAddressColumn, generateTimestampColumn } from "../utils.js";
 
+// Unescaped: for the compile-time name lists only.
 const eventNameIn = (names: readonly string[]): SQL =>
   sql.raw(names.map((name) => `'${name}'`).join(","));
 
@@ -67,13 +68,17 @@ type EventColumns = Record<
   AnyPgColumn
 >;
 
-/** The lowercase `attester` argument, as the attester indexes key it. */
+/**
+ * The `attester` argument, lowercase, as the attester indexes key it. Cut at
+ * 43 characters: an oversized value then fits a B-tree key, and only a
+ * 42-character value can equal an address.
+ */
 export function l1EventAttester(table: EventColumns): SQL {
-  return sql`lower(${table.eventArgs}->>'attester')`;
+  return sql`lower(left(${table.eventArgs}->>'attester', 43))`;
 }
 
-// The partial index predicates of migration 0048, as constants rather than
-// parameters, so the planner matches a query to its index in any plan.
+// SQL literals rather than parameters, so the partial indexes above stay
+// eligible under generic plans too.
 export function finalizedStateEvent(table: EventColumns): SQL {
   return sql`${table.eventName} IN (${eventNameIn(L1_VALIDATOR_STATE_EVENT_NAMES)}) AND ${table.isFinalized}`;
 }
