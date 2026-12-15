@@ -1,7 +1,15 @@
-import { type ChicmozL1ValidatorL1Event } from "@chicmoz-pkg/types";
+import {
+  type ChicmozL1ValidatorL1Event,
+  L1L2ValidatorStatus,
+} from "@chicmoz-pkg/types";
 import { describe, expect, it } from "vitest";
 import { ageStr } from "./utils";
-import { buildValidatorTimeline, foldQueueRuns } from "./validator-timeline";
+import {
+  buildValidatorTimeline,
+  foldQueueRuns,
+  l1EventTitle,
+  l1ReadTimelineItem,
+} from "./validator-timeline";
 
 const UNIT = { decimals: 18, symbol: "STK" };
 const tokens = (n: number) => `${BigInt(Math.round(n * 1000)) * 10n ** 15n}`;
@@ -64,7 +72,30 @@ describe("buildValidatorTimeline", () => {
       event("ValidatorQueued", t(2), { counterparty: WITHDRAWER }),
     ];
 
-    const rows = buildValidatorTimeline(history, events, UNIT).map(
+    const read = l1ReadTimelineItem(
+      {
+        rollupAddress: ROLLUP,
+        attester: WITHDRAWER,
+        stake: 0n,
+        withdrawer: WITHDRAWER,
+        proposer: WITHDRAWER,
+        status: L1L2ValidatorStatus.EXITING,
+        firstSeenAt: t(9, 19),
+        latestSeenChangeAt: t(20),
+        statusSource: "l1Read",
+        // At the WithdrawInitiated's own time: the read lists above it.
+        statusAsOf: { observedAt: t(14), l1BlockNumber: 21_745_990n },
+        exit: {
+          amount: BigInt(tokens(175_000)),
+          exitableAt: t(17, 8),
+          recipientOrWithdrawer: RECIPIENT,
+          isRecipient: true,
+        },
+      },
+      UNIT,
+    );
+    expect(read?.at).toBe(t(14));
+    const rows = buildValidatorTimeline(history, events, UNIT, read).map(
       ({ source, title, details, tone }) => [source, title, details, tone],
     );
 
@@ -85,9 +116,20 @@ describe("buildValidatorTimeline", () => {
         "hollow",
       ],
       [
+        "l1Read",
+        "Status: exiting",
+        [
+          "exit 175,000 STK",
+          "unlocks 2026-11-17 08:00:00 UTC",
+          "recipient 0x4539bcfC…bF66978d",
+          "read at L1 block 21,745,990",
+        ],
+        "yellow",
+      ],
+      [
         "l1Event",
-        "Withdrawal initiated",
-        ["recipient 0x4539bcfC…bF66978d"],
+        "Withdrawal initiated · recipient 0x4539bcfC…bF66978d",
+        [],
         "yellow",
       ],
       [
@@ -139,6 +181,12 @@ describe("buildValidatorTimeline", () => {
         "blue",
       ],
     ]);
+  });
+
+  it("names no recipient a withdrawal does not carry", () => {
+    expect(l1EventTitle(event("WithdrawInitiated", t(14)), String)).toBe(
+      "Withdrawal initiated",
+    );
   });
 
   // A column backfilled after the first roll call must not read as a second first sighting.

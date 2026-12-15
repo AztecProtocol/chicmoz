@@ -8,9 +8,13 @@ import {
 
 const SOURCE_LABELS: Record<TimelineEntry["source"], string> = {
   l1Event: "L1 event",
+  l1Read: "L1 read",
   queueRun: "L1 events",
   rollCall: "roll call",
 };
+
+// A shortened address, which keeps its letter case in an uppercased title.
+const SHORT_ADDRESS = /(0x[0-9a-fA-F]+…[0-9a-fA-F]+)/;
 
 interface RowProps {
   entry: TimelineEntry;
@@ -40,7 +44,15 @@ const TimelineRow: FC<RowProps> = ({ entry, children }) => {
       </div>
       <div className="tl-body">
         <div className="evt">
-          {entry.title}
+          {entry.title.split(SHORT_ADDRESS).map((part, i) =>
+            i % 2 ? (
+              <span key={i} className="tl-addr">
+                {part}
+              </span>
+            ) : (
+              part
+            ),
+          )}
           <span className="tag-chip">{SOURCE_LABELS[entry.source]}</span>
         </div>
         <div className="desc">

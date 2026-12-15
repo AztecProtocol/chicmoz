@@ -1,4 +1,7 @@
-import { type ChicmozL1ValidatorLatestL1Event } from "@chicmoz-pkg/types";
+import {
+  type ChicmozL1L2ValidatorState,
+  type ChicmozL1ValidatorLatestL1Event,
+} from "@chicmoz-pkg/types";
 import { Link } from "@tanstack/react-router";
 import { type FC, useMemo, useState } from "react";
 import {
@@ -18,6 +21,7 @@ import {
   useValidatorTotals,
 } from "~/hooks/api";
 import { usePaginated } from "~/hooks/use-paginated";
+import { useReactiveTime } from "~/hooks/use-reactive-time";
 import { useSortableTable } from "~/hooks/use-sortable-table";
 import {
   ageStr,
@@ -28,28 +32,53 @@ import {
   truncateHashString,
 } from "~/lib/utils";
 import {
-  VALIDATOR_STATUS_LABELS,
-  validatorStatusToDisplay,
+  type ValidatorStatusKey,
+  observationText,
+  shownExit,
+  statusFreshnessText,
+  validatorDisplayState,
+  validatorStatusKey,
 } from "~/lib/validator-status";
 
-type Filter = "all" | "validating" | "left";
+type Filter = "all" | ValidatorStatusKey;
 
-const TABS: { filter: Filter; label: string }[] = [
-  { filter: "all", label: "all" },
-  { filter: "validating", label: "validating" },
-  { filter: "left", label: "left set" },
+const TAB_LABELS: Record<Filter, string> = {
+  all: "all",
+  validating: "validating",
+  exiting: "exiting",
+  "exit-pending": "exit pending",
+  "not-staked": "not staked",
+  left: "left set",
+};
+
+const NOT_VALIDATING: ValidatorStatusKey[] = [
+  "exiting",
+  "exit-pending",
+  "not-staked",
+  "left",
 ];
+
+/** States only an L1 read gives: an API that predates reads has none. */
+const READ_STATES: Filter[] = ["exiting", "exit-pending", "not-staked"];
 
 type SortKey = "stake" | "firstSeenAt" | "latestSeenChangeAt";
 
 // At most the latest-event route's attester cap: one request per page.
 const PAGE_SIZE = 20;
 
+const stakeOf = (v: ChicmozL1L2ValidatorState): bigint => BigInt(v.stake);
+
 export const ValidatorsPage: FC = () => {
-  const { data: validators, isPending: validatorsLoading } =
-    useL1L2Validators();
+  const {
+    data: validators,
+    isPending: validatorsLoading,
+    isError: validatorsFailed,
+    isFetching: validatorsFetching,
+    refetch: refetchValidators,
+  } = useL1L2Validators();
   const { data: totals } = useValidatorTotals();
   const { data: chainInfo } = useChainInfo();
+  const now = useReactiveTime(1_000);
   const stakingAssetDecimals = chainInfo?.stakingAssetDecimals ?? 18;
   const stakingAssetSymbol = getStakingAssetSymbol(
     chainInfo?.stakingAssetSymbol,
@@ -63,26 +92,34 @@ export const ValidatorsPage: FC = () => {
   const { sortKey, sortDir, toggleSort, sortArrow } =
     useSortableTable<SortKey>("stake");
 
-  const counts = useMemo(() => {
+  // Per displayed state: /totals counts by status, which cannot tell an exit
+  // read from L1 from the roll call's "left active set".
+  const { counts, servesReads } = useMemo(() => {
     const byFilter: Record<Filter, number> = {
       all: 0,
       validating: 0,
+      exiting: 0,
+      "exit-pending": 0,
+      "not-staked": 0,
       left: 0,
     };
+    let reads = false;
     for (const v of validators ?? []) {
       byFilter.all++;
-      const status = validatorStatusToDisplay(v.status);
-      if (status === "validating" || status === "left") {
-        byFilter[status]++;
-      }
+      byFilter[validatorStatusKey(v)]++;
+      reads ||= v.statusSource !== undefined;
     }
-    return byFilter;
+    return { counts: byFilter, servesReads: reads };
   }, [validators]);
+
+  // A refresh from an API without reads drops their tabs, and their filter.
+  const activeFilter: Filter =
+    servesReads || !READ_STATES.includes(filter) ? filter : "all";
 
   const filtered = useMemo(() => {
     let rows = validators ?? [];
-    if (filter !== "all") {
-      rows = rows.filter((v) => validatorStatusToDisplay(v.status) === filter);
+    if (activeFilter !== "all") {
+      rows = rows.filter((v) => validatorStatusKey(v) === activeFilter);
     }
     if (q) {
       const needle = q.toLowerCase();
@@ -103,7 +140,7 @@ export const ValidatorsPage: FC = () => {
       const d = av > bv ? 1 : av < bv ? -1 : 0;
       return sortDir === "asc" ? d : -d;
     });
-  }, [validators, filter, q, sortKey, sortDir]);
+  }, [validators, activeFilter, q, sortKey, sortDir]);
 
   const { page, setPage, paged, totalPages } = usePaginated(
     filtered,
@@ -125,57 +162,74 @@ export const ValidatorsPage: FC = () => {
     [latestData],
   );
 
-  const total = totals?.total ?? validators?.length ?? 0;
-  const validating = totals?.validating ?? counts.validating;
-  const leftSet = totals ? (totals.statusCounts.EXITING ?? 0) : counts.left;
-  const otherStatuses = (totals?.nonValidating ?? total - validating) - leftSet;
+  const total = totals?.total ?? validators?.length;
+  // The list and /totals refresh apart, and the list stops at its cap: its
+  // buckets stand in for /totals' split only while their counts agree, a check
+  // of coverage rather than proof of one snapshot.
+  const listCounts =
+    validators !== undefined &&
+    (totals === undefined ||
+      (counts.all === totals.total && counts.validating === totals.validating));
+  const breakdown = listCounts
+    ? [
+        `${fmtNum(counts.validating)} validating`,
+        ...NOT_VALIDATING.filter(
+          (key) => key === "left" || counts[key] > 0,
+        ).map((key) => `${fmtNum(counts[key])} ${TAB_LABELS[key]}`),
+      ].join(" · ")
+    : totals
+      ? `${fmtNum(totals.validating)} validating · ${fmtNum(totals.nonValidating)} not validating`
+      : "—";
 
-  const toStake = (v: { stake: bigint | string | number }) =>
-    parseBigIntAsDecimal(v.stake, stakingAssetDecimals);
-  const toRawStake = (value: bigint | string | number): bigint => BigInt(value);
-  // Stake aggregates are computed server-side on /totals so we don't need to
-  // load every validator to render the strip. Fall back to the client-side
-  // reduce only if the API hasn't populated them yet (older response cache).
-  const totalStakeRaw =
-    totals?.totalStake !== undefined
-      ? toRawStake(totals.totalStake)
-      : (validators ?? []).reduce((s, v) => s + toRawStake(v.stake), 0n);
-  const validatingStakeRaw =
-    totals?.validatingStake !== undefined
-      ? toRawStake(totals.validatingStake)
-      : (validators ?? [])
-          .filter((v) => validatorStatusToDisplay(v.status) === "validating")
-          .reduce((s, v) => s + toRawStake(v.stake), 0n);
-  const maxStakeRaw =
-    totals?.maxStake !== undefined
-      ? toRawStake(totals.maxStake)
-      : (validators ?? []).reduce(
-          (m, v) => (toRawStake(v.stake) > m ? toRawStake(v.stake) : m),
-          0n,
-        );
-  // Both operands from the source the stake came from: an older /totals has no stake.
-  const avgCount =
-    totals?.validatingStake !== undefined
-      ? totals.validating
-      : counts.validating;
-  const avgStakeRaw = avgCount ? validatingStakeRaw / BigInt(avgCount) : 0n;
-  const totalStake =
-    totals?.totalStake !== undefined
-      ? parseBigIntAsDecimal(totals.totalStake, stakingAssetDecimals)
-      : (validators ?? []).reduce((s, v) => s + toStake(v), 0);
-  const validatingStake =
-    totals?.validatingStake !== undefined
-      ? parseBigIntAsDecimal(totals.validatingStake, stakingAssetDecimals)
-      : (validators ?? [])
-          .filter((v) => validatorStatusToDisplay(v.status) === "validating")
-          .reduce((s, v) => s + toStake(v), 0);
-  const maxStake =
-    totals?.maxStake !== undefined
-      ? parseBigIntAsDecimal(totals.maxStake, stakingAssetDecimals)
-      : (validators ?? []).reduce(
-          (m, v) => (toStake(v) > m ? toStake(v) : m),
-          0,
-        );
+  const sumStake = (rows: ChicmozL1L2ValidatorState[]) =>
+    rows.reduce((sum, v) => sum + stakeOf(v), 0n);
+  // Every stake figure from one source, so the share and the average pair like
+  // with like: /totals with all its aggregates, else the list's sums (an older
+  // /totals). Undefined: neither answered.
+  const stakes =
+    totals?.totalStake !== undefined &&
+    totals.validatingStake !== undefined &&
+    totals.maxStake !== undefined
+      ? {
+          total: totals.totalStake,
+          validating: totals.validatingStake,
+          max: totals.maxStake,
+          validators: totals.validating,
+        }
+      : validators
+        ? {
+            total: sumStake(validators),
+            validating: sumStake(
+              validators.filter((v) => validatorStatusKey(v) === "validating"),
+            ),
+            max: validators.reduce(
+              (m, v) => (stakeOf(v) > m ? stakeOf(v) : m),
+              0n,
+            ),
+            validators: counts.validating,
+          }
+        : undefined;
+  const totalStakeRaw = stakes?.total;
+  const validatingStakeRaw = stakes?.validating;
+  const maxStakeRaw = stakes?.max;
+  const avgStakeRaw =
+    stakes &&
+    (stakes.validators ? stakes.validating / BigInt(stakes.validators) : 0n);
+  const maxStake = parseBigIntAsDecimal(maxStakeRaw, stakingAssetDecimals);
+  const stakeValue = (raw: bigint | undefined) =>
+    raw === undefined ? (
+      "—"
+    ) : (
+      <>
+        {formatStake(raw, stakingAssetDecimals, 1)}
+        <TokenEtherscanLink
+          symbol={stakingAssetSymbol}
+          address={stakingAssetAddress}
+          className="u"
+        />
+      </>
+    );
+  const rollCallWhen = totals?.rollCall ? observationText(totals.rollCall) : "";
 
   return (
     <Shell active="validators">
@@ -190,63 +244,55 @@ export const ValidatorsPage: FC = () => {
         <div className="sc">
           <div className="lbl">Total validators</div>
           <div className="val">{fmtNum(total)}</div>
-          <div className="sub">
-            {fmtNum(validating)} validating · {fmtNum(leftSet)} left set
-            {otherStatuses > 0 ? ` · ${fmtNum(otherStatuses)} other` : ""}
-          </div>
-          {total > 0 && (
+          <div className="sub">{breakdown}</div>
+          {listCounts && counts.all > 0 ? (
+            <div className="dist-bar">
+              {(["validating", ...NOT_VALIDATING] as const).map((key) => (
+                <span
+                  key={key}
+                  className={key}
+                  style={{ width: `${(counts[key] / counts.all) * 100}%` }}
+                />
+              ))}
+            </div>
+          ) : !listCounts && totals && totals.total > 0 ? (
             <div className="dist-bar">
               <span
                 className="validating"
-                style={{ width: `${(validating / total) * 100}%` }}
+                style={{
+                  width: `${(totals.validating / totals.total) * 100}%`,
+                }}
               />
               <span
                 className="non"
-                style={{ width: `${((total - validating) / total) * 100}%` }}
+                style={{
+                  width: `${(totals.nonValidating / totals.total) * 100}%`,
+                }}
               />
             </div>
-          )}
+          ) : null}
         </div>
         <div className="sc">
           <div className="lbl">Total stake</div>
-          <div className="val">
-            {formatStake(totalStakeRaw, stakingAssetDecimals, 1)}
-            <TokenEtherscanLink
-              symbol={stakingAssetSymbol}
-              address={stakingAssetAddress}
-              className="u"
-            />
-          </div>
+          <div className="val">{stakeValue(totalStakeRaw)}</div>
           <div className="sub">
-            max {formatStake(maxStakeRaw, stakingAssetDecimals, 1)}
+            {maxStakeRaw === undefined
+              ? "—"
+              : `max ${formatStake(maxStakeRaw, stakingAssetDecimals, 1)}`}
           </div>
         </div>
         <div className="sc">
           <div className="lbl">Validating stake</div>
-          <div className="val">
-            {formatStake(validatingStakeRaw, stakingAssetDecimals, 1)}
-            <TokenEtherscanLink
-              symbol={stakingAssetSymbol}
-              address={stakingAssetAddress}
-              className="u"
-            />
-          </div>
+          <div className="val">{stakeValue(validatingStakeRaw)}</div>
           <div className="sub" style={{ color: "var(--green)" }}>
-            {totalStake
-              ? `${Math.round((validatingStake / totalStake) * 100)}% of total`
+            {totalStakeRaw && validatingStakeRaw !== undefined
+              ? `${Number((validatingStakeRaw * 100n + totalStakeRaw / 2n) / totalStakeRaw)}% of total`
               : "—"}
           </div>
         </div>
         <div className="sc">
           <div className="lbl">Avg stake</div>
-          <div className="val">
-            {formatStake(avgStakeRaw, stakingAssetDecimals, 1)}
-            <TokenEtherscanLink
-              symbol={stakingAssetSymbol}
-              address={stakingAssetAddress}
-              className="u"
-            />
-          </div>
+          <div className="val">{stakeValue(avgStakeRaw)}</div>
           <div className="sub">per validating validator</div>
         </div>
       </div>
@@ -262,19 +308,23 @@ export const ValidatorsPage: FC = () => {
         }}
       >
         <div className="tabs-pill">
-          {TABS.map((tab) => (
-            <button
-              key={tab.filter}
-              className={filter === tab.filter ? "on" : ""}
-              onClick={() => {
-                setFilter(tab.filter);
-                setPage(0);
-              }}
-            >
-              {tab.label}
-              <span className="c">{fmtNum(counts[tab.filter])}</span>
-            </button>
-          ))}
+          {(Object.keys(TAB_LABELS) as Filter[])
+            .filter((tab) => servesReads || !READ_STATES.includes(tab))
+            .map((tab) => (
+              <button
+                key={tab}
+                className={activeFilter === tab ? "on" : ""}
+                onClick={() => {
+                  setFilter(tab);
+                  setPage(0);
+                }}
+              >
+                {TAB_LABELS[tab]}
+                <span className="c">
+                  {fmtNum(validators ? counts[tab] : undefined)}
+                </span>
+              </button>
+            ))}
         </div>
       </div>
 
@@ -283,6 +333,11 @@ export const ValidatorsPage: FC = () => {
           <h3>
             Validators<span className="c">· {filtered.length} shown</span>
           </h3>
+          {rollCallWhen ? (
+            <span className="validator-fresh">
+              active set read {rollCallWhen}
+            </span>
+          ) : null}
           <input
             className="search-inline"
             placeholder="filter by attester or withdrawer…"
@@ -322,7 +377,11 @@ export const ValidatorsPage: FC = () => {
             />
           )}
           {paged.map((v, i) => {
-            const status = validatorStatusToDisplay(v.status);
+            const {
+              key: status,
+              label,
+              unlock,
+            } = validatorDisplayState(v, now);
             const latest = latestByAttester
               ? (latestByAttester.get(v.attester.toLowerCase()) ?? null)
               : undefined;
@@ -338,6 +397,21 @@ export const ValidatorsPage: FC = () => {
                 </span>
               ) : null;
             const stake = formatStake(v.stake, stakingAssetDecimals, 1);
+            const exit = shownExit(v);
+            // A state from an L1 read keeps its date.
+            const readAge =
+              status !== "validating" &&
+              v.statusSource === "l1Read" &&
+              v.statusAsOf
+                ? ageStr(v.statusAsOf.observedAt)
+                : "—";
+            const stateLine = [
+              exit
+                ? `${formatStake(exit.amount, stakingAssetDecimals)} in exit`
+                : null,
+              unlock ?? null,
+              readAge === "—" ? null : `read ${readAge}`,
+            ].filter((part) => part !== null);
             return (
               <div key={v.attester} className="trow validator-cols">
                 <span className="rank">{page * PAGE_SIZE + i + 1}</span>
@@ -370,7 +444,7 @@ export const ValidatorsPage: FC = () => {
                       style={{
                         width:
                           maxStake > 0
-                            ? `${(toStake(v) / maxStake) * 100}%`
+                            ? `${(parseBigIntAsDecimal(v.stake, stakingAssetDecimals) / maxStake) * 100}%`
                             : "0%",
                       }}
                     />
@@ -382,11 +456,16 @@ export const ValidatorsPage: FC = () => {
                   </span>
                 </span>
                 <span className="status-cell">
-                  <StatusPill
-                    status={status}
-                    label={VALIDATOR_STATUS_LABELS[status]}
-                  />
-                  {status === "left" && latest !== undefined ? (
+                  <StatusPill status={status} label={label} />
+                  {stateLine.length ? (
+                    <span
+                      className="validator-l1-note"
+                      title={statusFreshnessText(v) ?? undefined}
+                    >
+                      {stateLine.join(" · ")}
+                    </span>
+                  ) : null}
+                  {status !== "validating" && latest !== undefined ? (
                     <LatestL1EventNote event={latest} unit={unit} compact />
                   ) : null}
                 </span>
@@ -397,7 +476,23 @@ export const ValidatorsPage: FC = () => {
           })}
           {!validatorsLoading && paged.length === 0 && (
             <div className="empty-state">
-              {validators ? "no validators match" : "no validators found"}
+              {validators?.length ? (
+                "no validators match"
+              ) : !validators && validatorsFailed ? (
+                <>
+                  couldn&apos;t load validators ·{" "}
+                  <button
+                    type="button"
+                    className="empty-state-retry"
+                    disabled={validatorsFetching}
+                    onClick={() => void refetchValidators()}
+                  >
+                    retry
+                  </button>
+                </>
+              ) : (
+                "no validators found"
+              )}
             </div>
           )}
         </div>

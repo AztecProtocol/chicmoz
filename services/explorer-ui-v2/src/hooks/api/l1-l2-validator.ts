@@ -1,6 +1,6 @@
 import {
-  type ChicmozL1L2Validator,
   type ChicmozL1L2ValidatorHistory,
+  type ChicmozL1L2ValidatorState,
   type ChicmozL1L2ValidatorTotals,
   type ChicmozL1ValidatorL1Events,
   type ChicmozL1ValidatorLatestL1Event,
@@ -22,8 +22,8 @@ import {
 const PAGE_SIZE = 1000;
 const MAX_PAGES = 10; // hard stop at 10k validators to bound the loop
 
-const fetchAllValidators = async (): Promise<ChicmozL1L2Validator[]> => {
-  const all: ChicmozL1L2Validator[] = [];
+const fetchAllValidators = async (): Promise<ChicmozL1L2ValidatorState[]> => {
+  const all: ChicmozL1L2ValidatorState[] = [];
   for (let page = 0; page < MAX_PAGES; page++) {
     const batch = await L1L2ValidatorAPI.getValidators(
       PAGE_SIZE,
@@ -36,10 +36,10 @@ const fetchAllValidators = async (): Promise<ChicmozL1L2Validator[]> => {
 };
 
 export const useL1L2Validators = (): UseQueryResult<
-  ChicmozL1L2Validator[],
+  ChicmozL1L2ValidatorState[],
   Error
 > => {
-  return useQuery<ChicmozL1L2Validator[], Error>({
+  return useQuery<ChicmozL1L2ValidatorState[], Error>({
     queryKey: queryKeyGenerator.l1L2Validators,
     queryFn: fetchAllValidators,
     staleTime: LONG_STALE_TIME,
@@ -48,9 +48,9 @@ export const useL1L2Validators = (): UseQueryResult<
 
 export const useL1L2Validator = (
   address: string,
-): UseQueryResult<ChicmozL1L2Validator | null, Error> => {
-  // The key keeps the spelling: this lookup and the history's match the stored case only.
-  return useQuery<ChicmozL1L2Validator | null, Error>({
+): UseQueryResult<ChicmozL1L2ValidatorState | null, Error> => {
+  // The key keeps the spelling: an API that predates validator reads matches the stored case only.
+  return useQuery<ChicmozL1L2ValidatorState | null, Error>({
     queryKey: queryKeyGenerator.l1L2Validator(address),
     queryFn: () => L1L2ValidatorAPI.getValidatorByAddress(address),
     enabled: !!address,
@@ -119,8 +119,8 @@ export const useValidatorTotals = (): UseQueryResult<
 export const usePaginatedValidators = (
   page = 0,
   pageSize = 20,
-): UseQueryResult<ChicmozL1L2Validator[], Error> => {
-  return useQuery<ChicmozL1L2Validator[], Error>({
+): UseQueryResult<ChicmozL1L2ValidatorState[], Error> => {
+  return useQuery<ChicmozL1L2ValidatorState[], Error>({
     queryKey: queryKeyGenerator.paginatedValidators(page, pageSize),
     queryFn: () => {
       const offset = page * pageSize;

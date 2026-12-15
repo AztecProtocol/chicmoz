@@ -19,7 +19,7 @@ interface Props {
   unit: TokenUnit;
 }
 
-/** L1 staking events for an address the validator lookup missed; that lookup matches the stored letter case only, so no status is claimed. */
+/** L1 staking events for an address with no roll-call or L1-read record on the current rollup: no status is claimed. */
 export const L1EventsOnly: FC<Props> = ({
   address,
   crumbs,
@@ -40,7 +40,7 @@ export const L1EventsOnly: FC<Props> = ({
         <div className="meta-row">
           <span className="tag-chip">no validator record</span>
           <span className="meta-line">
-            for the current rollup, under this letter case · {events.length}
+            for the current rollup · {events.length}
             {truncated.state || truncated.queue ? "+" : ""} L1 staking{" "}
             {events.length === 1 ? "event" : "events"}
           </span>

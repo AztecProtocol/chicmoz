@@ -836,14 +836,6 @@
   color: var(--green);
   border-color: rgba(49, 166, 123, 0.4);
 }
-.status-pill.registered {
-  color: var(--blue);
-  border-color: rgba(69, 108, 247, 0.4);
-}
-.status-pill.living {
-  color: var(--ink-2);
-  border-color: var(--line);
-}
 .status-pill.exiting {
   color: #c99800;
   border-color: rgba(255, 228, 113, 0.5);
@@ -851,9 +843,13 @@
 .light .status-pill.exiting {
   color: #8b6a00;
 }
-.status-pill.zombie {
+.status-pill.exit-pending {
   color: var(--red);
   border-color: rgba(255, 119, 100, 0.4);
+}
+.status-pill.not-staked {
+  color: var(--ink-2);
+  border-color: var(--line);
 }
 /* Dashed: the roll call no longer lists it, which is not a state read from L1. */
 .status-pill.left {
@@ -914,12 +910,16 @@
 .tabs-pill {
   display: inline-flex;
   gap: 0;
+  max-width: 100%;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--bg-1);
-  overflow: hidden;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 .tabs-pill button {
+  flex: none;
+  white-space: nowrap;
   background: transparent;
   border: none;
   padding: 8px 16px;

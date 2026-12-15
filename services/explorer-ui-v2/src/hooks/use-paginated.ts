@@ -13,9 +13,14 @@ interface UsePaginated<T> {
  * use this. Resetting `page` on filter changes stays the caller's job — it
  * varies per page (multiple filter sources, different reset semantics).
  */
-export const usePaginated = <T>(items: T[], pageSize: number): UsePaginated<T> => {
-  const [page, setPage] = useState(0);
+export const usePaginated = <T>(
+  items: T[],
+  pageSize: number,
+): UsePaginated<T> => {
+  const [requested, setPage] = useState(0);
   const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+  // A refresh can shrink the items under the page shown.
+  const page = Math.min(requested, totalPages - 1);
   const paged = items.slice(page * pageSize, (page + 1) * pageSize);
   return { page, setPage, paged, totalPages };
 };

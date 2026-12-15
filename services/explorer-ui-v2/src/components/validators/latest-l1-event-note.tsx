@@ -28,11 +28,16 @@ export const LatestL1EventNote: FC<Props> = ({
   if (!event) {
     return <span className={classes}>no L1 staking event found</span>;
   }
-  const title = l1EventTitle(event, (amount) =>
-    compact
-      ? formatStake(amount, unit.decimals)
-      : `${formatTokenExact(amount, unit.decimals)} ${unit.symbol}`,
-  );
+  const title = compact
+    ? l1EventTitle(
+        event,
+        (amount) => formatStake(amount, unit.decimals),
+        (address) => truncateHashString(address, 6, 4),
+      )
+    : l1EventTitle(
+        event,
+        (amount) => `${formatTokenExact(amount, unit.decimals)} ${unit.symbol}`,
+      );
   return (
     <span className={classes}>
       {compact ? "latest L1: " : "latest L1 staking event: "}
