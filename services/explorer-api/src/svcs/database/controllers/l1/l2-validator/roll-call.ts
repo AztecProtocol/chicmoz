@@ -12,12 +12,11 @@ export const newestRollCallHeight = sql<
 >`CASE WHEN ${rollCall.l1BlockObservedAt} >= ${rollCall.observedAt} THEN ${rollCall.l1BlockNumber} END`;
 
 /**
- * Marks a roll call of the rollup once it is fully applied: a read is shown
- * over the roll call's state only when it is at least as new as this marker.
- * The marker keeps the highest height (on a tie, the later frame) with that
- * frame's time, and the time of the newest roll call that carried no height
- * when that is later. A roll call at a lower height changes nothing, so two
- * listeners at different heights leave the same marker in either order.
+ * Marks a roll call of the rollup once it is fully applied; the displayed
+ * state compares reads with this marker. It keeps the highest height (on a
+ * tie, the later frame) with that frame's time, and the time of the newest
+ * roll call without a height when that is later. A roll call at a lower
+ * height changes nothing.
  */
 export async function recordRollCall({
   rollupAddress,

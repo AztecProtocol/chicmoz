@@ -13,10 +13,9 @@ export const timeSchema = z.number().int().min(0).max(8.64e15);
 export const uint256StringSchema = z.string().regex(/^\d{1,77}$/);
 
 /**
- * An L1 block number a Postgres bigint holds, in decimal. Converted in a
- * transform, which runs only after the regex passed: zod runs a refinement
- * even after a failed regex, and `BigInt` throws on a non-decimal string,
- * out of `safeParse`.
+ * An L1 block number a Postgres bigint holds, in decimal. Converted only once
+ * the regex passes: zod runs refinements after a failed check, and a throwing
+ * one escapes `safeParse`.
  */
 export const l1HeightSchema = z
   .string()
