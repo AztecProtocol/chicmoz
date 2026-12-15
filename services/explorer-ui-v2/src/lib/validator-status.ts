@@ -46,7 +46,7 @@ type DisplayedFields = Pick<
 /**
  * The state a served validator is shown in. Only an L1 read states an exit;
  * an API that predates reads sends no `statusSource`, and its status is the
- * roll call's.
+ * roll call's. Free of the clock, so counts, filters and memos are too.
  */
 export const validatorStatusKey = ({
   status,
@@ -65,7 +65,7 @@ export const validatorStatusKey = ({
  * "claimable", since a withdrawal also waits on a Governance delay.
  */
 export const unlockText = (exitableAt: number, now: number): string => {
-  // A Date holds ±8.64e15 ms; the API serves any safe integer.
+  // A Date holds ±8.64e15 ms; the response schema accepts any safe integer.
   if (Number.isNaN(new Date(exitableAt).getTime())) {
     return "unlock time unavailable";
   }
@@ -74,10 +74,27 @@ export const unlockText = (exitableAt: number, now: number): string => {
     : `unlocks in ${durationStr(Math.ceil((exitableAt - now) / 1000))}`;
 };
 
+/**
+ * The exit the pages show: one an L1 read found with status 2 or 3, its
+ * recipient set exactly with 3, as the contract derives the status. Any other
+ * exit in a response is ignored.
+ */
+export const shownExit = ({
+  status,
+  statusSource,
+  exit,
+}: DisplayedFields): ChicmozL1L2ValidatorState["exit"] =>
+  statusSource === "l1Read" &&
+  (status === L1L2ValidatorStatus.ZOMBIE ||
+    status === L1L2ValidatorStatus.EXITING) &&
+  exit?.isRecipient === (status === L1L2ValidatorStatus.EXITING)
+    ? exit
+    : undefined;
+
 export type ValidatorDisplayState = {
   key: ValidatorStatusKey;
   label: string;
-  /** The open exit's unlock, when an L1 read found one. */
+  /** The unlock of the `shownExit`, when there is one. */
   unlock?: string;
 };
 
@@ -87,13 +104,11 @@ export const validatorDisplayState = (
   now: number,
 ): ValidatorDisplayState => {
   const key = validatorStatusKey(validator);
-  const { statusSource, exit } = validator;
+  const exit = shownExit(validator);
   return {
     key,
     label: VALIDATOR_STATUS_LABELS[key],
-    ...(statusSource === "l1Read" && exit
-      ? { unlock: unlockText(exit.exitableAt, now) }
-      : {}),
+    ...(exit ? { unlock: unlockText(exit.exitableAt, now) } : {}),
   };
 };
 
@@ -122,7 +137,10 @@ const STATUS_SOURCE_TEXT: Record<
   rollCallInferred: "not listed by the roll call",
 };
 
-/** Where a validator's status comes from and how fresh; null from an API that predates reads. */
+/**
+ * Where a validator's status comes from and how fresh; null without a source
+ * or an observation (an API that predates reads, or no roll call yet).
+ */
 export const statusFreshnessText = ({
   statusSource,
   statusAsOf,

@@ -3,16 +3,22 @@ import {
   L1L2ValidatorStatus,
 } from "@chicmoz-pkg/types";
 import { describe, expect, it } from "vitest";
-import { validatorDisplayState } from "./validator-status";
+import {
+  type ValidatorStatusKey,
+  validatorDisplayState,
+} from "./validator-status";
 
 const { NONE, VALIDATING, ZOMBIE, EXITING } = L1L2ValidatorStatus;
 const NOW = Date.UTC(2026, 11, 15, 12);
 const H = 3_600_000;
-const exitAt = (exitableAt: number): ChicmozL1L2ValidatorState["exit"] => ({
+const exitAt = (
+  exitableAt: number,
+  isRecipient = true,
+): NonNullable<ChicmozL1L2ValidatorState["exit"]> => ({
   amount: 175_000n * 10n ** 18n,
   exitableAt,
   recipientOrWithdrawer: "0x4539bcfC22dc4EeFAd668a129B6a65C8bF66978d",
-  isRecipient: true,
+  isRecipient,
 });
 
 type Shown = Pick<
@@ -23,7 +29,7 @@ type Shown = Pick<
 describe("validatorDisplayState", () => {
   // The roll call's EXITING is "no longer listed"; only an L1 read may call a
   // validator exiting, so the source decides as much as the status does.
-  it.each<[string, Shown, string, string | undefined]>([
+  it.each<[string, Shown, ValidatorStatusKey, string | undefined]>([
     [
       "a read, validating",
       { status: VALIDATING, statusSource: "l1Read" },
@@ -41,21 +47,27 @@ describe("validatorDisplayState", () => {
       {
         status: ZOMBIE,
         statusSource: "l1Read",
-        exit: { ...exitAt(NOW - H), isRecipient: false },
+        exit: exitAt(NOW - H, false),
       },
-      "exit pending recipient",
+      "exit-pending",
       "unlock time passed",
+    ],
+    [
+      "a read whose exit contradicts its status",
+      { status: EXITING, statusSource: "l1Read", exit: exitAt(NOW, false) },
+      "exiting",
+      undefined,
     ],
     [
       "a read, none",
       { status: NONE, statusSource: "l1Read" },
-      "not staked",
+      "not-staked",
       undefined,
     ],
     [
-      "an inference",
-      { status: EXITING, statusSource: "rollCallInferred" },
-      "left active set",
+      "an inference over a validating status",
+      { status: VALIDATING, statusSource: "rollCallInferred" },
+      "left",
       undefined,
     ],
     [
@@ -65,15 +77,15 @@ describe("validatorDisplayState", () => {
       undefined,
     ],
     [
-      "a roll call's exiting",
-      { status: EXITING, statusSource: "rollCall" },
-      "left active set",
+      "a roll call's exiting, with an exit",
+      { status: EXITING, statusSource: "rollCall", exit: exitAt(NOW + H) },
+      "left",
       undefined,
     ],
-    ["an API without reads", { status: EXITING }, "left active set", undefined],
-  ])("%s", (_, validator, label, unlock) => {
+    ["an API without reads", { status: EXITING }, "left", undefined],
+  ])("%s", (_, validator, key, unlock) => {
     const shown = validatorDisplayState(validator, NOW);
-    expect([shown.label, shown.unlock]).toEqual([label, unlock]);
+    expect([shown.key, shown.unlock]).toEqual([key, unlock]);
   });
 
   it("counts down to the unlock, which has passed at exitableAt", () => {

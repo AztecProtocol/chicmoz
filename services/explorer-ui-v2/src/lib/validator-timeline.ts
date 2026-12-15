@@ -9,6 +9,8 @@ import { fmtNum, formatStake, toIsoUtc, truncateHashString } from "./utils";
 import {
   type ValidatorStatusKey,
   VALIDATOR_STATUS_LABELS,
+  shownExit,
+  validatorStatusKey,
   validatorStatusNameLabel,
 } from "./validator-status";
 
@@ -192,13 +194,15 @@ const READ_TONES: Record<ValidatorStatusKey, TimelineTone> = {
  * newest read is kept, so earlier reads have no row.
  */
 export const l1ReadTimelineItem = (
-  { statusSource, statusAsOf, stake, exit }: ChicmozL1L2ValidatorState,
-  key: ValidatorStatusKey,
+  validator: ChicmozL1L2ValidatorState,
   { decimals, symbol }: TokenUnit,
 ): ValidatorTimelineItem | null => {
+  const { statusSource, statusAsOf, stake } = validator;
   if (statusSource !== "l1Read" || !statusAsOf) {
     return null;
   }
+  const key = validatorStatusKey(validator);
+  const exit = shownExit(validator);
   const exact = (amount: bigint) =>
     `${formatTokenExact(String(amount), decimals)} ${symbol}`;
   const details = exit

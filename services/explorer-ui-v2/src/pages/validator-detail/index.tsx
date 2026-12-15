@@ -30,9 +30,9 @@ import {
   truncateHashString,
 } from "~/lib/utils";
 import {
+  shownExit,
   statusFreshnessText,
   validatorDisplayState,
-  validatorStatusKey,
 } from "~/lib/validator-status";
 import {
   buildValidatorTimeline,
@@ -73,7 +73,6 @@ export const ValidatorDetailPage: FC = () => {
   // A failed refresh keeps the old answer; nothing is stated from it.
   const l1Events = l1EventsQuery.isError ? undefined : l1EventsQuery.data;
   const history = historyQuery.isError ? undefined : historyQuery.data;
-  const statusKey = validator ? validatorStatusKey(validator) : undefined;
   const timeline = useMemo(
     () =>
       foldQueueRuns(
@@ -81,12 +80,10 @@ export const ValidatorDetailPage: FC = () => {
           history ?? [],
           l1Events?.events ?? [],
           unit,
-          validator && statusKey
-            ? l1ReadTimelineItem(validator, statusKey, unit)
-            : null,
+          validator ? l1ReadTimelineItem(validator, unit) : null,
         ),
       ),
-    [history, l1Events, unit, validator, statusKey],
+    [history, l1Events, unit, validator],
   );
 
   const crumbs = [
@@ -175,8 +172,7 @@ export const ValidatorDetailPage: FC = () => {
     unlock,
   } = validatorDisplayState(validator, now);
   const fromRead = validator.statusSource === "l1Read";
-  // The API sends an exit only with an L1 read.
-  const exit = fromRead ? validator.exit : undefined;
+  const exit = shownExit(validator);
   const freshness = statusFreshnessText(validator);
   const exitAmount = exit
     ? `${formatTokenExact(String(exit.amount), decimals)} ${symbol}`
@@ -358,8 +354,10 @@ export const ValidatorDetailPage: FC = () => {
             <div className="sub">
               {status === "validating"
                 ? "in the active set"
-                : status === "not-staked" && fromRead
-                  ? "no stake and no open exit"
+                : fromRead
+                  ? status === "not-staked"
+                    ? "no stake and no open exit"
+                    : "from the L1 read"
                   : events?.length
                     ? "see the L1 events below"
                     : "per the roll call"}

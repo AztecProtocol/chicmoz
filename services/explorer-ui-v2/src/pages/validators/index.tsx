@@ -34,6 +34,7 @@ import {
 import {
   type ValidatorStatusKey,
   observationText,
+  shownExit,
   validatorDisplayState,
   validatorStatusKey,
 } from "~/lib/validator-status";
@@ -110,10 +111,14 @@ export const ValidatorsPage: FC = () => {
     return { counts: byFilter, servesReads: reads };
   }, [validators]);
 
+  // A refresh from an API without reads drops their tabs, and their filter.
+  const activeFilter: Filter =
+    servesReads || !READ_STATES.includes(filter) ? filter : "all";
+
   const filtered = useMemo(() => {
     let rows = validators ?? [];
-    if (filter !== "all") {
-      rows = rows.filter((v) => validatorStatusKey(v) === filter);
+    if (activeFilter !== "all") {
+      rows = rows.filter((v) => validatorStatusKey(v) === activeFilter);
     }
     if (q) {
       const needle = q.toLowerCase();
@@ -134,7 +139,7 @@ export const ValidatorsPage: FC = () => {
       const d = av > bv ? 1 : av < bv ? -1 : 0;
       return sortDir === "asc" ? d : -d;
     });
-  }, [validators, filter, q, sortKey, sortDir]);
+  }, [validators, activeFilter, q, sortKey, sortDir]);
 
   const { page, setPage, paged, totalPages } = usePaginated(
     filtered,
@@ -156,19 +161,22 @@ export const ValidatorsPage: FC = () => {
     [latestData],
   );
 
-  const total = totals?.total ?? validators?.length ?? 0;
-  const validating = totals?.validating ?? counts.validating;
-  const breakdown = validators
+  const total = totals?.total ?? validators?.length;
+  // The list and /totals refresh apart, and the list stops at its cap, so its
+  // buckets describe the tile only while it holds the population /totals counts.
+  const listCounts =
+    validators !== undefined &&
+    (totals === undefined || counts.all === totals.total);
+  const breakdown = listCounts
     ? [
         `${fmtNum(counts.validating)} validating`,
         ...NOT_VALIDATING.filter(
           (key) => key === "left" || counts[key] > 0,
         ).map((key) => `${fmtNum(counts[key])} ${TAB_LABELS[key]}`),
-      ]
-    : [
-        `${fmtNum(validating)} validating`,
-        `${fmtNum(totals?.nonValidating ?? total - validating)} not validating`,
-      ];
+      ].join(" · ")
+    : totals
+      ? `${fmtNum(totals.validating)} validating · ${fmtNum(totals.nonValidating)} not validating`
+      : "—";
 
   // Stake aggregates come from /totals; the list's sums stand in for an
   // older /totals without them. Undefined: neither source answered.
@@ -221,8 +229,8 @@ export const ValidatorsPage: FC = () => {
         <div className="sc">
           <div className="lbl">Total validators</div>
           <div className="val">{fmtNum(total)}</div>
-          <div className="sub">{breakdown.join(" · ")}</div>
-          {validators?.length ? (
+          <div className="sub">{breakdown}</div>
+          {listCounts && counts.all > 0 ? (
             <div className="dist-bar">
               {(["validating", ...NOT_VALIDATING] as const).map((key) => (
                 <span
@@ -232,15 +240,19 @@ export const ValidatorsPage: FC = () => {
                 />
               ))}
             </div>
-          ) : total > 0 ? (
+          ) : !listCounts && totals && totals.total > 0 ? (
             <div className="dist-bar">
               <span
                 className="validating"
-                style={{ width: `${(validating / total) * 100}%` }}
+                style={{
+                  width: `${(totals.validating / totals.total) * 100}%`,
+                }}
               />
               <span
                 className="non"
-                style={{ width: `${((total - validating) / total) * 100}%` }}
+                style={{
+                  width: `${(totals.nonValidating / totals.total) * 100}%`,
+                }}
               />
             </div>
           ) : null}
@@ -286,7 +298,7 @@ export const ValidatorsPage: FC = () => {
             .map((tab) => (
               <button
                 key={tab}
-                className={filter === tab ? "on" : ""}
+                className={activeFilter === tab ? "on" : ""}
                 onClick={() => {
                   setFilter(tab);
                   setPage(0);
@@ -370,9 +382,9 @@ export const ValidatorsPage: FC = () => {
                 </span>
               ) : null;
             const stake = formatStake(v.stake, stakingAssetDecimals, 1);
-            // The API sends an exit only with an L1 read of status 2 or 3.
-            const inExit = v.exit
-              ? `${formatStake(v.exit.amount, stakingAssetDecimals)} in exit`
+            const exit = shownExit(v);
+            const inExit = exit
+              ? `${formatStake(exit.amount, stakingAssetDecimals)} in exit`
               : null;
             return (
               <div key={v.attester} className="trow validator-cols">

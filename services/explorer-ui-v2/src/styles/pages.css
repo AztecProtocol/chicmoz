@@ -925,6 +925,8 @@ a.block-tx-row:focus-visible {
   font-family: var(--mono);
   font-size: 11px;
   color: var(--ink-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .detail-header .meta-row + .hash {
   margin-top: 10px;

@@ -94,7 +94,11 @@ export const toIsoUtc = (ts: number | Date | null | undefined): string => {
   if (Number.isNaN(date.getTime())) {
     return "—";
   }
-  return `${date.toISOString().replace("T", " ").slice(0, 19)} UTC`;
+  // Years past 9999 widen the string, so cut at the fraction, not an offset.
+  return date
+    .toISOString()
+    .replace("T", " ")
+    .replace(/\.\d+Z$/, " UTC");
 };
 
 /**

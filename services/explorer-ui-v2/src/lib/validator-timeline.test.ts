@@ -80,9 +80,10 @@ describe("buildValidatorTimeline", () => {
         proposer: WITHDRAWER,
         status: L1L2ValidatorStatus.EXITING,
         firstSeenAt: t(9, 19),
-        latestSeenChangeAt: t(14, 1),
+        latestSeenChangeAt: t(13, 9),
         statusSource: "l1Read",
-        statusAsOf: { observedAt: t(14, 1), l1BlockNumber: 21_745_990n },
+        // Read in the block of the WithdrawInitiated it follows.
+        statusAsOf: { observedAt: t(14), l1BlockNumber: 21_745_990n },
         exit: {
           amount: BigInt(tokens(175_000)),
           exitableAt: t(17, 8),
@@ -90,9 +91,9 @@ describe("buildValidatorTimeline", () => {
           isRecipient: true,
         },
       },
-      "exiting",
       UNIT,
     );
+    expect(read?.at).toBe(t(14));
     const rows = buildValidatorTimeline(history, events, UNIT, read).map(
       ({ source, title, details, tone }) => [source, title, details, tone],
     );

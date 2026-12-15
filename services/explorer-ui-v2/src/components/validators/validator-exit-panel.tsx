@@ -13,7 +13,6 @@ import { type TokenUnit, formatTokenExact } from "~/lib/validator-timeline";
 
 interface Props {
   exit: ChicmozL1L2ValidatorExit;
-  /** The L1 read the exit comes from. */
   asOf: ChicmozL1L2ValidatorObservation;
   /** From `validatorDisplayState`, so it follows the page's clock. */
   unlock: string;
