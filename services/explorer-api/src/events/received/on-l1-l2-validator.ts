@@ -108,8 +108,7 @@ const onL1L2Validator = async (event: unknown, heartbeat: Heartbeat) => {
     return;
   }
   await l1.updateValidatorsState(snapshot, heartbeat);
-  // Only once the snapshot is fully applied: a read is shown over the roll
-  // call's state only when it is at least as new as this marker.
+  // Last, so the marker never runs ahead of the state it vouches for.
   await l1.recordRollCall({
     rollupAddress: snapshot.rollupAddress,
     observedAt: snapshot.observedAt,

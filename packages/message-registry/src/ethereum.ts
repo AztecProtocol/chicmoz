@@ -48,8 +48,8 @@ export type L1L2ValidatorEvent = {
    */
   observedAt?: number;
   /**
-   * The finalized L1 block the set was read at, in decimal. Absent from
-   * producers before it.
+   * The finalized L1 block the set was read at, in decimal. Absent from older
+   * producers.
    */
   l1BlockNumber?: string;
 };

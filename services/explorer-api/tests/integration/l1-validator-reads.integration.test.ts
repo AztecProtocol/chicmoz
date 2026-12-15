@@ -425,10 +425,12 @@ describe("validator state from L1 reads and roll calls", () => {
           );
           // Newer by clock, below the floor.
           expect((await shown(b, rollup))?.statusSource).toBe("rollCall");
+          // At the floor and newer by clock. VALIDATING and unlisted, so
+          // only rule 1 shows it.
           const c = fresh();
-          await deliverRead(read(rollup, c, T + 11_000, 100, ZOMBIE));
+          await deliverRead(read(rollup, c, T + 11_000, 100, VALIDATING));
           expect(await shown(c, rollup)).toEqual(
-            fromRead(ZOMBIE, T + 11_000, 100),
+            fromRead(VALIDATING, T + 11_000, 100),
           );
         },
       };
@@ -445,6 +447,22 @@ describe("validator state from L1 reads and roll calls", () => {
         check: async () =>
           expect(await shown(a, rollup)).toEqual(
             fromRollCall(VALIDATING, STAKE, T + 10_000, 110),
+          ),
+      };
+    },
+    () => {
+      const [rollup, a] = [fresh(), fresh()];
+      return {
+        // A second listener behind on L1, later by clock.
+        name: "a roll call at a lower height leaves a read above the higher one shown",
+        rollCalls: [
+          rollCall(rollup, T, 100, [[a]]),
+          rollCall(rollup, T + 2000, 99, [[a]]),
+        ],
+        reads: [read(rollup, a, T + 1000, 101, ZOMBIE)],
+        check: async () =>
+          expect(await shown(a, rollup)).toEqual(
+            fromRead(ZOMBIE, T + 1000, 101),
           ),
       };
     },
@@ -530,30 +548,46 @@ describe("validator state from L1 reads and roll calls", () => {
     },
   );
 
-  // Catches a roll-call row moved back by an older roll call, or cleared by
-  // one from a listener that sends no height.
-  it("records each rollup's newest roll call and keeps its highest height", async () => {
-    const [rollup, legacyRollup, a] = [fresh(), fresh(), fresh()];
+  // Catches a roll-call row moved by a roll call at a lower height, one that
+  // depends on the order two listeners' roll calls arrive in, and one cleared
+  // by a listener that sends no height.
+  it("records each rollup's roll call at the highest height, and a newer one without a height", async () => {
+    const [rollup, swapped, legacyRollup, a, b] = [
+      fresh(),
+      fresh(),
+      fresh(),
+      fresh(),
+      fresh(),
+    ];
     await deliverRollCall(rollCall(rollup, T, 100, [[a]]));
-    const first = await rollCallRow(rollup);
-    await deliverRollCall(rollCall(rollup, T - 5000, 99, [[a]]));
-    const afterOlder = await rollCallRow(rollup);
+    await deliverRollCall(rollCall(rollup, T + 2000, 99, [[a]]));
+    const afterLower = await rollCallRow(rollup);
+    await deliverRollCall(rollCall(swapped, T + 2000, 99, [[b]]));
+    await deliverRollCall(rollCall(swapped, T, 100, [[b]]));
     await deliverRollCall(rollCall(rollup, T + 5000, undefined, [[a]]));
     const afterHeightless = await rollCallRow(rollup);
+    await deliverRollCall(rollCall(rollup, T + 3000, 101, [[a]]));
     // A listener before the envelope: validators only.
     await deliverRollCall({
       validators: rollCall(legacyRollup, T, undefined, [[fresh()]]).validators,
     });
 
     expect([
-      first,
-      afterOlder,
+      afterLower,
+      await rollCallRow(swapped),
       afterHeightless,
+      await rollCallRow(rollup),
       await rollCallRow(legacyRollup),
     ]).toEqual([
       { observedAt: T, l1BlockNumber: 100n, l1BlockObservedAt: T },
       { observedAt: T, l1BlockNumber: 100n, l1BlockObservedAt: T },
       { observedAt: T + 5000, l1BlockNumber: 100n, l1BlockObservedAt: T },
+      // Higher, but older than the roll call without a height.
+      {
+        observedAt: T + 5000,
+        l1BlockNumber: 101n,
+        l1BlockObservedAt: T + 3000,
+      },
       { observedAt: T, l1BlockNumber: null, l1BlockObservedAt: null },
     ]);
   });
@@ -593,6 +627,20 @@ describe("validator state from L1 reads and roll calls", () => {
           deliverRollCall({
             ...rollCall(rollup, T, undefined, [[attester]]),
             l1BlockNumber: BEYOND_BIGINT,
+          }),
+      ],
+      // `BigInt` throws on these, so a check that converts before it rejects
+      // throws, and the frame comes back forever.
+      [
+        "a read at a height in exponent notation",
+        () => deliverRead({ ...valid, l1BlockNumber: "1e3" }),
+      ],
+      [
+        "a roll call at a height that is not a number",
+        () =>
+          deliverRollCall({
+            ...rollCall(rollup, T, undefined, [[attester]]),
+            l1BlockNumber: "abc",
           }),
       ],
       [

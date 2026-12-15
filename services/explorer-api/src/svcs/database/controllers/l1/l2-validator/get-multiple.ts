@@ -15,11 +15,10 @@ import {
   l1L2ValidatorWithdrawerTable,
 } from "../../../schema/l1/l2-validator.js";
 import {
+  getDisplayedTotals,
   getDisplayedValidators,
-  getDisplayedValidatorsByStatus,
   validatorScope,
 } from "./displayed.js";
-import { getRollCall } from "./roll-call.js";
 
 const newestValidatorRows = () => ({
   rollupAddresses: db()
@@ -209,10 +208,7 @@ export async function getValidatorTotals(
       statusCounts: {},
     };
   }
-  const [result, rollCall] = await Promise.all([
-    getDisplayedValidatorsByStatus(scope),
-    getRollCall(scope),
-  ]);
+  const { byStatus: result, rollCall } = await getDisplayedTotals(scope);
 
   const total = result.reduce((sum, row) => sum + row.count, 0);
 

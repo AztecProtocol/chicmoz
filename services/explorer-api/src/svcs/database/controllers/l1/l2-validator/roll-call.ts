@@ -1,9 +1,6 @@
 import { getDb as db } from "@chicmoz-pkg/postgres-helper";
-import {
-  type ChicmozL1L2ValidatorObservation,
-  type EthAddress,
-} from "@chicmoz-pkg/types";
-import { eq, sql } from "drizzle-orm";
+import { type EthAddress } from "@chicmoz-pkg/types";
+import { sql } from "drizzle-orm";
 import { l1L2ValidatorRollCallTable as rollCall } from "../../../schema/l1/l2-validator.js";
 
 /**
@@ -14,33 +11,13 @@ export const newestRollCallHeight = sql<
   string | null
 >`CASE WHEN ${rollCall.l1BlockObservedAt} >= ${rollCall.observedAt} THEN ${rollCall.l1BlockNumber} END`;
 
-/** The newest roll call of the rollup (lowercase), if any was applied. */
-export async function getRollCall(
-  rollupAddress: string,
-): Promise<ChicmozL1L2ValidatorObservation | undefined> {
-  const [row] = await db()
-    .select({
-      observedAt: rollCall.observedAt,
-      l1BlockNumber: newestRollCallHeight,
-    })
-    .from(rollCall)
-    .where(eq(rollCall.rollupAddress, rollupAddress))
-    .limit(1);
-  return (
-    row && {
-      observedAt: row.observedAt,
-      ...(row.l1BlockNumber === null
-        ? {}
-        : { l1BlockNumber: BigInt(row.l1BlockNumber) }),
-    }
-  );
-}
-
 /**
- * Marks an applied roll call of the rollup: its time when newer than the
- * stored one, and its height (with its time) when greater than the stored
- * one, or equal and read later. A roll call without a height never clears
- * one.
+ * Marks a roll call of the rollup once it is fully applied: a read is shown
+ * over the roll call's state only when it is at least as new as this marker.
+ * The marker keeps the highest height (on a tie, the later frame) with that
+ * frame's time, and the time of the newest roll call that carried no height
+ * when that is later. A roll call at a lower height changes nothing, so two
+ * listeners at different heights leave the same marker in either order.
  */
 export async function recordRollCall({
   rollupAddress,
@@ -51,8 +28,14 @@ export async function recordRollCall({
   observedAt: number;
   l1BlockNumber: bigint | null;
 }): Promise<void> {
-  // SET reads the stored row as it was, so both height columns see one test.
-  const takesHeight = sql`excluded.l1_block_number IS NOT NULL AND (${rollCall.l1BlockNumber} IS NULL OR excluded.l1_block_number > ${rollCall.l1BlockNumber} OR (excluded.l1_block_number = ${rollCall.l1BlockNumber} AND excluded.l1_block_observed_at > ${rollCall.l1BlockObservedAt}))`;
+  const stored = {
+    observedAt: rollCall.observedAt,
+    height: rollCall.l1BlockNumber,
+    heightAt: rollCall.l1BlockObservedAt,
+  };
+  // SET reads the stored row as it was, so every column sees the same test.
+  const takesHeight = sql`excluded.l1_block_number IS NOT NULL AND (${stored.height} IS NULL OR excluded.l1_block_number > ${stored.height} OR (excluded.l1_block_number = ${stored.height} AND excluded.l1_block_observed_at > ${stored.heightAt}))`;
+  const heightlessIsNewest = sql`(${stored.heightAt} IS NULL OR ${stored.observedAt} > ${stored.heightAt})`;
   await db()
     .insert(rollCall)
     .values({
@@ -64,9 +47,13 @@ export async function recordRollCall({
     .onConflictDoUpdate({
       target: rollCall.rollupAddress,
       set: {
-        observedAt: sql`GREATEST(${rollCall.observedAt}, excluded.observed_at)`,
-        l1BlockNumber: sql`CASE WHEN ${takesHeight} THEN excluded.l1_block_number ELSE ${rollCall.l1BlockNumber} END`,
-        l1BlockObservedAt: sql`CASE WHEN ${takesHeight} THEN excluded.l1_block_observed_at ELSE ${rollCall.l1BlockObservedAt} END`,
+        observedAt: sql`CASE
+          WHEN excluded.l1_block_number IS NULL OR (${takesHeight} AND ${heightlessIsNewest})
+            THEN GREATEST(${stored.observedAt}, excluded.observed_at)
+          WHEN ${takesHeight} THEN excluded.observed_at
+          ELSE ${stored.observedAt} END`,
+        l1BlockNumber: sql`CASE WHEN ${takesHeight} THEN excluded.l1_block_number ELSE ${stored.height} END`,
+        l1BlockObservedAt: sql`CASE WHEN ${takesHeight} THEN excluded.l1_block_observed_at ELSE ${stored.heightAt} END`,
       },
     });
 }

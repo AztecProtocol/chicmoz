@@ -96,8 +96,9 @@ export const openapi_GET_L1_L2_VALIDATOR: OpenAPIObject["paths"] = {
 
 export const GET_L1_L2_VALIDATOR = asyncHandler(async (req, res) => {
   const { attesterAddress } = parseRequest(getL1L2ValidatorSchema, req).params;
+  // The lookup ignores letter case, so one cache entry serves every casing.
   const validator = await dbWrapper.get(
-    ["l1", "l2-validators", attesterAddress],
+    ["l1", "l2-validators", attesterAddress.toLowerCase()],
     () => db.l1.getL1L2Validator(attesterAddress),
   );
   res.status(200).json(JSON.parse(validator));

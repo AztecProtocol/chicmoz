@@ -1,8 +1,10 @@
 import { getDb as db } from "@chicmoz-pkg/postgres-helper";
 import {
+  type ChicmozL1L2ValidatorObservation,
   type ChicmozL1L2ValidatorState,
   type EthAddress,
   L1L2ValidatorStatus,
+  chicmozL1L2ValidatorObservationSchema,
   chicmozL1L2ValidatorStateSchema,
 } from "@chicmoz-pkg/types";
 import { type SQL, sql } from "drizzle-orm";
@@ -54,7 +56,7 @@ const newestOf = (table: PgTable, column: string, alias: string) =>
  * with the newest L1 read of each attester on `scope` (R), and shows:
  * 1. R when it is at least as new as the rollup's newest roll call (H): at
  *    or above H's highest height, and by wall clock too when the newest roll
- *    call carried no height; without H, when no newer than C's newest change;
+ *    call carried no height; without H, when no older than C's newest change;
  * 2. else R when it is not VALIDATING and C is absent or inferred (EXITING
  *    with stake 0; the roll call lists only validators with stake): an
  *    attester registers once, so a non-active read belongs to its one life;
@@ -113,6 +115,7 @@ const displayed = (scope: string, attester?: string): SQL => sql`(
     CASE WHEN shows_read OR c_attester IS NULL THEN r_withdrawer ELSE c_withdrawer END AS withdrawer,
     coalesce(c_proposer, r_withdrawer) AS proposer,
     CASE WHEN shows_read THEN GREATEST(c_latest_seen_change_at, r_observed_at)
+      -- Rule 4, which needs H: without H, a read alone is always shown.
       WHEN c_attester IS NULL THEN h_observed_at
       ELSE c_latest_seen_change_at END AS latest_seen_change_at,
     CASE WHEN shows_read THEN 'l1Read'
@@ -217,26 +220,58 @@ export const getDisplayedValidators = async (
   return rows.map(toValidatorState);
 };
 
-/** Count, stake sum and greatest stake of the validators shown on rollup `scope`, by status. */
-export const getDisplayedValidatorsByStatus = async (
+/**
+ * Count, stake sum and greatest stake of the validators shown on rollup
+ * `scope` (lowercase), by status, and the rollup's newest roll call, from one
+ * statement so both come from one snapshot.
+ */
+export const getDisplayedTotals = async (
   scope: string,
-): Promise<
-  { status: number; count: number; sumStake: string; maxStake: string }[]
-> => {
-  const rows = await readWithoutJit<{
+): Promise<{
+  byStatus: {
     status: number;
+    count: number;
+    sumStake: string;
+    maxStake: string;
+  }[];
+  rollCall?: ChicmozL1L2ValidatorObservation;
+}> => {
+  // One row per status, or one row without a status when none is shown.
+  const rows = await readWithoutJit<{
+    roll_call_observed_at: string | null;
+    roll_call_l1_block_number: string | null;
+    status: number | null;
     count: number;
     sum_stake: string;
     max_stake: string;
   }>(sql`
-    SELECT d.status, count(*)::int AS count,
-      coalesce(sum(d.stake), 0)::text AS sum_stake,
-      coalesce(max(d.stake), 0)::text AS max_stake
-    FROM ${displayed(scope)} GROUP BY d.status`);
-  return rows.map(({ status, count, sum_stake, max_stake }) => ({
-    status,
-    count,
-    sumStake: sum_stake,
-    maxStake: max_stake,
-  }));
+    SELECT h.observed_at AS roll_call_observed_at,
+      h.l1_block_number AS roll_call_l1_block_number, t.*
+    FROM (SELECT 1) one
+    LEFT JOIN (
+      SELECT observed_at, ${newestRollCallHeight} AS l1_block_number
+      FROM ${l1L2ValidatorRollCallTable} WHERE rollup_address = ${scope}
+    ) h ON true
+    LEFT JOIN (
+      SELECT d.status, count(*)::int AS count,
+        coalesce(sum(d.stake), 0)::text AS sum_stake,
+        coalesce(max(d.stake), 0)::text AS max_stake
+      FROM ${displayed(scope)} GROUP BY d.status
+    ) t ON true`);
+  const [{ roll_call_observed_at, roll_call_l1_block_number }] = rows;
+  return {
+    byStatus: rows.flatMap(({ status, count, sum_stake, max_stake }) =>
+      status === null
+        ? []
+        : [{ status, count, sumStake: sum_stake, maxStake: max_stake }],
+    ),
+    ...(roll_call_observed_at === null
+      ? {}
+      : {
+          rollCall: chicmozL1L2ValidatorObservationSchema.parse({
+            observedAt: Number(roll_call_observed_at),
+            l1BlockNumber: roll_call_l1_block_number ?? undefined,
+          }),
+        }),
+  };
 };
