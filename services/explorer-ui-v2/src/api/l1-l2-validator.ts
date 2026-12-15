@@ -2,9 +2,13 @@ import {
   type ChicmozL1L2Validator,
   type ChicmozL1L2ValidatorHistory,
   type ChicmozL1L2ValidatorTotals,
+  type ChicmozL1ValidatorL1Events,
+  type ChicmozL1ValidatorLatestL1Event,
   chicmozL1L2ValidatorHistorySchema,
   chicmozL1L2ValidatorSchema,
   chicmozL1L2ValidatorTotalsSchema,
+  chicmozL1ValidatorL1EventsSchema,
+  chicmozL1ValidatorLatestL1EventSchema,
 } from "@chicmoz-pkg/types";
 import { z } from "zod";
 import { aztecExplorer } from "~/service/constants";
@@ -40,6 +44,29 @@ export const L1L2ValidatorAPI = {
       aztecExplorer.getL1L2ValidatorHistory(address),
     );
     return validateResponse(chicmozL1L2ValidatorHistorySchema, response.data);
+  },
+  /** Null when the API has no such route: it predates the L1 staking timeline. */
+  getValidatorL1Events: (
+    address: string,
+  ): Promise<ChicmozL1ValidatorL1Events | null> =>
+    nullIfNotFound(
+      client
+        .get(aztecExplorer.getL1L2ValidatorL1Events(address))
+        .then((response) =>
+          validateResponse(chicmozL1ValidatorL1EventsSchema, response.data),
+        ),
+    ),
+  getLatestL1Events: async (
+    attesters: string[],
+  ): Promise<ChicmozL1ValidatorLatestL1Event[]> => {
+    const response = await client.get(
+      aztecExplorer.getL1L2ValidatorsLatestL1Events,
+      { params: { attesters: attesters.join(",") } },
+    );
+    return validateResponse(
+      z.array(chicmozL1ValidatorLatestL1EventSchema),
+      response.data,
+    );
   },
   getValidatorTotals: async (): Promise<ChicmozL1L2ValidatorTotals> => {
     const response = await client.get(aztecExplorer.getL1L2ValidatorTotals);

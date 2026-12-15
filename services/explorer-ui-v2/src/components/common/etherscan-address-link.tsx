@@ -9,6 +9,7 @@ interface Props {
   className?: string;
   showExternalLinkIcon?: boolean;
   title?: string;
+  ariaLabel?: string;
 }
 
 const ETHERSCAN_URL = (() => {
@@ -28,6 +29,7 @@ export const EtherscanAddressLink: FC<Props> = ({
   className,
   showExternalLinkIcon,
   title = "View on Etherscan",
+  ariaLabel,
 }) => {
   if (!ETHERSCAN_URL) {
     return <span className={className}>{content}</span>;
@@ -38,6 +40,7 @@ export const EtherscanAddressLink: FC<Props> = ({
       href={`${ETHERSCAN_URL}${endpoint}`}
       className={`etherscan-link${className ? ` ${className}` : ""}`}
       title={title}
+      aria-label={ariaLabel}
       icon={showExternalLinkIcon}
     >
       {content}

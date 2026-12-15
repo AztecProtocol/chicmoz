@@ -64,7 +64,7 @@ export const ageStr = (ts: number | Date | null | undefined): string => {
     return "—";
   }
   const millis = ts instanceof Date ? ts.getTime() : ts;
-  if (!Number.isFinite(millis)) {
+  if (Number.isNaN(new Date(millis).getTime())) {
     return "—";
   }
   const s = Math.max(0, Math.floor((Date.now() - millis) / 1000));
@@ -89,11 +89,12 @@ export const toIsoUtc = (ts: number | Date | null | undefined): string => {
   if (ts === null || ts === undefined) {
     return "—";
   }
-  const millis = ts instanceof Date ? ts.getTime() : ts;
-  if (!Number.isFinite(millis)) {
+  // A Date holds ±8.64e15 ms, less than a safe integer; beyond it, toISOString throws.
+  const date = new Date(ts instanceof Date ? ts.getTime() : ts);
+  if (Number.isNaN(date.getTime())) {
     return "—";
   }
-  return `${new Date(millis).toISOString().replace("T", " ").slice(0, 19)} UTC`;
+  return `${date.toISOString().replace("T", " ").slice(0, 19)} UTC`;
 };
 
 /**
