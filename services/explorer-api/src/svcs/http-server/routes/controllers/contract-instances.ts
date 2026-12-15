@@ -1,6 +1,5 @@
 import {
   ARTIFACT_REFUSED_MESSAGE,
-  type InstanceDeploymentVerification,
   VerifyInstanceDeploymentPayload,
   generateVerifyInstancePayload,
   verifyArtifactPayload,
@@ -379,28 +378,22 @@ export const POST_L2_VERIFY_CONTRACT_INSTANCE_DEPLOYMENT = asyncHandler(
       );
 
     if (publicKeysString) {
+      // Compared as the deployment check decodes it. The stored columns hold
+      // the V5 key hashes in the older four-point layout, so their
+      // concatenation is not a string the check can read.
       const dbPublicKeys = dbContractInstance.publicKeys;
-      const dbPublicKeysString = "0x".concat(
-        Object.values(dbPublicKeys)
-          .map((key) => key.split("0x")[1])
-          .join(""),
-      );
-      const uploadedPublicKeysMatchDb = publicKeysString === dbPublicKeysString;
-      const v5PublicKeysMatchDb = () => {
-        const uploadedPublicKeys = PublicKeys.fromString(publicKeysString);
-        return (
-          uploadedPublicKeys.npkMHash.toString() ===
-            dbPublicKeys.masterNullifierPublicKey.slice(0, 66) &&
-          uploadedPublicKeys.ivpkM.toString() ===
-            dbPublicKeys.masterIncomingViewingPublicKey &&
-          uploadedPublicKeys.ovpkMHash.toString() ===
-            dbPublicKeys.masterOutgoingViewingPublicKey.slice(0, 66) &&
-          uploadedPublicKeys.tpkMHash.toString() ===
-            dbPublicKeys.masterTaggingPublicKey.slice(0, 66)
-        );
-      };
+      const uploadedPublicKeys = PublicKeys.fromString(publicKeysString);
+      const publicKeysMatchDb =
+        uploadedPublicKeys.npkMHash.toString() ===
+          dbPublicKeys.masterNullifierPublicKey.slice(0, 66) &&
+        uploadedPublicKeys.ivpkM.toString() ===
+          dbPublicKeys.masterIncomingViewingPublicKey &&
+        uploadedPublicKeys.ovpkMHash.toString() ===
+          dbPublicKeys.masterOutgoingViewingPublicKey.slice(0, 66) &&
+        uploadedPublicKeys.tpkMHash.toString() ===
+          dbPublicKeys.masterTaggingPublicKey.slice(0, 66);
 
-      if (!uploadedPublicKeysMatchDb && !v5PublicKeysMatchDb()) {
+      if (!publicKeysMatchDb) {
         res.status(400).send("Uploaded publicKeys do not match the DB");
         return;
       }
@@ -475,24 +468,17 @@ export const POST_L2_VERIFY_CONTRACT_INSTANCE_DEPLOYMENT = asyncHandler(
       return;
     }
 
-    let deploymentVerification: InstanceDeploymentVerification;
-    try {
-      deploymentVerification = await verifyInstanceDeploymentPayload({
-        ...verificationPayload,
-        stringifiedArtifactJson: artifactString,
-        instanceAddress: address,
-        // V5 contract addresses stay anchored to the originally deployed class,
-        // even after an instance updates its current class.
-        contractClassId: deploymentContractClassId,
-        immutablesHash: dbContractInstance.immutablesHash,
-      });
-    } catch (error) {
-      logger.error(
-        `Failed to verify instance deployment payload for contract instance ${address}: ${(error as Error).message}`,
-      );
-      res.status(400).send((error as Error).message);
-      return;
-    }
+    // Every input the check reads is settled above or stored, so a throw is the
+    // server's fault and goes to the error middleware; a refusal is returned.
+    const deploymentVerification = await verifyInstanceDeploymentPayload({
+      ...verificationPayload,
+      stringifiedArtifactJson: artifactString,
+      instanceAddress: address,
+      // V5 contract addresses stay anchored to the originally deployed class,
+      // even after an instance updates its current class.
+      contractClassId: deploymentContractClassId,
+      immutablesHash: dbContractInstance.immutablesHash,
+    });
 
     if (!deploymentVerification.isVerified) {
       const { stoppedAt } = deploymentVerification;

@@ -2,6 +2,7 @@ import {
   loadContractArtifact,
   type NoirCompiledContract,
 } from "@aztec-labs/aztec.js/abi";
+import { Fr } from "@aztec-labs/aztec.js/fields";
 import {
   ARTIFACT_REFUSED_MESSAGE,
   checkArtifactShape,
@@ -25,6 +26,7 @@ import {
   readDeploymentArguments,
   seedClass,
   seedInstance,
+  type SeededClass,
   seedStoredArtifact,
   unusedAddress,
   variant,
@@ -52,6 +54,25 @@ vi.mock(
     };
   },
 );
+
+// When set, the standard route's bundle lookup throws it; otherwise the real one runs.
+const standardLookup = vi.hoisted(() => ({
+  fault: undefined as Error | undefined,
+}));
+vi.mock("../../src/utils/standard-contracts.js", async (importOriginal) => {
+  const actual = await importOriginal<{
+    getVerifiedStandard: (standard: ContractStandard) => Promise<unknown>;
+  }>();
+  return {
+    ...actual,
+    getVerifiedStandard: (standard: ContractStandard) => {
+      if (standardLookup.fault) {
+        throw standardLookup.fault;
+      }
+      return actual.getVerifiedStandard(standard);
+    },
+  };
+});
 
 // A struct list the SDK's artifact schema refuses inside a nested union, in an
 // artifact the size walk accepts; the SDK's error message quotes its record key.
@@ -466,6 +487,120 @@ describe("contract class artifact uploads", () => {
           { depth: Infinity },
         ),
       ).not.toContain(bodyText);
+    });
+  });
+
+  // A fault is answered without its text and logged at error; a refusal stays 4xx.
+  describe("a fault on the server answers 500, a refused request stays 4xx", () => {
+    const FAULT = [
+      500,
+      "application/json; charset=utf-8",
+      '{"message":"An internal error occurred"}',
+    ];
+
+    afterEach(() => {
+      standardLookup.fault = undefined;
+      vi.restoreAllMocks();
+    });
+
+    const faultLinesAbout = async (subject: string) => {
+      const { logger } = await import("../../src/logger.js");
+      const error = vi.spyOn(logger, "error");
+      return () =>
+        error.mock.calls
+          .map((args) => args.join(" "))
+          .filter((line) => line.includes(subject));
+    };
+
+    // Each test registers a class no other test in this run uses, so no
+    // artifact is stored for it yet.
+    it("a deployment check that cannot load the stored artifact", async () => {
+      const file = "simulated_ecdsa_account_contract-SimulatedEcdsaAccount";
+      const artifact = rawArtifact(file);
+      const seeded = await seedClass(artifact);
+      const { address, deploymentArguments } = await seedInstance(artifact);
+      await seedStoredArtifact(
+        seeded,
+        JSON.parse(
+          refusedBySdkSchema(rawArtifact(file)),
+        ) as NoirCompiledContract,
+      );
+      const faultLines = await faultLinesAbout(address);
+
+      const res = await verifyDeployment(address, deploymentArguments);
+
+      expect([res.status, res.headers["content-type"], res.text]).toEqual(
+        FAULT,
+      );
+      expect(faultLines()).toContainEqual(
+        expect.stringContaining(ARTIFACT_REFUSED_MESSAGE),
+      );
+    });
+
+    it.each([
+      {
+        submission: "a bundle lookup that fails with a not-found message",
+        classFile: "nft_contract-NFT",
+        fault: new Error("Contract token version 6.0.0 not found"),
+        answer: () => FAULT,
+      },
+      {
+        submission: "a class that is not registered",
+        classFile: undefined,
+        fault: undefined,
+        answer: ({ contractClassId, version }: SeededClass) => [
+          404,
+          "text/html; charset=utf-8",
+          `Contract class ${contractClassId} version ${version} not found`,
+        ],
+      },
+    ])(
+      "a standard artifact submission: $submission",
+      async ({ classFile, fault, answer }) => {
+        const seeded: SeededClass = classFile
+          ? await seedClass(rawArtifact(classFile))
+          : { contractClassId: Fr.random().toString(), version: 1 };
+        standardLookup.fault = fault;
+        const faultLines = await faultLinesAbout(seeded.contractClassId);
+
+        const res = await api.request
+          .post(`${classPath(seeded)}/standard-artifact`)
+          .send(TOKEN_STANDARD);
+
+        const expected = answer(seeded);
+        expect([res.status, res.headers["content-type"], res.text]).toEqual(
+          expected,
+        );
+        expect(faultLines().length > 0).toBe(expected[0] === 500);
+      },
+    );
+
+    // The row's key columns, concatenated as the instance route serves them,
+    // decode to other keys; this class already holds its artifact, so the
+    // check would run if the keys were accepted.
+    it("a deployment verification with the stored keys concatenated as its publicKeysString", async () => {
+      const artifact = rawArtifact(
+        "multi_call_entrypoint_contract-MultiCallEntrypoint",
+      );
+      await seedStoredArtifact(await seedClass(artifact), artifact);
+      const { address, deploymentArguments } = await seedInstance(artifact);
+      const row = await api.request.get(instancePath(address));
+      const { publicKeys } = row.body as { publicKeys: Record<string, string> };
+      const faultLines = await faultLinesAbout(address);
+
+      const res = await verifyDeployment(address, {
+        ...deploymentArguments,
+        publicKeysString: `0x${Object.values(publicKeys)
+          .map((key) => key.slice(2))
+          .join("")}`,
+      });
+
+      expect([res.status, res.headers["content-type"], res.text]).toEqual([
+        400,
+        "text/html; charset=utf-8",
+        "Uploaded publicKeys do not match the DB",
+      ]);
+      expect(faultLines()).toEqual([]);
     });
   });
 });

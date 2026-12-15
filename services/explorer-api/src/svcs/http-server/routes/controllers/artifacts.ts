@@ -1,5 +1,5 @@
 import { Fr } from "@aztec-labs/aztec.js/fields";
-import { parseRequest } from "@chicmoz-pkg/error-middleware";
+import { NotFoundError, parseRequest } from "@chicmoz-pkg/error-middleware";
 import asyncHandler from "express-async-handler";
 import { OpenAPIObject } from "openapi3-ts/oas31";
 import { getProtocolContractArtifactByHash } from "../../../../utils/protocol-contracts.js";
@@ -105,7 +105,9 @@ export const POST_L2_REGISTERED_CONTRACT_CLASS_STANDARD_ARTIFACT = asyncHandler(
       );
       res.status(written ? 201 : 200).json(contractClass);
     } catch (error) {
-      if (error instanceof Error && error.message.includes("not found")) {
+      // Only a class that is not registered is the client's: the request
+      // schema accepts only bundled standards, so any other error is a fault.
+      if (error instanceof NotFoundError) {
         res.status(404).send(error.message);
         return;
       }
