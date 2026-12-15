@@ -911,15 +911,20 @@
 }
 
 /* ===== tabs (pill style) ===== */
+/* Scrolls sideways when its tabs outgrow a narrow screen, instead of cutting the last ones off. */
 .tabs-pill {
   display: inline-flex;
   gap: 0;
+  max-width: 100%;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--bg-1);
-  overflow: hidden;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 .tabs-pill button {
+  flex: none;
+  white-space: nowrap;
   background: transparent;
   border: none;
   padding: 8px 16px;

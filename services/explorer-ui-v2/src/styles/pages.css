@@ -1754,6 +1754,7 @@ a.block-tx-row:focus-visible {
   overflow: hidden;
 }
 .stakebar .bar .fill {
+  display: block;
   height: 100%;
   background: var(--purple);
 }
