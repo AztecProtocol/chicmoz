@@ -29,6 +29,24 @@ import {
   sourceUrlOf,
 } from "./support/source-verification.js";
 
+// When set, the artifact check throws it instead of running.
+const artifactCheck = vi.hoisted(() => ({
+  fault: undefined as Error | undefined,
+}));
+vi.mock("@chicmoz-pkg/contract-verification", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@chicmoz-pkg/contract-verification")>();
+  return {
+    ...actual,
+    verifyArtifactPayload: (
+      ...args: Parameters<typeof actual.verifyArtifactPayload>
+    ) =>
+      artifactCheck.fault
+        ? Promise.reject(artifactCheck.fault)
+        : actual.verifyArtifactPayload(...args),
+  };
+});
+
 vi.mock(
   "../../src/svcs/database/controllers/l2contract/source-verification.js",
   async (importOriginal) => {
@@ -54,6 +72,7 @@ describe("source verification results", () => {
 
   afterEach(() => {
     gate.disarm();
+    artifactCheck.fault = undefined;
   });
 
   afterAll(async () => {
@@ -109,6 +128,25 @@ describe("source verification results", () => {
       ),
     );
     error.mockRestore();
+  });
+
+  // The job's error is served to the client, and a fault in the check is the
+  // server's: its text must not be stored. It was stored and served before.
+  it("a fault in the artifact check fails the job as internal, without its text", async () => {
+    const file = "card_game_contract-CardGame";
+    const seeded = await seedClass(rawArtifact(file));
+    const job = await seedJob(seeded);
+    artifactCheck.fault = new Error("backend fault zzmarker4c1d");
+
+    await deliverCompileResult(compileResult(job, rawJson(file)));
+
+    const failed = await readJob(job.jobId);
+    expect(failed).toMatchObject({
+      status: "FAILED",
+      failureStage: "INTERNAL",
+      error: "Internal error processing compilation result",
+    });
+    expect(JSON.stringify(failed)).not.toContain("zzmarker4c1d");
   });
 
   it("verifies source and stores the artifact for a matching job", async () => {
