@@ -24,6 +24,8 @@ import {
 const digest = (text: string) =>
   `artifact ${text.length} characters, sha256 ${createHash("sha256").update(text).digest("hex").slice(0, 16)}`;
 
+const INTERNAL_ERROR = "Internal error processing compilation result";
+
 const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
   const {
     jobId,
@@ -117,8 +119,10 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
       contractClassId,
       version,
     );
-    // Only the artifact check's refusal is reported as is; any other error
-    // takes the outer catch's fixed message.
+    // Only the artifact check's refusal is reported as is; any other error is
+    // recorded as internal here. Not in the outer catch: the check reads no
+    // database, so an error code it carries must not pass for a lost
+    // connection and deliver the result again.
     let verification: ArtifactVerification;
     try {
       verification = await verifyArtifactPayload(
@@ -126,19 +130,22 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
         registeredClass,
       );
     } catch (verifyError) {
-      const errorMsg =
-        verifyError instanceof Error
-          ? verifyError.message
-          : "Unknown verification error";
-      const reason =
-        verifyError instanceof ArtifactRefusal
-          ? ` (${verifyError.reason})`
-          : "";
+      if (!(verifyError instanceof ArtifactRefusal)) {
+        logger.error(
+          `Source verification job ${jobId} artifact check error [${digest(artifactJson)}]: ${String(verifyError)}`,
+        );
+        await recordFailure({
+          error: INTERNAL_ERROR,
+          failureStage: "INTERNAL",
+          compileOutput,
+        });
+        return;
+      }
       logger.error(
-        `Source verification job ${jobId} verification error: ${errorMsg}${reason} [${digest(artifactJson)}]`,
+        `Source verification job ${jobId} verification error: ${verifyError.message} (${verifyError.reason}) [${digest(artifactJson)}]`,
       );
       await recordFailure({
-        error: `Verification failed: ${errorMsg}`,
+        error: `Verification failed: ${verifyError.message}`,
         failureStage: "ARTIFACT_VERIFICATION",
         compileOutput,
       });
@@ -216,7 +223,7 @@ const onCompileSourceResult = async (event: CompileSourceResultEvent) => {
     );
     try {
       await recordFailure({
-        error: "Internal error processing compilation result",
+        error: INTERNAL_ERROR,
         failureStage: "INTERNAL",
       });
     } catch (updateError) {

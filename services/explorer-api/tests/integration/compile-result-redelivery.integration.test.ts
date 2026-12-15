@@ -32,7 +32,26 @@ import {
 const faults = vi.hoisted(() => ({
   /** Runs, once, as the handler reads the job's class. */
   next: undefined as (() => void) | undefined,
+  /** Rejects, once, the artifact check. */
+  check: undefined as Error | undefined,
 }));
+
+vi.mock("@chicmoz-pkg/contract-verification", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@chicmoz-pkg/contract-verification")>();
+  return {
+    ...actual,
+    verifyArtifactPayload: (
+      ...args: Parameters<typeof actual.verifyArtifactPayload>
+    ) => {
+      const fault = faults.check;
+      faults.check = undefined;
+      return fault
+        ? Promise.reject(fault)
+        : actual.verifyArtifactPayload(...args);
+    },
+  };
+});
 
 vi.mock(
   "../../src/svcs/http-server/routes/controllers/contract-classes.js",
@@ -87,6 +106,7 @@ describe("a compile result handled while the database connection fails", () => {
     "price_feed_contract-PriceFeed",
     "handshake_registry_contract-HandshakeRegistry",
     "sponsored_fpc_contract-SponsoredFPC",
+    "nft_contract-NFT",
   ];
 
   /**
@@ -195,6 +215,7 @@ describe("a compile result handled while the database connection fails", () => {
 
   afterEach(async () => {
     faults.next = undefined;
+    faults.check = undefined;
     kill.mockClear();
     await proxy.restore();
   });
@@ -318,6 +339,24 @@ describe("a compile result handled while the database connection fails", () => {
     });
     expect(handlingsOf(job)).toEqual([{ jobId: job.jobId }]);
     expect(kill).not.toHaveBeenCalled();
+  });
+
+  it("records a fault in the artifact check as an internal failure, once, when it carries a socket error code", async () => {
+    const job = await deliverAround({
+      before: () => {
+        faults.check = Object.assign(new Error("synthetic check fault"), {
+          code: "EPIPE",
+        });
+      },
+    });
+
+    expect(faults.check).toBeUndefined();
+    expect(await readJob(job.jobId)).toMatchObject({
+      status: "FAILED",
+      failureStage: "INTERNAL",
+      error: "Internal error processing compilation result",
+    });
+    expect(handlingsOf(job)).toEqual([{ jobId: job.jobId }]);
   });
 
   it("delivers a result again when recording a fault outside the database loses its connection", async () => {
