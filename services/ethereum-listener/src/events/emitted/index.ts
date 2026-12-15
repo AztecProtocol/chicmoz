@@ -1,4 +1,7 @@
-import { type L1GovernanceUriResolvedEvent } from "@chicmoz-pkg/message-registry";
+import {
+  type L1GovernanceUriResolvedEvent,
+  type L1ValidatorUpdateEvent,
+} from "@chicmoz-pkg/message-registry";
 import {
   ChicmozL1FeeJuicePortalDeposit,
   ChicmozL1GenericContractEvent,
@@ -71,20 +74,32 @@ const stringifyBigInts = (value: unknown): unknown => {
 export const l1Validator = async ({
   rollupAddress,
   observedAt,
+  l1BlockNumber,
   validators,
 }: {
   rollupAddress: EthAddress;
   observedAt: number;
+  l1BlockNumber: bigint;
   validators: ChicmozL1L2Validator[];
 }) => {
   await publishKeyedMessage("L1_L2_VALIDATOR_EVENT", L2_NETWORK_ID, {
     rollupAddress,
     observedAt,
+    l1BlockNumber: l1BlockNumber.toString(),
     validators: validators.map((validator) => ({
       ...validator,
       stake: validator.stake.toString(),
     })),
   });
+};
+
+// Keyed by attester: one attester's updates share a partition.
+export const l1ValidatorUpdate = async (update: L1ValidatorUpdateEvent) => {
+  await publishKeyedMessage(
+    "L1_VALIDATOR_UPDATE_EVENT",
+    update.attester.toLowerCase(),
+    update,
+  );
 };
 
 // `l2BlockNumber` repeats the checkpoint number for consumers built before
