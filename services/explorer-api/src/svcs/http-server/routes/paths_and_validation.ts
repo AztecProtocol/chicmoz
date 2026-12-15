@@ -301,10 +301,14 @@ export const getContractInstancesByBlockHashSchema = z.object({
   query: contractIncludeArtifactJson,
 });
 
+// A class version as stored: an integer from 1. Postgres refuses a fraction,
+// and the class lookup reads 0 as no version and answers the latest.
+const classVersionSchema = z.coerce.number().int().positive();
+
 export const getContractClassSchema = z.object({
   params: z.object({
     [contractClassId]: hexStringSchema,
-    [version]: z.coerce.number().nonnegative(),
+    [version]: classVersionSchema,
   }),
   query: contractIncludeArtifactJson,
 });
@@ -485,7 +489,7 @@ export const getContractInstancesWithAztecScanNotesSchema = z.object({
 export const postVerifySourceSchema = z.object({
   params: z.object({
     [contractClassId]: hexStringSchema,
-    [version]: z.coerce.number().nonnegative(),
+    [version]: classVersionSchema,
   }),
   body: z.object({
     githubUrl: z.string().url(),
@@ -497,7 +501,7 @@ export const postVerifySourceSchema = z.object({
 export const getVerifySourceJobSchema = z.object({
   params: z.object({
     [contractClassId]: hexStringSchema,
-    [version]: z.coerce.number().nonnegative(),
+    [version]: classVersionSchema,
     [jobId]: z.string().uuid(),
   }),
 });
@@ -505,7 +509,7 @@ export const getVerifySourceJobSchema = z.object({
 export const getContractClassSourceSchema = z.object({
   params: z.object({
     [contractClassId]: hexStringSchema,
-    [version]: z.coerce.number().nonnegative(),
+    [version]: classVersionSchema,
   }),
 });
 

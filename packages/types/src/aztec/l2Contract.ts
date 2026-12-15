@@ -3,6 +3,7 @@ import { aztecAddressSchema } from "../general.js";
 import { chicmozL2BlockSchema } from "./l2Block.js";
 import { aztecScanNoteSchema } from "./special.js";
 import {
+  arrayMaxLength,
   bufferSchema,
   concatFrPointSchema,
   frSchema,
@@ -55,7 +56,10 @@ export const chicmozL2ContractInstanceVerifiedDeploymentArgumentsSchema =
     immutablesHash: frSchema.optional(),
     publicKeysString: z.string(),
     // zod >= 4.6.6 checks the bound before it parses any element.
-    constructorArgs: z.string().array().max(CONSTRUCTOR_ARGS_MAX),
+    constructorArgs: z
+      .string()
+      .array()
+      .check(arrayMaxLength(CONSTRUCTOR_ARGS_MAX)),
   });
 
 export type ChicmozL2ContractInstanceVerifiedDeploymentArgumnetsSchema =
