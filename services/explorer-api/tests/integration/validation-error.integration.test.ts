@@ -14,7 +14,9 @@ import {
   startExplorerApiForTest,
 } from "./support/explorer-api.js";
 
-const nulIssue = (path: PropertyKey[]) => ({
+const LONE_SURROGATE = "\ud800";
+
+const textIssue = (path: PropertyKey[]) => ({
   status: 400,
   body: {
     message: "Schema validation error",
@@ -22,7 +24,7 @@ const nulIssue = (path: PropertyKey[]) => ({
       {
         code: "custom",
         path,
-        message: "Invalid string: must not contain U+0000",
+        message: "Invalid string: must not contain U+0000 or a lone surrogate",
       },
     ],
   },
@@ -165,7 +167,7 @@ describe("request validation errors", () => {
         const res = await send();
 
         expect({ status: res.status, body: res.body as unknown }).toEqual(
-          nulIssue(path),
+          textIssue(path),
         );
         expect(faults).not.toHaveBeenCalled();
       } finally {
@@ -229,13 +231,90 @@ describe("request validation errors", () => {
     const res = await send();
 
     expect({ status: res.status, body: res.body as unknown }).toEqual(
-      nulIssue(path),
+      textIssue(path),
     );
   });
 
-  // Only what the schema parses is read: an undeclared query key is dropped.
+  // A JSON body carries a lone surrogate as an escape. jsonb refused the
+  // constructor arguments, answered 500; the varchar took U+FFFD in its place,
+  // answered 200.
+  it.each([
+    {
+      route: "POST contract instance, a constructor argument",
+      path: ["body", "verifiedDeploymentArguments", "constructorArgs", 1],
+      send: async () => {
+        const artifact = rawArtifact("token_contract-Token");
+        await seedStoredArtifact(await seedClass(artifact), artifact);
+        const { address, deploymentArguments } = await seedInstance(artifact, {
+          initializer: {
+            name: "constructor",
+            args: [`0x${"0".repeat(63)}1`, `To${LONE_SURROGATE}k`, "TK", "18"],
+          },
+        });
+        return api.request
+          .post(instancePath(address))
+          .send({ verifiedDeploymentArguments: deploymentArguments });
+      },
+    },
+    {
+      route: "POST contract instance, deployerMetadata.creatorName",
+      path: ["body", "deployerMetadata", "creatorName"],
+      send: async () => {
+        const artifact = rawArtifact(
+          "multi_call_entrypoint_contract-MultiCallEntrypoint",
+        );
+        await seedStoredArtifact(await seedClass(artifact), artifact);
+        const { address, deploymentArguments } = await seedInstance(artifact);
+        return api.request.post(instancePath(address)).send({
+          verifiedDeploymentArguments: deploymentArguments,
+          deployerMetadata: {
+            contractIdentifier: "surrogate",
+            details: "surrogate",
+            creatorName: `cre${LONE_SURROGATE}ator`,
+            creatorContact: "surrogate",
+            appUrl: "https://example.com",
+            repoUrl: "https://github.com/example/surrogate",
+          },
+        });
+      },
+    },
+  ])(
+    "answers $route holding a lone surrogate with 400 and no fault line",
+    async ({ path, send }) => {
+      const { logger } = await import("../../src/logger.js");
+      const faults = vi.spyOn(logger, "error");
+      try {
+        const res = await send();
+
+        expect({ status: res.status, body: res.body as unknown }).toEqual(
+          textIssue(path),
+        );
+        expect(faults).not.toHaveBeenCalled();
+      } finally {
+        faults.mockRestore();
+      }
+    },
+  );
+
+  // Only what the schema parses is read: an undeclared key is dropped.
   it("ignores an undeclared query key holding U+0000", async () => {
     const res = await api.request.get("/l1/governance/proposals?x=%00");
+
+    expect(res.status).toBe(200);
+  });
+
+  // A URL cannot carry a lone surrogate (its percent-encoding is not UTF-8),
+  // so this field is in a JSON body.
+  it("ignores an undeclared body field whose name and value hold a lone surrogate", async () => {
+    const seeded = await seedClass(rawArtifact("claim_contract-Claim"));
+    await markVerified(seeded);
+
+    const res = await api.request
+      .post(`${classPath(seeded)}/verify-source`)
+      .send({
+        githubUrl: "https://github.com/example/surrogate",
+        [`ex${LONE_SURROGATE}tra`]: `x${LONE_SURROGATE}`,
+      });
 
     expect(res.status).toBe(200);
   });
