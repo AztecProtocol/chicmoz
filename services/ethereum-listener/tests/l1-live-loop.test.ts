@@ -525,7 +525,7 @@ describe("live L1 event loop", { timeout: 2 * UNTIL_MS }, () => {
       ].sort(),
     );
     expect(topics).toHaveLength(1);
-    expect(new Set(topics[0]).size).toBe(21);
+    expect(new Set(topics[0]).size).toBe(23);
 
     // A later poll reads the head and only the blocks after the last one read.
     node.requests.splice(0);

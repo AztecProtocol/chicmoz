@@ -70,8 +70,10 @@ export const openApiPaths: OpenAPIObject["paths"] = {
 
   ...controller.openapi_GET_L1_L2_VALIDATORS,
   ...controller.openapi_GET_L1_L2_VALIDATOR_TOTALS,
+  ...controller.openapi_GET_L1_L2_VALIDATORS_LATEST_L1_EVENTS,
   ...controller.openapi_GET_L1_L2_VALIDATOR,
   ...controller.openapi_GET_L1_L2_VALIDATOR_HISTORY,
+  ...controller.openapi_GET_L1_L2_VALIDATOR_L1_EVENTS,
 
   ...controller.openapi_GET_L1_CONTRACT_EVENTS,
   ...controller.openapi_GET_L1_CONTRACT_EVENTS_HOURLY_COUNTS,
@@ -325,10 +327,19 @@ export const init = ({ router }: { router: Router }) => {
 
   router.get(paths.l1l2Validators, controller.GET_L1_L2_VALIDATORS);
   router.get(paths.l1l2ValidatorTotals, controller.GET_L1_L2_VALIDATOR_TOTALS);
+  // Before the attester route, which would take its last segment for an address.
+  router.get(
+    paths.l1l2ValidatorsLatestL1Events,
+    controller.GET_L1_L2_VALIDATORS_LATEST_L1_EVENTS,
+  );
   router.get(paths.l1l2Validator, controller.GET_L1_L2_VALIDATOR);
   router.get(
     paths.l1l2ValidatorHistory,
     controller.GET_L1_L2_VALIDATOR_HISTORY,
+  );
+  router.get(
+    paths.l1l2ValidatorL1Events,
+    controller.GET_L1_L2_VALIDATOR_L1_EVENTS,
   );
 
   router.get(

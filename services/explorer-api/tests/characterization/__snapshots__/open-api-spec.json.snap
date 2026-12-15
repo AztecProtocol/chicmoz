@@ -675,6 +675,119 @@
         ]
       }
     },
+    "/l1/l2-validators/l1-events-latest": {
+      "get": {
+        "parameters": [
+          {
+            "description": "Up to 50 comma-separated attester addresses. An attester without such an event is left out of the answer.",
+            "in": "query",
+            "name": "attesters",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "properties": {
+                      "amount": {
+                        "pattern": "^(0|[1-9][0-9]{0,76})$",
+                        "type": "string"
+                      },
+                      "attester": {
+                        "maxLength": 42,
+                        "minLength": 42,
+                        "pattern": "^0x[0-9a-fA-F]+$",
+                        "type": "string"
+                      },
+                      "counterparty": {
+                        "maxLength": 42,
+                        "minLength": 42,
+                        "pattern": "^0x[0-9a-fA-F]+$",
+                        "type": "string"
+                      },
+                      "eventName": {
+                        "enum": [
+                          "Deposit",
+                          "Slashed",
+                          "WithdrawInitiated",
+                          "WithdrawInitiatedByAttester",
+                          "WithdrawFinalized"
+                        ],
+                        "type": "string"
+                      },
+                      "isFinalized": {
+                        "type": "boolean"
+                      },
+                      "l1BlockNumber": {
+                        "type": "string"
+                      },
+                      "l1BlockTimestamp": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "l1ContractAddress": {
+                        "maxLength": 42,
+                        "minLength": 42,
+                        "pattern": "^0x[0-9a-fA-F]+$",
+                        "type": "string"
+                      },
+                      "l1LogIndex": {
+                        "anyOf": [
+                          {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "l1TransactionHash": {
+                        "anyOf": [
+                          {
+                            "pattern": "^0x[0-9a-fA-F]{64}$",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "eventName",
+                      "l1BlockNumber",
+                      "l1BlockTimestamp",
+                      "l1TransactionHash",
+                      "l1LogIndex",
+                      "l1ContractAddress",
+                      "isFinalized",
+                      "attester"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful response"
+          }
+        },
+        "summary": "Get each validator's newest finalized state-changing L1 event",
+        "tags": [
+          "L1",
+          "l2-validators"
+        ]
+      }
+    },
     "/l1/l2-validators/totals": {
       "get": {
         "responses": {
@@ -870,6 +983,139 @@
           }
         },
         "summary": "Get L1L2Validator history",
+        "tags": [
+          "L1",
+          "l2-validators"
+        ]
+      }
+    },
+    "/l1/l2-validators/{attesterAddress}/l1-events": {
+      "get": {
+        "description": "Staking events naming the attester (any letter case), from the rollups the explorer knows, newest first: the newest 200 state-changing events (Deposit, Slashed, WithdrawInitiated, WithdrawInitiatedByAttester, WithdrawFinalized) and the newest 50 queue events (ValidatorQueued, FailedDeposit). `truncated` says whether older events of each kind exist.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attesterAddress",
+            "required": true,
+            "schema": {
+              "format": "hex",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "events": {
+                      "items": {
+                        "properties": {
+                          "amount": {
+                            "pattern": "^(0|[1-9][0-9]{0,76})$",
+                            "type": "string"
+                          },
+                          "counterparty": {
+                            "maxLength": 42,
+                            "minLength": 42,
+                            "pattern": "^0x[0-9a-fA-F]+$",
+                            "type": "string"
+                          },
+                          "eventName": {
+                            "enum": [
+                              "Deposit",
+                              "Slashed",
+                              "WithdrawInitiated",
+                              "WithdrawInitiatedByAttester",
+                              "WithdrawFinalized",
+                              "ValidatorQueued",
+                              "FailedDeposit"
+                            ],
+                            "type": "string"
+                          },
+                          "isFinalized": {
+                            "type": "boolean"
+                          },
+                          "l1BlockNumber": {
+                            "type": "string"
+                          },
+                          "l1BlockTimestamp": {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "l1ContractAddress": {
+                            "maxLength": 42,
+                            "minLength": 42,
+                            "pattern": "^0x[0-9a-fA-F]+$",
+                            "type": "string"
+                          },
+                          "l1LogIndex": {
+                            "anyOf": [
+                              {
+                                "maximum": 9007199254740991,
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "l1TransactionHash": {
+                            "anyOf": [
+                              {
+                                "pattern": "^0x[0-9a-fA-F]{64}$",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "eventName",
+                          "l1BlockNumber",
+                          "l1BlockTimestamp",
+                          "l1TransactionHash",
+                          "l1LogIndex",
+                          "l1ContractAddress",
+                          "isFinalized"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "truncated": {
+                      "properties": {
+                        "queue": {
+                          "type": "boolean"
+                        },
+                        "state": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "queue"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "events",
+                    "truncated"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response"
+          }
+        },
+        "summary": "Get a validator's finalized L1 staking events",
         "tags": [
           "L1",
           "l2-validators"

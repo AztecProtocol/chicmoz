@@ -1,13 +1,21 @@
 import asyncHandler from "express-async-handler";
+import { createHash } from "node:crypto";
 import { OpenAPIObject } from "openapi3-ts/oas31";
 import { parseRequest } from "@chicmoz-pkg/error-middleware";
 import {
+  L1_VALIDATOR_LATEST_EVENTS_ATTESTERS_MAX,
+  L1_VALIDATOR_QUEUE_EVENTS_MAX,
+  L1_VALIDATOR_QUEUE_EVENT_NAMES,
+  L1_VALIDATOR_STATE_EVENTS_MAX,
+  L1_VALIDATOR_STATE_EVENT_NAMES,
   chicmozL1L2ValidatorTotalsSchema,
   jsonStringify,
 } from "@chicmoz-pkg/types";
 import { controllers as db } from "../../../database/index.js";
 import {
+  getL1L2ValidatorL1EventsSchema,
   getL1L2ValidatorSchema,
+  getL1L2ValidatorsLatestL1EventsSchema,
   getL1L2ValidatorsPaginatedSchema,
 } from "../paths_and_validation.js";
 import {
@@ -15,6 +23,8 @@ import {
   l1L2ValidatorHistoryResponse,
   l1L2ValidatorResponse,
   l1L2ValidatorResponseArray,
+  l1ValidatorL1EventsResponse,
+  l1ValidatorLatestL1EventsResponse,
 } from "./utils/index.js";
 
 export const openapi_GET_L1_L2_VALIDATORS: OpenAPIObject["paths"] = {
@@ -122,6 +132,77 @@ export const GET_L1_L2_VALIDATOR_HISTORY = asyncHandler(async (req, res) => {
   );
   res.status(200).json(JSON.parse(history));
 });
+
+export const openapi_GET_L1_L2_VALIDATOR_L1_EVENTS: OpenAPIObject["paths"] = {
+  "/l1/l2-validators/{attesterAddress}/l1-events": {
+    get: {
+      tags: ["L1", "l2-validators"],
+      summary: "Get a validator's finalized L1 staking events",
+      description: `Staking events naming the attester (any letter case), from the rollups the explorer knows, newest first: the newest ${L1_VALIDATOR_STATE_EVENTS_MAX} state-changing events (${L1_VALIDATOR_STATE_EVENT_NAMES.join(", ")}) and the newest ${L1_VALIDATOR_QUEUE_EVENTS_MAX} queue events (${L1_VALIDATOR_QUEUE_EVENT_NAMES.join(", ")}). \`truncated\` says whether older events of each kind exist.`,
+      parameters: [
+        {
+          name: "attesterAddress",
+          in: "path",
+          required: true,
+          schema: {
+            type: "string",
+            format: "hex",
+          },
+        },
+      ],
+      responses: l1ValidatorL1EventsResponse,
+    },
+  },
+};
+
+export const GET_L1_L2_VALIDATOR_L1_EVENTS = asyncHandler(async (req, res) => {
+  const { attesterAddress } = parseRequest(
+    getL1L2ValidatorL1EventsSchema,
+    req,
+  ).params;
+  const events = await dbWrapper.get(
+    ["l1", "l2-validators", attesterAddress, "l1-events"],
+    () => db.l1.getValidatorL1Events(attesterAddress),
+  );
+  res.status(200).json(JSON.parse(events));
+});
+
+export const openapi_GET_L1_L2_VALIDATORS_LATEST_L1_EVENTS: OpenAPIObject["paths"] =
+  {
+    "/l1/l2-validators/l1-events-latest": {
+      get: {
+        tags: ["L1", "l2-validators"],
+        summary: "Get each validator's newest finalized state-changing L1 event",
+        parameters: [
+          {
+            name: "attesters",
+            in: "query",
+            required: true,
+            description: `Up to ${L1_VALIDATOR_LATEST_EVENTS_ATTESTERS_MAX} comma-separated attester addresses. An attester without such an event is left out of the answer.`,
+            schema: { type: "string" },
+          },
+        ],
+        responses: l1ValidatorLatestL1EventsResponse,
+      },
+    },
+  };
+
+export const GET_L1_L2_VALIDATORS_LATEST_L1_EVENTS = asyncHandler(
+  async (req, res) => {
+    const { attesters } = parseRequest(
+      getL1L2ValidatorsLatestL1EventsSchema,
+      req,
+    ).query;
+    const attesterSet = createHash("sha256")
+      .update(attesters.join(","))
+      .digest("hex");
+    const events = await dbWrapper.get(
+      ["l1", "l2-validators", "l1-events-latest", attesterSet],
+      () => db.l1.getLatestStakingEvents(attesters),
+    );
+    res.status(200).json(JSON.parse(events));
+  },
+);
 
 export const openapi_GET_L1_L2_VALIDATOR_TOTALS: OpenAPIObject["paths"] = {
   "/l1/l2-validators/totals": {

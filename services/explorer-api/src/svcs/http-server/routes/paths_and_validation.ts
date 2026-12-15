@@ -1,6 +1,7 @@
 import { Fr } from "@aztec-labs/aztec.js/fields";
 import { verifyInstanceDeploymentPayloadSchema } from "@chicmoz-pkg/contract-verification";
 import {
+  L1_VALIDATOR_LATEST_EVENTS_ATTESTERS_MAX,
   NODE_ENV,
   NodeEnv,
   PUBLIC_CALL_REQUESTS_PAGING,
@@ -112,8 +113,10 @@ export const paths = {
 
   l1l2Validators: "/l1/l2-validators",
   l1l2ValidatorTotals: "/l1/l2-validators/totals",
+  l1l2ValidatorsLatestL1Events: "/l1/l2-validators/l1-events-latest",
   l1l2Validator: "/l1/l2-validators/:attesterAddress",
   l1l2ValidatorHistory: "/l1/l2-validators/:attesterAddress/history",
+  l1l2ValidatorL1Events: "/l1/l2-validators/:attesterAddress/l1-events",
   l1ContractEvents: "/l1/contract-events",
   l1ContractEventsHourlyCounts: "/l1/contract-events/hourly-counts",
   l1FeeJuicePortalDepositsByAddress: `/l1/fee-juice-portal-deposits/:${address}`,
@@ -440,6 +443,33 @@ export const getSearchPublicLogsSchema = z.object({
 export const getL1L2ValidatorSchema = z.object({
   params: z.object({
     attesterAddress: ethAddressSchema,
+  }),
+});
+
+// Lowercased, so the lookup and the cache key see one form of the address.
+const lowercaseEthAddressSchema = ethAddressSchema.transform((address) =>
+  address.toLowerCase(),
+);
+
+export const getL1L2ValidatorL1EventsSchema = z.object({
+  params: z.object({
+    attesterAddress: lowercaseEthAddressSchema,
+  }),
+});
+
+export const getL1L2ValidatorsLatestL1EventsSchema = z.object({
+  query: z.object({
+    /** Comma-separated; returned deduplicated and sorted, so one set has one cache key. */
+    attesters: z
+      .string()
+      .transform((list) => list.split(","))
+      .pipe(
+        z
+          .array(lowercaseEthAddressSchema)
+          .min(1)
+          .max(L1_VALIDATOR_LATEST_EVENTS_ATTESTERS_MAX),
+      )
+      .transform((attesters) => [...new Set(attesters)].sort()),
   }),
 });
 

@@ -568,6 +568,25 @@ describe("generic contract events", () => {
     expect(finalized).toEqual(live);
   });
 
+  // Catches a staking event left unrouted, or a name the pinned ABI does not
+  // have, which getGenericEventNames drops without an error.
+  it("routes every per-attester staking event of the rollup as a generic event", () => {
+    const routed = [...routesModule.buildLiveRoutes(contracts).byKey.values()]
+      .filter(({ contractName, generic }) => contractName === "rollup" && generic)
+      .map(({ eventName }) => eventName);
+    expect(routed).toEqual(
+      expect.arrayContaining([
+        "ValidatorQueued",
+        "Deposit",
+        "FailedDeposit",
+        "WithdrawInitiated",
+        "WithdrawInitiatedByAttester",
+        "WithdrawFinalized",
+        "Slashed",
+      ]),
+    );
+  });
+
   // Catches a second, generic copy of a deposit, or a deposit losing its structured frame.
   it("DepositToAztecPublic has no generic copy: a finalized deposit is published once, as its structured event", async () => {
     node.logs.push(DEPOSIT.logAt(B1));
