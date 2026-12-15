@@ -907,7 +907,6 @@
 }
 
 /* ===== tabs (pill style) ===== */
-/* Scrolls sideways when its tabs outgrow a narrow screen, instead of cutting the last ones off. */
 .tabs-pill {
   display: inline-flex;
   gap: 0;

@@ -75,9 +75,8 @@ export const unlockText = (exitableAt: number, now: number): string => {
 };
 
 /**
- * The exit the pages show: one an L1 read found with status 2 or 3, its
- * recipient set exactly with 3, as the contract derives the status. Any other
- * exit in a response is ignored.
+ * An L1 read's exit, when its status agrees: the contract calls an exit with a
+ * recipient EXITING (3) and one without ZOMBIE (2).
  */
 export const shownExit = ({
   status,

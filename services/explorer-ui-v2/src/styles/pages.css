@@ -1735,9 +1735,11 @@ a.block-tx-row:focus-visible {
   background: var(--green);
 }
 .dist-bar .non,
-.dist-bar .not-staked,
 .dist-bar .left {
   background: var(--ink-4);
+}
+.dist-bar .not-staked {
+  background: var(--ink-3);
 }
 .dist-bar .exiting {
   background: var(--yellow);

@@ -35,6 +35,7 @@ import {
   type ValidatorStatusKey,
   observationText,
   shownExit,
+  statusFreshnessText,
   validatorDisplayState,
   validatorStatusKey,
 } from "~/lib/validator-status";
@@ -162,11 +163,13 @@ export const ValidatorsPage: FC = () => {
   );
 
   const total = totals?.total ?? validators?.length;
-  // The list and /totals refresh apart, and the list stops at its cap, so its
-  // buckets describe the tile only while it holds the population /totals counts.
+  // The list and /totals refresh apart, and the list stops at its cap: its
+  // buckets stand in for /totals' split only while their counts agree, a check
+  // of coverage rather than proof of one snapshot.
   const listCounts =
     validators !== undefined &&
-    (totals === undefined || counts.all === totals.total);
+    (totals === undefined ||
+      (counts.all === totals.total && counts.validating === totals.validating));
   const breakdown = listCounts
     ? [
         `${fmtNum(counts.validating)} validating`,
@@ -178,28 +181,40 @@ export const ValidatorsPage: FC = () => {
       ? `${fmtNum(totals.validating)} validating · ${fmtNum(totals.nonValidating)} not validating`
       : "—";
 
-  // Stake aggregates come from /totals; the list's sums stand in for an
-  // older /totals without them. Undefined: neither source answered.
-  const listStake = (keep: (v: ChicmozL1L2ValidatorState) => boolean) =>
-    validators?.filter(keep).reduce((s, v) => s + stakeOf(v), 0n);
-  const isValidating = (v: ChicmozL1L2ValidatorState) =>
-    validatorStatusKey(v) === "validating";
-  const totalStakeRaw = totals?.totalStake ?? listStake(() => true);
-  const validatingStakeRaw = totals?.validatingStake ?? listStake(isValidating);
-  const maxStakeRaw =
-    totals?.maxStake ??
-    validators?.reduce((m, v) => (stakeOf(v) > m ? stakeOf(v) : m), 0n);
-  // Both operands from the source the stake came from.
-  const avgCount =
-    totals?.validatingStake !== undefined
-      ? totals.validating
-      : counts.validating;
+  const sumStake = (rows: ChicmozL1L2ValidatorState[]) =>
+    rows.reduce((sum, v) => sum + stakeOf(v), 0n);
+  // Every stake figure from one source, so the share and the average pair like
+  // with like: /totals with all its aggregates, else the list's sums (an older
+  // /totals). Undefined: neither answered.
+  const stakes =
+    totals?.totalStake !== undefined &&
+    totals.validatingStake !== undefined &&
+    totals.maxStake !== undefined
+      ? {
+          total: totals.totalStake,
+          validating: totals.validatingStake,
+          max: totals.maxStake,
+          validators: totals.validating,
+        }
+      : validators
+        ? {
+            total: sumStake(validators),
+            validating: sumStake(
+              validators.filter((v) => validatorStatusKey(v) === "validating"),
+            ),
+            max: validators.reduce(
+              (m, v) => (stakeOf(v) > m ? stakeOf(v) : m),
+              0n,
+            ),
+            validators: counts.validating,
+          }
+        : undefined;
+  const totalStakeRaw = stakes?.total;
+  const validatingStakeRaw = stakes?.validating;
+  const maxStakeRaw = stakes?.max;
   const avgStakeRaw =
-    validatingStakeRaw === undefined
-      ? undefined
-      : avgCount
-        ? validatingStakeRaw / BigInt(avgCount)
-        : 0n;
+    stakes &&
+    (stakes.validators ? stakes.validating / BigInt(stakes.validators) : 0n);
   const maxStake = parseBigIntAsDecimal(maxStakeRaw, stakingAssetDecimals);
   const stakeValue = (raw: bigint | undefined) =>
     raw === undefined ? (
@@ -383,9 +398,20 @@ export const ValidatorsPage: FC = () => {
               ) : null;
             const stake = formatStake(v.stake, stakingAssetDecimals, 1);
             const exit = shownExit(v);
-            const inExit = exit
-              ? `${formatStake(exit.amount, stakingAssetDecimals)} in exit`
-              : null;
+            // A state from an L1 read keeps its date.
+            const readAge =
+              status !== "validating" &&
+              v.statusSource === "l1Read" &&
+              v.statusAsOf
+                ? ageStr(v.statusAsOf.observedAt)
+                : "—";
+            const stateLine = [
+              exit
+                ? `${formatStake(exit.amount, stakingAssetDecimals)} in exit`
+                : null,
+              unlock ?? null,
+              readAge === "—" ? null : `read ${readAge}`,
+            ].filter((part) => part !== null);
             return (
               <div key={v.attester} className="trow validator-cols">
                 <span className="rank">{page * PAGE_SIZE + i + 1}</span>
@@ -431,16 +457,15 @@ export const ValidatorsPage: FC = () => {
                 </span>
                 <span className="status-cell">
                   <StatusPill status={status} label={label} />
-                  {status === "exiting" && inExit ? (
-                    <span className="validator-l1-note">
-                      {inExit} · {unlock}
+                  {stateLine.length ? (
+                    <span
+                      className="validator-l1-note"
+                      title={statusFreshnessText(v) ?? undefined}
+                    >
+                      {stateLine.join(" · ")}
                     </span>
-                  ) : status === "exit-pending" && inExit ? (
-                    <span className="validator-l1-note">{inExit}</span>
                   ) : null}
-                  {status !== "validating" &&
-                  status !== "exiting" &&
-                  latest !== undefined ? (
+                  {status !== "validating" && latest !== undefined ? (
                     <LatestL1EventNote event={latest} unit={unit} compact />
                   ) : null}
                 </span>

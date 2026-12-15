@@ -14,13 +14,12 @@ import { type TokenUnit, formatTokenExact } from "~/lib/validator-timeline";
 interface Props {
   exit: ChicmozL1L2ValidatorExit;
   asOf: ChicmozL1L2ValidatorObservation;
-  /** From `validatorDisplayState`, so it follows the page's clock. */
   unlock: string;
   unit: TokenUnit;
   stakingAssetAddress?: string;
 }
 
-/** The open exit as of the last L1 read of the validator, which nothing refreshes until its next staking event. */
+/** The open exit as of the validator's last L1 read, which only its next final state-changing L1 event refreshes. */
 export const ValidatorExitPanel: FC<Props> = ({
   exit,
   asOf,
@@ -88,7 +87,7 @@ export const ValidatorExitPanel: FC<Props> = ({
           {readAge === "—" ? null : <span className="mute"> · {readAge}</span>}
           <span className="mute">
             {" "}
-            · read again at the validator's next final L1 staking event
+            · read again at the validator's next final state-changing L1 event
           </span>
         </DetailField>
       </div>

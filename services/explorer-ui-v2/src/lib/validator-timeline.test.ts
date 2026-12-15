@@ -7,6 +7,7 @@ import { ageStr } from "./utils";
 import {
   buildValidatorTimeline,
   foldQueueRuns,
+  l1EventTitle,
   l1ReadTimelineItem,
 } from "./validator-timeline";
 
@@ -80,9 +81,9 @@ describe("buildValidatorTimeline", () => {
         proposer: WITHDRAWER,
         status: L1L2ValidatorStatus.EXITING,
         firstSeenAt: t(9, 19),
-        latestSeenChangeAt: t(13, 9),
+        latestSeenChangeAt: t(20),
         statusSource: "l1Read",
-        // Read in the block of the WithdrawInitiated it follows.
+        // At the WithdrawInitiated's own time: the read lists above it.
         statusAsOf: { observedAt: t(14), l1BlockNumber: 21_745_990n },
         exit: {
           amount: BigInt(tokens(175_000)),
@@ -180,6 +181,12 @@ describe("buildValidatorTimeline", () => {
         "blue",
       ],
     ]);
+  });
+
+  it("names no recipient a withdrawal does not carry", () => {
+    expect(l1EventTitle(event("WithdrawInitiated", t(14)), String)).toBe(
+      "Withdrawal initiated",
+    );
   });
 
   // A column backfilled after the first roll call must not read as a second first sighting.
