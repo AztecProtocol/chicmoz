@@ -111,7 +111,7 @@ const cases: Array<[string, SafeParser, unknown]> = [
     routes.postContrctClassStandardArtifactSchema,
     {
       params: { contractClassId: HASH, version: "1" },
-      body: { version: "4.2.0-aztecnr-rc.2", name: "token" },
+      body: { version: "6.0.0", name: "token" },
     },
   ],
   [
@@ -119,7 +119,7 @@ const cases: Array<[string, SafeParser, unknown]> = [
     routes.postContrctClassStandardArtifactSchema,
     {
       params: { contractClassId: HASH, version: "1" },
-      body: { version: "4.2.0-aztecnr-rc.2", name: "not-a-standard" },
+      body: { version: "6.0.0", name: "not-a-standard" },
     },
   ],
   [

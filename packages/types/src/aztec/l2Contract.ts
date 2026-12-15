@@ -221,21 +221,14 @@ export const sourceVerificationJobSchema = z.object({
 export type SourceVerificationJob = z.infer<typeof sourceVerificationJobSchema>;
 
 export const CONTRACT_STANDARDS = {
-  "4.1.0-rc.4": [
+  "6.0.0": [
     "token",
     "dripper",
     "escrow",
     "nft",
-    "generic_proxy",
-    "test_logic",
-  ],
-  "4.2.0-aztecnr-rc.2": [
-    "token",
-    "dripper",
-    "escrow",
-    "nft",
-    "generic_proxy",
-    "test_logic",
+    "multitoken",
+    "vault",
+    "vault_deployer",
   ],
 };
 

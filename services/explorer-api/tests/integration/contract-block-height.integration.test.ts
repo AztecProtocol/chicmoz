@@ -1,8 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   getAllProtocolContractInstances,
   initializeProtocolContracts,
 } from "../../src/utils/protocol-contracts.js";
+import { getContractJson } from "../../src/utils/standard-contracts.js";
 import {
   blockHeightOf,
   classPath,
@@ -15,18 +16,6 @@ import {
   type ExplorerApiForTest,
   startExplorerApiForTest,
 } from "./support/explorer-api.js";
-
-const STANDARD_STAND_IN = "escrow_contract-Escrow";
-
-// The bundled standard artifacts do not load with this SDK, so the standard
-// route is handed a compiler output that does.
-vi.mock("../../src/utils/standard-contracts.js", async (importOriginal) => {
-  const { rawArtifact: raw } = await import("./support/contracts.js");
-  return {
-    ...(await importOriginal<object>()),
-    getContractJson: () => raw(STANDARD_STAND_IN),
-  };
-});
 
 describe("contract block heights", () => {
   let api: ExplorerApiForTest;
@@ -78,8 +67,8 @@ describe("contract block heights", () => {
   });
 
   it("answers a standard artifact submission, and its repeat, with the class and its height", async () => {
-    const standard = { name: "dripper", version: "4.2.0-aztecnr-rc.2" };
-    const seeded = await seedClass(rawArtifact(STANDARD_STAND_IN));
+    const standard = { name: "dripper", version: "6.0.0" } as const;
+    const seeded = await seedClass(getContractJson(standard));
     const submit = () =>
       api.request
         .post(`${classPath(seeded)}/standard-artifact`)

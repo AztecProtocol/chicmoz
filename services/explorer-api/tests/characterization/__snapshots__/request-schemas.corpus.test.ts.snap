@@ -366,7 +366,7 @@ exports[`request schemas > standard artifact takes a name of its version 1`] = `
 {
   "body": {
     "name": "token",
-    "version": "4.2.0-aztecnr-rc.2",
+    "version": "6.0.0",
   },
   "params": {
     "contractClassId": "0xabababababababababababababababababababababababababababababababab",

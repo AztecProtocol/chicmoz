@@ -72,7 +72,7 @@ const refusedBySdkSchema = (artifact: NoirCompiledContract) => {
 
 const TOKEN_STANDARD = {
   name: "token",
-  version: "4.2.0-aztecnr-rc.2",
+  version: "6.0.0",
 } as ContractStandard;
 
 describe("contract class artifact uploads", () => {

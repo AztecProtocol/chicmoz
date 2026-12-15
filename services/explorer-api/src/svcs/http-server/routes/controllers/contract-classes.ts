@@ -30,7 +30,6 @@ import {
   contractClassResponseArray,
   dbWrapper,
 } from "./utils/index.js";
-import { NoirCompiledContract } from "@aztec-labs/aztec.js/abi";
 
 
 export const artifactRefusalText = {
@@ -340,29 +339,22 @@ export const verifyArtifact = async ({
   contractClassId,
   version,
   stringifiedArtifactJson,
-  standardData,
 }: {
   contractClassId: string;
   version: number;
-  stringifiedArtifactJson: string | NoirCompiledContract;
-  standardData?: ContractStandard;
+  stringifiedArtifactJson: string;
 }) => {
   const registeredClass = await readClassWithArtifact(contractClassId, version);
   if (registeredClass.artifactJson) {
     return { alreadyExists: true, contractClass: registeredClass };
   }
 
-  const artifactJsonString =
-    typeof stringifiedArtifactJson === "string"
-      ? stringifiedArtifactJson
-      : JSON.stringify(stringifiedArtifactJson);
-
-  if (!artifactJsonString) {
+  if (!stringifiedArtifactJson) {
     throw new Error("Missing artifact json");
   }
 
   const verification = await verifyArtifactPayload(
-    { stringifiedArtifactJson: artifactJsonString },
+    { stringifiedArtifactJson },
     registeredClass,
   );
 
@@ -373,7 +365,6 @@ export const verifyArtifact = async ({
   const { written, contractClass } = await storeArtifactIfAbsent(
     registeredClass,
     verification,
-    standardData,
   );
   return { alreadyExists: !written, contractClass };
 };

@@ -28,7 +28,7 @@ Read them from the `resolutions` block in the root `package.json` (all
 
 ### Additional non-Aztec dependency
 
-`@defi-wonderland/aztec-standards@4.0.0-devnet.2-patch.1` is used by `services/event-cannon` and `services/explorer-api`. This is a standards library pinned to a devnet-era patch version — treat it as stable unless there is a specific reason to upgrade.
+`@aztec-foundation/aztec-standards` gives `services/explorer-api` the standard artifacts it attaches; pin the version built for the installed `@aztec-labs/*` (`config.aztecVersion` in its `package.json`): the SDK did not load the artifacts built for 4.x. `services/event-cannon` still imports `@defi-wonderland/aztec-standards` 4.x under aliases.
 
 ---
 

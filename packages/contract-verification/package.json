@@ -22,9 +22,8 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@aztec-foundation/aztec-standards": "6.0.0",
     "@aztec-labs/noir-contracts.js": "6.0.0",
-    "@defi-wonderland/aztec-standards-v410": "npm:@defi-wonderland/aztec-standards@4.1.0-rc.4",
-    "@defi-wonderland/aztec-standards-v420": "npm:@defi-wonderland/aztec-standards@4.2.0-aztecnr-rc.2",
     "@typescript-eslint/eslint-plugin": "6.11.0",
     "@typescript-eslint/parser": "6.11.0",
     "eslint": "8.53.0",
