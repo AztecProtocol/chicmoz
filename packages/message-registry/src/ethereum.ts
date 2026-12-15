@@ -33,7 +33,7 @@ export type NewL1Event = {
 /**
  * The full active set of one rollup, read at one finalized L1 block: a
  * validator of that rollup the set omits has left it. Per-validator updates
- * need their own message type.
+ * travel as `L1ValidatorUpdateEvent`.
  */
 export type L1L2ValidatorEvent = {
   validators: (Omit<ChicmozL1L2Validator, "stake"> & { stake: string })[];
@@ -47,6 +47,41 @@ export type L1L2ValidatorEvent = {
    * `latestSeenChangeAt` equals it.
    */
   observedAt?: number;
+  /**
+   * The finalized L1 block the set was read at, in decimal. Absent from
+   * producers before it.
+   */
+  l1BlockNumber?: string;
+};
+
+/**
+ * One attester's view on one rollup, read at a finalized L1 block after a
+ * finalized staking event named the attester. Keyed by the lowercase
+ * attester. A consumer orders two views of one attester and rollup by
+ * `l1BlockNumber`, then `observedAt`: delivery order says nothing.
+ */
+export type L1ValidatorUpdateEvent = {
+  rollupAddress: EthAddress;
+  attester: EthAddress;
+  /** The producer's time, in ms, when it read `l1BlockNumber` as finalized. */
+  observedAt: number;
+  /** The finalized L1 block the view was read at, in decimal. */
+  l1BlockNumber: string;
+  /** The rollup's status: 0 NONE, 1 VALIDATING, 2 ZOMBIE, 3 EXITING. */
+  status: 0 | 1 | 2 | 3;
+  /** Base units, in decimal. */
+  effectiveBalance: string;
+  withdrawer: EthAddress;
+  /** Present iff `status` is 2 or 3. */
+  exit: {
+    /** Base units, in decimal. */
+    amount: string;
+    /** Unix ms. */
+    exitableAt: number;
+    recipientOrWithdrawer: EthAddress;
+    /** True iff `status` is 3. */
+    isRecipient: boolean;
+  } | null;
 };
 
 export type StakingAssetInfoEvent = {
@@ -90,6 +125,7 @@ export type L1_MESSAGES = {
   CONNECTED_TO_L1_EVENT: ConnectedToL1Event;
   NEW_L1_EVENT: NewL1Event;
   L1_L2_VALIDATOR_EVENT: L1L2ValidatorEvent;
+  L1_VALIDATOR_UPDATE_EVENT: L1ValidatorUpdateEvent;
   L1_L2_BLOCK_PROPOSED_EVENT: ChicmozL1L2BlockProposedMessage;
   L1_L2_PROOF_VERIFIED_EVENT: ChicmozL1L2ProofVerifiedMessage;
   L1_GENERIC_CONTRACT_EVENT: ChicmozL1GenericContractEvent;

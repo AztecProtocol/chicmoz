@@ -13,28 +13,24 @@ import { SERVICE_NAME } from "../../constants.js";
 import { L2_NETWORK_ID } from "../../environment.js";
 import { logger } from "../../logger.js";
 import { l1 } from "../../svcs/database/controllers/index.js";
-
-/**
- * A snapshot dated further ahead of this clock is refused: the exits it infers
- * and the changes it lists would carry its time, and outrank every snapshot
- * dated before it.
- */
-const MAX_FRAME_LEAD_MS = 60 * 60 * 1000;
-
-// Milliseconds a Date can hold: the history route makes one of each.
-const timeSchema = z.number().int().min(0).max(8.64e15);
+import {
+  MAX_FRAME_LEAD_MS,
+  l1HeightSchema,
+  timeSchema,
+  uint256StringSchema,
+} from "./l1-validator-bounds.js";
 
 const frameSchema = z.object({
   validators: z.array(
     chicmozL1L2ValidatorSchema.extend({
-      // Below 10^77, the stake column's numeric(77, 0).
-      stake: z.string().regex(/^\d{1,77}$/),
+      stake: uint256StringSchema,
       firstSeenAt: timeSchema,
       latestSeenChangeAt: timeSchema,
     }),
   ),
   rollupAddress: ethAddressSchema.optional(),
   observedAt: timeSchema.optional(),
+  l1BlockNumber: l1HeightSchema.optional(),
 });
 
 type Frame = z.infer<typeof frameSchema>;
@@ -112,6 +108,13 @@ const onL1L2Validator = async (event: unknown, heartbeat: Heartbeat) => {
     return;
   }
   await l1.updateValidatorsState(snapshot, heartbeat);
+  // Only once the snapshot is fully applied: a read is shown over the roll
+  // call's state only when it is at least as new as this marker.
+  await l1.recordRollCall({
+    rollupAddress: snapshot.rollupAddress,
+    observedAt: snapshot.observedAt,
+    l1BlockNumber: frame.data.l1BlockNumber ?? null,
+  });
 };
 
 export const l1L2ValidatorHandler: EventHandler = {

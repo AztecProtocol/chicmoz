@@ -234,6 +234,16 @@ export const openapi_GET_L1_L2_VALIDATOR_TOTALS: OpenAPIObject["paths"] = {
                       description: "uint256",
                     },
                   },
+                  rollCall: {
+                    type: "object",
+                    description:
+                      "The newest roll call of the rollup's active set: when the listener read it (Unix ms) and, when that roll call carried it, the finalized L1 block it read.",
+                    properties: {
+                      observedAt: { type: "integer" },
+                      l1BlockNumber: { type: "string" },
+                    },
+                    required: ["observedAt"],
+                  },
                 },
                 required: [
                   "total",

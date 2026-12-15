@@ -219,6 +219,27 @@ const CASES: ReplayCase[] = [
     finality: "stored",
   },
   {
+    // Constructed: no read is recorded. An exit pending its recipient.
+    consumer: "l1 validator update",
+    handler: handlerOf("on-l1-validator-update.js", "l1ValidatorUpdateHandler"),
+    message: () => ({
+      rollupAddress: CHAIN_INFO().chainInfo.l1ContractAddresses.rollupAddress,
+      attester: `0x${"aB".repeat(20)}`,
+      observedAt: Date.UTC(2026, 0, 1),
+      l1BlockNumber: "11969500",
+      status: 2,
+      effectiveBalance: "0",
+      withdrawer: `0x${"57".repeat(20)}`,
+      exit: {
+        amount: "190000000000000000000000",
+        exitableAt: Date.UTC(2026, 0, 5),
+        recipientOrWithdrawer: `0x${"57".repeat(20)}`,
+        isRecipient: false,
+      },
+    }),
+    tables: (s) => [{ table: s.l1L2ValidatorL1ReadTable }],
+  },
+  {
     consumer: "l1 fee juice portal deposit",
     handler: handlerOf(
       "on-l1-fee-juice-portal-deposit.js",

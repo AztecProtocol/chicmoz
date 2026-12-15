@@ -4,6 +4,9 @@ exports[`recorded chain data read back through Postgres and Redis > cache reader
 {
   "maxStake": "200000000000000000000000",
   "nonValidating": 0,
+  "rollCall": {
+    "observedAt": 1767312000000,
+  },
   "stakeByStatus": {
     "VALIDATING": "200000000000000000000000",
   },
