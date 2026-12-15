@@ -91,6 +91,44 @@ const refusedBySdkSchema = (artifact: NoirCompiledContract) => {
   return json;
 };
 
+const NUL = "\u0000";
+const LONE_SURROGATE = "\ud800";
+
+type AbiEntry = { kind: string; path?: string };
+
+// Renames the contract, or one of its functions, and the `outputs` ABI paths
+// that name it, and nothing else; the class id covers both. JSON.stringify
+// escapes the inserted character, so the request string holds neither.
+const renamed = (
+  file: string,
+  inserted: string,
+  functionName?: string,
+): NoirCompiledContract => {
+  const artifact = rawArtifact(file);
+  const from = functionName ?? artifact.name;
+  const to = `${from.slice(0, 3)}${inserted}${from.slice(3)}`;
+  const entries = (artifact.outputs.structs.functions ?? []) as AbiEntry[];
+  const rename = (path: string) =>
+    functionName === undefined
+      ? path.replace(`${from}::`, `${to}::`)
+      : path.replace(`::${from}_abi`, `::${to}_abi`);
+  for (const entry of entries) {
+    if (entry.path !== undefined) {
+      entry.path = rename(entry.path);
+    }
+  }
+  if (functionName === undefined) {
+    artifact.name = to;
+  } else {
+    const fn = artifact.functions.find(({ name }) => name === functionName);
+    if (!fn) {
+      throw new Error(`no function ${functionName} in ${file}`);
+    }
+    fn.name = to;
+  }
+  return artifact;
+};
+
 const TOKEN_STANDARD = {
   name: "token",
   version: "6.0.0",
@@ -243,6 +281,107 @@ describe("contract class artifact uploads", () => {
       });
       expect((await readClassRow(seeded)).artifactJson).toBeNull();
       expect(await readDeploymentArguments(address)).toBeUndefined();
+    });
+  });
+
+  describe("an artifact whose contract or function name holds U+0000 or a lone surrogate", () => {
+    // Each answered 500 from the write, except a contract name with a lone
+    // surrogate: 201, stored with U+FFFD in its place.
+    it.each<[string, string, string, string, string | undefined]>([
+      [
+        "U+0000",
+        "contract name",
+        NUL,
+        "auth_registry_contract-AuthRegistry",
+        undefined,
+      ],
+      [
+        "U+0000",
+        "function name",
+        NUL,
+        "price_feed_contract-PriceFeed",
+        "get_price",
+      ],
+      [
+        "a lone surrogate",
+        "contract name",
+        LONE_SURROGATE,
+        "nft_contract-NFT",
+        undefined,
+      ],
+      [
+        "a lone surrogate",
+        "function name",
+        LONE_SURROGATE,
+        "token_bridge_contract-TokenBridge",
+        "claim_public",
+      ],
+    ])(
+      "the class artifact route refuses %s in its %s",
+      async (_what, _place, inserted, file, functionName) => {
+        const artifact = renamed(file, inserted, functionName);
+        const seeded = await seedClass(artifact);
+
+        const res = await api.request
+          .post(classPath(seeded))
+          .send({ stringifiedArtifactJson: JSON.stringify(artifact) });
+
+        expect({ status: res.status, text: res.text }).toEqual({
+          status: 400,
+          text: ARTIFACT_REFUSED_MESSAGE,
+        });
+        expect((await readClassRow(seeded)).artifactJson).toBeNull();
+      },
+    );
+
+    // U+0000 answered 500 from the write; a lone surrogate answered 200, stored
+    // with U+FFFD in its place.
+    it.each([
+      ["U+0000", NUL],
+      ["a lone surrogate", LONE_SURROGATE],
+    ])(
+      "the deployment verification route refuses %s in its contract name",
+      async (_what, inserted) => {
+        const artifact = renamed(
+          "multi_call_entrypoint_contract-MultiCallEntrypoint",
+          inserted,
+        );
+        const seeded = await seedClass(artifact);
+        const { address, deploymentArguments } = await seedInstance(artifact);
+
+        const res = await verifyDeployment(address, {
+          ...deploymentArguments,
+          stringifiedArtifactJson: JSON.stringify(artifact),
+        });
+
+        expect({ status: res.status, text: res.text }).toEqual({
+          status: 400,
+          text: ARTIFACT_REFUSED_MESSAGE,
+        });
+        expect((await readClassRow(seeded)).artifactJson).toBeNull();
+        expect(await readDeploymentArguments(address)).toBeUndefined();
+      },
+    );
+
+    // The file map is not stored as a name: the re-serialized JSON keeps the
+    // escape as six ASCII characters.
+    it("the class artifact route stores an artifact holding U+0000 only in its file map", async () => {
+      const artifact = rawArtifact("private_voting_contract-PrivateVoting");
+      const seeded = await seedClass(artifact);
+      const [file] = Object.values(artifact.file_map);
+      if (!file) {
+        throw new Error("the fixture has no file map");
+      }
+      file.source = `${file.source}${NUL}`;
+
+      const res = await api.request
+        .post(classPath(seeded))
+        .send({ stringifiedArtifactJson: JSON.stringify(artifact) });
+
+      expect(res.status).toBe(201);
+      expect((await readClassRow(seeded)).artifactJson).toBe(
+        JSON.stringify(artifact),
+      );
     });
   });
 
