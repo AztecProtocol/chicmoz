@@ -1,5 +1,9 @@
 import { RollupAbi } from "@aztec-foundation/l1-artifacts";
-import { chicmozL1L2ValidatorSchema } from "@chicmoz-pkg/types";
+import { generateL1TopicName } from "@chicmoz-pkg/message-registry";
+import {
+  chicmozL1L2ValidatorSchema,
+  getL1NetworkId,
+} from "@chicmoz-pkg/types";
 import {
   type Address,
   type Hex,
@@ -31,17 +35,35 @@ const seam = vi.hoisted(() => {
   vi.stubEnv("ATTESTER_BATCH_SIZE", "3");
   vi.stubEnv("ATTESTER_BATCH_DELAY_MS", "0");
   vi.stubEnv("ATTESTER_INITIAL_BACKOFF_MS", "1");
-  return { nodeUrl, published: [] as unknown[] };
+  return {
+    nodeUrl,
+    published: [] as unknown[],
+    sent: [] as { topic: string; key?: string; payload: unknown }[],
+  };
 });
 
-vi.mock("@chicmoz-pkg/message-bus", () => ({
-  publishMessage: (_topic: string, payload: { validators: unknown[] }) => {
+vi.mock("@chicmoz-pkg/message-bus", () => {
+  const record = (
+    topic: string,
+    key: string | undefined,
+    payload: { validators: unknown[] },
+  ) => {
     seam.published.push(payload.validators);
+    seam.sent.push({ topic, key, payload });
     return Promise.resolve();
-  },
-  generateSvc: () => ({}),
-  startSubscribe: () => Promise.resolve(),
-}));
+  };
+  return {
+    publishMessage: (topic: string, payload: { validators: unknown[] }) =>
+      record(topic, undefined, payload),
+    publishKeyedMessage: (
+      topic: string,
+      key: string,
+      payload: { validators: unknown[] },
+    ) => record(topic, key, payload),
+    generateSvc: () => ({}),
+    startSubscribe: () => Promise.resolve(),
+  };
+});
 // The stored L1 contract addresses are the testnet's, whose rollup is ROLLUP.
 vi.mock("@chicmoz-pkg/postgres-helper", async () => {
   const harness = await import("@chicmoz/test-harness");
@@ -75,6 +97,8 @@ vi.mock("../src/logger.js", () => ({
 const ROLLUP = getAddress("0x1f435a7f2da358caf887a470faeee7d5d5f4efba");
 const MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11";
 const HEIGHT = 12_000_000n;
+/** The fake clock when each sweep starts. */
+const SWEEP_AT = Date.UTC(2026, 0, 1);
 const N = 7;
 const BATCH = 3;
 
@@ -213,6 +237,8 @@ const expectedValidators = (rollupAddress: string = ROLLUP) =>
         withdrawer: config.withdrawer,
         proposer: config.withdrawer,
         status,
+        firstSeenAt: SWEEP_AT,
+        latestSeenChangeAt: SWEEP_AT,
       }),
       stake: effectiveBalance.toString(),
     };
@@ -220,13 +246,14 @@ const expectedValidators = (rollupAddress: string = ROLLUP) =>
 
 beforeEach(() => {
   vi.stubGlobal("fetch", fetchEither);
-  vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 0, 1) });
+  vi.useFakeTimers({ toFake: ["Date"], now: SWEEP_AT });
   rollupRead = honestRollup;
   multicall3Code = "0x6080";
   multicalls.splice(0);
   node.calls.splice(0);
   backup.calls.splice(0);
   seam.published.splice(0);
+  seam.sent.splice(0);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -262,6 +289,40 @@ describe("attester snapshot", () => {
     expect(new Set(multicalls.flat().map(({ block }) => block))).toStrictEqual(
       new Set([toHex(HEIGHT)]),
     );
+  });
+
+  // Catches validators of one snapshot stamped at different times, which the
+  // API would read as changes of different ages and date exits by the
+  // latest, or a snapshot published without the network's key, which can
+  // reach the API out of order.
+  it("stamps every validator with the sweep's one time though the clock moves between batches, and publishes it under the network's key", async () => {
+    const snapshot = await load();
+    rollupRead = (data) => {
+      const { functionName, args } = decodeFunctionData({
+        abi: RollupAbi,
+        data,
+      });
+      if (functionName === "getAttesterAtIndex" && args[0] === BigInt(BATCH)) {
+        vi.setSystemTime(SWEEP_AT + 60_000);
+      }
+      return honestRollup(data);
+    };
+    await snapshot();
+    expect(seam.sent).toStrictEqual([
+      {
+        topic: generateL1TopicName(
+          "TESTNET",
+          getL1NetworkId("TESTNET"),
+          "L1_L2_VALIDATOR_EVENT",
+        ),
+        key: "TESTNET",
+        payload: {
+          rollupAddress: ROLLUP,
+          observedAt: SWEEP_AT,
+          validators: expectedValidators(),
+        },
+      },
+    ]);
   });
 
   // Catches a failed read inside a multicall left out of the snapshot, which

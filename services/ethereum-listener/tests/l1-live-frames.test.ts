@@ -73,6 +73,7 @@ const loadService = (attempt: Attempt) => {
       attempt.published.push({ topic, payload: structuredClone(payload) });
       return Promise.resolve();
     },
+    publishKeyedMessage: () => Promise.resolve(),
     generateSvc: () => ({}),
     startSubscribe: () => Promise.resolve(),
   }));

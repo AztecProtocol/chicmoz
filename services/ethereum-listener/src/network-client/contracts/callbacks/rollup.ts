@@ -2,14 +2,11 @@ import {
   chicmozL1FeeJuicePortalDepositSchema,
   chicmozL1L2BlockProposedSchema,
   chicmozL1L2ProofVerifiedSchema,
-  chicmozL1L2ValidatorSchema,
 } from "@chicmoz-pkg/types";
-import { z } from "zod";
 import { emit } from "../../../events/index.js";
 import { logger } from "../../../logger.js";
 import { describeError, summarizeError } from "../../../utils/describe-error.js";
 import { getBlockTimestamp, getPublicHttpClient } from "../../client/index.js";
-import { getL1Contracts } from "../index.js";
 import { RollupContract, FeeJuicePortalContract } from "../utils.js";
 import { asyncForEach } from "./index.js";
 
@@ -54,38 +51,6 @@ type L2ProofVerifiedEventParameters = {
   onLogs: (logs: L2ProofVerifiedGetEventsResult) => Promise<void>;
 };
 
-type DepositGetEventsResult = Awaited<
-  ReturnType<RollupContract["getEvents"]["Deposit"]>
->;
-
-type DepositEventParameters = {
-  onLogs: (logs: DepositGetEventsResult) => Promise<void>;
-};
-
-type WithdrawInitiatedGetEventsResult = Awaited<
-  ReturnType<RollupContract["getEvents"]["WithdrawInitiated"]>
->;
-
-type WithdrawInitiatedEventParameters = {
-  onLogs: (logs: WithdrawInitiatedGetEventsResult) => Promise<void>;
-};
-
-type WithdrawFinalisedGetEventsResult = Awaited<
-  ReturnType<RollupContract["getEvents"]["WithdrawFinalized"]>
->;
-
-type WithdrawFinalisedEventParameters = {
-  onLogs: (logs: WithdrawFinalisedGetEventsResult) => Promise<void>;
-};
-
-type SlashedGetEventsResult = Awaited<
-  ReturnType<RollupContract["getEvents"]["Slashed"]>
->;
-
-type SlashedEventParameters = {
-  onLogs: (logs: SlashedGetEventsResult) => Promise<void>;
-};
-
 type DepositToAztecPublicGetEventsResult = Awaited<
   ReturnType<FeeJuicePortalContract["getEvents"]["DepositToAztecPublic"]>
 >;
@@ -98,10 +63,6 @@ type OnLogsWrapper<
   T extends
     | L2BlockProposedEventParameters
     | L2ProofVerifiedEventParameters
-    | DepositEventParameters
-    | WithdrawInitiatedEventParameters
-    | WithdrawFinalisedEventParameters
-    | SlashedEventParameters
     | DepositToAztecPublicEventParameters,
 > = (args: OnLogsCallbackWrapperArgs) => T["onLogs"];
 
@@ -193,152 +154,6 @@ const l2BlockVerifiedOnLogs: OnLogsWrapper<L2ProofVerifiedEventParameters> =
     }
   };
 
-const depositOnLogs: OnLogsWrapper<DepositEventParameters> =
-  (wrapperArgs) => async (logs) => {
-    let failureCount = 0;
-    await asyncForEach(logs, async (log) => {
-      try {
-        if (log.args.attester === undefined) {
-          throw new Error("attester is undefined");
-        }
-        await getValidatorStateAndEmitUpdates({
-          attester: log.args.attester,
-          blockNumber: log.blockNumber,
-        });
-        wrapperArgs.updateHeight(log.blockNumber);
-      } catch (e) {
-        failureCount++;
-        logger.error(
-          `🏛 Rollup deposit failed for block ${log.blockNumber}: ${summarizeError(e)}`,
-        );
-      }
-    });
-    await wrapperArgs.storeHeight();
-    if (failureCount > 0) {
-      logger.warn(
-        `🏛 Rollup deposit batch completed with ${failureCount}/${logs.length} failures`,
-      );
-    }
-  };
-
-const withdrawInitiatedOnLogs: OnLogsWrapper<
-  WithdrawInitiatedEventParameters
-> = (wrapperArgs) => async (logs) => {
-  let failureCount = 0;
-  await asyncForEach(logs, async (log) => {
-    try {
-      if (log.args.attester === undefined) {
-        throw new Error("attester is undefined");
-      }
-      await getValidatorStateAndEmitUpdates({
-        attester: log.args.attester,
-        blockNumber: log.blockNumber,
-      });
-      wrapperArgs.updateHeight(log.blockNumber);
-    } catch (e) {
-      failureCount++;
-      logger.error(
-        `🖨 Rollup withdrawInitiated failed for block ${log.blockNumber}: ${summarizeError(e)}`,
-      );
-    }
-  });
-  await wrapperArgs.storeHeight();
-  if (failureCount > 0) {
-    logger.warn(
-      `🖨 Rollup withdrawInitiated batch completed with ${failureCount}/${logs.length} failures`,
-    );
-  }
-};
-
-const withdrawFinalisedOnLogs: OnLogsWrapper<
-  WithdrawFinalisedEventParameters
-> = (wrapperArgs) => async (logs) => {
-  let failureCount = 0;
-  await asyncForEach(logs, async (log) => {
-    try {
-      if (log.args.attester === undefined) {
-        throw new Error("attester is undefined");
-      }
-      await getValidatorStateAndEmitUpdates({
-        attester: log.args.attester,
-        blockNumber: log.blockNumber,
-      });
-      wrapperArgs.updateHeight(log.blockNumber);
-    } catch (e) {
-      failureCount++;
-      logger.error(
-        `💃 Rollup withdrawFinalised failed for block ${log.blockNumber}: ${summarizeError(e)}`,
-      );
-    }
-  });
-  await wrapperArgs.storeHeight();
-  if (failureCount > 0) {
-    logger.warn(
-      `💃 Rollup withdrawFinalised batch completed with ${failureCount}/${logs.length} failures`,
-    );
-  }
-};
-
-const slashedOnLogs: OnLogsWrapper<SlashedEventParameters> =
-  (wrapperArgs) => async (logs) => {
-    let failureCount = 0;
-    await asyncForEach(logs, async (log) => {
-      try {
-        if (log.args.attester === undefined) {
-          throw new Error("attester is undefined");
-        }
-        await getValidatorStateAndEmitUpdates({
-          attester: log.args.attester,
-          blockNumber: log.blockNumber,
-        });
-        wrapperArgs.updateHeight(log.blockNumber);
-      } catch (e) {
-        failureCount++;
-        logger.error(
-          `⚔ Rollup slashed failed for block ${log.blockNumber}: ${summarizeError(e)}`,
-        );
-      }
-    });
-    await wrapperArgs.storeHeight();
-    if (failureCount > 0) {
-      logger.warn(
-        `⚔ Rollup slashed batch completed with ${failureCount}/${logs.length} failures`,
-      );
-    }
-  };
-
-const getValidatorStateAndEmitUpdates = async ({
-  attester,
-  blockNumber,
-}: {
-  attester: `0x${string}`;
-  blockNumber: bigint;
-}) => {
-  // NOTE: Below code requires an ETH full node to be able to query state at a certain block.
-
-  logger.info(`=🤖=🤖= Getting validator state for ${attester}`);
-  const { rollup } = await getL1Contracts();
-  const attesterInfo = await getPublicHttpClient().readContract({
-    address: rollup.address,
-    abi: rollup.abi,
-    functionName: "getAttesterView",
-    blockNumber,
-    args: [attester],
-  });
-  logger.info(`=🤖=🤖= attester info: ${JSON.stringify(attesterInfo, null, 2)}
-  `);
-  await emit.l1Validator(
-    // NOTE: once we can query state at a certain block, we should refactor to send single validator updates
-    z.array(chicmozL1L2ValidatorSchema).parse([
-      {
-        ...attesterInfo,
-        rollupAddress: rollup.address,
-        attester,
-      },
-    ]),
-  );
-};
-
 const depositToAztecPublicOnLogs: OnLogsWrapper<DepositToAztecPublicEventParameters> =
   (wrapperArgs) => async (logs) => {
     let failureCount = 0;
@@ -407,26 +222,6 @@ export const l2ProofVerifiedEventCallbacks = (
 ) => ({
   onError: onError("🎩 L2ProofVerified error"),
   onLogs: l2BlockVerifiedOnLogs(args),
-});
-export const depositEventCallbacks = (args: OnLogsCallbackWrapperArgs) => ({
-  onError: onError("🏛 Deposit error"),
-  onLogs: depositOnLogs(args),
-});
-export const withdrawInitiatedEventCallbacks = (
-  args: OnLogsCallbackWrapperArgs,
-) => ({
-  onError: onError("🖨 WithdrawInitiated error"),
-  onLogs: withdrawInitiatedOnLogs(args),
-});
-export const withdrawFinalisedEventCallbacks = (
-  args: OnLogsCallbackWrapperArgs,
-) => ({
-  onError: onError("💃 WithdrawFinalised error"),
-  onLogs: withdrawFinalisedOnLogs(args),
-});
-export const slashedEventCallbacks = (args: OnLogsCallbackWrapperArgs) => ({
-  onError: onError("⚔ Slashed error"),
-  onLogs: slashedOnLogs(args),
 });
 
 export const depositToAztecPublicEventCallbacks = (

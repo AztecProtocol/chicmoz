@@ -64,6 +64,7 @@ vi.mock("@chicmoz-pkg/message-bus", async (importOriginal) => ({
     seam.publishedTypes.push(topic.split("__")[1]);
     return Promise.resolve();
   },
+  publishKeyedMessage: () => Promise.resolve(),
   generateSvc: () => ({}),
   startSubscribe: () => Promise.resolve(),
 }));

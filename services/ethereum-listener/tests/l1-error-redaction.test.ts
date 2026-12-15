@@ -44,6 +44,7 @@ vi.mock("exponential-backoff", async (importOriginal) => {
 });
 vi.mock("@chicmoz-pkg/message-bus", () => ({
   publishMessage: () => Promise.resolve(),
+  publishKeyedMessage: () => Promise.resolve(),
   generateSvc: () => ({}),
   startSubscribe: () => Promise.resolve(),
 }));
