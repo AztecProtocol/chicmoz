@@ -56,6 +56,8 @@ const seam = vi.hoisted(() => {
     rows: new Map<string, unknown>(),
     /** Every keyed message the bus accepted. */
     keyed: [] as { topic: string; key: string; payload: unknown }[],
+    /** Keys whose keyed publish rejects. */
+    failKeys: new Set<string>(),
   };
 });
 
@@ -73,6 +75,9 @@ vi.mock("@chicmoz-pkg/message-bus", async (importOriginal) => ({
     return Promise.resolve();
   },
   publishKeyedMessage: (topic: string, key: string, payload: unknown) => {
+    if (seam.failKeys.has(key)) {
+      return Promise.reject(new Error("publish rejected"));
+    }
     seam.keyed.push({ topic, key, payload });
     return Promise.resolve();
   },
@@ -432,6 +437,7 @@ beforeEach(() => {
   seam.publishedTypes.splice(0);
   seam.keyed.splice(0);
   seam.failPublish.clear();
+  seam.failKeys.clear();
   seam.failRowReads.clear();
   failingViews.clear();
   viewReads.splice(0);
@@ -874,35 +880,46 @@ describe("validator reads after finalized staking events", () => {
     expect([viewReads, updates()]).toEqual([[], []]);
   });
 
-  // Catches a height stored past a failed read, which loses the update for
-  // good, and a retry that reads only the attesters the generic dedupe lets
-  // through.
-  it("a read that fails after the generic publish keeps the stream's height; the next pass reads every attester of the batch again", async () => {
+  // Catches a height stored past a failed read or update publish, which loses
+  // the update for good, and a retry that reads only the attesters the generic
+  // dedupe lets through.
+  it("a read or an update publish that fails after the generic publish keeps the stream's height; the next pass reads every attester of the batch again", async () => {
     node.logs.push(
       stakingLog("Slashed", A, B1),
       stakingLog("Slashed", B, B2),
       stakingLog("Deposit", C, B3),
     );
     failingViews.add(attesterOf(A).toLowerCase());
+    seam.failKeys.add(attesterOf(C).toLowerCase());
     await expect(poll()).rejects.toThrow("finalized event polls failed");
     expect(seam.published).toEqual(expect.arrayContaining([B1, B2, B3]));
-    expect([heightOf("Slashed"), heightOf("Deposit")]).toEqual([H0, CHUNK_END]);
-    expect(updates()).toEqual([update(C)]);
+    expect([heightOf("Slashed"), heightOf("Deposit")]).toEqual([H0, H0]);
+    expect(updates()).toEqual([]);
 
     failingViews.clear();
+    seam.failKeys.clear();
     seam.published.splice(0);
-    seam.keyed.splice(0);
     viewReads.splice(0);
     await poll();
     expect(seam.published).toEqual([]);
-    expect(viewReads).toEqual([
-      {
-        attesters: [attesterOf(A), attesterOf(B)].map((a) => a.toLowerCase()),
-        block: toHex(TIP),
-      },
+    const lower = (...seeds: number[]) =>
+      seeds.map((seed) => attesterOf(seed).toLowerCase());
+    // The two streams' reads queue in whichever order their batches finish.
+    expect(viewReads).toHaveLength(2);
+    expect(viewReads).toEqual(
+      expect.arrayContaining([
+        { attesters: lower(A, B), block: toHex(TIP) },
+        { attesters: lower(C), block: toHex(TIP) },
+      ]),
+    );
+    expect(updates()).toHaveLength(3);
+    expect(updates()).toEqual(
+      expect.arrayContaining([update(A), update(B), update(C)]),
+    );
+    expect([heightOf("Slashed"), heightOf("Deposit")]).toEqual([
+      CHUNK_END,
+      CHUNK_END,
     ]);
-    expect(updates()).toEqual([update(A), update(B)]);
-    expect(heightOf("Slashed")).toBe(CHUNK_END);
   });
 
   // Catches a failed read that fails every read queued behind it: the pass's

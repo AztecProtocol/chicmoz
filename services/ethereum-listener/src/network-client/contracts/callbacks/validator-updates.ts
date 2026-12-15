@@ -55,7 +55,6 @@ export const publishValidatorUpdates = async (
   if (!isFinalized || finalizedHead === undefined) {
     return;
   }
-  // Lowercase to the address viem checksums.
   const attesters = new Map<string, Address>();
   for (const log of logs) {
     if (log.removed) {

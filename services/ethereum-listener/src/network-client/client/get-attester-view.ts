@@ -222,7 +222,6 @@ const viewsOf = (
     }),
   );
 
-/** A failed read fails the batch. */
 const readBatch = async (
   rollupAddress: Address,
   indexes: bigint[],
@@ -255,8 +254,8 @@ let viewReads: Promise<unknown> = Promise.resolve();
 
 /**
  * Each attester's view on the rollup at `blockNumber`, in order, one
- * Multicall3 read per ATTESTER_BATCH_SIZE attesters, with no retry: the
- * caller's next pass is the retry. Shares no state with the snapshot.
+ * Multicall3 read per ATTESTER_BATCH_SIZE attesters. A read that still fails
+ * after `onEitherClient`'s fallback rejects: the caller's next pass retries.
  */
 export const readAttesterViews = (
   rollupAddress: Address,
