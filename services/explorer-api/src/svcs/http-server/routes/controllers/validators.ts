@@ -128,7 +128,7 @@ export const openapi_GET_L1_L2_VALIDATOR_HISTORY: OpenAPIObject["paths"] = {
 export const GET_L1_L2_VALIDATOR_HISTORY = asyncHandler(async (req, res) => {
   const { attesterAddress } = parseRequest(getL1L2ValidatorSchema, req).params;
   const history = await dbWrapper.get(
-    ["l1", "l2-validators", attesterAddress, "history"],
+    ["l1", "l2-validators", attesterAddress.toLowerCase(), "history"],
     () => db.l1.getL1L2ValidatorHistory(attesterAddress),
   );
   res.status(200).json(JSON.parse(history));

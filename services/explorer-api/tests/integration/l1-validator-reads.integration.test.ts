@@ -355,10 +355,19 @@ describe("validator state from L1 reads and roll calls", () => {
           rollCall(current, T, 100, [[b]]),
         ],
         reads: [read(current, a, T + 1000, 101, VALIDATING)],
-        check: async () =>
+        check: async () => {
           expect(await shown(a, current)).toEqual(
             fromRead(VALIDATING, T + 1000, 101),
-          ),
+          );
+          // Served lowercase, from the read: its history, stored in the
+          // roll call's case, must still be found.
+          const served = await controllers.l1.getL1L2Validator(a, current);
+          expect(served?.attester).toBe(a.toLowerCase());
+          const history = await controllers.l1.getL1L2ValidatorHistory(
+            served!.attester,
+          );
+          expect(history).toContainEqual([new Date(T), "rollupAddress", older]);
+        },
       };
     },
     () => {
