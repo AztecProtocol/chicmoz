@@ -3,6 +3,7 @@ import { ethAddressSchema } from "../general.js";
 export * from "./contract-events.js";
 export * from "./governance-links.js";
 export * from "./governance.js";
+export * from "./validator-l1-events.js";
 
 // NOTE: explaination copied from aztec-packages: l1-contracts/src/core/interfaces/IStaking.sol
 // None -> Does not exist in our setup

@@ -8,6 +8,7 @@ import {
 import { desc, eq, sql } from "drizzle-orm";
 import {
   l1L2ValidatorProposerTable,
+  l1L2ValidatorRollupAddress,
   l1L2ValidatorStakeTable,
   l1L2ValidatorStatusTable,
   l1L2ValidatorWithdrawerTable,
@@ -55,6 +56,17 @@ export async function getL1L2ValidatorHistory(
         })
         .from(l1L2ValidatorProposerTable)
         .where(eq(l1L2ValidatorProposerTable.attesterAddress, attesterAddress))
+    )
+    // The only record of a move through the GSE bonus set: it emits no event.
+    .union(
+      db()
+        .select({
+          timestamp: l1L2ValidatorRollupAddress.timestamp,
+          keyChanged: sql<string>`'rollupAddress'`,
+          newValue: l1L2ValidatorRollupAddress.rollupAddress,
+        })
+        .from(l1L2ValidatorRollupAddress)
+        .where(eq(l1L2ValidatorRollupAddress.attesterAddress, attesterAddress))
     )
     .orderBy(desc(sql`timestamp`))
     .execute();

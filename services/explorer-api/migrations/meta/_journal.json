@@ -337,6 +337,13 @@
       "when": 1779960000026,
       "tag": "0047_source_verification_requester_digest",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1779960000027,
+      "tag": "0048_l1_generic_event_attester_idx",
+      "breakpoints": true
     }
   ]
 }

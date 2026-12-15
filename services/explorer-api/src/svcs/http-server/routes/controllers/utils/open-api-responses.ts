@@ -9,6 +9,9 @@ import {
   chicmozL1GenericContractEventSchema,
   chicmozL1L2ValidatorHistorySchema,
   chicmozL1L2ValidatorSchema,
+  chicmozL1ValidatorL1EventSchema,
+  chicmozL1ValidatorL1EventsSchema,
+  chicmozL1ValidatorLatestL1EventSchema,
   chicmozL2BlockLightSchema,
   chicmozL2CheckpointBlockSchema,
   chicmozL2CheckpointOtherProposalSchema,
@@ -391,6 +394,22 @@ export const l1L2ValidatorResponseArray = getResponse(
 export const l1L2ValidatorHistoryResponse = getResponse(
   chicmozL1L2ValidatorHistorySchema,
   "l1L2ValidatorHistory",
+);
+
+const cleanedValidatorL1EventSchema = chicmozL1ValidatorL1EventSchema.extend({
+  l1BlockNumber: z.string(),
+});
+export const l1ValidatorL1EventsResponse = getResponse(
+  chicmozL1ValidatorL1EventsSchema.extend({
+    events: z.array(cleanedValidatorL1EventSchema),
+  }),
+  "l1ValidatorL1Events",
+);
+export const l1ValidatorLatestL1EventsResponse = getResponse(
+  z.array(
+    chicmozL1ValidatorLatestL1EventSchema.extend({ l1BlockNumber: z.string() }),
+  ),
+  "l1ValidatorLatestL1Events",
 );
 
 // Clean BigInt fields in Reorg schema. `.extend()` returns a schema without
