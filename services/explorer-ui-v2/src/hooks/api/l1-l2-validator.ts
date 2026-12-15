@@ -2,6 +2,9 @@ import {
   type ChicmozL1L2Validator,
   type ChicmozL1L2ValidatorHistory,
   type ChicmozL1L2ValidatorTotals,
+  type ChicmozL1ValidatorL1Events,
+  type ChicmozL1ValidatorLatestL1Event,
+  L1_VALIDATOR_LATEST_EVENTS_ATTESTERS_MAX,
 } from "@chicmoz-pkg/types";
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { L1L2ValidatorAPI } from "~/api";
@@ -66,6 +69,34 @@ export const useL1L2ValidatorHistory = (
     enabled: !!address,
     // History is append-only, so an old cached copy is almost always OK.
     staleTime: 5 * 60_000,
+  });
+};
+
+export const useL1L2ValidatorL1Events = (
+  address: string,
+): UseQueryResult<ChicmozL1ValidatorL1Events | null, Error> => {
+  // The route matches any letter case, so one entry serves every spelling.
+  const key = address.toLowerCase();
+  return useQuery<ChicmozL1ValidatorL1Events | null, Error>({
+    queryKey: queryKeyGenerator.l1L2ValidatorL1Events(key),
+    queryFn: () => L1L2ValidatorAPI.getValidatorL1Events(key),
+    enabled: !!address,
+    staleTime: LONG_STALE_TIME,
+  });
+};
+
+/** Disabled beyond the route's attester cap; one page of a list stays under it. */
+export const useL1L2ValidatorsLatestL1Events = (
+  attesters: string[],
+): UseQueryResult<ChicmozL1ValidatorLatestL1Event[], Error> => {
+  const keys = [...new Set(attesters.map((a) => a.toLowerCase()))].sort();
+  return useQuery<ChicmozL1ValidatorLatestL1Event[], Error>({
+    queryKey: queryKeyGenerator.l1L2ValidatorsLatestL1Events(keys),
+    queryFn: () => L1L2ValidatorAPI.getLatestL1Events(keys),
+    enabled:
+      keys.length > 0 &&
+      keys.length <= L1_VALIDATOR_LATEST_EVENTS_ATTESTERS_MAX,
+    staleTime: LONG_STALE_TIME,
   });
 };
 

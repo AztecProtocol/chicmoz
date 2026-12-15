@@ -85,6 +85,9 @@ export const aztecExplorer = {
   getL1L2Validator: (address: string) => `/l1/l2-validators/${address}`,
   getL1L2ValidatorHistory: (address: string) =>
     `/l1/l2-validators/${address}/history`,
+  getL1L2ValidatorL1Events: (address: string) =>
+    `/l1/l2-validators/${address}/l1-events`,
+  getL1L2ValidatorsLatestL1Events: "/l1/l2-validators/l1-events-latest",
   getL1ContractEvents: "/l1/contract-events",
   getL1ContractEventsHourlyCounts: "/l1/contract-events/hourly-counts",
   getL1FeeJuicePortalDepositsByAddress: (address: string) =>

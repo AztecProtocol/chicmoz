@@ -232,6 +232,14 @@ export const queryKeyGenerator = {
   l1L2ValidatorTotals: ["l1L2ValidatorTotals"],
   l1L2Validator: (address: string) => ["l1L2Validator", address],
   l1L2ValidatorHistory: (address: string) => ["l1L2ValidatorHistory", address],
+  l1L2ValidatorL1Events: (lowercaseAddress: string) => [
+    "l1L2ValidatorL1Events",
+    lowercaseAddress,
+  ],
+  l1L2ValidatorsLatestL1Events: (lowercaseAddresses: string[]) => [
+    "l1L2ValidatorsLatestL1Events",
+    ...lowercaseAddresses,
+  ],
   paginatedValidators: (page: number, pageSize: number) => [
     "l1",
     "l2-validators",
