@@ -287,6 +287,33 @@ describe("request schemas", () => {
       ).toEqual({ $fails: ["params"] });
     });
 
+    it.each([
+      ["class", routes.getContractClassSchema],
+      ["source verification", routes.postVerifySourceSchema],
+      ["source verification job", routes.getVerifySourceJobSchema],
+      ["class source", routes.getContractClassSourceSchema],
+    ])(
+      "refuses a fractional, zero or unsafe-integer version on the %s route",
+      (_, schema) => {
+        const withVersion = (version: string) => ({
+          params: { contractClassId: HASH, version, jobId: UUID_V4 },
+          body: { githubUrl: "https://github.com/o/r" },
+          query: {},
+        });
+
+        expect(
+          ["1.5", "0", "-0", "9007199254740992"].map((version) =>
+            canonicalParse(schema, withVersion(version)),
+          ),
+        ).toEqual([
+          { $fails: ["params"] },
+          { $fails: ["params"] },
+          { $fails: ["params"] },
+          { $fails: ["params"] },
+        ]);
+      },
+    );
+
     it("refuses offset=Infinity on a contract list route (non-finite numbers)", () => {
       expect(
         canonicalParse(routes.getContractInstancesSchema, {

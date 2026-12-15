@@ -38,4 +38,43 @@ describe("request validation errors", () => {
       },
     });
   });
+
+  // Postgres refuses each of these for the bigint column, which the route
+  // answered with a 500.
+  it.each([
+    {
+      version: "1.5",
+      issue: {
+        expected: "int",
+        format: "safeint",
+        code: "invalid_type",
+        path: ["params", "version"],
+        message: "Invalid input: expected int, received number",
+      },
+    },
+    {
+      version: "1e20",
+      issue: {
+        code: "too_big",
+        maximum: Number.MAX_SAFE_INTEGER,
+        note: "Integers must be within the safe integer range.",
+        origin: "int",
+        inclusive: true,
+        path: ["params", "version"],
+        message: `Too big: expected int to be <=${Number.MAX_SAFE_INTEGER}`,
+      },
+    },
+  ])(
+    "answers a class version of $version with 400",
+    async ({ version, issue }) => {
+      const res = await api.request.get(
+        `/l2/contract-classes/0x${"ab".repeat(32)}/versions/${version}`,
+      );
+
+      expect({ status: res.status, body: res.body as unknown }).toEqual({
+        status: 400,
+        body: { message: "Schema validation error", errors: [issue] },
+      });
+    },
+  );
 });

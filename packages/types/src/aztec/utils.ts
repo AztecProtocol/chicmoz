@@ -18,12 +18,33 @@ export type StringifiedAztecAddress = {
 const frToHexString = (val: unknown) => {
   if (!val) {
     return val;
-  } else if ((val as AztecFr).toString) {
+  }
+  try {
     return (val as AztecFr).toString();
-  } else {
+  } catch {
+    // A parsed request value can have a `toString` key that is not a
+    // function, or hold an object no string conversion takes: the schema
+    // refuses it as it is.
     return val;
   }
 };
+
+// zod runs a length check even on a value its type check refused, and a
+// request object whose `length` cannot become a number makes the check throw.
+// `z.length` and `z.maxLength` take no `when`, so these build the same checks
+// with one.
+export const stringLength = (length: number) =>
+  new z.core.$ZodCheckLengthEquals({
+    check: "length_equals",
+    length,
+    when: (payload) => typeof payload.value === "string",
+  });
+export const arrayMaxLength = (maximum: number) =>
+  new z.core.$ZodCheckMaxLength({
+    check: "max_length",
+    maximum,
+    when: (payload) => Array.isArray(payload.value),
+  });
 
 const hexStringToBigInt = (value: string): bigint => {
   return BigInt(value);
@@ -64,7 +85,7 @@ export const frSchema = z.preprocess(
   frToHexString,
   z
     .string()
-    .length(66)
+    .check(stringLength(66))
     .regex(/^0x[0-9a-fA-F]+$/),
 );
 

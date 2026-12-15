@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { type ChicmozL2Block, type ChicmozL2Tips } from "./aztec/l2Block.js";
 import { type ChicmozL2PendingTx } from "./aztec/l2TxEffect.js";
-import { frSchema } from "./aztec/utils.js";
+import { frSchema, stringLength } from "./aztec/utils.js";
 
 export const hexStringSchema = z.custom<`0x${string}`>(
   (value) => {
@@ -16,7 +16,7 @@ export type HexString = z.infer<typeof hexStringSchema>;
 
 export const ethAddressSchema = z
   .string()
-  .length(42)
+  .check(stringLength(42))
   .regex(/^0x[0-9a-fA-F]+$/);
 export type EthAddress = z.infer<typeof ethAddressSchema>;
 

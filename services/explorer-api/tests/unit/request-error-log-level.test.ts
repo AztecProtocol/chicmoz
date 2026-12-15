@@ -106,6 +106,38 @@ const bigintIssues = (path: string[]) => [
   },
 ];
 const HEIGHT_ISSUES = bigintIssues(["query", "from"]);
+// A value of the wrong type is refused with this one issue alone.
+const typeIssues = (expected: string, received: string, path: string[]) => [
+  {
+    expected,
+    code: "invalid_type",
+    path,
+    message: `Invalid input: expected ${expected}, received ${received}`,
+  },
+];
+const DEPLOYMENT = ["body", "verifiedDeploymentArguments"];
+const OBJECT_SALT_ISSUES = typeIssues("string", "object", [
+  ...DEPLOYMENT,
+  "salt",
+]);
+const OBJECT_ARGS_ISSUES = typeIssues("array", "object", [
+  ...DEPLOYMENT,
+  "constructorArgs",
+]);
+const ARRAY_LOG_ENTRY_ISSUES = typeIssues("string", "array", [
+  "query",
+  "frLogEntry",
+]);
+const OBJECT_ADDRESS_ISSUES = typeIssues("string", "object", [
+  "query",
+  "payloadAddress",
+]);
+// A `length` that no conversion to a number takes.
+const UNCONVERTIBLE_LENGTH = { valueOf: 1, toString: 1 };
+const postDeployment = (verifiedDeploymentArguments: object) =>
+  supertest(app)
+    .post(`/l2/contract-instances/${HASH}`)
+    .send({ verifiedDeploymentArguments });
 const postJson = (
   body: string,
   contentType = "application/json",
@@ -276,6 +308,78 @@ describe("a 4xx writes no line at warn or error", () => {
         }),
       ],
       info: [JSON.stringify(HEIGHT_ISSUES)],
+    },
+    {
+      outcome:
+        "a JSON body field value whose toString is not a function and whose length is not a number",
+      send: () =>
+        postDeployment({
+          salt: { toString: 1, length: UNCONVERTIBLE_LENGTH },
+          deployer: HASH,
+          publicKeysString: "",
+          constructorArgs: [],
+        }),
+      answer: [
+        400,
+        JSON_TYPE,
+        JSON.stringify({
+          message: "Schema validation error",
+          errors: OBJECT_SALT_ISSUES,
+        }),
+      ],
+      info: [JSON.stringify(OBJECT_SALT_ISSUES)],
+    },
+    {
+      outcome:
+        "a JSON body list field holding an object whose length is not a number",
+      send: () =>
+        postDeployment({
+          salt: HASH,
+          deployer: HASH,
+          publicKeysString: "",
+          constructorArgs: { length: UNCONVERTIBLE_LENGTH },
+        }),
+      answer: [
+        400,
+        JSON_TYPE,
+        JSON.stringify({
+          message: "Schema validation error",
+          errors: OBJECT_ARGS_ISSUES,
+        }),
+      ],
+      info: [JSON.stringify(OBJECT_ARGS_ISSUES)],
+    },
+    {
+      outcome: "a query value holding an object whose length is not a number",
+      send: () =>
+        supertest(app).get(
+          "/l1/governance/signals?payloadAddress[length][valueOf]=1&payloadAddress[length][toString]=1",
+        ),
+      answer: [
+        400,
+        JSON_TYPE,
+        JSON.stringify({
+          message: "Schema validation error",
+          errors: OBJECT_ADDRESS_ISSUES,
+        }),
+      ],
+      info: [JSON.stringify(OBJECT_ADDRESS_ISSUES)],
+    },
+    {
+      outcome: "a query value that holds an object no string conversion takes",
+      send: () =>
+        supertest(app).get(
+          "/l2/search/public-logs?frLogEntry[0][toString]=1&index=0",
+        ),
+      answer: [
+        400,
+        JSON_TYPE,
+        JSON.stringify({
+          message: "Schema validation error",
+          errors: ARRAY_LOG_ENTRY_ISSUES,
+        }),
+      ],
+      info: [JSON.stringify(ARRAY_LOG_ENTRY_ISSUES)],
     },
     {
       outcome:
