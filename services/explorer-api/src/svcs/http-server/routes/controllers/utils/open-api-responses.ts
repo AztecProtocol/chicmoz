@@ -7,8 +7,10 @@ import {
   chicmozContractInstanceBalanceSchema,
   chicmozFeeRecipientSchema,
   chicmozL1GenericContractEventSchema,
+  chicmozL1L2ValidatorExitSchema,
   chicmozL1L2ValidatorHistorySchema,
-  chicmozL1L2ValidatorSchema,
+  chicmozL1L2ValidatorObservationSchema,
+  chicmozL1L2ValidatorStateSchema,
   chicmozL1ValidatorL1EventSchema,
   chicmozL1ValidatorL1EventsSchema,
   chicmozL1ValidatorLatestL1EventSchema,
@@ -380,8 +382,14 @@ export const uiTxEffectTableResponseArray = getResponse(
   "uiTxEffectTableArray",
 );
 
-const cleanedValidatorSchema = chicmozL1L2ValidatorSchema.extend({
+const cleanedValidatorSchema = chicmozL1L2ValidatorStateSchema.extend({
   stake: z.string(),
+  statusAsOf: chicmozL1L2ValidatorObservationSchema
+    .extend({ l1BlockNumber: z.string().optional() })
+    .optional(),
+  exit: chicmozL1L2ValidatorExitSchema
+    .extend({ amount: z.string() })
+    .optional(),
 });
 export const l1L2ValidatorResponse = getResponse(
   cleanedValidatorSchema,

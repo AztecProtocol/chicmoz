@@ -3,9 +3,12 @@ import {
   type AbiParameter,
   type Address,
   type Hex,
+  decodeFunctionData,
   encodeAbiParameters,
   encodeEventTopics,
+  encodeFunctionResult,
   hexToBigInt,
+  multicall3Abi,
   pad,
   toHex,
 } from "viem";
@@ -164,6 +167,38 @@ export const createFakeL1Node = ({
 };
 
 export type FakeL1Node = ReturnType<typeof createFakeL1Node>;
+
+/**
+ * Multicall3's answer to the aggregate3 call `data`, each inner call answered
+ * by `inner` (undefined fails it), with the inner calls as decoded.
+ */
+export const answerAggregate3 = (
+  data: Hex,
+  inner: (target: Address, callData: Hex) => Hex | undefined,
+) => {
+  const { args } = decodeFunctionData({ abi: multicall3Abi, data });
+  const calls = (args?.[0] ?? []) as readonly {
+    target: Address;
+    callData: Hex;
+  }[];
+  return {
+    calls,
+    result: encodeFunctionResult({
+      abi: multicall3Abi,
+      functionName: "aggregate3",
+      // Wrapped: viem reads a bare list as one value per output.
+      result: [
+        calls.map(({ target, callData }) => {
+          const returnData = inner(target, callData);
+          return {
+            success: returnData !== undefined,
+            returnData: returnData ?? "0x",
+          };
+        }),
+      ] as never,
+    }),
+  };
+};
 
 const sampleValue = (param: AbiParameter, seed: number): unknown => {
   const { type } = param;

@@ -1,4 +1,8 @@
-import { GovernanceAbi, RegistryAbi } from "@aztec-foundation/l1-artifacts";
+import {
+  GovernanceAbi,
+  RegistryAbi,
+  RollupAbi,
+} from "@aztec-foundation/l1-artifacts";
 import { loadFixture } from "@chicmoz/test-harness";
 import {
   type AbiEvent,
@@ -7,6 +11,7 @@ import {
   encodeFunctionResult,
   getAddress,
   hexToBigInt,
+  pad,
   toEventSelector,
   toHex,
 } from "viem";
@@ -22,6 +27,7 @@ import {
 import {
   type FakeL1Node,
   type RawLog,
+  answerAggregate3,
   createFakeL1Node,
   encodedLog,
   rawRecordedLog,
@@ -48,6 +54,10 @@ const seam = vi.hoisted(() => {
     failRowReads: new Set<string>(),
     failPublish: new Set<bigint>(),
     rows: new Map<string, unknown>(),
+    /** Every keyed message the bus accepted. */
+    keyed: [] as { topic: string; key: string; payload: unknown }[],
+    /** Keys whose keyed publish rejects. */
+    failKeys: new Set<string>(),
   };
 });
 
@@ -64,7 +74,13 @@ vi.mock("@chicmoz-pkg/message-bus", async (importOriginal) => ({
     seam.publishedTypes.push(topic.split("__")[1]);
     return Promise.resolve();
   },
-  publishKeyedMessage: () => Promise.resolve(),
+  publishKeyedMessage: (topic: string, key: string, payload: unknown) => {
+    if (seam.failKeys.has(key)) {
+      return Promise.reject(new Error("publish rejected"));
+    }
+    seam.keyed.push({ topic, key, payload });
+    return Promise.resolve();
+  },
   generateSvc: () => ({}),
   startSubscribe: () => Promise.resolve(),
 }));
@@ -179,9 +195,62 @@ const calls = (
   }
 };
 
+const ROLLUP_ADDRESS = address("rollupAddress");
+const MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11";
+const WITHDRAWER = getAddress(pad(toHex(0xc000), { size: 20 }));
+/** Every attester's view: an exit pending its recipient. */
+const ZOMBIE_VIEW = {
+  status: 2,
+  effectiveBalance: 0n,
+  exit: {
+    withdrawalId: 1n,
+    amount: 190n,
+    exitableAt: 1_800_000_000n,
+    recipientOrWithdrawer: WITHDRAWER,
+    isRecipient: false,
+    exists: true,
+  },
+  config: { publicKey: { x: 1n, y: 2n }, withdrawer: WITHDRAWER },
+};
+/** Lowercase attesters whose view read fails. */
+const failingViews = new Set<string>();
+/** Each Multicall3 read of views: its lowercase attesters, and its block. */
+const viewReads: { attesters: string[]; block: unknown }[] = [];
+
+const attesterOfView = (callData: Hex) => {
+  const { functionName, args } = decodeFunctionData({
+    abi: RollupAbi,
+    data: callData,
+  });
+  return functionName === "getAttesterView"
+    ? (args[0] as string).toLowerCase()
+    : undefined;
+};
+
 const node: FakeL1Node = createFakeL1Node({
   url: seam.nodeUrl,
-  call: (to, data) => {
+  call: (to, data, block) => {
+    if (to.toLowerCase() === MULTICALL3) {
+      const answer = answerAggregate3(data, (target, callData) => {
+        const attester = attesterOfView(callData);
+        return target.toLowerCase() !== ROLLUP_ADDRESS.toLowerCase() ||
+          attester === undefined ||
+          failingViews.has(attester)
+          ? undefined
+          : encodeFunctionResult({
+              abi: RollupAbi,
+              functionName: "getAttesterView",
+              result: ZOMBIE_VIEW,
+            });
+      });
+      viewReads.push({
+        attesters: answer.calls.map(
+          ({ callData }) => attesterOfView(callData) ?? "",
+        ),
+        block,
+      });
+      return answer.result;
+    }
     if (calls(RegistryAbi, "getGovernance", data)) {
       return encodeFunctionResult({
         abi: RegistryAbi,
@@ -354,7 +423,11 @@ const logQueries = (): LogQuery[] =>
 const ranges = () =>
   logQueries().map(({ fromBlock, toBlock }) => ({ fromBlock, toBlock }));
 
-const poll = () => pass.runFinalizedPass({ contracts, finalized: TIP });
+/** The listener's time when it read TIP as finalized. */
+const OBSERVED_AT = Date.UTC(2026, 0, 1);
+
+const poll = () =>
+  pass.runFinalizedPass({ contracts, finalized: TIP, observedAt: OBSERVED_AT });
 
 beforeEach(() => {
   node.logs.splice(0);
@@ -362,8 +435,12 @@ beforeEach(() => {
   node.setScript(() => undefined);
   seam.published.splice(0);
   seam.publishedTypes.splice(0);
+  seam.keyed.splice(0);
   seam.failPublish.clear();
+  seam.failKeys.clear();
   seam.failRowReads.clear();
+  failingViews.clear();
+  viewReads.splice(0);
   storeAll(H0);
 });
 
@@ -704,5 +781,157 @@ describe("governance addresses", () => {
     node.setScript(() => undefined);
     const { governance } = await contractsModule.getL1Contracts();
     expect(governance.address).toBe(GOVERNANCE);
+  });
+});
+
+// The read runs inside the stream's height hook, at the head the pass
+// captured: only the pass with its planner, store and dedupe shows when it
+// runs and what a failure leaves stored.
+describe("validator reads after finalized staking events", () => {
+  // The attester `encodedLog` writes into a staking event for `seed`.
+  const attesterOf = (seed: number) =>
+    getAddress(pad(toHex(0xa000 + seed), { size: 20 }));
+  const [A, B, C] = [0x100, 0x200, 0x300];
+  const stakingLog = (eventName: string, seed: number, blockNumber: bigint) =>
+    encodedLog({
+      event: eventOf("rollup", eventName),
+      address: contracts.rollup.address,
+      blockNumber,
+      logIndex: nextLogIndex++,
+      seed,
+    });
+  const heightOf = (eventName: string) =>
+    (
+      seam.rows.get(
+        [
+          "heights",
+          "rollup",
+          contracts.rollup.address,
+          `${eventName}(generic)`,
+        ].join("|"),
+      ) as Row
+    ).latestFinalizedHeight;
+  const update = (seed: number) => ({
+    topic: "L1_VALIDATOR_UPDATE_EVENT",
+    key: attesterOf(seed).toLowerCase(),
+    payload: {
+      rollupAddress: getAddress(contracts.rollup.address),
+      attester: attesterOf(seed),
+      observedAt: OBSERVED_AT,
+      l1BlockNumber: TIP.toString(),
+      status: 2,
+      effectiveBalance: "0",
+      withdrawer: WITHDRAWER,
+      exit: {
+        amount: "190",
+        exitableAt: 1_800_000_000_000,
+        recipientOrWithdrawer: WITHDRAWER,
+        isRecipient: false,
+      },
+    },
+  });
+  const updates = () =>
+    seam.keyed.map(({ topic, ...rest }) => ({
+      topic: topic.split("__")[1],
+      ...rest,
+    }));
+
+  // Catches a read at another block than the pass's head, a read per log
+  // rather than per attester, a log without an attester failing its batch,
+  // and a read after a queue event.
+  it("a finalized batch reads each attester it names once, at the pass's head, and publishes one update each under the lowercase attester", async () => {
+    const bare = stakingLog("Slashed", A, B3 + 1n);
+    node.logs.push(
+      stakingLog("Slashed", A, B1),
+      stakingLog("Slashed", B, B2),
+      stakingLog("Slashed", A, B3),
+      // Without the attester's topic: viem decodes it without arguments.
+      { ...bare, topics: [bare.topics[0]] },
+      GENERIC.logAt(B2),
+    );
+    await poll();
+    expect(seam.published).toContain(B3 + 1n);
+    expect(viewReads).toEqual([
+      {
+        attesters: [attesterOf(A), attesterOf(B)].map((a) => a.toLowerCase()),
+        block: toHex(TIP),
+      },
+    ]);
+    expect(updates()).toEqual([update(A), update(B)]);
+    expect(heightOf("Slashed")).toBe(CHUNK_END);
+  });
+
+  // Catches a read for a delivery that may still be reorged out.
+  it("a live delivery reads nothing", async () => {
+    const { publishValidatorUpdates } = await import(
+      "../src/network-client/contracts/callbacks/validator-updates.js"
+    );
+    const log = {
+      removed: false,
+      eventName: "Slashed",
+      args: { attester: attesterOf(A), amount: 1n },
+    } as unknown as Parameters<typeof publishValidatorUpdates>[1][number];
+    await publishValidatorUpdates(ROLLUP_ADDRESS, [log], {
+      isFinalized: false,
+      updateHeight: () => undefined,
+      storeHeight: () => Promise.resolve(),
+      finalizedHead: { blockNumber: TIP, observedAt: OBSERVED_AT },
+    });
+    expect([viewReads, updates()]).toEqual([[], []]);
+  });
+
+  // Catches a height stored past a failed read or update publish, which loses
+  // the update for good, and a retry that reads only the attesters the generic
+  // dedupe lets through.
+  it("a read or an update publish that fails after the generic publish keeps the stream's height; the next pass reads every attester of the batch again", async () => {
+    node.logs.push(
+      stakingLog("Slashed", A, B1),
+      stakingLog("Slashed", B, B2),
+      stakingLog("Deposit", C, B3),
+    );
+    failingViews.add(attesterOf(A).toLowerCase());
+    seam.failKeys.add(attesterOf(C).toLowerCase());
+    await expect(poll()).rejects.toThrow("finalized event polls failed");
+    expect(seam.published).toEqual(expect.arrayContaining([B1, B2, B3]));
+    expect([heightOf("Slashed"), heightOf("Deposit")]).toEqual([H0, H0]);
+    expect(updates()).toEqual([]);
+
+    failingViews.clear();
+    seam.failKeys.clear();
+    seam.published.splice(0);
+    viewReads.splice(0);
+    await poll();
+    expect(seam.published).toEqual([]);
+    const lower = (...seeds: number[]) =>
+      seeds.map((seed) => attesterOf(seed).toLowerCase());
+    // The two streams' reads queue in whichever order their batches finish.
+    expect(viewReads).toHaveLength(2);
+    expect(viewReads).toEqual(
+      expect.arrayContaining([
+        { attesters: lower(A, B), block: toHex(TIP) },
+        { attesters: lower(C), block: toHex(TIP) },
+      ]),
+    );
+    expect(updates()).toHaveLength(3);
+    expect(updates()).toEqual(
+      expect.arrayContaining([update(A), update(B), update(C)]),
+    );
+    expect([heightOf("Slashed"), heightOf("Deposit")]).toEqual([
+      CHUNK_END,
+      CHUNK_END,
+    ]);
+  });
+
+  // Catches a failed read that fails every read queued behind it: the pass's
+  // streams read in turn.
+  it("a read queued behind one that fails still runs", async () => {
+    const { readAttesterViews } = await import(
+      "../src/network-client/client/get-attester-view.js"
+    );
+    failingViews.add(attesterOf(A).toLowerCase());
+    const failed = readAttesterViews(ROLLUP_ADDRESS, [attesterOf(A)], TIP);
+    const queued = readAttesterViews(ROLLUP_ADDRESS, [attesterOf(B)], TIP);
+    await expect(failed).rejects.toThrow();
+    await expect(queued).resolves.toHaveLength(1);
   });
 });

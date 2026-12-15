@@ -21,6 +21,10 @@ import {
   signalCastEventCallbacks,
   voteCastEventCallbacks,
 } from "./callbacks/index.js";
+import {
+  isValidatorStateEvent,
+  publishValidatorUpdates,
+} from "./callbacks/validator-updates.js";
 import { getGenericEventNames } from "./event-allowlist.js";
 import { type AztecContract, type AztecContracts } from "./utils.js";
 
@@ -29,6 +33,11 @@ export type DeliveryArgs = {
   isFinalized: boolean;
   updateHeight: (height: bigint) => void;
   storeHeight: () => Promise<void>;
+  /**
+   * The finalized block the finalized pass reads up to, and the listener's
+   * time when it read that block number. Set by that pass only.
+   */
+  finalizedHead?: { blockNumber: bigint; observedAt: number };
 };
 
 /**
@@ -180,8 +189,21 @@ export const buildEventRoutes = (contracts: AztecContracts): EventRoute[] => {
     AztecContract,
   ][]) {
     for (const eventName of getGenericEventNames(contractName, contract)) {
+      const readsValidators =
+        contractName === "rollup" && isValidatorStateEvent(eventName);
       add(contractName, eventName, true, (logs, args) =>
-        genericOnLogs({ ...args, logs }),
+        genericOnLogs({
+          ...args,
+          logs,
+          // Before the height: a failed read or publish keeps the batch's
+          // height, so the next pass reads its attesters again.
+          storeHeight: readsValidators
+            ? async () => {
+                await publishValidatorUpdates(contract.address, logs, args);
+                await args.storeHeight();
+              }
+            : args.storeHeight,
+        }),
       );
     }
   }

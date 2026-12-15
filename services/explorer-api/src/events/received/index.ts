@@ -6,6 +6,7 @@ import { contractInstanceBalanceHandler } from "./on-contract-instance-balance.j
 import { droppedTxHandler } from "./on-dropped-txs.js";
 import { l1FeeJuicePortalDepositHandler } from "./on-l1-fee-juice-portal-deposit.js";
 import { l1L2ValidatorHandler } from "./on-l1-l2-validator.js";
+import { l1ValidatorUpdateHandler } from "./on-l1-validator-update.js";
 import {
   l1GenericContractEventHandler,
   l1L2BlockProposedHandler,
@@ -46,6 +47,7 @@ export const subscribeHandlers = async () => {
     startSubscribe(contractInstanceBalanceHandler),
     startSubscribe(compileSourceResultHandler),
     startSubscribe(l1L2ValidatorHandler),
+    startSubscribe(l1ValidatorUpdateHandler),
     startSubscribe(l1L2BlockProposedHandler),
     startSubscribe(l1L2ProofVerifiedHandler),
     startSubscribe(l1GenericContractEventHandler),

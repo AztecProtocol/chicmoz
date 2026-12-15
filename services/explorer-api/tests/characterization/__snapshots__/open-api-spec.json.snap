@@ -610,6 +610,34 @@
                         "pattern": "^0x[0-9a-fA-F]+$",
                         "type": "string"
                       },
+                      "exit": {
+                        "properties": {
+                          "amount": {
+                            "type": "string"
+                          },
+                          "exitableAt": {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "isRecipient": {
+                            "type": "boolean"
+                          },
+                          "recipientOrWithdrawer": {
+                            "maxLength": 42,
+                            "minLength": 42,
+                            "pattern": "^0x[0-9a-fA-F]+$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "amount",
+                          "exitableAt",
+                          "recipientOrWithdrawer",
+                          "isRecipient"
+                        ],
+                        "type": "object"
+                      },
                       "firstSeenAt": {
                         "default": 1767225600000,
                         "type": "number"
@@ -641,6 +669,30 @@
                           3
                         ],
                         "type": "number"
+                      },
+                      "statusAsOf": {
+                        "properties": {
+                          "l1BlockNumber": {
+                            "type": "string"
+                          },
+                          "observedAt": {
+                            "maximum": 9007199254740991,
+                            "minimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "observedAt"
+                        ],
+                        "type": "object"
+                      },
+                      "statusSource": {
+                        "enum": [
+                          "l1Read",
+                          "rollCall",
+                          "rollCallInferred"
+                        ],
+                        "type": "string"
                       },
                       "withdrawer": {
                         "maxLength": 42,
@@ -803,6 +855,21 @@
                     "nonValidating": {
                       "type": "integer"
                     },
+                    "rollCall": {
+                      "description": "The newest roll call of the rollup's active set: when the listener read it (Unix ms) and, when that roll call carried it, the finalized L1 block it read.",
+                      "properties": {
+                        "l1BlockNumber": {
+                          "type": "string"
+                        },
+                        "observedAt": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "observedAt"
+                      ],
+                      "type": "object"
+                    },
                     "stakeByStatus": {
                       "additionalProperties": {
                         "description": "uint256",
@@ -876,6 +943,34 @@
                       "pattern": "^0x[0-9a-fA-F]+$",
                       "type": "string"
                     },
+                    "exit": {
+                      "properties": {
+                        "amount": {
+                          "type": "string"
+                        },
+                        "exitableAt": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "isRecipient": {
+                          "type": "boolean"
+                        },
+                        "recipientOrWithdrawer": {
+                          "maxLength": 42,
+                          "minLength": 42,
+                          "pattern": "^0x[0-9a-fA-F]+$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "amount",
+                        "exitableAt",
+                        "recipientOrWithdrawer",
+                        "isRecipient"
+                      ],
+                      "type": "object"
+                    },
                     "firstSeenAt": {
                       "default": 1767225600000,
                       "type": "number"
@@ -907,6 +1002,30 @@
                         3
                       ],
                       "type": "number"
+                    },
+                    "statusAsOf": {
+                      "properties": {
+                        "l1BlockNumber": {
+                          "type": "string"
+                        },
+                        "observedAt": {
+                          "maximum": 9007199254740991,
+                          "minimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "observedAt"
+                      ],
+                      "type": "object"
+                    },
+                    "statusSource": {
+                      "enum": [
+                        "l1Read",
+                        "rollCall",
+                        "rollCallInferred"
+                      ],
+                      "type": "string"
                     },
                     "withdrawer": {
                       "maxLength": 42,

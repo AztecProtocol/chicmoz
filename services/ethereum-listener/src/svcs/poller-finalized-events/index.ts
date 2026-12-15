@@ -13,7 +13,7 @@ let isFinalizedPollStarted = false;
 const runPass = async () => {
   const contracts = await getL1Contracts();
   const finalized = await getLatestFinalizedHeight();
-  return runFinalizedPass({ contracts, finalized });
+  return runFinalizedPass({ contracts, finalized, observedAt: Date.now() });
 };
 
 const pollFinalizedEvents = async () => {

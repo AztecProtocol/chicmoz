@@ -5,12 +5,10 @@ import {
   getL1NetworkId,
 } from "@chicmoz-pkg/types";
 import {
-  type Address,
   type Hex,
   decodeFunctionData,
   encodeFunctionResult,
   getAddress,
-  multicall3Abi,
   pad,
   toHex,
 } from "viem";
@@ -23,7 +21,11 @@ import {
   it,
   vi,
 } from "vitest";
-import { type Reply, createFakeL1Node } from "./fake-l1-node.js";
+import {
+  type Reply,
+  answerAggregate3,
+  createFakeL1Node,
+} from "./fake-l1-node.js";
 
 const seam = vi.hoisted(() => {
   const nodeUrl = "http://l1-node.test/";
@@ -163,11 +165,11 @@ const node = createFakeL1Node({
     if (to.toLowerCase() !== MULTICALL3) {
       return undefined;
     }
-    const { args } = decodeFunctionData({ abi: multicall3Abi, data });
-    if (args === undefined) {
-      return undefined;
-    }
-    const calls = args[0] as readonly { target: Address; callData: Hex }[];
+    const { calls, result } = answerAggregate3(data, (target, callData) =>
+      target.toLowerCase() === ROLLUP.toLowerCase()
+        ? rollupRead(callData)
+        : undefined,
+    );
     multicalls.push(
       calls.map(({ callData }) => ({
         functionName: decodeFunctionData({ abi: RollupAbi, data: callData })
@@ -175,23 +177,7 @@ const node = createFakeL1Node({
         block,
       })),
     );
-    return encodeFunctionResult({
-      abi: multicall3Abi,
-      functionName: "aggregate3",
-      // Wrapped: viem reads a bare list as one value per output.
-      result: [
-        calls.map(({ target, callData }) => {
-          const returnData =
-            target.toLowerCase() === ROLLUP.toLowerCase()
-              ? rollupRead(callData)
-              : undefined;
-          return {
-            success: returnData !== undefined,
-            returnData: returnData ?? "0x",
-          };
-        }),
-      ] as never,
-    });
+    return result;
   },
 });
 
@@ -292,8 +278,9 @@ describe("attester snapshot", () => {
   });
 
   // Catches one snapshot stamped at several times, or published without the
-  // network's key, which can reach the API out of order.
-  it("stamps every validator with the sweep's one time though the clock moves between batches, and publishes it under the network's key", async () => {
+  // network's key, which can reach the API out of order, or without the
+  // height the API compares L1 reads with.
+  it("stamps every validator with the sweep's one time though the clock moves between batches, and publishes it under the network's key with the block it read", async () => {
     const snapshot = await load();
     rollupRead = (data) => {
       const { functionName, args } = decodeFunctionData({
@@ -317,6 +304,7 @@ describe("attester snapshot", () => {
         payload: {
           rollupAddress: ROLLUP,
           observedAt: SWEEP_AT,
+          l1BlockNumber: HEIGHT.toString(),
           validators: expectedValidators(),
         },
       },

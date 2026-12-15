@@ -2,6 +2,7 @@ import { type Log } from "viem";
 import { logger } from "../../logger.js";
 import { getEarliestRollupBlockNumber } from "../../network-client/client/index.js";
 import {
+  type DeliveryArgs,
   type EventRoute,
   buildEventRoutes,
 } from "../../network-client/contracts/event-routes.js";
@@ -48,6 +49,8 @@ const filterOf = (streams: FinalizedStream[]): LogFilter => ({
   topics: [...new Set(streams.map(({ route }) => route.topic0))],
 });
 
+type FinalizedHead = NonNullable<DeliveryArgs["finalizedHead"]>;
+
 /**
  * Hands the stream its logs; its callback stores `toBlock` as its height once
  * every log is handled. Resolves to how many logs it handled.
@@ -56,12 +59,14 @@ const deliver = async (
   { route, key }: FinalizedStream,
   toBlock: bigint,
   logs: Log[],
+  finalizedHead: FinalizedHead,
 ) => {
   const own = logsOfRoute(route, logs);
   await route.deliver(own, {
     isFinalized: true,
     updateHeight: () => undefined,
     storeHeight: () => dbControllers.setHeight({ ...key, height: toBlock }),
+    finalizedHead,
   });
   if (
     own.length > 0 &&
@@ -74,11 +79,10 @@ const deliver = async (
 };
 
 /** Reads one range and delivers it; resolves to what failed. */
-const readRange = async ({
-  fromBlock,
-  toBlock,
-  streams,
-}: LogRange<FinalizedStream>): Promise<string[]> => {
+const readRange = async (
+  { fromBlock, toBlock, streams }: LogRange<FinalizedStream>,
+  finalizedHead: FinalizedHead,
+): Promise<string[]> => {
   const where = `L1 finalized blocks ${fromBlock} to ${toBlock}`;
   let logs: Log[];
   try {
@@ -90,7 +94,7 @@ const readRange = async ({
     return [`${where} (${summarizeError(error)})`];
   }
   const results = await Promise.allSettled(
-    streams.map((stream) => deliver(stream, toBlock, logs)),
+    streams.map((stream) => deliver(stream, toBlock, logs, finalizedHead)),
   );
   const handled: string[] = [];
   const failures: string[] = [];
@@ -147,13 +151,16 @@ const readCursors = async (
  * stores the end of its range once its logs are handled, and keeps its height
  * when they are not. Rejects, once every range has settled, when any read or
  * stream failed. Resolves to how far the lowest stream is left behind.
+ * `observedAt` is the listener's time when it read `finalized`.
  */
 export const runFinalizedPass = async ({
   contracts,
   finalized,
+  observedAt,
 }: {
   contracts: AztecContracts;
   finalized: bigint;
+  observedAt: number;
 }): Promise<{ lag: bigint }> => {
   const { cursors, failures } = await readCursors(
     buildEventRoutes(contracts).map(toStream),
@@ -161,7 +168,12 @@ export const runFinalizedPass = async ({
     await getEarliestRollupBlockNumber(contracts.rollup.address),
   );
   const ranges = planRanges(cursors, finalized, FINALIZED_SPAN);
-  failures.push(...(await Promise.all(ranges.map(readRange))).flat());
+  const head = { blockNumber: finalized, observedAt };
+  failures.push(
+    ...(
+      await Promise.all(ranges.map((range) => readRange(range, head)))
+    ).flat(),
+  );
   // A failed stream kept its stored height, so catch-up must not complete.
   if (failures.length > 0) {
     throw new Error(`finalized event polls failed: ${failures.join("; ")}`);

@@ -33,7 +33,7 @@ import {
 export const MULTICALL3_ADDRESS: Address =
   "0xcA11bde05977b3631167028862bE2a173976CA11";
 
-type AttesterView = ContractFunctionReturnType<
+export type AttesterView = ContractFunctionReturnType<
   typeof RollupAbi,
   "view",
   "getAttesterView"
@@ -77,7 +77,12 @@ export const queryStakingStateAndEmitUpdates = async ({
           latestHeight,
           observedAt,
         );
-  await emit.l1Validator({ rollupAddress, observedAt, validators });
+  await emit.l1Validator({
+    rollupAddress,
+    observedAt,
+    l1BlockNumber: latestHeight,
+    validators,
+  });
   latestPublishedHeight = latestHeight;
 };
 
@@ -128,15 +133,19 @@ const requireMulticall3 = async (blockNumber: bigint) => {
   multicall3Found = true;
 };
 
+const checkBatchSize = () => {
+  if (!Number.isInteger(BATCH_SIZE) || BATCH_SIZE <= 0) {
+    throw new Error(`ATTESTER_BATCH_SIZE must be positive, got ${BATCH_SIZE}`);
+  }
+};
+
 const readValidators = async (
   rollupAddress: Address,
   totalCount: number,
   blockNumber: bigint,
   observedAt: number,
 ): Promise<ChicmozL1L2Validator[]> => {
-  if (!Number.isInteger(BATCH_SIZE) || BATCH_SIZE <= 0) {
-    throw new Error(`ATTESTER_BATCH_SIZE must be positive, got ${BATCH_SIZE}`);
-  }
+  checkBatchSize();
   await requireMulticall3(blockNumber);
 
   const validators: ChicmozL1L2Validator[] = [];
@@ -183,37 +192,24 @@ const onEitherClient = async <T>(
   }
 };
 
-/** Any failed read fails the whole multicall, and so the batch. */
-const readBatch = async (
-  rollupAddress: Address,
-  indexes: bigint[],
-  blockNumber: bigint,
-  observedAt: number,
-): Promise<ChicmozL1L2Validator[]> => {
-  const multicallOptions = {
+/** Any failed read fails the whole multicall. */
+const multicallAt = (blockNumber: bigint) =>
+  ({
     allowFailure: false,
     // One aggregate3 call per batch, whatever its calldata size.
     batchSize: 0,
     blockNumber,
     multicallAddress: MULTICALL3_ADDRESS,
-  } as const;
-  const attesters = await onEitherClient((client) =>
+  }) as const;
+
+const viewsOf = (
+  rollupAddress: Address,
+  attesters: readonly Address[],
+  blockNumber: bigint,
+): Promise<AttesterView[]> =>
+  onEitherClient((client) =>
     client.multicall({
-      ...multicallOptions,
-      contracts: indexes.map(
-        (index) =>
-          ({
-            address: rollupAddress,
-            abi: RollupAbi,
-            functionName: "getAttesterAtIndex",
-            args: [index],
-          }) as const,
-      ),
-    }),
-  );
-  const views = await onEitherClient((client) =>
-    client.multicall({
-      ...multicallOptions,
+      ...multicallAt(blockNumber),
       contracts: attesters.map(
         (attester) =>
           ({
@@ -225,9 +221,63 @@ const readBatch = async (
       ),
     }),
   );
+
+const readBatch = async (
+  rollupAddress: Address,
+  indexes: bigint[],
+  blockNumber: bigint,
+  observedAt: number,
+): Promise<ChicmozL1L2Validator[]> => {
+  const attesters = await onEitherClient((client) =>
+    client.multicall({
+      ...multicallAt(blockNumber),
+      contracts: indexes.map(
+        (index) =>
+          ({
+            address: rollupAddress,
+            abi: RollupAbi,
+            functionName: "getAttesterAtIndex",
+            args: [index],
+          }) as const,
+      ),
+    }),
+  );
+  const views = await viewsOf(rollupAddress, attesters, blockNumber);
   return attesters.map((attester, i) =>
     toValidator(rollupAddress, attester, views[i], observedAt),
   );
+};
+
+// The finalized pass delivers its streams in parallel; their reads take
+// turns. The tail never rejects, so a failed read does not fail the next.
+let viewReads: Promise<unknown> = Promise.resolve();
+
+/**
+ * Each attester's view on the rollup at `blockNumber`, in order, one
+ * Multicall3 read per ATTESTER_BATCH_SIZE attesters. A read that still fails
+ * after `onEitherClient`'s fallback rejects: the caller's next pass retries.
+ */
+export const readAttesterViews = (
+  rollupAddress: Address,
+  attesters: readonly Address[],
+  blockNumber: bigint,
+): Promise<AttesterView[]> => {
+  const read = viewReads.then(async () => {
+    checkBatchSize();
+    const views: AttesterView[] = [];
+    for (let start = 0; start < attesters.length; start += BATCH_SIZE) {
+      views.push(
+        ...(await viewsOf(
+          rollupAddress,
+          attesters.slice(start, start + BATCH_SIZE),
+          blockNumber,
+        )),
+      );
+    }
+    return views;
+  });
+  viewReads = read.catch(() => undefined);
+  return read;
 };
 
 const toValidator = (

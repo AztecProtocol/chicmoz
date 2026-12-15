@@ -96,8 +96,9 @@ export const openapi_GET_L1_L2_VALIDATOR: OpenAPIObject["paths"] = {
 
 export const GET_L1_L2_VALIDATOR = asyncHandler(async (req, res) => {
   const { attesterAddress } = parseRequest(getL1L2ValidatorSchema, req).params;
+  // The lookup ignores letter case, so one cache entry serves every casing.
   const validator = await dbWrapper.get(
-    ["l1", "l2-validators", attesterAddress],
+    ["l1", "l2-validators", attesterAddress.toLowerCase()],
     () => db.l1.getL1L2Validator(attesterAddress),
   );
   res.status(200).json(JSON.parse(validator));
@@ -127,7 +128,7 @@ export const openapi_GET_L1_L2_VALIDATOR_HISTORY: OpenAPIObject["paths"] = {
 export const GET_L1_L2_VALIDATOR_HISTORY = asyncHandler(async (req, res) => {
   const { attesterAddress } = parseRequest(getL1L2ValidatorSchema, req).params;
   const history = await dbWrapper.get(
-    ["l1", "l2-validators", attesterAddress, "history"],
+    ["l1", "l2-validators", attesterAddress.toLowerCase(), "history"],
     () => db.l1.getL1L2ValidatorHistory(attesterAddress),
   );
   res.status(200).json(JSON.parse(history));
@@ -233,6 +234,16 @@ export const openapi_GET_L1_L2_VALIDATOR_TOTALS: OpenAPIObject["paths"] = {
                       type: "string",
                       description: "uint256",
                     },
+                  },
+                  rollCall: {
+                    type: "object",
+                    description:
+                      "The newest roll call of the rollup's active set: when the listener read it (Unix ms) and, when that roll call carried it, the finalized L1 block it read.",
+                    properties: {
+                      observedAt: { type: "integer" },
+                      l1BlockNumber: { type: "string" },
+                    },
+                    required: ["observedAt"],
                   },
                 },
                 required: [
