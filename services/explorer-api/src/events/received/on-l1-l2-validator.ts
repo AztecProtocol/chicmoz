@@ -1,20 +1,115 @@
-import { EventHandler } from "@chicmoz-pkg/message-bus";
+import { type EventHandler, type Heartbeat } from "@chicmoz-pkg/message-bus";
 import {
-  L1L2ValidatorEvent,
   generateL1TopicName,
   getConsumerGroupId,
 } from "@chicmoz-pkg/message-registry";
-import { getL1NetworkId } from "@chicmoz-pkg/types";
+import {
+  chicmozL1L2ValidatorSchema,
+  ethAddressSchema,
+  getL1NetworkId,
+} from "@chicmoz-pkg/types";
+import { z } from "zod";
 import { SERVICE_NAME } from "../../constants.js";
 import { L2_NETWORK_ID } from "../../environment.js";
 import { logger } from "../../logger.js";
 import { l1 } from "../../svcs/database/controllers/index.js";
 
-const onL1L2Validator = async (event: L1L2ValidatorEvent) => {
-  logger.info(
-    `🤖 L1L2 validator event (${event.validators.length} validators)`,
-  );
-  await l1.updateValidatorsState(event);
+/**
+ * A snapshot dated further ahead of this clock is refused: the exits it infers
+ * and the changes it lists would carry its time, and outrank every snapshot
+ * dated before it.
+ */
+const MAX_FRAME_LEAD_MS = 60 * 60 * 1000;
+
+// Milliseconds a Date can hold: the history route makes one of each.
+const timeSchema = z.number().int().min(0).max(8.64e15);
+
+const frameSchema = z.object({
+  validators: z.array(
+    chicmozL1L2ValidatorSchema.extend({
+      // Below 10^77, the stake column's numeric(77, 0).
+      stake: z.string().regex(/^\d{1,77}$/),
+      firstSeenAt: timeSchema,
+      latestSeenChangeAt: timeSchema,
+    }),
+  ),
+  rollupAddress: ethAddressSchema.optional(),
+  observedAt: timeSchema.optional(),
+});
+
+type Frame = z.infer<typeof frameSchema>;
+
+/**
+ * The snapshot a frame states, null for a legacy empty frame (no rollup or
+ * time to apply it to), or why the frame is refused.
+ */
+const toSnapshot = ({
+  validators,
+  rollupAddress,
+  observedAt,
+}: Frame): l1.ValidatorSnapshot | null | string => {
+  if ((rollupAddress === undefined) !== (observedAt === undefined)) {
+    return "rollupAddress and observedAt must come together";
+  }
+  const scope = rollupAddress ?? validators[0]?.rollupAddress;
+  if (scope === undefined) {
+    return null;
+  }
+  if (validators.some((v) => v.rollupAddress !== scope)) {
+    return `validators of a rollup other than ${scope}`;
+  }
+  if (
+    new Set(validators.map((v) => v.attester.toLowerCase())).size !==
+    validators.length
+  ) {
+    return "an attester listed twice";
+  }
+  if (
+    observedAt !== undefined &&
+    validators.some((v) => v.latestSeenChangeAt !== observedAt)
+  ) {
+    return "a validator time other than observedAt";
+  }
+  // A legacy frame stamps each validator when its batch was read.
+  let time = observedAt ?? 0;
+  for (const { latestSeenChangeAt } of validators) {
+    time = Math.max(time, latestSeenChangeAt);
+  }
+  return {
+    rollupAddress: scope,
+    observedAt: time,
+    validators: validators.map((v) => ({ ...v, stake: BigInt(v.stake) })),
+  };
+};
+
+const onL1L2Validator = async (event: unknown, heartbeat: Heartbeat) => {
+  const frame = frameSchema.safeParse(event);
+  if (!frame.success) {
+    const [first] = frame.error.issues;
+    logger.error(
+      `L1 validator frame refused: ${frame.error.issues.length} issue(s), first at ${first?.path.join(".")}: ${first?.message}`,
+    );
+    return;
+  }
+  const snapshot = toSnapshot(frame.data);
+  if (snapshot === null) {
+    logger.warn(
+      "L1 validator frame skipped: empty, and without the rollup and time to apply it to",
+    );
+    return;
+  }
+  if (typeof snapshot === "string") {
+    logger.error(`L1 validator frame refused: ${snapshot}`);
+    return;
+  }
+  const lead = snapshot.observedAt - Date.now();
+  if (lead > MAX_FRAME_LEAD_MS) {
+    logger.error(
+      `L1 validator frame of rollup ${snapshot.rollupAddress} refused: dated ${new Date(snapshot.observedAt).toISOString()}, ${Math.round(lead / 60_000)} min ahead of this clock (limit ${MAX_FRAME_LEAD_MS / 60_000})`,
+    );
+    return;
+  }
+  await l1.updateValidatorsState(snapshot, heartbeat);
 };
 
 export const l1L2ValidatorHandler: EventHandler = {
@@ -28,5 +123,5 @@ export const l1L2ValidatorHandler: EventHandler = {
     getL1NetworkId(L2_NETWORK_ID),
     "L1_L2_VALIDATOR_EVENT",
   ),
-  cb: onL1L2Validator as (arg0: unknown) => Promise<void>,
+  cb: onL1L2Validator,
 };

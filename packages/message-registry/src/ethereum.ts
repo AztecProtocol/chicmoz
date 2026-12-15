@@ -30,8 +30,23 @@ export type NewL1Event = {
   data: unknown;
 };
 
+/**
+ * The full active set of one rollup, read at one finalized L1 block: a
+ * validator of that rollup the set omits has left it. Per-validator updates
+ * need their own message type.
+ */
 export type L1L2ValidatorEvent = {
   validators: (Omit<ChicmozL1L2Validator, "stake"> & { stake: string })[];
+  /**
+   * The rollup the set was read from, which an empty set cannot name. With
+   * `observedAt`, or both absent (producers before them).
+   */
+  rollupAddress?: EthAddress;
+  /**
+   * The producer's time of the read, in ms; every validator's
+   * `latestSeenChangeAt` equals it.
+   */
+  observedAt?: number;
 };
 
 export type StakingAssetInfoEvent = {

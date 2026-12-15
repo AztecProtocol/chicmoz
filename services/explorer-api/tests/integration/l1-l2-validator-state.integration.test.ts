@@ -1,21 +1,22 @@
 import { type L1L2ValidatorEvent } from "@chicmoz-pkg/message-registry";
 import { L1L2ValidatorStatus } from "@chicmoz-pkg/types";
 import { deliver } from "@chicmoz/test-harness";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   type ExplorerApiForTest,
   startExplorerApiForTest,
 } from "./support/explorer-api.js";
-import { chainInfoEvent } from "./support/fixtures.js";
 
 // A validator's state is the newest row of each history table, a DISTINCT ON
-// read in Postgres, and the handler's writes depend on the rows it reads
-// back: only a real database shows which state wins.
+// read in Postgres, and the handler's writes depend on the times it reads
+// back: only a real database shows which state wins. No test delivers chain
+// info: the handler needs none.
 
 const address = (byte: string) => `0x${byte.repeat(20)}`;
 const WITHDRAWER = address("b1");
 const STAKE = "200000000000000000000000";
 const RAISED_STAKE = "300000000000000000000000";
+const MINUTE = 60_000;
 
 type EventValidator = L1L2ValidatorEvent["validators"][number];
 
@@ -35,6 +36,19 @@ const validator = (
   latestSeenChangeAt: seenAt,
 });
 
+/** A snapshot as the listener now publishes it: its rollup and time, and every validator at that time. */
+const enveloped = (
+  rollupAddress: string,
+  observedAt: number,
+  attesters: string[],
+): L1L2ValidatorEvent => ({
+  rollupAddress,
+  observedAt,
+  validators: attesters.map((attester) =>
+    validator(rollupAddress, attester, observedAt),
+  ),
+});
+
 /** When the listener read an event: before the API applies it, as in production. */
 const readBefore = () => Date.now() - 60_000;
 
@@ -49,35 +63,19 @@ describe("the L1 validator handler", () => {
     await api?.close();
   });
 
-  const deliverEvent = async (validators: EventValidator[]) => {
+  const deliverFrame = async (frame: unknown) => {
     const { l1L2ValidatorHandler } = await import(
       "../../src/events/received/on-l1-l2-validator.js"
     );
-    await deliver(l1L2ValidatorHandler, { validators });
+    // The bus hands the handler whatever was published.
+    await deliver(l1L2ValidatorHandler, frame as L1L2ValidatorEvent);
   };
 
-  /**
-   * Makes `byte`'s address the rollup of the API's chain info. Each test has
-   * its own, so a full set one test delivers never covers another's validators.
-   */
-  const onRollup = async (byte: string) => {
-    const { chainInfoHandler } = await import(
-      "../../src/events/received/on-chain-info.js"
-    );
-    const rollupAddress = address(byte);
-    await deliver(chainInfoHandler, {
-      chainInfo: {
-        ...chainInfoEvent.chainInfo,
-        l1ContractAddresses: {
-          ...chainInfoEvent.chainInfo.l1ContractAddresses,
-          rollupAddress,
-        },
-      },
-    });
-    return rollupAddress;
-  };
+  /** Delivers a frame from a listener before the envelope: validators only. */
+  const deliverEvent = (validators: EventValidator[]) =>
+    deliverFrame({ validators });
 
-  /** The validator's newest rollup, status and stake, read as the API serves them. */
+  /** The validator's rollup, status and stake, as the API serves them on `rollupAddress`. */
   const newest = async (attester: string, rollupAddress: string) => {
     const { l1 } = await import("../../src/svcs/database/controllers/index.js");
     const stored = await l1.getL1L2Validator(attester, rollupAddress);
@@ -90,61 +88,118 @@ describe("the L1 validator handler", () => {
     );
   };
 
+  const schema = () =>
+    import("../../src/svcs/database/schema/l1/l2-validator.js");
+
   const statusRowsOf = async (attester: string) => {
     const { getDb } = await import("@chicmoz-pkg/postgres-helper");
-    const { l1L2ValidatorStatusTable } = await import(
-      "../../src/svcs/database/schema/l1/l2-validator.js"
-    );
-    const { eq } = await import("drizzle-orm");
+    const { l1L2ValidatorStatusTable: table } = await schema();
+    const { asc, eq } = await import("drizzle-orm");
     return getDb()
-      .select({ status: l1L2ValidatorStatusTable.status })
-      .from(l1L2ValidatorStatusTable)
-      .where(eq(l1L2ValidatorStatusTable.attesterAddress, attester));
+      .select({ status: table.status, timestamp: table.timestamp })
+      .from(table)
+      .where(eq(table.attesterAddress, attester))
+      .orderBy(asc(table.timestamp));
   };
 
-  it("keeps the validators a one-validator event omits as the snapshot before it listed them", async () => {
-    const rollup = await onRollup("c1");
-    const [changed, untouched] = [address("a1"), address("a2")];
+  const stakeRowsOf = async (attester: string) => {
+    const { getDb } = await import("@chicmoz-pkg/postgres-helper");
+    const { l1L2ValidatorStakeTable: table } = await schema();
+    const { asc, eq } = await import("drizzle-orm");
+    return getDb()
+      .select({ stake: table.stake, timestamp: table.timestamp })
+      .from(table)
+      .where(eq(table.attesterAddress, attester))
+      .orderBy(asc(table.timestamp));
+  };
+
+  /** Rows of the validator table and of its five history tables. */
+  const rowCounts = async () => {
+    const { getDb } = await import("@chicmoz-pkg/postgres-helper");
+    const tables = await schema();
+    const { count } = await import("drizzle-orm");
+    return Promise.all(
+      [
+        tables.l1L2ValidatorTable,
+        tables.l1L2ValidatorRollupAddress,
+        tables.l1L2ValidatorStakeTable,
+        tables.l1L2ValidatorStatusTable,
+        tables.l1L2ValidatorWithdrawerTable,
+        tables.l1L2ValidatorProposerTable,
+      ].map(async (table) => {
+        const [{ rows }] = await getDb().select({ rows: count() }).from(table);
+        return rows;
+      }),
+    );
+  };
+
+  const validating = (rollupAddress: string, stake = STAKE) => ({
+    rollupAddress,
+    status: L1L2ValidatorStatus.VALIDATING,
+    stake,
+  });
+  const exiting = (rollupAddress: string) => ({
+    rollupAddress,
+    status: L1L2ValidatorStatus.EXITING,
+    stake: "0",
+  });
+
+  it("marks a validator a newer snapshot of its rollup omits as exiting, at that snapshot's time", async () => {
+    const rollup = address("c1");
+    const [stays, leaves] = [address("a1"), address("a2")];
     const t = readBefore();
 
     await deliverEvent([
-      validator(rollup, changed, t),
-      validator(rollup, untouched, t),
+      validator(rollup, stays, t),
+      validator(rollup, leaves, t),
     ]);
-    // One validator's deposit, withdrawal or slash, read after the snapshot.
-    await deliverEvent([validator(rollup, changed, t + 1000, RAISED_STAKE)]);
+    await deliverEvent([validator(rollup, stays, t + 1000, RAISED_STAKE)]);
 
-    expect(await newest(untouched, rollup)).toEqual({
-      rollupAddress: rollup,
-      status: L1L2ValidatorStatus.VALIDATING,
-      stake: STAKE,
-    });
+    expect([
+      await newest(stays, rollup),
+      await newest(leaves, rollup),
+      await statusRowsOf(leaves),
+    ]).toEqual([
+      validating(rollup, RAISED_STAKE),
+      exiting(rollup),
+      [
+        { status: L1L2ValidatorStatus.VALIDATING, timestamp: t },
+        { status: L1L2ValidatorStatus.EXITING, timestamp: t + 1000 },
+      ],
+    ]);
   });
 
-  it("shows a validator whose rollup changes with the status and stake its new rollup lists", async () => {
-    // The API's chain info still names the old rollup; the listener reads the new one.
-    const oldRollup = await onRollup("c2");
-    const newRollup = address("c3");
-    const attester = address("a3");
+  it("moves a validator a new rollup lists without marking it exiting, leaves the old rollup's other validators, and ignores the old rollup's snapshot delivered again", async () => {
+    const [oldRollup, newRollup] = [address("c2"), address("c3")];
+    const [moves, staysBehind] = [address("a3"), address("b3")];
     const t = readBefore();
+    const oldSnapshot = [
+      validator(oldRollup, moves, t),
+      validator(oldRollup, staysBehind, t),
+    ];
 
-    await deliverEvent([validator(oldRollup, attester, t)]);
-    await deliverEvent([validator(newRollup, attester, t + 1000)]);
+    await deliverEvent(oldSnapshot);
+    await deliverEvent([validator(newRollup, moves, t + 1000)]);
+    await deliverEvent(oldSnapshot);
 
-    expect(await newest(attester, newRollup)).toEqual({
-      rollupAddress: newRollup,
-      status: L1L2ValidatorStatus.VALIDATING,
-      stake: STAKE,
-    });
+    expect([
+      await newest(moves, newRollup),
+      await statusRowsOf(moves),
+      await newest(staysBehind, oldRollup),
+    ]).toEqual([
+      validating(newRollup),
+      [{ status: L1L2ValidatorStatus.VALIDATING, timestamp: t }],
+      validating(oldRollup),
+    ]);
   });
 
-  it("keeps each validator as the newer snapshot listed it when an older one is applied after it", async () => {
-    const rollup = await onRollup("c4");
-    const [listedInBoth, joined] = [address("a4"), address("a5")];
+  it("keeps each validator as the newest snapshot listed it when older snapshots are applied after it", async () => {
+    const rollup = address("c4");
+    const [listedInAll, joined] = [address("a4"), address("a5")];
     const t = readBefore();
-    const older = [validator(rollup, listedInBoth, t)];
+    const older = [validator(rollup, listedInAll, t)];
     const newer = [
-      validator(rollup, listedInBoth, t + 1000),
+      validator(rollup, listedInAll, t + 1000),
       validator(rollup, joined, t + 1000),
     ];
 
@@ -152,18 +207,32 @@ describe("the L1 validator handler", () => {
     for (const validators of [older, newer, older, newer]) {
       await deliverEvent(validators);
     }
+    await deliverEvent([
+      validator(rollup, listedInAll, t + 2000, RAISED_STAKE),
+      validator(rollup, joined, t + 2000),
+    ]);
+    // Read between the two stored stakes, applied only now.
+    await deliverEvent([
+      validator(rollup, listedInAll, t + 1500),
+      validator(rollup, joined, t + 1500),
+    ]);
 
-    expect(await newest(joined, rollup)).toEqual({
-      rollupAddress: rollup,
-      status: L1L2ValidatorStatus.VALIDATING,
-      stake: STAKE,
-    });
+    expect([
+      await statusRowsOf(joined),
+      await stakeRowsOf(listedInAll),
+    ]).toEqual([
+      [{ status: L1L2ValidatorStatus.VALIDATING, timestamp: t + 1000 }],
+      [
+        { stake: STAKE, timestamp: t },
+        { stake: RAISED_STAKE, timestamp: t + 2000 },
+      ],
+    ]);
   });
 
   it("shows a validator newer snapshots omit as exiting, once, when the listener's clock is ahead of the API's", async () => {
-    const rollup = await onRollup("c5");
+    const rollup = address("c5");
     const [stays, leaves] = [address("a6"), address("a7")];
-    const ahead = Date.now() + 10 * 60_000;
+    const ahead = Date.now() + 10 * MINUTE;
 
     await deliverEvent([
       validator(rollup, stays, ahead),
@@ -172,18 +241,241 @@ describe("the L1 validator handler", () => {
     await deliverEvent([validator(rollup, stays, ahead + 1000)]);
     await deliverEvent([validator(rollup, stays, ahead + 2000)]);
 
-    expect([
-      await newest(leaves, rollup),
-      (await statusRowsOf(leaves)).filter(
-        ({ status }) => status === Number(L1L2ValidatorStatus.EXITING),
-      ).length,
-    ]).toEqual([
-      {
-        rollupAddress: rollup,
-        status: L1L2ValidatorStatus.EXITING,
-        stake: "0",
-      },
-      1,
+    expect([await newest(leaves, rollup), await statusRowsOf(leaves)]).toEqual([
+      exiting(rollup),
+      [
+        { status: L1L2ValidatorStatus.VALIDATING, timestamp: ahead },
+        { status: L1L2ValidatorStatus.EXITING, timestamp: ahead + 1000 },
+      ],
     ]);
+  });
+
+  it("restores a validator marked exiting at the API's clock when a later snapshot lists it", async () => {
+    const { getDb } = await import("@chicmoz-pkg/postgres-helper");
+    const { l1L2ValidatorStakeTable, l1L2ValidatorStatusTable } =
+      await schema();
+    const rollup = address("c6");
+    const attester = address("a8");
+    await deliverEvent([validator(rollup, attester, readBefore())]);
+    // As the handler before this one wrote an exit it inferred.
+    const markedAt = Date.now();
+    await getDb().insert(l1L2ValidatorStatusTable).values({
+      attesterAddress: attester,
+      status: L1L2ValidatorStatus.EXITING,
+      timestamp: markedAt,
+    });
+    await getDb()
+      .insert(l1L2ValidatorStakeTable)
+      .values({ attesterAddress: attester, stake: "0", timestamp: markedAt });
+
+    await deliverEvent([validator(rollup, attester, markedAt + 1000)]);
+
+    expect(await newest(attester, rollup)).toEqual(validating(rollup));
+  });
+
+  it("marks a validator exiting that sorts past the first thousand of its rollup", async () => {
+    const { getDb } = await import("@chicmoz-pkg/postgres-helper");
+    const tables = await schema();
+    const rollup = address("c7");
+    const t = readBefore();
+    const attesters = Array.from(
+      { length: 1001 },
+      (_, i) => `0x${(0xd0000 + i).toString(16).padStart(40, "0")}`,
+    );
+    // The smallest stake: last by stake, the order of the list route.
+    const leaves = attesters[1000];
+    const stakeOf = (attester: string) => (attester === leaves ? "1" : STAKE);
+    await getDb()
+      .insert(tables.l1L2ValidatorTable)
+      .values(attesters.map((attester) => ({ attester, firstSeenAt: t })));
+    const history = <T extends object>(value: (attester: string) => T) =>
+      attesters.map((attester) => ({
+        attesterAddress: attester,
+        timestamp: t,
+        ...value(attester),
+      }));
+    await getDb()
+      .insert(tables.l1L2ValidatorRollupAddress)
+      .values(history(() => ({ rollupAddress: rollup })));
+    await getDb()
+      .insert(tables.l1L2ValidatorStakeTable)
+      .values(history((attester) => ({ stake: stakeOf(attester) })));
+    await getDb()
+      .insert(tables.l1L2ValidatorStatusTable)
+      .values(history(() => ({ status: L1L2ValidatorStatus.VALIDATING })));
+    await getDb()
+      .insert(tables.l1L2ValidatorWithdrawerTable)
+      .values(history(() => ({ withdrawer: WITHDRAWER })));
+    await getDb()
+      .insert(tables.l1L2ValidatorProposerTable)
+      .values(history(() => ({ proposer: WITHDRAWER })));
+
+    await deliverEvent(
+      attesters
+        .slice(0, 1000)
+        .map((attester) => validator(rollup, attester, t + 1000)),
+    );
+
+    expect(await newest(leaves, rollup)).toEqual(exiting(rollup));
+  });
+
+  describe("a frame it cannot apply", () => {
+    const rollup = address("c8");
+    const stored = address("a9");
+    const fresh = address("ab");
+    const t = readBefore();
+
+    beforeAll(async () => {
+      await deliverEvent([validator(rollup, stored, t)]);
+    });
+
+    // Each would add rows if applied: it lists a validator not stored and
+    // omits one that is.
+    it.each<[string, unknown]>([
+      ["without validators, rollup or time", { validators: [] }],
+      ["with validators that are not a list", { validators: {} }],
+      [
+        "with validators of two rollups",
+        {
+          validators: [
+            validator(rollup, fresh, t + 1000),
+            validator(address("c9"), address("ac"), t + 1000),
+          ],
+        },
+      ],
+      [
+        "listing one attester twice, in two cases",
+        {
+          validators: [
+            validator(rollup, `0x${"ad".repeat(20)}`, t + 1000),
+            validator(rollup, `0x${"AD".repeat(20)}`, t + 1000),
+          ],
+        },
+      ],
+      [
+        "with a validator without a time",
+        {
+          validators: [
+            {
+              ...validator(rollup, fresh, t + 1000),
+              latestSeenChangeAt: undefined,
+            },
+          ],
+        },
+      ],
+      ["with a negative time", { validators: [validator(rollup, fresh, -1)] }],
+      [
+        "with a time no Date can hold",
+        { validators: [validator(rollup, fresh, 8.64e15 + 1)] },
+      ],
+      [
+        "with a stake that is not a number",
+        { validators: [validator(rollup, fresh, t + 1000, "12a")] },
+      ],
+      [
+        "with a stake of 10^77",
+        {
+          validators: [
+            validator(rollup, fresh, t + 1000, `1${"0".repeat(77)}`),
+          ],
+        },
+      ],
+      [
+        "with a rollup and no time",
+        {
+          rollupAddress: rollup,
+          validators: [validator(rollup, fresh, t + 1000)],
+        },
+      ],
+      [
+        "with a time and no rollup",
+        {
+          observedAt: t + 1000,
+          validators: [validator(rollup, fresh, t + 1000)],
+        },
+      ],
+      [
+        "naming a rollup its validators are not of",
+        {
+          rollupAddress: address("c9"),
+          observedAt: t + 1000,
+          validators: [validator(rollup, fresh, t + 1000)],
+        },
+      ],
+      [
+        "listing a validator at a time other than its own",
+        {
+          rollupAddress: rollup,
+          observedAt: t + 1000,
+          validators: [validator(rollup, fresh, t + 999)],
+        },
+      ],
+    ])(
+      "%s: writes nothing and is not delivered again",
+      async (_case, frame) => {
+        const before = await rowCounts();
+
+        await expect(deliverFrame(frame)).resolves.toBeUndefined();
+
+        expect(await rowCounts()).toEqual(before);
+      },
+    );
+  });
+
+  it("marks the last validator of a rollup exiting at the time of the empty snapshot that names the rollup", async () => {
+    const rollup = address("ca");
+    const last = address("ae");
+    const t = readBefore();
+
+    await deliverFrame(enveloped(rollup, t, [last]));
+    await deliverFrame(enveloped(rollup, t + 1000, []));
+
+    expect([await newest(last, rollup), await statusRowsOf(last)]).toEqual([
+      exiting(rollup),
+      [
+        { status: L1L2ValidatorStatus.VALIDATING, timestamp: t },
+        { status: L1L2ValidatorStatus.EXITING, timestamp: t + 1000 },
+      ],
+    ]);
+  });
+
+  it("applies a snapshot dated up to an hour ahead of its clock, and logs and writes nothing for one dated further", async () => {
+    const { logger } = await import("../../src/logger.js");
+    const rollup = address("cb");
+    const [applied, listed, laterListed, ahead] = [
+      address("af"),
+      address("ba"),
+      address("bb"),
+      address("bc"),
+    ];
+    await deliverFrame(enveloped(rollup, Date.now() + 59 * MINUTE, [applied]));
+    const before = await rowCounts();
+    const error = vi.spyOn(logger, "error");
+
+    // Each, applied, would add a validator or mark `applied` exiting.
+    for (const frame of [
+      enveloped(rollup, Date.now() + 61 * MINUTE, [listed]),
+      enveloped(rollup, Date.now() + 61 * MINUTE, []),
+      // A listener before the envelope: the frame's time is its latest.
+      {
+        validators: [
+          validator(rollup, laterListed, Date.now()),
+          validator(rollup, ahead, Date.now() + 61 * MINUTE),
+        ],
+      },
+    ]) {
+      await expect(deliverFrame(frame)).resolves.toBeUndefined();
+    }
+
+    expect([
+      await newest(applied, rollup),
+      await rowCounts(),
+      error.mock.calls.map(([message]) =>
+        String(message).startsWith(
+          `L1 validator frame of rollup ${rollup} refused: dated `,
+        ),
+      ),
+    ]).toEqual([validating(rollup), before, [true, true, true]]);
+    error.mockRestore();
   });
 });

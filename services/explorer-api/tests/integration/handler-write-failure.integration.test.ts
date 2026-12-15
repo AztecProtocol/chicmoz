@@ -134,14 +134,9 @@ describe("a handler whose database write fails", () => {
   });
 
   it("rejects a validator event one of whose validators it could not store, so it is delivered again, and stores each validator once", async () => {
-    const { chainInfoHandler } = await import(
-      "../../src/events/received/on-chain-info.js"
-    );
     const { l1L2ValidatorHandler } = await import(
       "../../src/events/received/on-l1-l2-validator.js"
     );
-    // The handler stores nothing before the chain's info is known.
-    await deliver(chainInfoHandler, chainInfoEvent);
     const attesters = [FIRST_ATTESTER, SECOND_ATTESTER];
     const event: L1L2ValidatorEvent = {
       validators: attesters.map((attester) => validator(attester, "200", T0)),
@@ -171,13 +166,9 @@ describe("a handler whose database write fails", () => {
     const { l1L2ValidatorStakeTable, l1L2ValidatorStatusTable } = await import(
       "../../src/svcs/database/schema/l1/l2-validator.js"
     );
-    const { chainInfoHandler } = await import(
-      "../../src/events/received/on-chain-info.js"
-    );
     const { l1L2ValidatorHandler } = await import(
       "../../src/events/received/on-l1-l2-validator.js"
     );
-    await deliver(chainInfoHandler, chainInfoEvent);
     const first = { validators: [validator(THIRD_ATTESTER, "300", T0)] };
     // Changes only the stake.
     const second = { validators: [validator(THIRD_ATTESTER, "200", T0 + 1)] };
