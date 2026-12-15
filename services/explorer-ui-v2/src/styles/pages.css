@@ -698,6 +698,12 @@ a.block-tx-row:focus-visible {
 .validator-cols {
   grid-template-columns: 40px minmax(0, 1fr) 190px 210px 100px 100px;
 }
+/* Room for a non-validating row's state line on one line, the address in full. */
+@media (min-width: 1300px) {
+  .validator-cols {
+    grid-template-columns: 40px minmax(0, 1fr) 190px 340px 100px 100px;
+  }
+}
 .validator-cols .addr-cell {
   display: flex;
   flex-wrap: wrap;
