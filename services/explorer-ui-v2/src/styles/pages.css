@@ -2035,8 +2035,16 @@ a.block-tx-row:focus-visible {
   .tip-cell:last-child {
     border-bottom: none;
   }
+  /* Row flow: column flow would add a column per tile past the two. */
   .stats-strip {
     grid-template-columns: repeat(2, 1fr);
+    grid-auto-flow: row;
+  }
+  .stats-strip .sc:nth-child(2n) {
+    border-right: none;
+  }
+  .stats-strip .sc:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
   }
   .split,
   .twin {
