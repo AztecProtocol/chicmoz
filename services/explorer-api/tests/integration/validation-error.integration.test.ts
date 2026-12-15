@@ -1,8 +1,43 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { and, eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  type SeededClass,
+  classPath,
+  instancePath,
+  rawArtifact,
+  seedClass,
+  seedInstance,
+  seedStoredArtifact,
+} from "./support/contracts.js";
 import {
   type ExplorerApiForTest,
   startExplorerApiForTest,
 } from "./support/explorer-api.js";
+
+const nulIssue = (path: PropertyKey[]) => ({
+  status: 400,
+  body: {
+    message: "Schema validation error",
+    errors: [
+      {
+        code: "custom",
+        path,
+        message: "Invalid string: must not contain U+0000",
+      },
+    ],
+  },
+});
+
+const markVerified = async ({ contractClassId, version }: SeededClass) => {
+  const { getDb } = await import("@chicmoz-pkg/postgres-helper");
+  const { l2ContractClassRegistered: t } = await import(
+    "../../src/svcs/database/schema/l2contract/index.js"
+  );
+  await getDb()
+    .update(t)
+    .set({ sourceCodeUrl: "https://github.com/example/verified" })
+    .where(and(eq(t.contractClassId, contractClassId), eq(t.version, version)));
+};
 
 describe("request validation errors", () => {
   let api: ExplorerApiForTest;
@@ -77,4 +112,131 @@ describe("request validation errors", () => {
       });
     },
   );
+
+  // Postgres text and jsonb cannot hold U+0000, as a stored value or as a
+  // query parameter: each of these answered 500 from its query.
+  it.each([
+    {
+      route: "POST verify-source",
+      path: ["body", "gitRef"],
+      send: async () => {
+        const seeded = await seedClass(rawArtifact("lending_contract-Lending"));
+        return api.request.post(`${classPath(seeded)}/verify-source`).send({
+          githubUrl: "https://github.com/example/nul",
+          gitRef: "ma\u0000in",
+        });
+      },
+    },
+    {
+      route: "GET governance proposal",
+      path: ["params", "proposalId"],
+      send: () => api.request.get("/l1/governance/proposals/1%002"),
+    },
+    {
+      route: "GET rpc node",
+      path: ["params", "rpcNodeName"],
+      send: () => api.request.get("/l2/rpc-nodes/a%00b"),
+    },
+    {
+      route: "POST contract instance",
+      path: ["body", "verifiedDeploymentArguments", "publicKeysString"],
+      // Neither the schema nor the deployment check reads past the seven key
+      // fields, so the deployment verifies and its insert holds the rest.
+      send: async () => {
+        const artifact = rawArtifact(
+          "multi_call_entrypoint_contract-MultiCallEntrypoint",
+        );
+        await seedStoredArtifact(await seedClass(artifact), artifact);
+        const { address, deploymentArguments } = await seedInstance(artifact);
+        return api.request.post(instancePath(address)).send({
+          verifiedDeploymentArguments: {
+            ...deploymentArguments,
+            publicKeysString: `${deploymentArguments.publicKeysString}${"0".repeat(63)}\u0000`,
+          },
+        });
+      },
+    },
+  ])(
+    "answers $route with a string holding U+0000 with 400 and no fault line",
+    async ({ path, send }) => {
+      const { logger } = await import("../../src/logger.js");
+      const faults = vi.spyOn(logger, "error");
+      try {
+        const res = await send();
+
+        expect({ status: res.status, body: res.body as unknown }).toEqual(
+          nulIssue(path),
+        );
+        expect(faults).not.toHaveBeenCalled();
+      } finally {
+        faults.mockRestore();
+      }
+    },
+  );
+
+  // The only answers that were 2xx: each route answers without storing the
+  // string, so a request holding U+0000 there now gets 400 instead.
+  it.each([
+    {
+      route: "POST verify-source for a class whose source is verified",
+      path: ["body", "gitRef"],
+      send: async () => {
+        const seeded = await seedClass(rawArtifact("amm_contract-AMM"));
+        await markVerified(seeded);
+        return api.request.post(`${classPath(seeded)}/verify-source`).send({
+          githubUrl: "https://github.com/example/nul",
+          gitRef: "ma\u0000in",
+        });
+      },
+    },
+    {
+      route: "POST artifact for a class that holds its artifact",
+      path: ["body", "stringifiedArtifactJson"],
+      send: async () => {
+        const artifact = rawArtifact("crowdfunding_contract-Crowdfunding");
+        const seeded = await seedClass(artifact);
+        await seedStoredArtifact(seeded, artifact);
+        return api.request
+          .post(classPath(seeded))
+          .send({ stringifiedArtifactJson: "{}\u0000" });
+      },
+    },
+    {
+      route: "POST contract instance with a deployerMetadata.contractType",
+      path: ["body", "deployerMetadata", "contractType"],
+      // The deployer metadata table has no column for it.
+      send: async () => {
+        const artifact = rawArtifact(
+          "multi_call_entrypoint_contract-MultiCallEntrypoint",
+        );
+        await seedStoredArtifact(await seedClass(artifact), artifact);
+        const { address, deploymentArguments } = await seedInstance(artifact);
+        return api.request.post(instancePath(address)).send({
+          verifiedDeploymentArguments: deploymentArguments,
+          deployerMetadata: {
+            contractIdentifier: "nul",
+            details: "nul",
+            creatorName: "nul",
+            creatorContact: "nul",
+            appUrl: "https://example.com",
+            repoUrl: "https://github.com/example/nul",
+            contractType: "to\u0000ken",
+          },
+        });
+      },
+    },
+  ])("answers $route with 400", async ({ path, send }) => {
+    const res = await send();
+
+    expect({ status: res.status, body: res.body as unknown }).toEqual(
+      nulIssue(path),
+    );
+  });
+
+  // Only what the schema parses is read: an undeclared query key is dropped.
+  it("ignores an undeclared query key holding U+0000", async () => {
+    const res = await api.request.get("/l1/governance/proposals?x=%00");
+
+    expect(res.status).toBe(200);
+  });
 });
