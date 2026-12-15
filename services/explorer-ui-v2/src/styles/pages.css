@@ -696,7 +696,61 @@ a.block-tx-row:focus-visible {
   grid-template-columns: minmax(0, 1fr) 100px 130px 100px 90px;
 }
 .validator-cols {
-  grid-template-columns: 40px 1fr 180px 110px 130px 100px;
+  grid-template-columns: 40px minmax(0, 1fr) 190px 210px 100px 100px;
+}
+.validator-cols .addr-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+}
+.validator-cols .addr-cell .addr {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.validator-cols .addr-cell .etherscan-link {
+  display: inline-flex;
+  color: var(--ink-3);
+}
+.validator-cols .addr-cell .short,
+.validator-cols .addr-cell .m-stake {
+  display: none;
+}
+.validator-cols .addr-cell .m-stake {
+  color: var(--ink-2);
+  font-size: 11px;
+}
+.validator-cols .stakebar .v {
+  flex: 0 0 auto;
+  min-width: 70px;
+  white-space: nowrap;
+}
+.validator-cols .tag-chip-slash {
+  margin-left: 6px;
+}
+.validator-cols .status-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 0;
+  text-align: right;
+}
+/* The newest L1 staking event under a status: a fact beside it, not its cause. */
+.validator-l1-note {
+  display: block;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+  color: var(--ink-3);
+}
+.validator-l1-note b {
+  font-weight: 400;
+  color: var(--ink-2);
 }
 .search-results-grid {
   display: grid;
@@ -1758,6 +1812,84 @@ a.block-tx-row:focus-visible {
 .tl-node .d.red {
   background: var(--red);
 }
+.light .tl-node .d.yellow {
+  background: #c99800;
+}
+.tl-node .d.blue {
+  background: var(--blue);
+}
+.tl-node .d.muted {
+  background: var(--ink-3);
+}
+.tl-node .d.hollow {
+  background: var(--bg-1);
+  border: 1px solid var(--ink-3);
+}
+.tl-date .ago {
+  color: var(--ink-4);
+}
+.tl-body .evt .tag-chip {
+  margin-left: 8px;
+  font-weight: 400;
+  vertical-align: 1px;
+}
+.tl-body .desc a {
+  color: var(--purple);
+  text-decoration: none;
+}
+.tl-body .desc a:hover {
+  color: var(--purple-soft);
+}
+.tl-body .tl-toggle {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--purple);
+  cursor: pointer;
+}
+.tl-body .tl-toggle:hover {
+  color: var(--purple-soft);
+}
+.timeline .empty-state {
+  padding: 0;
+}
+.timeline .timeline-note {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--ink-3);
+  letter-spacing: 0.04em;
+  padding-top: 10px;
+}
+/* What a timeline's rows can and cannot hold, at the right of its panel head. */
+.panel-head .panel-note {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--ink-3);
+  letter-spacing: 0.04em;
+}
+.detail-header .validator-l1-note {
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.detail-header .validator-l1-note b {
+  font-weight: 700;
+  color: var(--ink-1);
+}
+.detail-header .validator-l1-note a {
+  color: var(--purple);
+  text-decoration: none;
+}
+.stats-strip .sc .val.tone-validating {
+  color: var(--green);
+}
+.stats-strip .sc .val.tone-left {
+  color: var(--ink-2);
+}
+.stats-strip .sc .val.tone-red {
+  color: var(--red);
+}
 .tl-body {
   font-family: var(--mono);
   font-size: 11px;
@@ -2098,14 +2230,33 @@ a.block-tx-row:focus-visible {
     grid-template-columns: repeat(2, 1fr);
   }
   .blocks-cols,
-  .validator-cols,
   .txs-cols {
     grid-template-columns: 1fr 110px;
   }
   .blocks-cols > :nth-child(n + 3),
-  .validator-cols > :nth-child(n + 3),
   .txs-cols > :nth-child(n + 3) {
     display: none;
+  }
+  /* A validator keeps its short address, with the stake under it, and its status. */
+  .validator-cols {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .validator-cols
+    > :is(:nth-child(1), :nth-child(3), :nth-child(5), :nth-child(6)) {
+    display: none;
+  }
+  .validator-cols .status-cell {
+    max-width: 50vw;
+  }
+  .validator-cols .addr-cell .full {
+    display: none;
+  }
+  .validator-cols .addr-cell .short,
+  .validator-cols .addr-cell .m-stake {
+    display: inline;
+  }
+  .validator-cols .addr-cell .m-stake {
+    flex-basis: 100%;
   }
   /* Checkpoint and epoch lists keep their number, range and status; a range wraps. */
   .checkpoints-cols,

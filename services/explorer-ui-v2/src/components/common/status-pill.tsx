@@ -11,13 +11,6 @@ export type BlockStatusKey =
 
 export type TxStatusKey = "mined" | "pending" | "dropped";
 
-export type ValidatorStatusKey =
-  | "validating"
-  | "registered"
-  | "living"
-  | "exiting"
-  | "zombie";
-
 export type VerificationStatusKey = "verified" | "unverified";
 
 interface Props {

@@ -854,6 +854,12 @@
   color: var(--red);
   border-color: rgba(255, 119, 100, 0.4);
 }
+/* Dashed: the roll call no longer lists it, which is not a state read from L1. */
+.status-pill.left {
+  color: var(--ink-2);
+  border-color: var(--ink-3);
+  border-style: dashed;
+}
 .status-pill.verified {
   color: var(--green);
   border-color: rgba(49, 166, 123, 0.4);
@@ -1026,6 +1032,11 @@
 .tag-chip-fpc {
   color: #4ea5d9;
   border-color: rgba(78, 165, 217, 0.4);
+}
+.tag-chip-slash {
+  color: var(--red);
+  border-color: transparent;
+  background: rgba(255, 119, 100, 0.12);
 }
 
 /* ===== pagination ===== */
