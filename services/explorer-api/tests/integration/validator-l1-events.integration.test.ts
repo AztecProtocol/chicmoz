@@ -107,6 +107,8 @@ const FRAMES = [
   // A time the schema cannot serve, on the newest block.
   frame("Slashed", { attester: A, amount: "1" }, 2000, { timestamp: -1 }),
   frame("Deposit", { attester: B, withdrawer: WITHDRAWER, amount: AMOUNT }, 150),
+  // A log index the schema cannot serve, ordered ahead of the one above.
+  frame("Slashed", { attester: B, amount: "1" }, 150, { logIndex: 2 ** 60 }),
 ];
 const sent = (eventName: string, block: number) => {
   const found = FRAMES.find(
@@ -171,10 +173,8 @@ describe("a validator's L1 staking events", () => {
     await api?.close();
   });
 
-  // Catches a live, unknown-emitter or unservable row listed or failing the
-  // answer, queue entries crowding out or misplacing state-changing ones, an
-  // attester or emitter matched in one letter case only, and an untrusted
-  // amount, counterparty or hash passed through.
+  // Catches a row it must not list, a field it must not serve, and queue
+  // entries displacing or misplacing state-changing ones.
   it("lists finalized state-changing events and, capped apart, queue events from known rollups only", async () => {
     const res = await api.request.get(`/l1/l2-validators/${ASKED_A}/l1-events`);
     expect(res.status).toBe(200);

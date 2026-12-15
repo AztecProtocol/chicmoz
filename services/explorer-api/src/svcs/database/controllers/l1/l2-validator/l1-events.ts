@@ -17,6 +17,8 @@ import {
   eq,
   gte,
   inArray,
+  isNull,
+  or,
   sql,
 } from "drizzle-orm";
 import { type z } from "zod";
@@ -32,14 +34,14 @@ import { l1L2ValidatorRollupAddress } from "../../../schema/l1/l2-validator.js";
 import { getL2ChainInfo } from "../../l2/index.js";
 
 const RECIPIENT_EVENTS = new Set(["WithdrawInitiated", "WithdrawFinalized"]);
-const { amount, counterparty, l1LogIndex, l1TransactionHash } =
+const { amount, counterparty, l1TransactionHash } =
   chicmozL1ValidatorL1EventSchema.shape;
 
 const emitter = sql`lower(${event.l1ContractAddress})`;
 
-// A JSON string of at most `maxLength` characters, else NULL, so an oversized
-// value never leaves the database. A JSON number is never taken: rows stored
-// before integers travelled as decimal strings may hold a wrapped one.
+// Bounded in SQL, so an oversized value never leaves the database; never a
+// JSON number, which rows stored before integers travelled as decimal
+// strings may hold wrapped.
 const stringArg = (key: "amount" | "recipient" | "withdrawer" | "instance", maxLength: number) => {
   const arg = sql.raw(`'${key}'`);
   return sql<string | null>`CASE WHEN jsonb_typeof(${event.eventArgs}->${arg}) = 'string' AND length(${event.eventArgs}->>${arg}) <= ${sql.raw(String(maxLength))} THEN ${event.eventArgs}->>${arg} END`;
@@ -72,10 +74,15 @@ type Row = {
 };
 
 // The generic store takes any bigint; a row outside these bounds is left out
-// before the caps, so it can neither fail the answer nor displace a valid row.
+// before the caps and the ordering, so it can neither fail the answer nor
+// displace a valid row.
 const servable = and(
   gte(event.l1BlockNumber, 0n),
   between(event.l1BlockTimestamp, 0, Number.MAX_SAFE_INTEGER),
+  or(
+    isNull(event.l1LogIndex),
+    between(event.l1LogIndex, 0, Number.MAX_SAFE_INTEGER),
+  ),
 );
 
 const newestFirst = [
@@ -97,7 +104,7 @@ const toEvent = (row: Row): ChicmozL1ValidatorL1Event =>
     l1BlockNumber: row.l1BlockNumber,
     l1BlockTimestamp: row.l1BlockTimestamp,
     l1TransactionHash: valid(l1TransactionHash, row.l1TransactionHash) ?? null,
-    l1LogIndex: valid(l1LogIndex, row.l1LogIndex) ?? null,
+    l1LogIndex: row.l1LogIndex,
     l1ContractAddress: row.l1ContractAddress.toLowerCase(),
     isFinalized: row.isFinalized,
     amount: valid(amount, row.amount),
@@ -107,7 +114,7 @@ const toEvent = (row: Row): ChicmozL1ValidatorL1Event =>
     ),
   });
 
-/** Lowercase. Logs of any other emitter are never listed. */
+/** Lowercase. */
 const getKnownRollups = async (): Promise<string[]> => {
   const chainInfo = await getL2ChainInfo(L2_NETWORK_ID);
   const registry = chainInfo?.l1ContractAddresses.registryAddress;
