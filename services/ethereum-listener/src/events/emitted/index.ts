@@ -17,8 +17,13 @@ import {
   ChicmozL1GovernanceConfigUpdated,
   ChicmozL1GovernanceProposerUpdated,
   type ChicmozChainInfo,
+  type EthAddress,
 } from "@chicmoz-pkg/types";
-import { publishMessage } from "../../svcs/message-bus/index.js";
+import { L2_NETWORK_ID } from "../../environment.js";
+import {
+  publishKeyedMessage,
+  publishMessage,
+} from "../../svcs/message-bus/index.js";
 
 type StakingAssetInfoEvent = {
   chainInfo: ChicmozChainInfo & {
@@ -61,12 +66,25 @@ const stringifyBigInts = (value: unknown): unknown => {
   return value;
 };
 
-export const l1Validator = async (validators: ChicmozL1L2Validator[]) => {
-  const objsToSend = validators.map((validator) => ({
-    ...validator,
-    stake: validator.stake.toString(),
-  }));
-  await publishMessage("L1_L2_VALIDATOR_EVENT", { validators: objsToSend });
+// Keyed by network: one listener's snapshots share a partition, so they reach
+// the API in the order they were read.
+export const l1Validator = async ({
+  rollupAddress,
+  observedAt,
+  validators,
+}: {
+  rollupAddress: EthAddress;
+  observedAt: number;
+  validators: ChicmozL1L2Validator[];
+}) => {
+  await publishKeyedMessage("L1_L2_VALIDATOR_EVENT", L2_NETWORK_ID, {
+    rollupAddress,
+    observedAt,
+    validators: validators.map((validator) => ({
+      ...validator,
+      stake: validator.stake.toString(),
+    })),
+  });
 };
 
 // `l2BlockNumber` repeats the checkpoint number for consumers built before

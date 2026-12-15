@@ -27,6 +27,7 @@ vi.mock("@chicmoz-pkg/message-bus", () => ({
     seam.published.push({ topic, payload });
     return Promise.resolve();
   },
+  publishKeyedMessage: () => Promise.resolve(),
   generateSvc: () => ({}),
   startSubscribe: () => Promise.resolve(),
 }));

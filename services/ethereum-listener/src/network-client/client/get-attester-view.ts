@@ -62,14 +62,22 @@ export const queryStakingStateAndEmitUpdates = async ({
     return;
   }
 
+  // One time for every batch: the API dates the exits it infers with it and
+  // compares it with stored history.
+  const observedAt = Date.now();
   const attesterCount = await getAttesterCount(rollupAddress, latestHeight);
   logger.info(`Found ${attesterCount} active attesters`);
 
   const validators =
     attesterCount === 0
       ? []
-      : await readValidators(rollupAddress, attesterCount, latestHeight);
-  await emit.l1Validator(validators);
+      : await readValidators(
+          rollupAddress,
+          attesterCount,
+          latestHeight,
+          observedAt,
+        );
+  await emit.l1Validator({ rollupAddress, observedAt, validators });
   latestPublishedHeight = latestHeight;
 };
 
@@ -124,6 +132,7 @@ const readValidators = async (
   rollupAddress: Address,
   totalCount: number,
   blockNumber: bigint,
+  observedAt: number,
 ): Promise<ChicmozL1L2Validator[]> => {
   if (!Number.isInteger(BATCH_SIZE) || BATCH_SIZE <= 0) {
     throw new Error(`ATTESTER_BATCH_SIZE must be positive, got ${BATCH_SIZE}`);
@@ -143,7 +152,7 @@ const readValidators = async (
     );
     validators.push(
       ...(await withBatchRetry(batchStart, () =>
-        readBatch(rollupAddress, indexes, blockNumber),
+        readBatch(rollupAddress, indexes, blockNumber, observedAt),
       )),
     );
   }
@@ -179,6 +188,7 @@ const readBatch = async (
   rollupAddress: Address,
   indexes: bigint[],
   blockNumber: bigint,
+  observedAt: number,
 ): Promise<ChicmozL1L2Validator[]> => {
   const multicallOptions = {
     allowFailure: false,
@@ -216,7 +226,7 @@ const readBatch = async (
     }),
   );
   return attesters.map((attester, i) =>
-    toValidator(rollupAddress, attester, views[i]),
+    toValidator(rollupAddress, attester, views[i], observedAt),
   );
 };
 
@@ -224,6 +234,7 @@ const toValidator = (
   rollupAddress: Address,
   attester: Address,
   view: AttesterView,
+  observedAt: number,
 ): ChicmozL1L2Validator =>
   chicmozL1L2ValidatorSchema.parse({
     rollupAddress,
@@ -232,6 +243,8 @@ const toValidator = (
     withdrawer: view.config.withdrawer,
     proposer: view.config.withdrawer,
     status: view.status,
+    firstSeenAt: observedAt,
+    latestSeenChangeAt: observedAt,
   });
 
 const isCircuitBreakerOpen = (): boolean => {

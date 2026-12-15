@@ -27,6 +27,7 @@ const seam = vi.hoisted(() => {
 
 vi.mock("@chicmoz-pkg/message-bus", () => ({
   publishMessage: () => Promise.resolve(),
+  publishKeyedMessage: () => Promise.resolve(),
   generateSvc: () => ({}),
   startSubscribe: () => Promise.resolve(),
 }));

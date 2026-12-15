@@ -1,6 +1,10 @@
-import { L1L2ValidatorEvent } from "@chicmoz-pkg/message-registry";
+import { type Heartbeat } from "@chicmoz-pkg/message-bus";
 import { getDb as db } from "@chicmoz-pkg/postgres-helper";
-import { ChicmozL1L2Validator, L1L2ValidatorStatus } from "@chicmoz-pkg/types";
+import {
+  type ChicmozL1L2Validator,
+  type EthAddress,
+  L1L2ValidatorStatus,
+} from "@chicmoz-pkg/types";
 import { and, eq } from "drizzle-orm";
 import { logger } from "../../../../../logger.js";
 import {
@@ -11,8 +15,19 @@ import {
   l1L2ValidatorTable,
   l1L2ValidatorWithdrawerTable,
 } from "../../../schema/l1/l2-validator.js";
-import { getAllL1L2Validators } from "./get-multiple.js";
-import { getL1L2Validator } from "./get-single.js";
+import {
+  type StoredValidator,
+  getValidatorsForUpdate,
+} from "./get-multiple.js";
+
+/** The full active set of one rollup, as read at `observedAt`. */
+export type ValidatorSnapshot = {
+  rollupAddress: EthAddress;
+  observedAt: number;
+  validators: ChicmozL1L2Validator[];
+};
+
+const EXITING: number = L1L2ValidatorStatus.EXITING;
 
 const historyTables = [
   l1L2ValidatorRollupAddress,
@@ -22,52 +37,59 @@ const historyTables = [
   l1L2ValidatorProposerTable,
 ];
 
+/**
+ * A validator of the snapshot's rollup it omits becomes EXITING with stake 0
+ * at the snapshot's time; a listed one gets the fields that changed, at its
+ * own time. Either is written only when that time is newer than the
+ * validator's newest stored change (a rollup move included), so a snapshot
+ * delivered again writes nothing.
+ */
 export async function updateValidatorsState(
-  event: L1L2ValidatorEvent,
+  { rollupAddress, observedAt, validators }: ValidatorSnapshot,
+  heartbeat: Heartbeat,
 ): Promise<void> {
-  const eventValidators = event.validators.map((validator) => ({
-    ...validator,
-    stake: BigInt(validator.stake),
-  }));
-  const currentDbValues = await getAllL1L2Validators();
-  if (currentDbValues === null) {
-    return;
-  }
-  for (const dbValidator of currentDbValues) {
-    const found = eventValidators.find(
-      (eventValidator) =>
-        eventValidator.attester === dbValidator.attester &&
-        eventValidator.rollupAddress === dbValidator.rollupAddress,
-    );
-    if (!found && dbValidator.status !== L1L2ValidatorStatus.EXITING) {
-      logger.info(
-        `🤖 L1L2 validator ${dbValidator.attester} not found in event, setting to EXITING`,
-      );
+  const stored = await getValidatorsForUpdate(
+    rollupAddress,
+    validators.map(({ attester }) => attester),
+  );
+  const storedByAttester = new Map(stored.map((it) => [it.attester, it]));
+  const listed = new Set(validators.map(({ attester }) => attester));
+  let exited = 0;
+  for (const it of stored) {
+    if (
+      it.rollupAddress === rollupAddress &&
+      !listed.has(it.attester) &&
+      it.status !== EXITING &&
+      it.newestAt < observedAt
+    ) {
+      await heartbeat();
       await _store(
-        {
-          ...dbValidator,
-          latestSeenChangeAt: new Date().getTime(),
-          status: L1L2ValidatorStatus.EXITING,
-          stake: 0n,
-        },
-        dbValidator,
+        { ...it, status: EXITING, stake: 0n, latestSeenChangeAt: observedAt },
+        it,
       );
+      exited++;
     }
   }
-  for (const validator of eventValidators) {
-    const found = currentDbValues.find(
-      (v) => v.attester === validator.attester,
-    );
-    const currentValues = found
-      ? found
-      : await getL1L2Validator(validator.attester, validator.rollupAddress);
-    await _store(validator, currentValues);
+  for (const validator of validators) {
+    const current = storedByAttester.get(validator.attester) ?? null;
+    if (current && validator.latestSeenChangeAt <= current.newestAt) {
+      continue;
+    }
+    await heartbeat();
+    await _store(validator, current);
   }
+  logger.info(
+    `🤖 L1 validator snapshot of rollup ${rollupAddress} at ${observedAt}: ${validators.length} listed, ${exited} marked EXITING`,
+  );
 }
 
+type ValidatorValues = Omit<StoredValidator, "newestAt"> & {
+  latestSeenChangeAt: number;
+};
+
 async function _store(
-  toStore: ChicmozL1L2Validator,
-  currentDbValues: ChicmozL1L2Validator | null,
+  toStore: ValidatorValues,
+  current: StoredValidator | null,
 ): Promise<void> {
   const {
     attester,
@@ -80,23 +102,21 @@ async function _store(
     latestSeenChangeAt,
   } = toStore;
   const changes = {
-    rollupAddress:
-      !currentDbValues || currentDbValues.rollupAddress !== rollupAddress,
-    stake: !currentDbValues || currentDbValues.stake !== stake,
-    status: !currentDbValues || currentDbValues.status !== status,
-    withdrawer: !currentDbValues || currentDbValues.withdrawer !== withdrawer,
-    proposer: !currentDbValues || currentDbValues.proposer !== proposer,
+    rollupAddress: !current || current.rollupAddress !== rollupAddress,
+    stake: !current || current.stake !== stake,
+    status: !current || current.status !== status,
+    withdrawer: !current || current.withdrawer !== withdrawer,
+    proposer: !current || current.proposer !== proposer,
   };
   if (!Object.values(changes).some(Boolean)) {
     return;
   }
 
   await db().transaction(async (tx) => {
-    // Changes are found against the newest stored values, so an event delivered
-    // again after a newer one finds its changes again. The history holds one
-    // change per validator and time, written whole: one already there is kept.
+    // A change at this time committed since the caller's read (by another
+    // handler) is kept: the history holds one per validator and time.
     for (const table of historyTables) {
-      const [stored] = await tx
+      const [found] = await tx
         .select({ attester: table.attesterAddress })
         .from(table)
         .where(
@@ -106,12 +126,12 @@ async function _store(
           ),
         )
         .limit(1);
-      if (stored) {
+      if (found) {
         return;
       }
     }
 
-    if (!currentDbValues) {
+    if (!current) {
       await tx
         .insert(l1L2ValidatorTable)
         .values({ attester, firstSeenAt })
@@ -153,11 +173,4 @@ async function _store(
       });
     }
   });
-}
-
-export async function storeL1L2Validator(
-  validator: ChicmozL1L2Validator,
-): Promise<void> {
-  const currentDbValues = await getL1L2Validator(validator.attester);
-  await _store(validator, currentDbValues);
 }
