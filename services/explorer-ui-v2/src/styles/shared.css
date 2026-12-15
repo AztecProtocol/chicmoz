@@ -625,6 +625,7 @@
   font-size: 22px;
   color: var(--ink-1);
   letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
 }
 .stats-strip .sc .val .u {
   display: inline-flex;

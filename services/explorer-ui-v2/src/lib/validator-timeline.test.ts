@@ -139,23 +139,39 @@ describe("buildValidatorTimeline", () => {
       ],
     ]);
   });
+
+  // A column backfilled after the first roll call must not read as a second first sighting.
+  it("calls only the first roll call a first sighting", () => {
+    const rows = buildValidatorTimeline(
+      [
+        [new Date(t(12)), "rollupAddress", ROLLUP],
+        [new Date(t(10)), "status", "VALIDATING"],
+      ],
+      [],
+      UNIT,
+    );
+    expect(rows.map(({ title }) => title)).toEqual([
+      "Rollup recorded",
+      "First seen in the active set",
+    ]);
+  });
 });
 
 describe("foldQueueRuns", () => {
-  // Catches a fold that drops, reorders or swallows a row: only runs of
-  // three or more queue events fold, and each keeps its events in order.
   it("folds long runs of queue events only, keeping every event", () => {
     const queue = (day: number) => [
       event("FailedDeposit", t(day, 2)),
       event("ValidatorQueued", t(day, 1)),
     ];
     const timeline = buildValidatorTimeline(
-      [],
+      [[new Date(t(17)), "status", "VALIDATING"]],
       [
         ...queue(20),
         event("ValidatorQueued", t(19)),
         event("Slashed", t(18), { amount: tokens(1) }),
+        // Three queue events with a roll call between them: no run.
         ...queue(17),
+        event("ValidatorQueued", t(16, 12)),
         event("Deposit", t(16)),
       ],
       UNIT,
@@ -178,11 +194,34 @@ describe("foldQueueRuns", () => {
         "Queue entry submitted",
         ["unverified until the queue is processed"],
       ],
+      [
+        "rollCall",
+        "First seen in the active set",
+        ["status validating", "seen by the roll call"],
+      ],
+      [
+        "l1Event",
+        "Queue entry submitted",
+        ["unverified until the queue is processed"],
+      ],
       ["l1Event", "Activated", []],
     ]);
     const [run] = folded;
     expect(run?.source === "queueRun" ? run.items : []).toEqual(
       timeline.slice(0, 3),
     );
+  });
+
+  // The API serves any safe integer; a Date holds less, and toISOString throws past it.
+  it("dates a run beyond the Date range as unavailable", () => {
+    const far = 8_640_000_000_000_001;
+    const [run] = foldQueueRuns(
+      buildValidatorTimeline(
+        [],
+        [2, 1, 0].map((i) => event("ValidatorQueued", far + i)),
+        UNIT,
+      ),
+    );
+    expect(run?.details).toEqual(["3 entries submitted", "oldest —"]);
   });
 });

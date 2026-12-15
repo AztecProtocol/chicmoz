@@ -17,11 +17,7 @@ interface Props {
   className?: string;
 }
 
-/**
- * The validator's newest L1 staking event, dated, beside its status. It
- * states the event only: the roll call cannot tell which event, if any,
- * took the validator out of the active set.
- */
+/** States the event only: the roll call cannot tell which event, if any, took the validator out of the active set. */
 export const LatestL1EventNote: FC<Props> = ({
   event,
   unit,

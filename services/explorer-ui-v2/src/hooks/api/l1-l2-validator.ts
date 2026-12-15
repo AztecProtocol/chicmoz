@@ -49,6 +49,7 @@ export const useL1L2Validators = (): UseQueryResult<
 export const useL1L2Validator = (
   address: string,
 ): UseQueryResult<ChicmozL1L2Validator | null, Error> => {
+  // The key keeps the spelling: this lookup and the history's match the stored case only.
   return useQuery<ChicmozL1L2Validator | null, Error>({
     queryKey: queryKeyGenerator.l1L2Validator(address),
     queryFn: () => L1L2ValidatorAPI.getValidatorByAddress(address),
@@ -85,7 +86,11 @@ export const useL1L2ValidatorL1Events = (
   });
 };
 
-/** Disabled beyond the route's attester cap; one page of a list stays under it. */
+/**
+ * Disabled beyond the route's attester cap; one page of a list stays under it.
+ * No placeholder data: the previous page's answer would read as "no event"
+ * for every row of the next.
+ */
 export const useL1L2ValidatorsLatestL1Events = (
   attesters: string[],
 ): UseQueryResult<ChicmozL1ValidatorLatestL1Event[], Error> => {

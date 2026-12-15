@@ -19,12 +19,7 @@ interface Props {
   unit: TokenUnit;
 }
 
-/**
- * An address with L1 staking events but no validator of the current rollup:
- * a queue entry not yet processed, a validator not yet listed by the roll
- * call, or one that left before the explorer first saw it. No status is
- * claimed.
- */
+/** L1 staking events for an address the validator lookup missed; that lookup matches the stored letter case only, so no status is claimed. */
 export const L1EventsOnly: FC<Props> = ({
   address,
   crumbs,
@@ -43,9 +38,9 @@ export const L1EventsOnly: FC<Props> = ({
           <AddressEtherscanLink address={address} />
         </div>
         <div className="meta-row">
-          <span className="tag-chip">not listed by the roll call</span>
+          <span className="tag-chip">no validator record</span>
           <span className="meta-line">
-            no validator record for the current rollup · {events.length}
+            for the current rollup, under this letter case · {events.length}
             {truncated.state || truncated.queue ? "+" : ""} L1 staking{" "}
             {events.length === 1 ? "event" : "events"}
           </span>

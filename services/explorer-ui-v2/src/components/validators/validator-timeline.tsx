@@ -18,15 +18,22 @@ interface RowProps {
 }
 
 const TimelineRow: FC<RowProps> = ({ entry, children }) => {
-  const [day, time] = toIsoUtc(entry.at).split(" ");
+  const iso = toIsoUtc(entry.at);
+  const [day, time] = iso.split(" ");
   return (
     <div className="tl-item">
       <div className="tl-date">
-        {day}
-        <br />
-        {time?.slice(0, 5)} UTC
-        <br />
-        <span className="ago">{ageStr(entry.at)}</span>
+        {time ? (
+          <>
+            {day}
+            <br />
+            {time.slice(0, 5)} UTC
+            <br />
+            <span className="ago">{ageStr(entry.at)}</span>
+          </>
+        ) : (
+          "date unavailable"
+        )}
       </div>
       <div className="tl-node">
         <div className={`d ${entry.tone}`} />
@@ -86,7 +93,6 @@ const QueueRunRows: FC<{ run: QueueEventRun }> = ({ run }) => {
 interface Props {
   entries: TimelineEntry[];
   emptyMessage: string;
-  /** A line under the rows: events left out, or a source that failed. */
   footer?: ReactNode;
 }
 

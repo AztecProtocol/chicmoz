@@ -113,20 +113,22 @@ export const ValidatorsPage: FC = () => {
   const latestQuery = useL1L2ValidatorsLatestL1Events(
     paged.map((v) => v.attester),
   );
-  // Undefined until this page's answer arrives, so no row claims "none found" early.
+  // Undefined until this page's answer arrives, and after a failed refresh, so
+  // no row states an event, or its absence, from an answer it does not have.
+  const latestData = latestQuery.isError ? undefined : latestQuery.data;
   const latestByAttester = useMemo(
     () =>
-      latestQuery.data
+      latestData
         ? new Map<string, ChicmozL1ValidatorLatestL1Event>(
-            latestQuery.data.map((e) => [e.attester, e]),
+            latestData.map((e) => [e.attester, e]),
           )
         : undefined,
-    [latestQuery.data],
+    [latestData],
   );
 
   const total = totals?.total ?? validators?.length ?? 0;
   const validating = totals?.validating ?? counts.validating;
-  const leftSet = totals?.statusCounts.EXITING ?? counts.left;
+  const leftSet = totals ? (totals.statusCounts.EXITING ?? 0) : counts.left;
   const otherStatuses = (totals?.nonValidating ?? total - validating) - leftSet;
 
   const toStake = (v: { stake: bigint | string | number }) =>
@@ -152,7 +154,12 @@ export const ValidatorsPage: FC = () => {
           (m, v) => (toRawStake(v.stake) > m ? toRawStake(v.stake) : m),
           0n,
         );
-  const avgStakeRaw = validating ? validatingStakeRaw / BigInt(validating) : 0n;
+  // Both operands from the source the stake came from: an older /totals has no stake.
+  const avgCount =
+    totals?.validatingStake !== undefined
+      ? totals.validating
+      : counts.validating;
+  const avgStakeRaw = avgCount ? validatingStakeRaw / BigInt(avgCount) : 0n;
   const totalStake =
     totals?.totalStake !== undefined
       ? parseBigIntAsDecimal(totals.totalStake, stakingAssetDecimals)
@@ -321,14 +328,14 @@ export const ValidatorsPage: FC = () => {
               ? (latestByAttester.get(v.attester.toLowerCase()) ?? null)
               : undefined;
             const slash =
-              status === "validating" &&
-              latest?.eventName === "Slashed" &&
-              latest.amount ? (
+              status === "validating" && latest?.eventName === "Slashed" ? (
                 <span
                   className="tag-chip tag-chip-slash"
                   title={`latest L1 staking event: slashed, ${ageStr(latest.l1BlockTimestamp)}`}
                 >
-                  −{formatStake(latest.amount, stakingAssetDecimals)}
+                  {latest.amount && BigInt(latest.amount) > 0n
+                    ? `−${formatStake(latest.amount, stakingAssetDecimals)}`
+                    : "slashed"}
                 </span>
               ) : null;
             const stake = formatStake(v.stake, stakingAssetDecimals, 1);

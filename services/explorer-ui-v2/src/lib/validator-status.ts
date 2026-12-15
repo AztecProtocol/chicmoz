@@ -39,8 +39,11 @@ export const VALIDATOR_STATUS_LABELS: Record<ValidatorStatusKey, string> = {
 
 /** Label for a status as the history route names it ("VALIDATING", …). */
 export const validatorStatusNameLabel = (name: string): string => {
-  const status = L1L2ValidatorStatus[name as keyof typeof L1L2ValidatorStatus];
-  return status === undefined
-    ? name.toLowerCase()
-    : VALIDATOR_STATUS_LABELS[validatorStatusToDisplay(status)];
+  // A numeric enum also maps its values back to names, and inherits Object's keys.
+  const status = Object.prototype.hasOwnProperty.call(L1L2ValidatorStatus, name)
+    ? L1L2ValidatorStatus[name as keyof typeof L1L2ValidatorStatus]
+    : undefined;
+  return typeof status === "number"
+    ? VALIDATOR_STATUS_LABELS[validatorStatusToDisplay(status)]
+    : name.toLowerCase();
 };

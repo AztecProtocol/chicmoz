@@ -9,7 +9,6 @@ interface Props {
   className?: string;
   showExternalLinkIcon?: boolean;
   title?: string;
-  /** The accessible name of a link without visible text. */
   ariaLabel?: string;
 }
 

@@ -1,16 +1,19 @@
 import { type ChicmozL1ValidatorL1Events } from "@chicmoz-pkg/types";
 import { type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const ATTESTER = "0x1E4eb676A22Da975135D6B45E32879955f871b00";
-const answered = vi.hoisted(() => ({
+const state = vi.hoisted(() => ({
+  param: "",
+  asked: [] as string[],
   l1Events: undefined as unknown,
-  l1EventsPending: false,
+  pending: false,
+  refreshing: false,
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-  useParams: () => ({ attesterAddress: ATTESTER }),
+  useParams: () => ({ attesterAddress: state.param }),
 }));
 vi.mock("~/components/layout", () => ({
   Shell: ({ children }: { children: ReactNode }) => children,
@@ -18,19 +21,30 @@ vi.mock("~/components/layout", () => ({
 }));
 vi.mock("~/hooks/api", () => ({
   // The validator route answered 404 for this address.
-  useL1L2Validator: () => ({
-    data: null,
-    isLoading: false,
-    isFetching: false,
-    isFetchedAfterMount: true,
-    isError: false,
-  }),
-  useL1L2ValidatorL1Events: () => ({
-    data: answered.l1Events,
-    isPending: answered.l1EventsPending,
-    isError: false,
-  }),
-  useL1L2ValidatorHistory: () => ({ data: [] }),
+  useL1L2Validator: (address: string) => {
+    state.asked.push(address);
+    return {
+      data: null,
+      isLoading: false,
+      isFetching: false,
+      isFetchedAfterMount: true,
+      isError: false,
+    };
+  },
+  useL1L2ValidatorL1Events: (address: string) => {
+    state.asked.push(address);
+    return {
+      data: state.l1Events,
+      isPending: state.pending,
+      isError: false,
+      isFetching: state.pending || state.refreshing,
+      isFetchedAfterMount: !state.pending && !state.refreshing,
+    };
+  },
+  useL1L2ValidatorHistory: (address: string) => {
+    state.asked.push(address);
+    return { data: [], isPending: false, isError: false };
+  },
   useChainInfo: () => ({ data: undefined }),
 }));
 
@@ -41,6 +55,7 @@ vi.stubEnv("VITE_API_KEY", "dev-api-key");
 
 const { ValidatorDetailPage } = await import("./index");
 
+const EMPTY = { events: [], truncated: { state: false, queue: false } };
 const queued: ChicmozL1ValidatorL1Events = {
   events: [
     {
@@ -57,23 +72,47 @@ const queued: ChicmozL1ValidatorL1Events = {
   truncated: { state: false, queue: false },
 };
 
+const render = () => renderToStaticMarkup(<ValidatorDetailPage />);
+
+beforeEach(() => {
+  Object.assign(state, {
+    param: ATTESTER,
+    asked: [],
+    l1Events: undefined,
+    pending: false,
+    refreshing: false,
+  });
+});
+
 describe("ValidatorDetailPage for an address without a validator", () => {
   // The two lookups answer independently; "not found" must wait for the
   // events, and must not hide an address that has some.
   it.each([
-    ["its L1 events are still loading", undefined, true, "loading validator…"],
-    ["it has L1 events", queued, false, "L1 staking events only"],
     [
-      "it has none",
-      { events: [], truncated: { state: false, queue: false } },
-      false,
+      "its L1 events are still loading",
+      { pending: true },
+      "loading validator…",
+    ],
+    ["it has L1 events", { l1Events: queued }, "Queue entry submitted"],
+    ["it has none", { l1Events: EMPTY }, "validator not found"],
+    [
+      "its cached empty answer is refreshing",
+      { l1Events: EMPTY, refreshing: true },
+      "loading validator…",
+    ],
+    [
+      "the API has no L1 events route",
+      { l1Events: null },
       "validator not found",
     ],
-    ["the API has no L1 events route", null, false, "validator not found"],
-  ])("when %s", (_, l1Events, pending, shown) => {
-    answered.l1Events = l1Events;
-    answered.l1EventsPending = pending;
-    const html = renderToStaticMarkup(<ValidatorDetailPage />);
-    expect(html).toContain(shown);
+  ])("when %s", (_, answer, shown) => {
+    Object.assign(state, answer);
+    expect(render()).toContain(shown);
+  });
+
+  it("asks the API nothing for a path segment that is not an address", () => {
+    state.param = "not-an-address";
+    expect(render()).toContain("not an L1 address");
+    expect(state.asked.filter(Boolean)).toEqual([]);
   });
 });

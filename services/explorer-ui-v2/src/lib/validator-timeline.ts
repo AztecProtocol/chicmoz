@@ -43,10 +43,7 @@ export const formatTokenExact = (amount: string, decimals: number): string => {
   return fraction ? `${whole}.${fraction}` : whole;
 };
 
-/**
- * What the event states, never what it caused. `amount` formats the event's
- * amount; an event without one (a legacy row) gets a title without it.
- */
+/** What the event states, never what it caused; a legacy row may have no amount. */
 export const l1EventTitle = (
   {
     eventName,
@@ -96,18 +93,19 @@ export const newestStateEvent = (
 ): ChicmozL1ValidatorL1Event | null =>
   events.find((e) => STATE_EVENT_NAMES.includes(e.eventName)) ?? null;
 
-/** Slashes and the sum of their amounts; a legacy slash without an amount adds none. */
+/** Slashes, the sum of the known amounts, and how many have none (legacy rows). */
 export const slashedTotal = (
   events: ChicmozL1ValidatorL1Event[],
-): { count: number; amount: bigint } =>
+): { count: number; amount: bigint; unknown: number } =>
   events
     .filter((e) => e.eventName === "Slashed")
     .reduce(
       (sum, e) => ({
         count: sum.count + 1,
         amount: sum.amount + BigInt(e.amount ?? 0),
+        unknown: sum.unknown + (e.amount === undefined ? 1 : 0),
       }),
-      { count: 0, amount: 0n },
+      { count: 0, amount: 0n, unknown: 0 },
     );
 
 const SUMMARY_NOUNS: Record<L1EventName, [string, string]> = {
@@ -120,7 +118,10 @@ const SUMMARY_NOUNS: Record<L1EventName, [string, string]> = {
   WithdrawFinalized: ["withdrawn", "withdrawn"],
 };
 
-/** Each kind once, in the order it first happened: "queue entry · activated · 2 slashed". */
+/**
+ * Each kind once, in the order it first happened, from a newest-first list:
+ * "queue entry · activated · 2 slashed".
+ */
 export const l1EventsSummary = (
   events: ChicmozL1ValidatorL1Event[],
 ): string => {
@@ -176,6 +177,7 @@ type Change = { field: string; prev?: string; next: string };
 const rollCallItem = (
   at: number,
   changes: Change[],
+  first: boolean,
   { decimals }: TokenUnit,
 ): ValidatorTimelineItem => {
   const value = (field: string, raw: string) => {
@@ -200,10 +202,9 @@ const rollCallItem = (
   const status = changes.find((c) => c.field === "status");
   const stake = changes.find((c) => c.field === "stake");
   const changed = changes.find((c) => c.prev !== undefined);
-  // The change the title states, left out of the details.
   let headline: Change | undefined;
   let title: string;
-  if (!changed) {
+  if (first && !changed) {
     title =
       status?.next === "VALIDATING"
         ? "First seen in the active set"
@@ -220,8 +221,10 @@ const rollCallItem = (
     headline = stake;
     title = `Stake ${value("stake", stake.prev)} → ${value("stake", stake.next)}`;
   } else {
-    const name = FIELD_NAMES[changed.field] ?? changed.field;
-    title = `${name.charAt(0).toUpperCase()}${name.slice(1)} changed`;
+    // A field first recorded after the first roll call, such as a backfilled column.
+    const { field } = changed ?? changes[0];
+    const name = FIELD_NAMES[field] ?? field;
+    title = `${name.charAt(0).toUpperCase()}${name.slice(1)} ${changed ? "changed" : "recorded"}`;
   }
   return {
     source: "rollCall",
@@ -236,10 +239,11 @@ const rollCallItem = (
 };
 
 /**
- * One history, newest first: the validator's L1 staking events and the
- * changes the roll call saw, each change with its previous value. History
- * rows sharing a time are one roll call. At equal times a roll call comes
- * first, since it can only have seen an event that came before it.
+ * One history, newest first: the validator's L1 staking events, newest first
+ * as the API lists them, and the changes the roll call saw, each with its
+ * previous value. History rows sharing a time are one roll call. The sort is
+ * stable, so events at one time keep the API's block and log order; a roll
+ * call at the same time goes above them, a display tie-break.
  */
 export const buildValidatorTimeline = (
   history: ChicmozL1L2ValidatorHistory,
@@ -269,7 +273,7 @@ export const buildValidatorTimeline = (
       }
     }
     if (changes.length > 0) {
-      rollCalls.push(rollCallItem(at, changes, unit));
+      rollCalls.push(rollCallItem(at, changes, rollCalls.length === 0, unit));
     }
   }
   const rank = (item: ValidatorTimelineItem) =>
@@ -280,7 +284,6 @@ export const buildValidatorTimeline = (
   ].sort((a, b) => b.at - a.at || rank(a) - rank(b));
 };
 
-/** Consecutive queue events folded into one row, which keeps them in order. */
 export type QueueEventRun = {
   source: "queueRun";
   at: number;

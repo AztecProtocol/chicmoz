@@ -1,3 +1,4 @@
+import { ethAddressSchema } from "@chicmoz-pkg/types";
 import { useParams } from "@tanstack/react-router";
 import { type FC, type ReactNode, useMemo } from "react";
 import {
@@ -39,19 +40,32 @@ import {
 import { L1EventsOnly } from "./l1-events-only";
 import { L1_FINALITY_NOTE, truncatedNote } from "./notes";
 
+const L1_EVENTS_STATE_SUBS = {
+  pending: "loading…",
+  failed: "couldn't load",
+  absent: "L1 events not available",
+};
+
+const plural = (n: number, one: string, many: string) =>
+  `${fmtNum(n)} ${n === 1 ? one : many}`;
+
 export const ValidatorDetailPage: FC = () => {
-  const { attesterAddress = "" } = useParams({ strict: false });
+  const { attesterAddress: param = "" } = useParams({ strict: false });
+  // Only an address reaches the lookups, which put it in a request path.
+  const validAddress = ethAddressSchema.safeParse(param).success;
+  const attesterAddress = validAddress ? param : "";
   const validatorQuery = useL1L2Validator(attesterAddress);
   const { data: validator, isError, isFetching, refetch } = validatorQuery;
   // Asked for in parallel: an address without a validator may still have events.
   const l1EventsQuery = useL1L2ValidatorL1Events(attesterAddress);
-  const { data: history } = useL1L2ValidatorHistory(attesterAddress);
+  const historyQuery = useL1L2ValidatorHistory(attesterAddress);
   const { data: chainInfo } = useChainInfo();
   const decimals = chainInfo?.stakingAssetDecimals ?? 18;
   const symbol = getStakingAssetSymbol(chainInfo?.stakingAssetSymbol);
   const unit = useMemo(() => ({ decimals, symbol }), [decimals, symbol]);
-  // Null: the API predates the L1 staking timeline, so only roll-call rows exist.
-  const l1Events = l1EventsQuery.data;
+  // A failed refresh keeps the old answer; nothing is stated from it.
+  const l1Events = l1EventsQuery.isError ? undefined : l1EventsQuery.data;
+  const history = historyQuery.isError ? undefined : historyQuery.data;
   const timeline = useMemo(
     () =>
       foldQueueRuns(
@@ -63,8 +77,17 @@ export const ValidatorDetailPage: FC = () => {
   const crumbs = [
     { label: "aztec-scan", to: "/" },
     { label: "validators", to: "/validators" },
-    { label: truncateHashString(attesterAddress, 10, 8), active: true },
+    { label: truncateHashString(param, 10, 8), active: true },
   ];
+  if (!validAddress) {
+    return (
+      <DetailEmptyState
+        active="validators"
+        crumbs={crumbs}
+        message="not an L1 address"
+      />
+    );
+  }
   if (lookupLoading(validatorQuery)) {
     return (
       <DetailEmptyState
@@ -86,15 +109,6 @@ export const ValidatorDetailPage: FC = () => {
     );
   }
   if (!validator) {
-    if (l1EventsQuery.isPending) {
-      return (
-        <DetailEmptyState
-          active="validators"
-          crumbs={crumbs}
-          message="loading validator…"
-        />
-      );
-    }
     if (l1EventsQuery.isError) {
       return (
         <DetailEmptyState
@@ -103,6 +117,21 @@ export const ValidatorDetailPage: FC = () => {
           message="couldn't load this address's L1 staking events"
           onRetry={() => void l1EventsQuery.refetch()}
           retrying={l1EventsQuery.isFetching}
+        />
+      );
+    }
+    // A cached empty answer is not "not found" until its refresh settles.
+    if (
+      l1EventsQuery.isPending ||
+      (!l1Events?.events.length &&
+        l1EventsQuery.isFetching &&
+        !l1EventsQuery.isFetchedAfterMount)
+    ) {
+      return (
+        <DetailEmptyState
+          active="validators"
+          crumbs={crumbs}
+          message="loading validator…"
         />
       );
     }
@@ -127,29 +156,84 @@ export const ValidatorDetailPage: FC = () => {
 
   const status = validatorStatusToDisplay(validator.status);
   const events = l1Events?.events;
-  const slashed = events ? slashedTotal(events) : null;
   const eventsTruncated =
     !!l1Events && (l1Events.truncated.state || l1Events.truncated.queue);
+  // Null: the API predates the L1 staking timeline.
+  const eventsState = l1EventsQuery.isPending
+    ? "pending"
+    : l1EventsQuery.isError
+      ? "failed"
+      : l1Events === null
+        ? "absent"
+        : null;
 
-  let timelineNote: ReactNode = l1Events
-    ? truncatedNote(l1Events.truncated)
-    : null;
-  if (l1EventsQuery.isPending) {
-    timelineNote = "loading L1 staking events…";
-  } else if (l1EventsQuery.isError) {
-    timelineNote = (
-      <>
-        couldn't load L1 staking events ·{" "}
-        <button
-          type="button"
-          className="empty-state-retry"
-          onClick={() => void l1EventsQuery.refetch()}
-        >
-          retry
-        </button>
-      </>
+  let slashValue: ReactNode = "—";
+  let slashSub = eventsState ? L1_EVENTS_STATE_SUBS[eventsState] : "";
+  let slashTone = "val";
+  if (l1Events) {
+    const { count, amount, unknown } = slashedTotal(l1Events.events);
+    const listedOnly = l1Events.truncated.state ? "in the events listed" : null;
+    if (count === 0) {
+      slashValue = "0";
+      slashSub = listedOnly
+        ? `none ${listedOnly}`
+        : "no slash in its L1 events";
+    } else {
+      slashTone = "val tone-red";
+      if (unknown < count) {
+        slashValue = (
+          <>
+            −{formatStake(amount, decimals)}
+            <span className="u">{symbol}</span>
+          </>
+        );
+      }
+      slashSub = [
+        plural(count, "slash", "slashes"),
+        unknown === count
+          ? "amount unknown"
+          : unknown > 0
+            ? `${plural(unknown, "amount", "amounts")} unknown`
+            : null,
+        listedOnly,
+      ]
+        .filter((part) => part !== null)
+        .join(" · ");
+    }
+  }
+
+  const retry = (label: string, onClick: () => void) => (
+    <>
+      couldn't load {label} ·{" "}
+      <button type="button" className="empty-state-retry" onClick={onClick}>
+        retry
+      </button>
+    </>
+  );
+  const timelineNotes: ReactNode[] = [];
+  if (historyQuery.isError) {
+    timelineNotes.push(
+      retry("the roll-call history", () => void historyQuery.refetch()),
     );
   }
+  if (l1EventsQuery.isPending) {
+    timelineNotes.push("loading L1 staking events…");
+  } else if (l1EventsQuery.isError) {
+    timelineNotes.push(
+      retry("L1 staking events", () => void l1EventsQuery.refetch()),
+    );
+  } else if (l1Events) {
+    timelineNotes.push(truncatedNote(l1Events.truncated));
+  }
+  const timelineFooter = timelineNotes
+    .filter(Boolean)
+    .map((note, i) => <div key={i}>{note}</div>);
+  const timelineEmpty =
+    historyQuery.isPending || l1EventsQuery.isPending
+      ? "loading history…"
+      : historyQuery.isError || l1EventsQuery.isError
+        ? "nothing loaded"
+        : "no history yet";
 
   return (
     <Shell active="validators">
@@ -216,26 +300,13 @@ export const ValidatorDetailPage: FC = () => {
               ? "in the active set"
               : events?.length
                 ? "see the L1 events below"
-                : "not listed by the roll call"}
+                : "per the roll call"}
           </div>
         </div>
         <div className="sc">
           <div className="lbl">Slashed</div>
-          <div className={slashed?.count ? "val tone-red" : "val"}>
-            {slashed
-              ? slashed.amount > 0n
-                ? `−${formatStake(slashed.amount, decimals)}`
-                : "0"
-              : "—"}
-            {slashed?.amount ? <span className="u">{symbol}</span> : null}
-          </div>
-          <div className="sub">
-            {slashed
-              ? slashed.count
-                ? `${slashed.count} ${slashed.count === 1 ? "slash" : "slashes"} · L1 events`
-                : "no slash in its L1 events"
-              : "L1 events not available"}
-          </div>
+          <div className={slashTone}>{slashValue}</div>
+          <div className="sub">{slashSub}</div>
         </div>
         <div className="sc">
           <div className="lbl">L1 events</div>
@@ -249,7 +320,11 @@ export const ValidatorDetailPage: FC = () => {
               ? events.length
                 ? l1EventsSummary(events)
                 : "none found"
-              : "not available"}
+              : eventsState === "absent"
+                ? "not available"
+                : eventsState
+                  ? L1_EVENTS_STATE_SUBS[eventsState]
+                  : ""}
           </div>
         </div>
       </div>
@@ -298,8 +373,8 @@ export const ValidatorDetailPage: FC = () => {
         </div>
         <ValidatorTimeline
           entries={timeline}
-          emptyMessage="no history yet"
-          footer={timelineNote}
+          emptyMessage={timelineEmpty}
+          footer={timelineFooter.length > 0 ? timelineFooter : null}
         />
       </div>
     </Shell>
