@@ -113,8 +113,7 @@ export const ValidatorsPage: FC = () => {
   const latestQuery = useL1L2ValidatorsLatestL1Events(
     paged.map((v) => v.attester),
   );
-  // Undefined until this page's answer arrives, and after a failed refresh, so
-  // no row states an event, or its absence, from an answer it does not have.
+  // Undefined until this page's answer arrives, and after a failed refresh.
   const latestData = latestQuery.isError ? undefined : latestQuery.data;
   const latestByAttester = useMemo(
     () =>

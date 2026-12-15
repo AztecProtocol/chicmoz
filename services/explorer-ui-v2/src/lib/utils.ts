@@ -64,7 +64,7 @@ export const ageStr = (ts: number | Date | null | undefined): string => {
     return "—";
   }
   const millis = ts instanceof Date ? ts.getTime() : ts;
-  if (!Number.isFinite(millis)) {
+  if (Number.isNaN(new Date(millis).getTime())) {
     return "—";
   }
   const s = Math.max(0, Math.floor((Date.now() - millis) / 1000));

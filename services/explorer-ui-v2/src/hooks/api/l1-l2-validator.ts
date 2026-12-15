@@ -88,8 +88,8 @@ export const useL1L2ValidatorL1Events = (
 
 /**
  * Disabled beyond the route's attester cap; one page of a list stays under it.
- * No placeholder data: the previous page's answer would read as "no event"
- * for every row of the next.
+ * No placeholder data: another page's answer would show this page's rows as
+ * having no event.
  */
 export const useL1L2ValidatorsLatestL1Events = (
   attesters: string[],

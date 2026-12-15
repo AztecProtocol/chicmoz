@@ -180,13 +180,15 @@ export const ValidatorDetailPage: FC = () => {
         : "no slash in its L1 events";
     } else {
       slashTone = "val tone-red";
-      if (unknown < count) {
+      if (amount > 0n) {
         slashValue = (
           <>
             −{formatStake(amount, decimals)}
             <span className="u">{symbol}</span>
           </>
         );
+      } else if (unknown < count) {
+        slashValue = "0";
       }
       slashSub = [
         plural(count, "slash", "slashes"),
@@ -211,7 +213,9 @@ export const ValidatorDetailPage: FC = () => {
     </>
   );
   const timelineNotes: ReactNode[] = [];
-  if (historyQuery.isError) {
+  if (historyQuery.isPending) {
+    timelineNotes.push("loading the roll-call history…");
+  } else if (historyQuery.isError) {
     timelineNotes.push(
       retry("the roll-call history", () => void historyQuery.refetch()),
     );
@@ -228,12 +232,8 @@ export const ValidatorDetailPage: FC = () => {
   const timelineFooter = timelineNotes
     .filter(Boolean)
     .map((note, i) => <div key={i}>{note}</div>);
-  const timelineEmpty =
-    historyQuery.isPending || l1EventsQuery.isPending
-      ? "loading history…"
-      : historyQuery.isError || l1EventsQuery.isError
-        ? "nothing loaded"
-        : "no history yet";
+  // A source still loading or failed has its own line in the footer.
+  const bothAnswered = historyQuery.isSuccess && l1EventsQuery.isSuccess;
 
   return (
     <Shell active="validators">
@@ -373,7 +373,7 @@ export const ValidatorDetailPage: FC = () => {
         </div>
         <ValidatorTimeline
           entries={timeline}
-          emptyMessage={timelineEmpty}
+          emptyMessage={bothAnswered ? "no history yet" : undefined}
           footer={timelineFooter.length > 0 ? timelineFooter : null}
         />
       </div>

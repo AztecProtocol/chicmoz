@@ -1,5 +1,6 @@
 import { type ChicmozL1ValidatorL1Event } from "@chicmoz-pkg/types";
 import { describe, expect, it } from "vitest";
+import { ageStr } from "./utils";
 import { buildValidatorTimeline, foldQueueRuns } from "./validator-timeline";
 
 const UNIT = { decimals: 18, symbol: "STK" };
@@ -212,7 +213,6 @@ describe("foldQueueRuns", () => {
     );
   });
 
-  // The API serves any safe integer; a Date holds less, and toISOString throws past it.
   it("dates a run beyond the Date range as unavailable", () => {
     const far = 8_640_000_000_000_001;
     const [run] = foldQueueRuns(
@@ -223,5 +223,6 @@ describe("foldQueueRuns", () => {
       ),
     );
     expect(run?.details).toEqual(["3 entries submitted", "oldest —"]);
+    expect(ageStr(far)).toBe("—");
   });
 });

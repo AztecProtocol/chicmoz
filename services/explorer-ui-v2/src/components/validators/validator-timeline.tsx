@@ -92,7 +92,7 @@ const QueueRunRows: FC<{ run: QueueEventRun }> = ({ run }) => {
 
 interface Props {
   entries: TimelineEntry[];
-  emptyMessage: string;
+  emptyMessage?: string;
   footer?: ReactNode;
 }
 
@@ -111,7 +111,7 @@ export const ValidatorTimeline: FC<Props> = ({
         <TimelineRow key={key} entry={entry} />
       );
     })}
-    {entries.length === 0 ? (
+    {entries.length === 0 && emptyMessage ? (
       <div className="empty-state">{emptyMessage}</div>
     ) : null}
     {footer ? <div className="timeline-note">{footer}</div> : null}
