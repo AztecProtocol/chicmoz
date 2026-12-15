@@ -180,6 +180,26 @@ export const checkFunctionSignatures = (artifact: ContractArtifact): void => {
   }
 };
 
+// The explorer stores these names as text and jsonb. Postgres holds U+0000 in
+// neither and refuses a lone surrogate in jsonb; in text, UTF-8 encoding puts
+// U+FFFD in its place. The JSON can carry both escaped; no Noir identifier
+// contains either.
+const isStorableName = (name: string) =>
+  name.isWellFormed() && !name.includes("\u0000");
+
+/**
+ * Throws the refusal when the contract name or a function name holds U+0000
+ * or a lone surrogate.
+ */
+export const checkStoredNames = (artifact: ContractArtifact): void => {
+  if (!isStorableName(artifact.name)) {
+    throw refusal("a contract name holding U+0000 or a lone surrogate");
+  }
+  if (getAllFunctionAbis(artifact).some((fn) => !isStorableName(fn.name))) {
+    throw refusal("a function name holding U+0000 or a lone surrogate");
+  }
+};
+
 /** Parses, checks and loads artifact JSON; throws only the refusal. */
 export const loadArtifactJson = (json: string): ContractArtifact =>
   loadArtifact(parseArtifactJson(json));

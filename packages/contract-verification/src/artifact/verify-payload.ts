@@ -6,6 +6,7 @@ import { type VerifyArtifactPayload } from "../types.js";
 import { isFunctionListBoundToOutputs } from "./function-list.js";
 import {
   checkFunctionSignatures,
+  checkStoredNames,
   loadArtifact,
   parseArtifactJson,
 } from "./load-artifact.js";
@@ -65,8 +66,9 @@ const isRawCompilerOutput = (
  * Checks an uploaded artifact against a registered class by the full class
  * id, then checks its function list against its `outputs`. Throws the
  * artifact refusal when the payload is not JSON, is over a limit, the SDK
- * cannot load it, or `checkFunctionSignatures` refuses one of its functions
- * (a public function whose signature only the compiler builds is accepted).
+ * cannot load it, `checkFunctionSignatures` refuses one of its functions (a
+ * public function whose signature only the compiler builds is accepted), or
+ * `checkStoredNames` refuses its contract name or a function name.
  */
 export const verifyArtifactPayload = async (
   artifactPayload: VerifyArtifactPayload,
@@ -81,6 +83,7 @@ export const verifyArtifactPayload = async (
   }
   const artifact = loadArtifact(parsed);
   checkFunctionSignatures(artifact);
+  checkStoredNames(artifact);
   const { id } = await getContractClassFromArtifact(artifact);
   if (!id.equals(Fr.fromString(registeredClass.contractClassId))) {
     return { isMatchingClassId: false, reason: "CLASS_ID_MISMATCH" };
