@@ -118,17 +118,34 @@ const toLegacyConcatPoint = (value: { toString: () => string }) => {
 };
 
 /**
- * Registers an instance of an initializerless artifact as the block listener
- * does, and returns the arguments that verify its deployment. `atAddress`
- * stores the row under another address, which those arguments do not lead to.
+ * Registers an instance as the block listener does, and returns the arguments
+ * that verify its deployment. Without `initializer`, the artifact's default
+ * initializer, if it has one, is used with no arguments; with one, the instance
+ * is computed with that initializer and its arguments. `atAddress` stores the
+ * row under another address, which those arguments do not lead to.
  */
 export const seedInstance = async (
   artifact: NoirCompiledContract,
-  { atAddress }: { atAddress?: string } = {},
+  {
+    atAddress,
+    initializer,
+  }: {
+    atAddress?: string;
+    initializer?: { name: string; args: string[] };
+  } = {},
 ) => {
   const instance = await getContractInstanceFromInstantiationParams(
     loadContractArtifact(artifact),
-    { constructorArgs: [], deployer: AztecAddress.ZERO, salt: Fr.random() },
+    {
+      ...(initializer
+        ? {
+            constructorArtifact: initializer.name,
+            constructorArgs: initializer.args,
+          }
+        : { constructorArgs: [] }),
+      deployer: AztecAddress.ZERO,
+      salt: Fr.random(),
+    },
   );
   const address = atAddress ?? instance.address.toString();
   const { controllers } = await import("../../../src/svcs/database/index.js");
@@ -155,7 +172,7 @@ export const seedInstance = async (
       publicKeysString: instance.publicKeys.toString(),
       salt: instance.salt.toString(),
       deployer: instance.deployer.toString(),
-      constructorArgs: [] as string[],
+      constructorArgs: initializer?.args ?? [],
     },
   };
 };
