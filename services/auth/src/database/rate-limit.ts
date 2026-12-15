@@ -1,3 +1,4 @@
+import { type Logger } from "@chicmoz-pkg/logger-server";
 import autoBind from "auto-bind";
 import { createClient, RedisClientType } from "redis";
 import { z } from "zod";
@@ -29,14 +30,32 @@ const PERIOD_TO_EXP: Record<Period, number> = {
 interface RateLimitDbConfig {
   host: string;
   port: number;
+  logger: Logger;
 }
+
+/**
+ * The text logged for a Redis client error. Node's AggregateError, for a host
+ * whose every address refused, has an empty message; its code says why.
+ */
+export const redisErrorText = (error: unknown): string => {
+  if (!(error instanceof Error)) {
+    return String(error);
+  }
+  if (error.message) {
+    return error.message;
+  }
+  const { code } = error as { code?: unknown };
+  return typeof code === "string" ? code : error.name;
+};
 
 export class RateLimitDb {
   private readonly client: RedisClientType;
+  private readonly logger: Logger;
 
-  constructor({ host, port }: RateLimitDbConfig) {
+  constructor({ host, port, logger }: RateLimitDbConfig) {
     autoBind(this);
 
+    this.logger = logger;
     this.client = createClient({
       socket: {
         host,
@@ -46,8 +65,14 @@ export class RateLimitDb {
     });
   }
 
-  connect() {
-    return this.client.connect();
+  async connect() {
+    await this.client.connect();
+    // An `error` event with no listener ends the process; the client reconnects
+    // on its own after a lost connection. Attached only once connected, so an
+    // error before then still ends startup, as it did with no listener.
+    this.client.on("error", (error: unknown) => {
+      this.logger.error(`Redis client error: ${redisErrorText(error)}`);
+    });
   }
 
   disconnect() {

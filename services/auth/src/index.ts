@@ -57,7 +57,11 @@ const startup = async () => {
 
   await sequelize.authenticate();
   const db = new DB({ sequelize, logger });
-  const rateLimitDb = new RateLimitDb({ host: REDIS_HOST, port: REDIS_PORT });
+  const rateLimitDb = new RateLimitDb({
+    host: REDIS_HOST,
+    port: REDIS_PORT,
+    logger,
+  });
   await rateLimitDb.connect();
 
   const core = new Core({ db, logger, rateLimitDb });
