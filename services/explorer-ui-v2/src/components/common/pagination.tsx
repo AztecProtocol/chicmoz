@@ -19,7 +19,9 @@ export const Pagination: FC<Props> = ({
   const hasTotal = totalPages !== undefined && totalPages > 1;
   const atFirst = page === 0;
   const atLast = hasTotal && page >= totalPages - 1;
-  const canGoNext = hasTotal ? !atLast : (hasMore ?? true);
+  // A known total of one page shows the short form, and has no next page either.
+  const canGoNext =
+    totalPages !== undefined ? page < totalPages - 1 : (hasMore ?? true);
 
   if (hasTotal) {
     const start = Math.max(0, Math.min(totalPages - 5, page - 2));
