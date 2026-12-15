@@ -10,6 +10,7 @@ import {
 } from "~/components/common";
 import { ConsoleHead, Shell } from "~/components/layout";
 import { LatestL1EventNote } from "~/components/validators/latest-l1-event-note";
+import { ValidatorExitPanel } from "~/components/validators/validator-exit-panel";
 import { ValidatorTimeline } from "~/components/validators/validator-timeline";
 import {
   useChainInfo,
@@ -18,8 +19,10 @@ import {
   useL1L2ValidatorL1Events,
 } from "~/hooks/api";
 import { lookupLoading } from "~/hooks/api/utils";
+import { useReactiveTime } from "~/hooks/use-reactive-time";
 import {
   ageStr,
+  cn,
   fmtNum,
   formatStake,
   getStakingAssetSymbol,
@@ -27,13 +30,16 @@ import {
   truncateHashString,
 } from "~/lib/utils";
 import {
-  VALIDATOR_STATUS_LABELS,
-  validatorStatusToDisplay,
+  statusFreshnessText,
+  validatorDisplayState,
+  validatorStatusKey,
 } from "~/lib/validator-status";
 import {
   buildValidatorTimeline,
   foldQueueRuns,
+  formatTokenExact,
   l1EventsSummary,
+  l1ReadTimelineItem,
   newestStateEvent,
   slashedTotal,
 } from "~/lib/validator-timeline";
@@ -63,15 +69,24 @@ export const ValidatorDetailPage: FC = () => {
   const decimals = chainInfo?.stakingAssetDecimals ?? 18;
   const symbol = getStakingAssetSymbol(chainInfo?.stakingAssetSymbol);
   const unit = useMemo(() => ({ decimals, symbol }), [decimals, symbol]);
+  const now = useReactiveTime(1_000);
   // A failed refresh keeps the old answer; nothing is stated from it.
   const l1Events = l1EventsQuery.isError ? undefined : l1EventsQuery.data;
   const history = historyQuery.isError ? undefined : historyQuery.data;
+  const statusKey = validator ? validatorStatusKey(validator) : undefined;
   const timeline = useMemo(
     () =>
       foldQueueRuns(
-        buildValidatorTimeline(history ?? [], l1Events?.events ?? [], unit),
+        buildValidatorTimeline(
+          history ?? [],
+          l1Events?.events ?? [],
+          unit,
+          validator && statusKey
+            ? l1ReadTimelineItem(validator, statusKey, unit)
+            : null,
+        ),
       ),
-    [history, l1Events, unit],
+    [history, l1Events, unit, validator, statusKey],
   );
 
   const crumbs = [
@@ -154,7 +169,31 @@ export const ValidatorDetailPage: FC = () => {
     );
   }
 
-  const status = validatorStatusToDisplay(validator.status);
+  const {
+    key: status,
+    label: statusLabel,
+    unlock,
+  } = validatorDisplayState(validator, now);
+  const fromRead = validator.statusSource === "l1Read";
+  // The API sends an exit only with an L1 read.
+  const exit = fromRead ? validator.exit : undefined;
+  const freshness = statusFreshnessText(validator);
+  const exitAmount = exit
+    ? `${formatTokenExact(String(exit.amount), decimals)} ${symbol}`
+    : null;
+  const stakeLine = exit
+    ? [
+        `exit of ${exitAmount}`,
+        unlock,
+        exit.isRecipient ? null : "no recipient named",
+      ]
+        .filter((part) => part)
+        .join(" · ")
+    : status === "validating"
+      ? `staked ${formatStake(validator.stake, decimals)} ${symbol}`
+      : status === "not-staked" && fromRead
+        ? "nothing staked"
+        : "not in the active set";
   const events = l1Events?.events;
   const eventsTruncated =
     !!l1Events && (l1Events.truncated.state || l1Events.truncated.queue);
@@ -258,12 +297,9 @@ export const ValidatorDetailPage: FC = () => {
           <AddressEtherscanLink address={validator.attester} />
         </div>
         <div className="meta-row">
-          <StatusPill status={status} label={VALIDATOR_STATUS_LABELS[status]} />
+          <StatusPill status={status} label={statusLabel} />
           <span className="meta-line">
-            {status === "left"
-              ? "not in the active set"
-              : `staked ${formatStake(validator.stake, decimals)} ${symbol}`}{" "}
-            · withdrawer{" "}
+            {stakeLine} · withdrawer{" "}
             <AddressEtherscanLink
               address={validator.withdrawer}
               content={truncateHashString(validator.withdrawer, 10, 8)}
@@ -272,14 +308,26 @@ export const ValidatorDetailPage: FC = () => {
             · first seen {ageStr(validator.firstSeenAt)}
           </span>
         </div>
-        {status === "left" && events ? (
+        {status !== "validating" && events ? (
           <LatestL1EventNote event={newestStateEvent(events)} unit={unit} />
+        ) : null}
+        {freshness ? (
+          <div
+            className={cn(
+              "validator-fresh",
+              fromRead && "validator-fresh-read",
+            )}
+          >
+            {freshness}
+          </div>
         ) : null}
       </div>
 
       <div className="stats-strip">
         <div className="sc">
-          <div className="lbl">Stake in active set</div>
+          <div className="lbl">
+            {fromRead ? "Stake" : "Stake in active set"}
+          </div>
           <div className="val">
             {formatStake(validator.stake, decimals, 2)}
             <TokenEtherscanLink
@@ -288,21 +336,36 @@ export const ValidatorDetailPage: FC = () => {
               className="u"
             />
           </div>
-          <div className="sub">from the roll call</div>
-        </div>
-        <div className="sc">
-          <div className="lbl">Status</div>
-          <div className={`val tone-${status}`}>
-            {status === "left" ? "left set" : VALIDATOR_STATUS_LABELS[status]}
-          </div>
           <div className="sub">
-            {status === "validating"
-              ? "in the active set"
-              : events?.length
-                ? "see the L1 events below"
-                : "per the roll call"}
+            {fromRead ? "from the L1 read" : "from the roll call"}
           </div>
         </div>
+        {exit ? (
+          <div className="sc">
+            <div className="lbl">In exit</div>
+            <div className={`val tone-${status}`}>
+              {formatStake(exit.amount, decimals, 2)}
+              <span className="u">{symbol}</span>
+            </div>
+            <div className="sub">{unlock}</div>
+          </div>
+        ) : (
+          <div className="sc">
+            <div className="lbl">Status</div>
+            <div className={`val tone-${status}`}>
+              {status === "left" ? "left set" : statusLabel}
+            </div>
+            <div className="sub">
+              {status === "validating"
+                ? "in the active set"
+                : status === "not-staked" && fromRead
+                  ? "no stake and no open exit"
+                  : events?.length
+                    ? "see the L1 events below"
+                    : "per the roll call"}
+            </div>
+          </div>
+        )}
         <div className="sc">
           <div className="lbl">Slashed</div>
           <div className={slashTone}>{slashValue}</div>
@@ -329,6 +392,18 @@ export const ValidatorDetailPage: FC = () => {
         </div>
       </div>
 
+      {exit && validator.statusAsOf && unlock ? (
+        <ValidatorExitPanel
+          exit={exit}
+          asOf={validator.statusAsOf}
+          unlock={unlock}
+          unit={unit}
+          stakingAssetAddress={
+            chainInfo?.l1ContractAddresses?.stakingAssetAddress
+          }
+        />
+      ) : null}
+
       <div className="panel">
         <div className="panel-head">
           <h3>
@@ -351,6 +426,9 @@ export const ValidatorDetailPage: FC = () => {
               symbol={symbol}
               address={chainInfo?.l1ContractAddresses?.stakingAssetAddress}
             />
+            {exitAmount ? (
+              <span className="mute"> · {exitAmount} in exit</span>
+            ) : null}
           </DetailField>
           <DetailField label="First seen" width="wide">
             {toIsoUtc(validator.firstSeenAt)}

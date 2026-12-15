@@ -1,11 +1,16 @@
 import {
   type ChicmozL1L2ValidatorHistory,
+  type ChicmozL1L2ValidatorState,
   type ChicmozL1ValidatorL1Event,
   L1_VALIDATOR_QUEUE_EVENT_NAMES,
   L1_VALIDATOR_STATE_EVENT_NAMES,
 } from "@chicmoz-pkg/types";
-import { formatStake, toIsoUtc, truncateHashString } from "./utils";
-import { validatorStatusNameLabel } from "./validator-status";
+import { fmtNum, formatStake, toIsoUtc, truncateHashString } from "./utils";
+import {
+  type ValidatorStatusKey,
+  VALIDATOR_STATUS_LABELS,
+  validatorStatusNameLabel,
+} from "./validator-status";
 
 type L1EventName = ChicmozL1ValidatorL1Event["eventName"];
 
@@ -26,6 +31,7 @@ export type ValidatorTimelineItem = {
   tone: TimelineTone;
 } & (
   | { source: "rollCall" }
+  | { source: "l1Read" }
   | { source: "l1Event"; event: ChicmozL1ValidatorL1Event }
 );
 
@@ -43,13 +49,20 @@ export const formatTokenExact = (amount: string, decimals: number): string => {
   return fraction ? `${whole}.${fraction}` : whole;
 };
 
-/** What the event states, never what it caused; a legacy row may have no amount. */
+const shortAddress = (address: string) => truncateHashString(address, 10, 8);
+
+/**
+ * What the event states, never what it caused; a legacy row may have no
+ * amount. WithdrawInitiated also fires when an open exit gets its recipient.
+ */
 export const l1EventTitle = (
   {
     eventName,
     amount,
-  }: Pick<ChicmozL1ValidatorL1Event, "eventName" | "amount">,
+    counterparty,
+  }: Pick<ChicmozL1ValidatorL1Event, "eventName" | "amount" | "counterparty">,
   formatAmount: (amount: string) => string,
+  formatAddress: (address: string) => string = shortAddress,
 ): string => {
   switch (eventName) {
     case "ValidatorQueued":
@@ -61,7 +74,9 @@ export const l1EventTitle = (
     case "Slashed":
       return amount ? `Slashed −${formatAmount(amount)}` : "Slashed";
     case "WithdrawInitiated":
-      return "Withdrawal initiated";
+      return counterparty
+        ? `Withdrawal initiated · recipient ${formatAddress(counterparty)}`
+        : "Withdrawal initiated";
     case "WithdrawInitiatedByAttester":
       return "Exit requested by attester";
     case "WithdrawFinalized":
@@ -78,8 +93,6 @@ const L1_EVENT_TONES: Record<L1EventName, TimelineTone> = {
   WithdrawInitiatedByAttester: "yellow",
   WithdrawFinalized: "purple",
 };
-
-const shortAddress = (address: string) => truncateHashString(address, 10, 8);
 
 const STATE_EVENT_NAMES: readonly string[] = L1_VALIDATOR_STATE_EVENT_NAMES;
 const QUEUE_EVENT_NAMES: readonly string[] = L1_VALIDATOR_QUEUE_EVENT_NAMES;
@@ -147,12 +160,9 @@ const l1EventItem = (
   if (event.amount && !titled) {
     details.push(exact(event.amount));
   }
-  if (event.counterparty) {
+  if (event.counterparty && event.eventName !== "WithdrawInitiated") {
     const role =
-      event.eventName === "WithdrawInitiated" ||
-      event.eventName === "WithdrawFinalized"
-        ? "recipient"
-        : "withdrawer";
+      event.eventName === "WithdrawFinalized" ? "recipient" : "withdrawer";
     details.push(`${role} ${shortAddress(event.counterparty)}`);
   }
   if (event.eventName === "ValidatorQueued") {
@@ -165,6 +175,52 @@ const l1EventItem = (
     title: l1EventTitle(event, exact),
     details,
     tone: L1_EVENT_TONES[event.eventName],
+  };
+};
+
+const READ_TONES: Record<ValidatorStatusKey, TimelineTone> = {
+  validating: "green",
+  exiting: "yellow",
+  "exit-pending": "red",
+  "not-staked": "muted",
+  left: "hollow",
+};
+
+/**
+ * The L1 read a validator's status is shown from, as one history row at the
+ * time it was taken; null when the status has another source. Only the
+ * newest read is kept, so earlier reads have no row.
+ */
+export const l1ReadTimelineItem = (
+  { statusSource, statusAsOf, stake, exit }: ChicmozL1L2ValidatorState,
+  key: ValidatorStatusKey,
+  { decimals, symbol }: TokenUnit,
+): ValidatorTimelineItem | null => {
+  if (statusSource !== "l1Read" || !statusAsOf) {
+    return null;
+  }
+  const exact = (amount: bigint) =>
+    `${formatTokenExact(String(amount), decimals)} ${symbol}`;
+  const details = exit
+    ? [
+        `exit ${exact(exit.amount)}`,
+        `unlocks ${toIsoUtc(exit.exitableAt)}`,
+        exit.isRecipient
+          ? `recipient ${shortAddress(exit.recipientOrWithdrawer)}`
+          : "no recipient named",
+      ]
+    : key === "validating"
+      ? [`stake ${exact(stake)}`]
+      : [];
+  if (statusAsOf.l1BlockNumber !== undefined) {
+    details.push(`read at L1 block ${fmtNum(statusAsOf.l1BlockNumber)}`);
+  }
+  return {
+    source: "l1Read",
+    at: statusAsOf.observedAt,
+    title: `Status: ${VALIDATOR_STATUS_LABELS[key]}`,
+    details,
+    tone: READ_TONES[key],
   };
 };
 
@@ -240,15 +296,17 @@ const rollCallItem = (
 
 /**
  * One history, newest first: the validator's L1 staking events, newest first
- * as the API lists them, and the changes the roll call saw, each with its
- * previous value. History rows sharing a time are one roll call. The sort is
- * stable, so events at one time keep the API's block and log order; a roll
- * call at the same time goes above them, a display tie-break.
+ * as the API lists them, the changes the roll call saw, each with its
+ * previous value, and `read`. History rows sharing a time are one roll call.
+ * The sort is stable, so events at one time keep the API's block and log
+ * order; a roll call or read at the same time goes above them, a display
+ * tie-break.
  */
 export const buildValidatorTimeline = (
   history: ChicmozL1L2ValidatorHistory,
   l1Events: ChicmozL1ValidatorL1Event[],
   unit: TokenUnit,
+  read: ValidatorTimelineItem | null = null,
 ): ValidatorTimelineItem[] => {
   const byTime = new Map<number, Map<string, string>>();
   for (const [time, field, next] of history) {
@@ -277,8 +335,9 @@ export const buildValidatorTimeline = (
     }
   }
   const rank = (item: ValidatorTimelineItem) =>
-    item.source === "rollCall" ? 0 : 1;
+    item.source === "l1Event" ? 1 : 0;
   return [
+    ...(read ? [read] : []),
     ...rollCalls,
     ...l1Events.map((event) => l1EventItem(event, unit)),
   ].sort((a, b) => b.at - a.at || rank(a) - rank(b));

@@ -1,11 +1,11 @@
 import {
-  type ChicmozL1L2Validator,
   type ChicmozL1L2ValidatorHistory,
+  type ChicmozL1L2ValidatorState,
   type ChicmozL1L2ValidatorTotals,
   type ChicmozL1ValidatorL1Events,
   type ChicmozL1ValidatorLatestL1Event,
   chicmozL1L2ValidatorHistorySchema,
-  chicmozL1L2ValidatorSchema,
+  chicmozL1L2ValidatorStateSchema,
   chicmozL1L2ValidatorTotalsSchema,
   chicmozL1ValidatorL1EventsSchema,
   chicmozL1ValidatorLatestL1EventSchema,
@@ -18,23 +18,26 @@ export const L1L2ValidatorAPI = {
   getValidators: async (
     limit?: number,
     offset?: number,
-  ): Promise<ChicmozL1L2Validator[]> => {
+  ): Promise<ChicmozL1L2ValidatorState[]> => {
     const params: { limit?: number; offset?: number } = {};
     if (limit) {params.limit = limit;}
     if (offset) {params.offset = offset;}
     const response = await client.get(aztecExplorer.getL1L2Validators, {
       params,
     });
-    return validateResponse(z.array(chicmozL1L2ValidatorSchema), response.data);
+    return validateResponse(
+      z.array(chicmozL1L2ValidatorStateSchema),
+      response.data,
+    );
   },
   getValidatorByAddress: (
     address: string,
-  ): Promise<ChicmozL1L2Validator | null> =>
+  ): Promise<ChicmozL1L2ValidatorState | null> =>
     nullIfNotFound(
       client
         .get(aztecExplorer.getL1L2Validator(address))
         .then((response) =>
-          validateResponse(chicmozL1L2ValidatorSchema, response.data),
+          validateResponse(chicmozL1L2ValidatorStateSchema, response.data),
         ),
     ),
   getValidatorHistory: async (

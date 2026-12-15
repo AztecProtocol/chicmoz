@@ -1732,8 +1732,16 @@ a.block-tx-row:focus-visible {
 .dist-bar .validating {
   background: var(--green);
 }
-.dist-bar .non {
+.dist-bar .non,
+.dist-bar .not-staked,
+.dist-bar .left {
   background: var(--ink-4);
+}
+.dist-bar .exiting {
+  background: var(--yellow);
+}
+.dist-bar .exit-pending {
+  background: var(--red);
 }
 
 .stakebar {
@@ -1829,6 +1837,10 @@ a.block-tx-row:focus-visible {
 .tl-date .ago {
   color: var(--ink-4);
 }
+.tl-body .evt .tl-addr {
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
 .tl-body .evt .tag-chip {
   margin-left: 8px;
   font-weight: 400;
@@ -1884,8 +1896,56 @@ a.block-tx-row:focus-visible {
 .stats-strip .sc .val.tone-validating {
   color: var(--green);
 }
-.stats-strip .sc .val.tone-left {
+.stats-strip .sc .val.tone-left,
+.stats-strip .sc .val.tone-not-staked {
   color: var(--ink-2);
+}
+.stats-strip .sc .val.tone-exiting {
+  color: #c99800;
+}
+.light .stats-strip .sc .val.tone-exiting {
+  color: #8b6a00;
+}
+.stats-strip .sc .val.tone-exit-pending {
+  color: var(--red);
+}
+.validator-fresh {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+/* On the first line when the text wraps. */
+.validator-fresh::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 4px;
+  border-radius: 50%;
+  background: var(--ink-4);
+}
+.validator-fresh-read::before {
+  background: var(--green);
+}
+.detail-header .validator-fresh {
+  display: flex;
+  margin-top: 8px;
+}
+/* Prose and dates break between words; an address still breaks where it must. */
+.validator-exit .kv .v {
+  word-break: normal;
+}
+.exit-unlock {
+  color: #c99800;
+}
+.light .exit-unlock {
+  color: #8b6a00;
 }
 .stats-strip .sc .val.tone-red {
   color: var(--red);
