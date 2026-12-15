@@ -62,8 +62,8 @@ export const queryStakingStateAndEmitUpdates = async ({
     return;
   }
 
-  // One time for every batch: the API orders snapshots, and dates the exits
-  // it infers, by it.
+  // One time for every batch: the API dates the exits it infers with it and
+  // compares it with stored history.
   const observedAt = Date.now();
   const attesterCount = await getAttesterCount(rollupAddress, latestHeight);
   logger.info(`Found ${attesterCount} active attesters`);

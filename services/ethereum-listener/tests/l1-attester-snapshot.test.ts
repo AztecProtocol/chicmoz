@@ -291,10 +291,8 @@ describe("attester snapshot", () => {
     );
   });
 
-  // Catches validators of one snapshot stamped at different times, which the
-  // API would read as changes of different ages and date exits by the
-  // latest, or a snapshot published without the network's key, which can
-  // reach the API out of order.
+  // Catches one snapshot stamped at several times, or published without the
+  // network's key, which can reach the API out of order.
   it("stamps every validator with the sweep's one time though the clock moves between batches, and publishes it under the network's key", async () => {
     const snapshot = await load();
     rollupRead = (data) => {

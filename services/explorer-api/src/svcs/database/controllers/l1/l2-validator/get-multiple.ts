@@ -19,7 +19,6 @@ import {
 } from "../../../schema/l1/l2-validator.js";
 import { getL2ChainInfo } from "../../l2/index.js";
 
-/** Each validator's newest row of every history table, as subqueries. */
 const newestValidatorRows = () => ({
   rollupAddresses: db()
     .selectDistinctOn([l1L2ValidatorRollupAddress.attesterAddress], {
@@ -147,7 +146,7 @@ export async function getValidatorsForUpdate(
         ? onRollup
         : or(
             onRollup,
-            // One array parameter: a bare array would be one parameter per attester.
+            // sql.param binds one array; a bare array expands to a tuple.
             sql`${l1L2ValidatorTable.attester} = ANY(${sql.param(attesters)}::varchar[])`,
           ),
     );

@@ -40,9 +40,9 @@ const historyTables = [
 /**
  * A validator of the snapshot's rollup it omits becomes EXITING with stake 0
  * at the snapshot's time; a listed one gets the fields that changed, at its
- * own time. Either is skipped when the validator's stored history is not
- * older, so a snapshot delivered again, or an older one after it, writes
- * nothing.
+ * own time. Either is written only when that time is newer than the
+ * validator's newest stored change (a rollup move included), so a snapshot
+ * delivered again writes nothing.
  */
 export async function updateValidatorsState(
   { rollupAddress, observedAt, validators }: ValidatorSnapshot,
@@ -113,10 +113,8 @@ async function _store(
   }
 
   await db().transaction(async (tx) => {
-    // The caller's read can be stale: a handler that read the same rows may
-    // have committed this validator's change at this time since. The history
-    // holds one change per validator and time, written whole, so that one is
-    // kept.
+    // A change at this time committed since the caller's read (by another
+    // handler) is kept: the history holds one per validator and time.
     for (const table of historyTables) {
       const [found] = await tx
         .select({ attester: table.attesterAddress })

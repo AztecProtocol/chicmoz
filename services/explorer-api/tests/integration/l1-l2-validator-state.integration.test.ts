@@ -36,7 +36,6 @@ const validator = (
   latestSeenChangeAt: seenAt,
 });
 
-/** A snapshot as the listener now publishes it: its rollup and time, and every validator at that time. */
 const enveloped = (
   rollupAddress: string,
   observedAt: number,
@@ -113,7 +112,6 @@ describe("the L1 validator handler", () => {
       .orderBy(asc(table.timestamp));
   };
 
-  /** Rows of the validator table and of its five history tables. */
   const rowCounts = async () => {
     const { getDb } = await import("@chicmoz-pkg/postgres-helper");
     const tables = await schema();
@@ -169,7 +167,7 @@ describe("the L1 validator handler", () => {
     ]);
   });
 
-  it("moves a validator a new rollup lists without marking it exiting, leaves the old rollup's other validators, and ignores the old rollup's snapshot delivered again", async () => {
+  it("moves a validator a new rollup lists without marking it exiting, and keeps it there against older and newer snapshots of the old rollup", async () => {
     const [oldRollup, newRollup] = [address("c2"), address("c3")];
     const [moves, staysBehind] = [address("a3"), address("b3")];
     const t = readBefore();
@@ -181,14 +179,22 @@ describe("the L1 validator handler", () => {
     await deliverEvent(oldSnapshot);
     await deliverEvent([validator(newRollup, moves, t + 1000)]);
     await deliverEvent(oldSnapshot);
+    // Read before the move and applied only now: the move is the newer change.
+    await deliverEvent([
+      validator(oldRollup, moves, t + 500, RAISED_STAKE),
+      validator(oldRollup, staysBehind, t + 500),
+    ]);
+    await deliverEvent([validator(oldRollup, staysBehind, t + 2000)]);
 
     expect([
       await newest(moves, newRollup),
       await statusRowsOf(moves),
+      await stakeRowsOf(moves),
       await newest(staysBehind, oldRollup),
     ]).toEqual([
       validating(newRollup),
       [{ status: L1L2ValidatorStatus.VALIDATING, timestamp: t }],
+      [{ stake: STAKE, timestamp: t }],
       validating(oldRollup),
     ]);
   });
@@ -257,7 +263,7 @@ describe("the L1 validator handler", () => {
     const rollup = address("c6");
     const attester = address("a8");
     await deliverEvent([validator(rollup, attester, readBefore())]);
-    // As the handler before this one wrote an exit it inferred.
+    // An exit the API inferred and stamped with its own clock.
     const markedAt = Date.now();
     await getDb().insert(l1L2ValidatorStatusTable).values({
       attesterAddress: attester,
@@ -329,8 +335,8 @@ describe("the L1 validator handler", () => {
       await deliverEvent([validator(rollup, stored, t)]);
     });
 
-    // Each would add rows if applied: it lists a validator not stored and
-    // omits one that is.
+    // Each omits `stored`, and the listing ones list a validator not stored:
+    // applied, any would add rows.
     it.each<[string, unknown]>([
       ["without validators, rollup or time", { validators: [] }],
       ["with validators that are not a list", { validators: {} }],
@@ -366,7 +372,11 @@ describe("the L1 validator handler", () => {
       ["with a negative time", { validators: [validator(rollup, fresh, -1)] }],
       [
         "with a time no Date can hold",
-        { validators: [validator(rollup, fresh, 8.64e15 + 1)] },
+        {
+          validators: [
+            { ...validator(rollup, fresh, t + 1000), firstSeenAt: 8.64e15 + 1 },
+          ],
+        },
       ],
       [
         "with a stake that is not a number",
@@ -411,7 +421,7 @@ describe("the L1 validator handler", () => {
         },
       ],
     ])(
-      "%s: writes nothing and is not delivered again",
+      "%s: writes nothing and resolves",
       async (_case, frame) => {
         const before = await rowCounts();
 
@@ -439,43 +449,47 @@ describe("the L1 validator handler", () => {
     ]);
   });
 
-  it("applies a snapshot dated up to an hour ahead of its clock, and logs and writes nothing for one dated further", async () => {
+  it("applies a snapshot dated up to an hour ahead of its clock, and logs a refusal and writes nothing for one dated further", async () => {
     const { logger } = await import("../../src/logger.js");
     const rollup = address("cb");
-    const [applied, listed, laterListed, ahead] = [
+    const [applied, listed, ahead] = [
       address("af"),
       address("ba"),
-      address("bb"),
       address("bc"),
     ];
     await deliverFrame(enveloped(rollup, Date.now() + 59 * MINUTE, [applied]));
     const before = await rowCounts();
     const error = vi.spyOn(logger, "error");
 
-    // Each, applied, would add a validator or mark `applied` exiting.
-    for (const frame of [
-      enveloped(rollup, Date.now() + 61 * MINUTE, [listed]),
-      enveloped(rollup, Date.now() + 61 * MINUTE, []),
-      // A listener before the envelope: the frame's time is its latest.
-      {
-        validators: [
-          validator(rollup, laterListed, Date.now()),
-          validator(rollup, ahead, Date.now() + 61 * MINUTE),
-        ],
-      },
-    ]) {
-      await expect(deliverFrame(frame)).resolves.toBeUndefined();
-    }
+    try {
+      // Each, applied, would add a validator or mark `applied` exiting.
+      for (const frame of [
+        enveloped(rollup, Date.now() + 61 * MINUTE, [listed]),
+        enveloped(rollup, Date.now() + 61 * MINUTE, []),
+        // A listener before the envelope: the frame's time is its latest,
+        // neither its first nor its last.
+        {
+          validators: [
+            validator(rollup, address("bb"), Date.now()),
+            validator(rollup, ahead, Date.now() + 61 * MINUTE),
+            validator(rollup, address("bd"), Date.now()),
+          ],
+        },
+      ]) {
+        await expect(deliverFrame(frame)).resolves.toBeUndefined();
+      }
 
-    expect([
-      await newest(applied, rollup),
-      await rowCounts(),
-      error.mock.calls.map(([message]) =>
-        String(message).startsWith(
-          `L1 validator frame of rollup ${rollup} refused: dated `,
+      expect([
+        await newest(applied, rollup),
+        await rowCounts(),
+        error.mock.calls.map(([message]) =>
+          String(message).startsWith(
+            `L1 validator frame of rollup ${rollup} refused: dated `,
+          ),
         ),
-      ),
-    ]).toEqual([validating(rollup), before, [true, true, true]]);
-    error.mockRestore();
+      ]).toEqual([validating(rollup), before, [true, true, true]]);
+    } finally {
+      error.mockRestore();
+    }
   });
 });

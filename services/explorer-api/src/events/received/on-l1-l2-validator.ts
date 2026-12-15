@@ -82,6 +82,8 @@ const toSnapshot = ({
   };
 };
 
+// A refused frame returns, so its offset commits instead of the frame coming
+// back forever; a failed write throws, so the frame is delivered again.
 const onL1L2Validator = async (event: unknown, heartbeat: Heartbeat) => {
   const frame = frameSchema.safeParse(event);
   if (!frame.success) {
