@@ -52,7 +52,6 @@ describe("request validation errors", () => {
     await api?.close();
   });
 
-  // A number bound: an issue carrying a bigint bound cannot be serialized.
   it("answers 400 with the schema error envelope and its issues", async () => {
     const res = await api.request.get(
       "/l1/contract-events/hourly-counts?hours=0",

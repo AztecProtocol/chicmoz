@@ -1,12 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Every parameter the statements bind; the stand-in answers each with no rows.
-const bound = vi.hoisted((): unknown[] => []);
+// Every statement run; the stand-in answers each with no rows.
+const statements = vi.hoisted((): { text: string; params: unknown[] }[] => []);
 vi.mock("@chicmoz-pkg/postgres-helper", async () => {
   const { drizzle } = await import("drizzle-orm/node-postgres");
   const client = {
-    query: (_query: unknown, params: unknown[] = []) => {
-      bound.push(...params);
+    query: (query: { text: string }, params: unknown[] = []) => {
+      statements.push({ text: query.text, params });
       return Promise.resolve({ rows: [] });
     },
   };
@@ -21,6 +21,7 @@ vi.mock(
 // The environment module reads this at import.
 vi.stubEnv("L2_NETWORK_ID", "SANDBOX");
 const { PgDialect } = await import("drizzle-orm/pg-core");
+const { DB_MAX_BLOCKS } = await import("../../src/environment.js");
 const { INT8_MAX } = await import(
   "../../src/svcs/database/controllers/l2-checkpoint/matched-block.js"
 );
@@ -31,27 +32,53 @@ const { getTxEffectsByBlockHeight } = await import(
   "../../src/svcs/database/controllers/l2TxEffect/get-tx-effect.js"
 );
 
-const pastInt8 = (params: unknown[]) =>
-  params.filter((param) => typeof param === "bigint" && param > INT8_MAX);
+/** Each comparison of the block height in a statement, with its bound value. */
+const heightBounds = (text: string, params: unknown[]) =>
+  [...text.matchAll(/"l2Block"\."height" (>=|<=|<|>|=) \$(\d+)/g)].map(
+    ([, op, index]) => [op, params[Number(index) - 1]],
+  );
 
-// Postgres refuses an int8 parameter it cannot hold, so a read at the largest
-// height the column holds must bind none past it.
-describe("a read at the int8 maximum height", () => {
-  it("bounds the block window from it within int8", () => {
-    const range = getBlocksWhereRange({ from: INT8_MAX, to: undefined });
+const WINDOW = BigInt(DB_MAX_BLOCKS);
+
+beforeEach(() => {
+  statements.length = 0;
+});
+
+// Postgres refuses an int8 parameter it cannot hold: a window up to the
+// largest height must still select exactly its heights.
+describe("height windows up to the int8 maximum", () => {
+  it.each([
+    [10n, 10n + WINDOW - 1n],
+    // The first start whose window end, as the height after it, passed int8.
+    [INT8_MAX - WINDOW + 1n, INT8_MAX],
+    [INT8_MAX, INT8_MAX],
+  ])("a block window from %s ends at %s", (from, last) => {
+    const range = getBlocksWhereRange({ from, to: undefined });
     if (range === undefined) {
       throw new Error("a window from a height has a range");
     }
 
-    const { params } = new PgDialect().sqlToQuery(range);
+    const { sql, params } = new PgDialect().sqlToQuery(range);
 
-    expect(params).toContain(INT8_MAX);
-    expect(pastInt8(params)).toEqual([]);
+    expect(heightBounds(sql, params)).toEqual([
+      [">=", from],
+      ["<=", last],
+    ]);
   });
 
-  it("reads the tx effects of that height within int8", async () => {
-    await expect(getTxEffectsByBlockHeight(INT8_MAX)).resolves.toEqual([]);
-    expect(bound).toContain(INT8_MAX);
-    expect(pastInt8(bound)).toEqual([]);
+  it.each([
+    [
+      10n,
+      [
+        [">=", 10n],
+        ["<", 11n],
+      ],
+    ],
+    [INT8_MAX, [[">=", INT8_MAX]]],
+  ])("the tx effects of height %s", async (height, bounds) => {
+    await expect(getTxEffectsByBlockHeight(height)).resolves.toEqual([]);
+    expect(
+      statements.map(({ text, params }) => heightBounds(text, params)),
+    ).toEqual([bounds]);
   });
 });
