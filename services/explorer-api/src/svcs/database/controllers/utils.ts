@@ -1,10 +1,11 @@
 import { BadRequestError } from "@chicmoz-pkg/error-middleware";
 import { type getDb } from "@chicmoz-pkg/postgres-helper";
-import { Table, and, getTableColumns, gte, lt } from "drizzle-orm";
+import { Table, and, getTableColumns, gte, lt, lte } from "drizzle-orm";
 import { ZodError } from "zod";
 import { DB_MAX_BLOCKS } from "../../../environment.js";
 import { logger } from "../../../logger.js";
 import { l2Block } from "../schema/index.js";
+import { INT8_MAX } from "./l2-checkpoint/matched-block.js";
 
 export type DbTx = Parameters<
   Parameters<ReturnType<typeof getDb>["transaction"]>[0]
@@ -56,9 +57,12 @@ export const getBlocksWhereRange = ({
     }
     whereRange = and(gte(l2Block.height, from), lt(l2Block.height, to));
   } else if (from) {
+    // Bounded by its last height: the one after it can pass the int8 maximum,
+    // which Postgres refuses as a parameter.
+    const last = from + BigInt(DB_MAX_BLOCKS) - 1n;
     whereRange = and(
       gte(l2Block.height, from),
-      lt(l2Block.height, from + BigInt(DB_MAX_BLOCKS)),
+      lte(l2Block.height, last < INT8_MAX ? last : INT8_MAX),
     );
   } else if (to) {
     whereRange = lt(l2Block.height, to);
