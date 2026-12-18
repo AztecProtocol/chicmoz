@@ -77,6 +77,7 @@ export const openapi_GET_BLOCK: OpenAPIObject["paths"] = {
               },
               {
                 type: "integer",
+                format: "int64",
                 minimum: 0,
               },
             ],
@@ -111,6 +112,7 @@ export const openapi_GET_BLOCKS: OpenAPIObject["paths"] = {
           in: "query",
           schema: {
             type: "integer",
+            format: "int64",
             minimum: 0,
           },
         },
@@ -119,6 +121,7 @@ export const openapi_GET_BLOCKS: OpenAPIObject["paths"] = {
           in: "query",
           schema: {
             type: "integer",
+            format: "int64",
             minimum: 0,
           },
         },

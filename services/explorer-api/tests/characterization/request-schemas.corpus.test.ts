@@ -321,5 +321,92 @@ describe("request schemas", () => {
         }),
       ).toEqual({ $fails: ["query"] });
     });
+
+    // Postgres refuses a parameter its column cannot hold: int8 for a height
+    // or a round, int4 for a tx effect index. A hash read as a number is far
+    // above int8.
+    const INT8_MAX = "9223372036854775807";
+    const INT8_OVER = "9223372036854775808";
+    const effectAt = (txEffectIndex: string) => ({
+      params: { blockHeight: "1", txEffectIndex },
+    });
+    it.each<[string, SafeParser, Record<string, object>]>([
+      [
+        "a path height above int8",
+        routes.getTxEffectsByBlockHeightSchema,
+        { params: { blockHeight: INT8_OVER } },
+      ],
+      [
+        "a hash as a path height",
+        routes.getTxEffectsByBlockHeightSchema,
+        { params: { blockHeight: HASH } },
+      ],
+      [
+        "a height or hash above int8",
+        routes.getBlockByHeightOrHashSchema,
+        { params: { heightOrHash: INT8_OVER } },
+      ],
+      [
+        "a range end above int8",
+        routes.getBlocksSchema,
+        { query: { to: INT8_OVER } },
+      ],
+      [
+        "a hash as a range start",
+        routes.getContractInstancesSchema,
+        { query: { fromHeight: HASH } },
+      ],
+      [
+        "a round above int8",
+        routes.getGovernanceSignalsByRoundSchema,
+        { params: { round: INT8_OVER } },
+      ],
+      [
+        "a hash as a round",
+        routes.getGovernanceSignalsSchema,
+        { query: { round: HASH } },
+      ],
+      [
+        "a tx effect index above int4",
+        routes.getTxEffectByBlockHeightAndIndexSchema,
+        effectAt("2147483648"),
+      ],
+      [
+        "a fractional offset",
+        routes.getGovernanceProposalsSchema,
+        { query: { offset: "1.5" } },
+      ],
+    ])("refuses %s", (_, schema, request) => {
+      expect(canonicalParse(schema, request)).toEqual({
+        $fails: Object.keys(request),
+      });
+    });
+
+    it("takes the largest value each column holds", () => {
+      expect([
+        canonicalParse(routes.getTxEffectsByBlockHeightSchema, {
+          params: { blockHeight: INT8_MAX },
+        }),
+        canonicalParse(routes.getBlocksSchema, {
+          query: { from: INT8_MAX, to: INT8_MAX },
+        }),
+        canonicalParse(routes.getGovernanceSignalsByRoundSchema, {
+          params: { round: INT8_MAX },
+        }),
+        canonicalParse(
+          routes.getTxEffectByBlockHeightAndIndexSchema,
+          effectAt("2147483647"),
+        ),
+      ]).toEqual([
+        { params: { blockHeight: { $bigint: INT8_MAX } } },
+        {
+          query: { from: { $bigint: INT8_MAX }, to: { $bigint: INT8_MAX } },
+        },
+        { params: { round: { $bigint: INT8_MAX } } },
+        {
+          params: { blockHeight: { $bigint: "1" }, txEffectIndex: 2147483647 },
+        },
+      ]);
+    });
   });
 });

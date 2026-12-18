@@ -39,7 +39,7 @@ export const openapi_GET_L1_L2_VALIDATORS: OpenAPIObject["paths"] = {
           schema: {
             type: "integer",
             minimum: 1,
-            maximum: 100,
+            maximum: 1000,
             default: 20,
           },
         },
@@ -49,6 +49,7 @@ export const openapi_GET_L1_L2_VALIDATORS: OpenAPIObject["paths"] = {
           schema: {
             type: "integer",
             minimum: 0,
+            maximum: Number.MAX_SAFE_INTEGER,
             default: 0,
           },
         },

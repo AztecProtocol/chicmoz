@@ -29,6 +29,7 @@ import {
   txEffect,
 } from "../../../database/schema/l2block/index.js";
 import { getCurrentRollupVersionNumber } from "../l2/chain-info/rollup-version-cache.js";
+import { INT8_MAX } from "../l2-checkpoint/matched-block.js";
 import {
   getPublicCallRequestsByTxHash,
   getPublicCallRequestsByTxHashes,
@@ -93,7 +94,8 @@ export const getTxEffectsByBlockHeight = async (
 ): Promise<ChicmozL2TxEffectDeluxe[]> => {
   return _getTxEffects({
     from: height,
-    to: height + 1n,
+    // Postgres refuses a parameter past the int8 maximum; no height follows it.
+    to: height < INT8_MAX ? height + 1n : undefined,
     getType: GetTypes.BlockHeightRange,
   });
 };
