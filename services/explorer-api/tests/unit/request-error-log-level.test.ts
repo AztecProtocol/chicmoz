@@ -26,6 +26,7 @@ import { z } from "zod";
 const db = vi.hoisted(() => ({
   getDroppedTxByHash: vi.fn<() => Promise<unknown>>(),
   getValidatorTotals: vi.fn<() => Promise<unknown>>(),
+  getTxEffectForUiTable: vi.fn<() => Promise<unknown>>(),
 }));
 
 // Only the store is replaced: routing, validation, the cache wrapper and the
@@ -35,6 +36,7 @@ vi.mock("../../src/svcs/database/index.js", () => ({
     droppedTx: { getDroppedTxByHash: db.getDroppedTxByHash },
     l1: { getValidatorTotals: db.getValidatorTotals },
     l2Block: { getLatestHeight: () => Promise.resolve(1n) },
+    ui: { getTxEffectForUiTable: db.getTxEffectForUiTable },
   },
 }));
 vi.mock("@chicmoz-pkg/redis-helper", () => ({
@@ -81,6 +83,7 @@ beforeEach(() => {
   infoSpy = vi.spyOn(logger, "info").mockImplementation(() => undefined);
   db.getDroppedTxByHash.mockReset();
   db.getValidatorTotals.mockReset();
+  db.getTxEffectForUiTable.mockReset();
 });
 
 afterEach(() => {
@@ -105,7 +108,17 @@ const bigintIssues = (path: string[]) => [
     message: "Too small: expected bigint to be >=0",
   },
 ];
-const HEIGHT_ISSUES = bigintIssues(["query", "from"]);
+// A block height that is not decimal digits within int8.
+const heightIssues = (path: string[]) => [
+  {
+    code: "custom",
+    path,
+    message:
+      "Must be a decimal number of at most 19 digits, at most 9223372036854775807",
+  },
+];
+const HEIGHT_ISSUES = heightIssues(["query", "from"]);
+const PATH_HEIGHT_ISSUES = heightIssues(["params", "blockHeight"]);
 // A value of the wrong type is refused with this one issue alone.
 const typeIssues = (expected: string, received: string, path: string[]) => [
   {
@@ -308,6 +321,32 @@ describe("a 4xx writes no line at warn or error", () => {
         }),
       ],
       info: [JSON.stringify(HEIGHT_ISSUES)],
+    },
+    {
+      outcome: "a block height above the int8 maximum",
+      send: () => {
+        // What Postgres answers for an int8 parameter it cannot hold.
+        db.getTxEffectForUiTable.mockRejectedValue(
+          Object.assign(
+            new Error(
+              'value "9223372036854775808" is out of range for type bigint',
+            ),
+            { code: "22003" },
+          ),
+        );
+        return supertest(app).get(
+          "/l2/ui/tx-effects-for-table/9223372036854775808",
+        );
+      },
+      answer: [
+        400,
+        JSON_TYPE,
+        JSON.stringify({
+          message: "Schema validation error",
+          errors: PATH_HEIGHT_ISSUES,
+        }),
+      ],
+      info: [JSON.stringify(PATH_HEIGHT_ISSUES)],
     },
     {
       outcome:

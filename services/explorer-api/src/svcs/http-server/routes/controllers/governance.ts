@@ -42,7 +42,12 @@ export const openapi_GET_L1_GOVERNANCE_PROPOSALS: OpenAPIObject["paths"] = {
         {
           name: "offset",
           in: "query",
-          schema: { type: "integer", default: 0 },
+          schema: {
+            type: "integer",
+            minimum: 0,
+            maximum: Number.MAX_SAFE_INTEGER,
+            default: 0,
+          },
         },
         {
           name: "limit",
@@ -119,7 +124,12 @@ export const openapi_GET_L1_GOVERNANCE_PROPOSAL_VOTES: OpenAPIObject["paths"] =
           {
             name: "offset",
             in: "query",
-            schema: { type: "integer", default: 0 },
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: Number.MAX_SAFE_INTEGER,
+              default: 0,
+            },
           },
           {
             name: "limit",
@@ -161,7 +171,12 @@ export const openapi_GET_L1_GOVERNANCE_PROPOSAL_SIGNALS: OpenAPIObject["paths"] 
           {
             name: "offset",
             in: "query",
-            schema: { type: "integer", default: 0 },
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: Number.MAX_SAFE_INTEGER,
+              default: 0,
+            },
           },
           {
             name: "limit",
@@ -207,12 +222,21 @@ export const openapi_GET_L1_GOVERNANCE_SIGNALS: OpenAPIObject["paths"] = {
           in: "query",
           schema: { type: "string" },
         },
-        { name: "round", in: "query", schema: { type: "integer" } },
+        {
+          name: "round",
+          in: "query",
+          schema: { type: "integer", format: "int64", minimum: 0 },
+        },
         { name: "signaler", in: "query", schema: { type: "string" } },
         {
           name: "offset",
           in: "query",
-          schema: { type: "integer", default: 0 },
+          schema: {
+            type: "integer",
+            minimum: 0,
+            maximum: Number.MAX_SAFE_INTEGER,
+            default: 0,
+          },
         },
         {
           name: "limit",
@@ -244,7 +268,7 @@ export const openapi_GET_L1_GOVERNANCE_SIGNALS_BY_ROUND: OpenAPIObject["paths"] 
             name: "round",
             in: "path",
             required: true,
-            schema: { type: "integer" },
+            schema: { type: "integer", format: "int64", minimum: 0 },
           },
         ],
         responses: { "200": { description: "List of signals for the round" } },
@@ -305,7 +329,12 @@ export const openapi_GET_L1_GOVERNANCE_CONFIGURATIONS: OpenAPIObject["paths"] =
           {
             name: "offset",
             in: "query",
-            schema: { type: "integer", default: 0 },
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: Number.MAX_SAFE_INTEGER,
+              default: 0,
+            },
           },
           {
             name: "limit",
@@ -338,7 +367,12 @@ export const openapi_GET_L1_GOVERNANCE_PROPOSER_HISTORY: OpenAPIObject["paths"] 
           {
             name: "offset",
             in: "query",
-            schema: { type: "integer", default: 0 },
+            schema: {
+              type: "integer",
+              minimum: 0,
+              maximum: Number.MAX_SAFE_INTEGER,
+              default: 0,
+            },
           },
           {
             name: "limit",

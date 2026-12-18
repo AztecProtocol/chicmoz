@@ -182,6 +182,7 @@ export const openapi_GET_L2_CONTRACT_INSTANCES: OpenAPIObject["paths"] = {
           in: "query",
           schema: {
             type: "integer",
+            format: "int64",
             minimum: 0,
           },
         },
@@ -190,6 +191,7 @@ export const openapi_GET_L2_CONTRACT_INSTANCES: OpenAPIObject["paths"] = {
           in: "query",
           schema: {
             type: "integer",
+            format: "int64",
             minimum: 0,
           },
         },

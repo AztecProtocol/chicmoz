@@ -5,7 +5,6 @@ import {
   NODE_ENV,
   NodeEnv,
   PUBLIC_CALL_REQUESTS_PAGING,
-  chicmozL2BlockSchema,
   chicmozL2ContractInstanceDeployerMetadataSchema,
   chicmozL2RpcNodeSchema,
   chicmozSearchQuerySchema,
@@ -148,19 +147,13 @@ export const paths = {
 export const toOpenApiPath = (path: string) =>
   path.replace(/:([A-Za-z0-9_]+)/g, "{$1}");
 
-export const getBlockByHeightOrHashSchema = z.object({
-  params: z.object({
-    [heightOrHash]: hexStringSchema.or(chicmozL2BlockSchema.shape.height),
-  }),
-});
+// A request number is bounded by the column it reaches: Postgres refuses a
+// parameter its column cannot hold, and the request ends in a 500.
 
-export const getBlocksSchema = z.object({
-  query: z.object({
-    from: chicmozL2BlockSchema.shape.height.optional(),
-    to: chicmozL2BlockSchema.shape.height.optional(),
-  }),
-});
-
+/**
+ * A non-negative number an int8 column holds, checked as decimal text:
+ * BigInt() also reads hex, octal, binary and blank text.
+ */
 const int8NumberSchema = z
   .string()
   .refine(isCheckpointNumberString, {
@@ -168,6 +161,30 @@ const int8NumberSchema = z
       "Must be a decimal number of at most 19 digits, at most 9223372036854775807",
   })
   .transform((value) => BigInt(value));
+
+/** An integer in plain decimal digits: no sign, fraction, exponent or "Infinity". */
+const decimalIntegerSchema = (min: number, max: number) =>
+  z
+    .string()
+    .regex(/^[0-9]{1,16}$/)
+    .transform(Number)
+    .pipe(z.number().int().min(min).max(max));
+
+const INT4_MAX = 2 ** 31 - 1;
+const pageOffsetSchema = decimalIntegerSchema(0, Number.MAX_SAFE_INTEGER);
+
+export const getBlockByHeightOrHashSchema = z.object({
+  params: z.object({
+    [heightOrHash]: hexStringSchema.or(int8NumberSchema),
+  }),
+});
+
+export const getBlocksSchema = z.object({
+  query: z.object({
+    from: int8NumberSchema.optional(),
+    to: int8NumberSchema.optional(),
+  }),
+});
 
 const pageLimitSchema = (max: number, defaultLimit: number) =>
   z
@@ -205,22 +222,22 @@ export const getEpochsSchema = z.object({
 
 export const getUiBlocksSchema = z.object({
   query: z.object({
-    from: chicmozL2BlockSchema.shape.height.optional(),
-    to: chicmozL2BlockSchema.shape.height.optional(),
+    from: int8NumberSchema.optional(),
+    to: int8NumberSchema.optional(),
     status: uiBlockStatusFilterSchema.optional(),
   }),
 });
 
 export const getTxEffectsByBlockHeightSchema = z.object({
   params: z.object({
-    [blockHeight]: chicmozL2BlockSchema.shape.height,
+    [blockHeight]: int8NumberSchema,
   }),
 });
 
 export const getTxEffectByBlockHeightAndIndexSchema = z.object({
   params: z.object({
-    [blockHeight]: chicmozL2BlockSchema.shape.height,
-    [txEffectIndex]: z.coerce.number().nonnegative(),
+    [blockHeight]: int8NumberSchema,
+    [txEffectIndex]: decimalIntegerSchema(0, INT4_MAX),
   }),
 });
 
@@ -229,14 +246,6 @@ export const getTxEffectsByTxHashSchema = z.object({
     [txEffectHash]: hexStringSchema,
   }),
 });
-
-/** A query integer in plain decimal digits: no sign, fraction, exponent or "Infinity". */
-const queryIntegerSchema = (min: number, max: number) =>
-  z
-    .string()
-    .regex(/^[0-9]{1,16}$/)
-    .transform(Number)
-    .pipe(z.number().int().min(min).max(max));
 
 /**
  * One 32-byte address after a lowercase "0x", as hexStringSchema takes it, its
@@ -255,10 +264,11 @@ const publicCallRequestsFilterSchema = z.object({
 
 export const getPublicCallRequestsSchema = z.object({
   query: publicCallRequestsFilterSchema.extend({
-    limit: queryIntegerSchema(1, PUBLIC_CALL_REQUESTS_PAGING.maxLimit).default(
-      PUBLIC_CALL_REQUESTS_PAGING.defaultLimit,
-    ),
-    offset: queryIntegerSchema(
+    limit: decimalIntegerSchema(
+      1,
+      PUBLIC_CALL_REQUESTS_PAGING.maxLimit,
+    ).default(PUBLIC_CALL_REQUESTS_PAGING.defaultLimit),
+    offset: decimalIntegerSchema(
       0,
       PUBLIC_CALL_REQUESTS_PAGING.maxOffset,
     ).default(0),
@@ -288,9 +298,9 @@ export const getContractInstanceSchema = z.object({
 
 export const getContractInstancesSchema = z.object({
   query: z.object({
-    fromHeight: chicmozL2BlockSchema.shape.height.optional(),
-    toHeight: chicmozL2BlockSchema.shape.height.optional(),
-    offset: z.coerce.number().nonnegative().optional(),
+    fromHeight: int8NumberSchema.optional(),
+    toHeight: int8NumberSchema.optional(),
+    offset: pageOffsetSchema.optional(),
     limit: z.coerce.number().int().min(1).max(100).optional(),
     verified: z.coerce.boolean().optional(),
     protocol: z.coerce.boolean().optional(),
@@ -330,7 +340,7 @@ export const getContractClassesByCurrentClassIdSchema = z.object({
 export const getContractClassesSchema = z.object({
   query: z.object({
     verifiedSourceOnly: z.coerce.boolean().optional(),
-    offset: z.coerce.number().nonnegative().optional(),
+    offset: pageOffsetSchema.optional(),
     limit: z.coerce.number().int().min(1).max(100).optional(),
     verified: z.coerce.boolean().optional(),
     protocol: z.coerce.boolean().optional(),
@@ -356,7 +366,9 @@ export const getContractClassPrivateFunctionsSchema = z.object({
 export const getContractClassPrivateFunctionSchema = z.object({
   params: z.object({
     [contractClassId]: hexStringSchema,
-    [functionSelector]: z.coerce.number().nonnegative(),
+    // Not decimal-only: Number() reads a selector written in hex too. Any safe
+    // integer fits the bigint column.
+    [functionSelector]: z.coerce.number().int().nonnegative(),
   }),
 });
 
@@ -487,8 +499,8 @@ export const getL1L2ValidatorsPaginatedSchema = z.object({
     // in a single roundtrip for client-side filter/search/sort. Server-side
     // q/status filtering is the longer-term fix; until then a higher cap
     // avoids the page-through-100s-at-a-time loop in useL1L2Validators.
-    limit: z.coerce.number().min(1).max(1000).optional().default(20),
-    offset: z.coerce.number().min(0).optional().default(0),
+    limit: decimalIntegerSchema(1, 1000).optional().default(20),
+    offset: pageOffsetSchema.optional().default(0),
   }),
 });
 
@@ -550,8 +562,8 @@ export const getGovernanceProposalsSchema = z.object({
     state: proposalStateSchema.optional(),
     from: z.coerce.number().optional(),
     to: z.coerce.number().optional(),
-    offset: z.coerce.number().nonnegative().optional().default(0),
-    limit: z.coerce.number().min(1).max(100).optional().default(20),
+    offset: pageOffsetSchema.optional().default(0),
+    limit: decimalIntegerSchema(1, 100).optional().default(20),
   }),
 });
 
@@ -567,8 +579,8 @@ export const getGovernanceProposalVotesSchema = z.object({
   }),
   query: z.object({
     support: z.coerce.boolean().optional(),
-    offset: z.coerce.number().nonnegative().optional().default(0),
-    limit: z.coerce.number().min(1).max(100).optional().default(50),
+    offset: pageOffsetSchema.optional().default(0),
+    limit: decimalIntegerSchema(1, 100).optional().default(50),
   }),
 });
 
@@ -577,24 +589,24 @@ export const getGovernanceProposalSignalsSchema = z.object({
     proposalId: z.string(),
   }),
   query: z.object({
-    offset: z.coerce.number().nonnegative().optional().default(0),
-    limit: z.coerce.number().min(1).max(100).optional().default(50),
+    offset: pageOffsetSchema.optional().default(0),
+    limit: decimalIntegerSchema(1, 100).optional().default(50),
   }),
 });
 
 export const getGovernanceSignalsSchema = z.object({
   query: z.object({
     payloadAddress: ethAddressSchema.optional(),
-    round: z.coerce.bigint().optional(),
+    round: int8NumberSchema.optional(),
     signaler: ethAddressSchema.optional(),
-    offset: z.coerce.number().nonnegative().optional().default(0),
-    limit: z.coerce.number().min(1).max(100).optional().default(50),
+    offset: pageOffsetSchema.optional().default(0),
+    limit: decimalIntegerSchema(1, 100).optional().default(50),
   }),
 });
 
 export const getGovernanceSignalsByRoundSchema = z.object({
   params: z.object({
-    round: z.coerce.bigint(),
+    round: int8NumberSchema,
   }),
 });
 
@@ -606,14 +618,14 @@ export const getGovernanceSignalsByPayloadSchema = z.object({
 
 export const getGovernanceConfigurationsSchema = z.object({
   query: z.object({
-    offset: z.coerce.number().nonnegative().optional().default(0),
-    limit: z.coerce.number().min(1).max(100).optional().default(20),
+    offset: pageOffsetSchema.optional().default(0),
+    limit: decimalIntegerSchema(1, 100).optional().default(20),
   }),
 });
 
 export const getGovernanceProposerHistorySchema = z.object({
   query: z.object({
-    offset: z.coerce.number().nonnegative().optional().default(0),
-    limit: z.coerce.number().min(1).max(100).optional().default(20),
+    offset: pageOffsetSchema.optional().default(0),
+    limit: decimalIntegerSchema(1, 100).optional().default(20),
   }),
 });
