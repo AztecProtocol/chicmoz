@@ -92,15 +92,12 @@ describe("dropped tx verifier", () => {
 
     await runOnce();
 
-    expect(mockTxsController.storeOrUpdate).toHaveBeenCalledTimes(2);
-    expect(mockTxsController.storeOrUpdate).toHaveBeenCalledWith(
-      inWindow,
-      "proven",
-    );
-    expect(mockTxsController.storeOrUpdate).toHaveBeenCalledWith(
-      beforeWindow,
-      "dropped",
-    );
+    expect(mockTxsController.storeOrUpdate.mock.calls).toEqual([
+      [inWindow, "proven"],
+    ]);
+    expect(mockTxsController.moveState.mock.calls).toEqual([
+      ["0x0b", ["suspected_dropped"], "dropped"],
+    ]);
     expect(mockMessageBus.publishMessage).toHaveBeenCalledTimes(1);
     expect(mockMessageBus.publishMessage).toHaveBeenCalledWith(
       "DROPPED_TXS_EVENT",
@@ -129,6 +126,7 @@ describe("dropped tx verifier", () => {
 
     expect(mockNetworkClient.getBlock).not.toHaveBeenCalled();
     expect(mockTxsController.storeOrUpdate).not.toHaveBeenCalled();
+    expect(mockTxsController.moveState).not.toHaveBeenCalled();
     expect(mockMessageBus.publishMessage).not.toHaveBeenCalled();
   });
 });

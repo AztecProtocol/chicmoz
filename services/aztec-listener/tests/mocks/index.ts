@@ -4,6 +4,8 @@ import { vi } from "vitest";
 // Mock the database controller
 export const mockTxsController = {
   getTxs: vi.fn(),
+  storeUnannounced: vi.fn(),
+  moveState: vi.fn(),
   storeOrUpdate: vi.fn(),
   deleteTx: vi.fn(),
 };

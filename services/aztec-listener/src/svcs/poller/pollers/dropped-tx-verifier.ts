@@ -3,6 +3,7 @@ import {
   DROPPED_TX_AGE_THRESHOLD_MS,
   DROPPED_TX_BLOCK_LOOKBACK,
 } from "../../../environment.js";
+import { announceTxs, inTurn } from "../../../events/emitted/announce-txs.js";
 import { logger } from "../../../logger.js";
 import { txsController } from "../../database/index.js";
 import { publishMessage } from "../../message-bus/index.js";
@@ -26,7 +27,28 @@ export const stop = () => {
   }
 };
 
-const verifyDroppedTransactions = async () => {
+type StoredTx = Awaited<ReturnType<typeof txsController.getTxs>>[number];
+
+const isOld = (tx: StoredTx) =>
+  Date.now() - tx.birthTimestamp >= DROPPED_TX_AGE_THRESHOLD_MS;
+
+const publishDroppedTxs = async (txs: StoredTx[]) => {
+  await publishMessage("DROPPED_TXS_EVENT", {
+    txs: txs.map((tx) => ({
+      txHash: tx.txHash,
+      createdAsPendingAt: tx.birthTimestamp,
+      droppedAt: new Date().getTime(),
+      // Tx exceeded DROPPED_TX_AGE_THRESHOLD_MS without appearing in
+      // recent blocks within DROPPED_TX_BLOCK_LOOKBACK.
+      dropReason: "expired",
+    })),
+  });
+  logger.info(
+    `🗑️ Confirmed ${txs.length} transactions as definitively dropped (kept in DB for audit trail)`,
+  );
+};
+
+export const verifyDroppedTransactions = async () => {
   try {
     const suspectedDroppedTxs = await txsController.getTxs([
       "suspected_dropped",
@@ -37,11 +59,7 @@ const verifyDroppedTransactions = async () => {
       return;
     }
 
-    const now = new Date();
-    const oldSuspectedTxs = suspectedDroppedTxs.filter((tx) => {
-      const ageMs = now.getTime() - tx.birthTimestamp;
-      return ageMs >= DROPPED_TX_AGE_THRESHOLD_MS;
-    });
+    const oldSuspectedTxs = suspectedDroppedTxs.filter(isOld);
 
     if (oldSuspectedTxs.length === 0) {
       logger.debug(
@@ -77,7 +95,7 @@ const verifyDroppedTransactions = async () => {
       }
     }
 
-    const definitivelyDroppedTxs = [];
+    const definitivelyDroppedTxHashes = new Set<string>();
     const recoveredTxs = [];
 
     for (const suspectedTx of oldSuspectedTxs) {
@@ -88,26 +106,22 @@ const verifyDroppedTransactions = async () => {
           `✅ Transaction ${suspectedTx.txHash} found in recent blocks, marked as proven`,
         );
       } else {
-        definitivelyDroppedTxs.push(suspectedTx);
-        await txsController.storeOrUpdate(suspectedTx, "dropped");
+        definitivelyDroppedTxHashes.add(suspectedTx.txHash);
       }
     }
 
-    if (definitivelyDroppedTxs.length > 0) {
-      await publishMessage("DROPPED_TXS_EVENT", {
-        txs: definitivelyDroppedTxs.map((tx) => ({
-          txHash: tx.txHash,
-          createdAsPendingAt: tx.birthTimestamp,
-          droppedAt: new Date().getTime(),
-          // Tx exceeded DROPPED_TX_AGE_THRESHOLD_MS without appearing in
-          // recent blocks within DROPPED_TX_BLOCK_LOOKBACK.
-          dropReason: "expired",
-        })),
+    if (definitivelyDroppedTxHashes.size > 0) {
+      await inTurn(async () => {
+        // Read again: one resubmitted during the block reads is pending now.
+        const txs = (await txsController.getTxs(["suspected_dropped"])).filter(
+          (tx) => definitivelyDroppedTxHashes.has(tx.txHash) && isOld(tx),
+        );
+        await announceTxs(
+          txs,
+          { from: "suspected_dropped", to: "dropped" },
+          publishDroppedTxs,
+        );
       });
-
-      logger.info(
-        `🗑️ Confirmed ${definitivelyDroppedTxs.length} transactions as definitively dropped (kept in DB for audit trail)`,
-      );
     }
 
     if (recoveredTxs.length > 0) {

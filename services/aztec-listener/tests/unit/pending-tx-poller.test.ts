@@ -54,7 +54,6 @@ describe("onPendingTxs Function", () => {
     ];
 
     mockTxsController.getTxs.mockResolvedValue([]); // Empty DB
-    mockTxsController.storeOrUpdate.mockResolvedValue(undefined);
     mockMessageBus.publishMessage.mockResolvedValue(undefined);
 
     // Execute
@@ -64,13 +63,15 @@ describe("onPendingTxs Function", () => {
     );
 
     // Verify
-    expect(mockTxsController.storeOrUpdate).toHaveBeenCalledTimes(2);
-    expect(mockTxsController.storeOrUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ txHash: "new-tx-1" }),
+    expect(mockTxsController.moveState).toHaveBeenCalledTimes(2);
+    expect(mockTxsController.moveState).toHaveBeenCalledWith(
+      "new-tx-1",
+      ["unannounced"],
       "pending",
     );
-    expect(mockTxsController.storeOrUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ txHash: "new-tx-2" }),
+    expect(mockTxsController.moveState).toHaveBeenCalledWith(
+      "new-tx-2",
+      ["unannounced"],
       "pending",
     );
     expect(mockMessageBus.publishMessage).toHaveBeenCalledWith(
@@ -92,7 +93,6 @@ describe("onPendingTxs Function", () => {
     const mockAztecTxs = [createMockAztecTx("tx-still-pending", "0xabc")]; // Only one tx still in mempool
 
     mockTxsController.getTxs.mockResolvedValue(storedTxs);
-    mockTxsController.storeOrUpdate.mockResolvedValue(undefined);
 
     // Execute
     await onPendingTxs(
@@ -101,20 +101,23 @@ describe("onPendingTxs Function", () => {
     );
 
     // Verify: Only the old missing transaction is marked as suspected_dropped (beyond grace period)
-    expect(mockTxsController.storeOrUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ txHash: "tx-missing-old" }),
+    expect(mockTxsController.moveState).toHaveBeenCalledWith(
+      "tx-missing-old",
+      expect.anything(),
       "suspected_dropped",
     );
 
     // Verify: Recent missing transaction is NOT marked as suspected_dropped (within grace period)
-    expect(mockTxsController.storeOrUpdate).not.toHaveBeenCalledWith(
-      expect.objectContaining({ txHash: "tx-missing-new" }),
+    expect(mockTxsController.moveState).not.toHaveBeenCalledWith(
+      "tx-missing-new",
+      expect.anything(),
       "suspected_dropped",
     );
 
     // Should not mark already-proposed transactions
-    expect(mockTxsController.storeOrUpdate).not.toHaveBeenCalledWith(
-      expect.objectContaining({ txHash: "tx-already-proposed" }),
+    expect(mockTxsController.moveState).not.toHaveBeenCalledWith(
+      "tx-already-proposed",
+      expect.anything(),
       "suspected_dropped",
     );
   });
@@ -133,7 +136,6 @@ describe("onPendingTxs Function", () => {
     ];
 
     mockTxsController.getTxs.mockResolvedValue(storedTxs);
-    mockTxsController.storeOrUpdate.mockResolvedValue(undefined);
     mockMessageBus.publishMessage.mockResolvedValue(undefined);
 
     // Execute
@@ -143,20 +145,23 @@ describe("onPendingTxs Function", () => {
     );
 
     // Verify: New tx stored as pending
-    expect(mockTxsController.storeOrUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ txHash: "brand-new-tx" }),
+    expect(mockTxsController.moveState).toHaveBeenCalledWith(
+      "brand-new-tx",
+      ["unannounced"],
       "pending",
     );
 
     // Verify: Only old missing tx marked as suspected_dropped (beyond grace period)
-    expect(mockTxsController.storeOrUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ txHash: "missing-tx-old" }),
+    expect(mockTxsController.moveState).toHaveBeenCalledWith(
+      "missing-tx-old",
+      expect.anything(),
       "suspected_dropped",
     );
 
     // Verify: Recent missing tx is NOT marked as suspected_dropped (within grace period)
-    expect(mockTxsController.storeOrUpdate).not.toHaveBeenCalledWith(
-      expect.objectContaining({ txHash: "missing-tx-new" }),
+    expect(mockTxsController.moveState).not.toHaveBeenCalledWith(
+      "missing-tx-new",
+      expect.anything(),
       "suspected_dropped",
     );
 
@@ -180,20 +185,21 @@ describe("onPendingTxs Function", () => {
     ];
 
     mockTxsController.getTxs.mockResolvedValue(storedTxs);
-    mockTxsController.storeOrUpdate.mockResolvedValue(undefined);
 
     // Execute with empty mempool
     expect(await onPendingTxs([])).toBe(storedTxs.length);
 
     // Verify: Only old transaction marked as suspected_dropped (beyond grace period)
-    expect(mockTxsController.storeOrUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ txHash: "pending-tx-old" }),
+    expect(mockTxsController.moveState).toHaveBeenCalledWith(
+      "pending-tx-old",
+      expect.anything(),
       "suspected_dropped",
     );
 
     // Verify: Recent transaction is NOT marked as suspected_dropped (within grace period)
-    expect(mockTxsController.storeOrUpdate).not.toHaveBeenCalledWith(
-      expect.objectContaining({ txHash: "pending-tx-new" }),
+    expect(mockTxsController.moveState).not.toHaveBeenCalledWith(
+      "pending-tx-new",
+      expect.anything(),
       "suspected_dropped",
     );
 
@@ -210,24 +216,26 @@ describe("onPendingTxs Function", () => {
     ];
 
     mockTxsController.getTxs.mockResolvedValue(storedTxs);
-    mockTxsController.storeOrUpdate.mockResolvedValue(undefined);
 
     // Execute with empty mempool (all transactions missing)
     await onPendingTxs([]);
 
     // Verify: Transactions at or beyond grace period are marked as suspected_dropped
-    expect(mockTxsController.storeOrUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ txHash: "tx-exactly-at-boundary" }),
+    expect(mockTxsController.moveState).toHaveBeenCalledWith(
+      "tx-exactly-at-boundary",
+      expect.anything(),
       "suspected_dropped",
     );
-    expect(mockTxsController.storeOrUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ txHash: "tx-just-beyond-boundary" }),
+    expect(mockTxsController.moveState).toHaveBeenCalledWith(
+      "tx-just-beyond-boundary",
+      expect.anything(),
       "suspected_dropped",
     );
 
     // Verify: Transaction just within boundary is NOT marked as suspected_dropped
-    expect(mockTxsController.storeOrUpdate).not.toHaveBeenCalledWith(
-      expect.objectContaining({ txHash: "tx-just-within-boundary" }),
+    expect(mockTxsController.moveState).not.toHaveBeenCalledWith(
+      "tx-just-within-boundary",
+      expect.anything(),
       "suspected_dropped",
     );
   });
@@ -244,7 +252,7 @@ describe("onPendingTxs Function", () => {
     ]);
 
     expect(storedTxCount).toBeUndefined();
-    expect(mockTxsController.storeOrUpdate).not.toHaveBeenCalled();
+    expect(mockTxsController.storeUnannounced).not.toHaveBeenCalled();
     expect(mockMessageBus.publishMessage).not.toHaveBeenCalled();
   });
 });
