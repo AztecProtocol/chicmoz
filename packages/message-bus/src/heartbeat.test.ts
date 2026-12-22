@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { whileHeartbeating } from "../../src/svcs/message-bus/heartbeat.js";
+import { whileHeartbeating } from "./heartbeat.js";
 
 beforeEach(() => {
   vi.useFakeTimers();

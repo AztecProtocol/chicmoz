@@ -34,7 +34,8 @@ export interface MBOptions {
 // learn of a rebalance: within one heartbeat interval (3 s by default) after a
 // successful heartbeat, calls resolve locally, and concurrent calls share the
 // request in flight. A resolved call never proves that this member still owns
-// the partition.
+// the partition. `whileHeartbeating` makes the calls for a handler one of whose
+// steps alone can outlast the session.
 export type Heartbeat = EachMessagePayload["heartbeat"];
 
 type TopicCallback = (event: object, heartbeat: Heartbeat) => Promise<void>;

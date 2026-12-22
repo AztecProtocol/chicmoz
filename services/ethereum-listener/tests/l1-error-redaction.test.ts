@@ -178,7 +178,10 @@ describe("L1 endpoint in errors", () => {
     ).data.result;
 
     const error: unknown = await received
-      .onChainInfo({ chainInfo: { l1ContractAddresses } } as never)
+      .onChainInfo(
+        { chainInfo: { l1ContractAddresses } } as never,
+        new AbortController().signal,
+      )
       .catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(ContractFunctionExecutionError);

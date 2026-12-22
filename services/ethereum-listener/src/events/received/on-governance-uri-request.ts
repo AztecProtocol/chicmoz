@@ -1,4 +1,4 @@
-import { EventHandler } from "@chicmoz-pkg/message-bus";
+import { type EventHandler, whileHeartbeating } from "@chicmoz-pkg/message-bus";
 import {
   generateL1TopicName,
   getConsumerGroupId,
@@ -38,6 +38,7 @@ const getGovernanceUriRequestDedupKey = (
 
 const processGovernanceUriRequest = async (
   event: L1GovernanceUriRequestEvent,
+  signal: AbortSignal,
 ) => {
   const requestAgeMs = Date.now() - event.requestedAt;
   if (requestAgeMs > L1_GOVERNANCE_URI_REQUEST_MAX_AGE_MS) {
@@ -63,6 +64,7 @@ const processGovernanceUriRequest = async (
   );
 
   for (const proposal of proposals) {
+    signal.throwIfAborted();
     if (!isAddress(proposal.proposalAddress)) {
       failedCount++;
       await emit.governanceUriResolved({
@@ -80,7 +82,9 @@ const processGovernanceUriRequest = async (
       const uri = await resolvePayloadUri(
         proposal.proposalAddress,
         BigInt(proposal.l1BlockNumber),
+        signal,
       );
+      signal.throwIfAborted();
       if (uri === null) {
         failedCount++;
       } else {
@@ -94,6 +98,7 @@ const processGovernanceUriRequest = async (
         resolvedAt: Date.now(),
       });
     } catch (error) {
+      signal.throwIfAborted();
       failedCount++;
       await emit.governanceUriResolved({
         requestId: event.requestId,
@@ -111,7 +116,10 @@ const processGovernanceUriRequest = async (
   );
 };
 
-const onGovernanceUriRequest = async (event: L1GovernanceUriRequestEvent) => {
+const onGovernanceUriRequest = async (
+  event: L1GovernanceUriRequestEvent,
+  signal: AbortSignal,
+) => {
   const dedupKey = getGovernanceUriRequestDedupKey(event);
   if (inFlightRequests.has(dedupKey)) {
     logger.info(
@@ -122,7 +130,9 @@ const onGovernanceUriRequest = async (event: L1GovernanceUriRequestEvent) => {
 
   inFlightRequests.add(dedupKey);
   try {
-    await requestLimiter.schedule(() => processGovernanceUriRequest(event));
+    await requestLimiter.schedule(() =>
+      processGovernanceUriRequest(event, signal),
+    );
   } catch (error) {
     if (error instanceof Bottleneck.BottleneckError) {
       logger.warn(
@@ -147,5 +157,9 @@ export const governanceUriRequestHandler: EventHandler = {
     getL1NetworkId(L2_NETWORK_ID),
     "L1_GOVERNANCE_URI_REQUEST_EVENT",
   ),
-  cb: onGovernanceUriRequest as (arg0: unknown) => Promise<void>,
+  // One L1 read, with its retries, can outlast the consumer's session.
+  cb: (event, heartbeat) =>
+    whileHeartbeating(heartbeat, (signal) =>
+      onGovernanceUriRequest(event as L1GovernanceUriRequestEvent, signal),
+    ),
 };
