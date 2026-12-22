@@ -1,5 +1,5 @@
 import { RollupAbi } from "@aztec-foundation/l1-artifacts";
-import { EventHandler } from "@chicmoz-pkg/message-bus";
+import { type EventHandler, whileHeartbeating } from "@chicmoz-pkg/message-bus";
 import {
   ChicmozChainInfoEvent,
   generateL2TopicName,
@@ -138,6 +138,7 @@ const getRollupValue = async (
 
 const publishChainInfoTokenMetadata = async (
   chainInfo: ChicmozChainInfo,
+  signal: AbortSignal,
 ): Promise<void> => {
   const { stakingAssetAddress, feeJuiceAddress, rollupAddress } =
     chainInfo.l1ContractAddresses;
@@ -162,6 +163,7 @@ const publishChainInfoTokenMetadata = async (
     getRollupValue(rollupAddress, "getGenesisTime"),
   ]);
 
+  signal.throwIfAborted();
   await emit.stakingAssetInfo({
     chainInfo: {
       ...chainInfo,
@@ -176,23 +178,32 @@ const publishChainInfoTokenMetadata = async (
   });
 };
 
-export const onChainInfo = async (event: ChicmozChainInfoEvent) => {
+export const onChainInfo = async (
+  event: ChicmozChainInfoEvent,
+  signal: AbortSignal,
+) => {
   logger.info(`🔗 chain info event ${JSON.stringify(event)}`);
   await storeL1ContractAddresses(event.chainInfo.l1ContractAddresses);
 
+  signal.throwIfAborted();
   try {
-    await publishChainInfoTokenMetadata(event.chainInfo);
+    await publishChainInfoTokenMetadata(event.chainInfo, signal);
   } catch (e) {
     logger.error(
       `Failed to publish chain info token metadata: ${describeError(e)}`,
     );
   }
 
+  signal.throwIfAborted();
   await ensureStarted();
 };
 
 export const connectedToAztec: EventHandler = {
   groupId: withKafkaNamespace(`${groupId}-connected-to-aztec`),
-  cb: onChainInfo as (arg0: unknown) => Promise<void>,
+  // One L1 read, with its retries, can outlast the consumer's session.
+  cb: (event, heartbeat) =>
+    whileHeartbeating(heartbeat, (signal) =>
+      onChainInfo(event as ChicmozChainInfoEvent, signal),
+    ),
   topic: generateL2TopicName(L2_NETWORK_ID, "CHAIN_INFO_EVENT"),
 };

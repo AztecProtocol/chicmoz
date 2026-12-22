@@ -260,10 +260,12 @@ const resolveOriginalPayload = async (proposalAddress: Address) => {
 export const resolvePayloadUri = async (
   proposalAddress: Address,
   blockNumber: bigint,
+  signal?: AbortSignal,
 ) => {
   try {
     return await readPayloadUri(proposalAddress, blockNumber);
   } catch (atBlockError) {
+    signal?.throwIfAborted();
     try {
       const uri = await readPayloadUri(proposalAddress);
       logger.info(
@@ -271,6 +273,7 @@ export const resolvePayloadUri = async (
       );
       return uri;
     } catch (latestError) {
+      signal?.throwIfAborted();
       try {
         const originalPayload = await readOriginalPayload(proposalAddress);
         if (originalPayload.toLowerCase() === proposalAddress.toLowerCase()) {

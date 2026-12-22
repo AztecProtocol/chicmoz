@@ -70,7 +70,7 @@ const event = (
 ).data;
 
 const publishedChainInfo = async () => {
-  await onChainInfo(event);
+  await onChainInfo(event, new AbortController().signal);
   const infos = seam.published.filter(({ topic }) =>
     topic.endsWith("STAKING_ASSET_INFO_EVENT"),
   );
