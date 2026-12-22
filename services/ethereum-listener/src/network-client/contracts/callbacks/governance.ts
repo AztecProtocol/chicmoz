@@ -279,12 +279,14 @@ export const resolvePayloadUri = async (
         if (originalPayload.toLowerCase() === proposalAddress.toLowerCase()) {
           return null;
         }
+        signal?.throwIfAborted();
         const uri = await readPayloadUri(originalPayload);
         logger.info(
           `Fetched URI for payload ${proposalAddress} from original payload ${originalPayload}`,
         );
         return uri;
       } catch (originalPayloadError) {
+        signal?.throwIfAborted();
         logger.warn(
           `Failed to fetch URI for payload ${proposalAddress} at block ${blockNumber}, latest block, and original payload fallback. blockError=${summarizeError(atBlockError)} latestError=${summarizeError(latestError)} originalPayloadError=${summarizeError(originalPayloadError)}`,
         );

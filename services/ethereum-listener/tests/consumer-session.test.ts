@@ -1,15 +1,7 @@
 import { loadFixture } from "@chicmoz/test-harness";
 import { type EventHandler } from "@chicmoz-pkg/message-bus";
 import { encodeAbiParameters, toFunctionSelector } from "viem";
-import {
-  afterAll,
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import { type RpcCall, createFakeL1Node } from "./fake-l1-node.js";
 
 const seam = vi.hoisted(() => {
@@ -19,22 +11,29 @@ const seam = vi.hoisted(() => {
   vi.stubEnv("ETHEREUM_HTTP_RPC_URL", nodeUrl);
   vi.stubEnv("ETHEREUM_ALCHEMY_HTTP_URL", undefined);
   vi.stubEnv("ETHEREUM_HTTP_RPC_HEADERS", undefined);
-  // `done`: each payload published, and the live loop's start, in order.
-  return { nodeUrl, done: [] as unknown[] };
+  return {
+    nodeUrl,
+    /** Each payload sent, and the live loop's start, in order. */
+    done: [] as unknown[],
+    /** Each warning and error logged. */
+    complaints: [] as unknown[],
+    /** Longer than the second between two heartbeats. */
+    pause: () => new Promise<void>((resolve) => setTimeout(resolve, 2_000)),
+  };
 });
 
 vi.mock("@chicmoz-pkg/message-bus", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@chicmoz-pkg/message-bus")>()),
   publishMessage: (_topic: string, payload: unknown) => {
     seam.done.push(payload);
-    return Promise.resolve();
+    return seam.pause();
   },
 }));
 vi.mock("@chicmoz-pkg/postgres-helper", () => ({
   generateSvc: () => ({}),
   getDb: () => ({
     insert: () => ({
-      values: () => ({ onConflictDoUpdate: () => Promise.resolve() }),
+      values: () => ({ onConflictDoUpdate: seam.pause }),
     }),
     select: () => ({
       from: () => ({
@@ -46,8 +45,9 @@ vi.mock("@chicmoz-pkg/postgres-helper", () => ({
   }),
 }));
 vi.mock("../src/logger.js", () => {
-  const log = () => undefined;
-  return { logger: { debug: log, info: log, warn: log, error: log } };
+  const drop = () => undefined;
+  const keep = (message: unknown) => seam.complaints.push(message);
+  return { logger: { debug: drop, info: drop, warn: keep, error: keep } };
 });
 vi.mock("../src/svcs/events-watcher/live-loop.js", () => ({
   createLiveLoop: () => ({ start: () => seam.done.push("live loop started") }),
@@ -57,6 +57,13 @@ const { l1ContractAddresses } = loadFixture("testnet", "node-info", "node-info")
   .data.result;
 
 const URI = "https://example.com/payload.md";
+const addressOf = (prefix: string) => prefix.padEnd(42, "0");
+// Of the second proposal only the original payload has a URI.
+const PROPOSALS = ["0xa1", "0xa2"].map((prefix, i) => ({
+  proposalId: String(i + 1),
+  proposalAddress: addressOf(prefix),
+  l1BlockNumber: "9000000",
+}));
 const answer = (type: string, value: unknown) =>
   encodeAbiParameters([{ type }], [value]);
 const ANSWERS = new Map(
@@ -72,11 +79,16 @@ const ANSWERS = new Map(
       l1ContractAddresses.governanceProposerAddress,
     ),
     "getURI()": answer("string", URI),
+    "getOriginalPayload()": answer("address", addressOf("0xa3")),
   }).map(([signature, result]) => [toFunctionSelector(signature), result]),
 );
 const node = createFakeL1Node({
   url: seam.nodeUrl,
-  call: (_to, data) => ANSWERS.get(data),
+  call: (to, data) =>
+    String(to) === PROPOSALS[1].proposalAddress &&
+    data === toFunctionSelector("getURI()")
+      ? undefined
+      : ANSWERS.get(data),
 });
 
 /** Requests of each read that the node leaves unanswered before it answers. */
@@ -160,24 +172,17 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   seam.done.splice(0);
+  seam.complaints.splice(0);
   reads.clear();
 });
 afterAll(() => {
   vi.unstubAllEnvs();
 });
 
-const PROPOSALS = ["0xa1", "0xa2"].map((prefix, i) => ({
-  proposalId: String(i + 1),
-  proposalAddress: prefix.padEnd(42, "0"),
-  l1BlockNumber: "9000000",
-}));
-
-describe.each([
-  {
-    name: "chain info",
+const EVENTS = {
+  "chain info": {
     handler: () => handlers.connectedToAztec,
     event: () => ({ chainInfo: { l1ContractAddresses } }),
-    readsAtOnce: 7,
     done: [
       {
         chainInfo: {
@@ -194,8 +199,7 @@ describe.each([
       "live loop started",
     ],
   },
-  {
-    name: "governance URI request",
+  "governance URI request": {
     handler: () => handlers.governanceUriRequestHandler,
     event: () => ({
       requestId: "request",
@@ -203,7 +207,6 @@ describe.each([
       reason: "manual",
       proposals: PROPOSALS,
     }),
-    readsAtOnce: 1,
     done: PROPOSALS.map(({ proposalId, proposalAddress }) => ({
       requestId: "request",
       proposalId,
@@ -212,38 +215,51 @@ describe.each([
       resolvedAt: expect.any(Number) as number,
     })),
   },
-])(
-  "$name, while the L1 node is slow",
-  ({ handler, event, readsAtOnce, done }) => {
-    // Catches a wait on the L1 node without a heartbeat: the broker drops the
-    // consumer, and the event is handled again.
-    it("reads that outlast the session leave the consumer in its group, the event handled once", async () => {
-      unanswered = 3;
-      const delivery = deliver(handler(), event());
+};
 
-      expect(await settle(delivery)).toBeGreaterThan(SESSION_TIMEOUT_MS);
-      await expect(delivery).resolves.toBeUndefined();
-      expect(seam.done).toEqual(done);
-    });
+// Catches a wait on the L1 node without a heartbeat: the broker drops the
+// consumer, and the event is handled again.
+it.each(["chain info", "governance URI request"] as const)(
+  "%s: reads that outlast the session leave the consumer in its group, the event handled once",
+  async (name) => {
+    const { handler, event, done } = EVENTS[name];
+    unanswered = 3;
+    const delivery = deliver(handler(), event());
 
-    // Catches work that goes on for a consumer that lost its partition.
-    it.each([
-      { ending: "are answered", requests: 3 },
-      { ending: "fail", requests: Infinity },
-    ])(
-      "after a failed heartbeat it rejects once the reads under way $ending, with no read started and nothing published",
-      async ({ requests }) => {
-        unanswered = requests;
-        const lost = new Error("the group is rebalancing");
-        const handled = handler().cb(event() as never, () =>
-          Promise.reject(lost),
-        );
+    expect(await settle(delivery)).toBeGreaterThan(SESSION_TIMEOUT_MS);
+    await expect(delivery).resolves.toBeUndefined();
+    expect(seam.done).toEqual(done);
+  },
+);
 
-        await settle(handled);
-        await expect(handled).rejects.toBe(lost);
-        expect(reads.size).toBe(readsAtOnce);
-        expect(seam.done).toEqual([]);
-      },
+// Catches a step that starts for a consumer that lost its partition. Each row
+// names the step under way when the heartbeat fails, and counts the L1 reads
+// and the publishes begun by then.
+it.each([
+  ["chain info", "the address upsert", 0, 0],
+  ["chain info", "the L1 reads", 7, 0],
+  ["chain info", "the metadata publish", 7, 1],
+  ["governance URI request", "proposal 1's read", 1, 0],
+  ["governance URI request", "proposal 1's publish", 1, 1],
+  ["governance URI request", "proposal 2's read at its block", 2, 1],
+  ["governance URI request", "proposal 2's read at the latest block", 3, 1],
+  ["governance URI request", "proposal 2's original payload read", 4, 1],
+] as const)(
+  "%s: when the heartbeat fails during %s, nothing else starts and the handler rejects",
+  async (name, _step, readsBegun, publishesBegun) => {
+    const { handler, event } = EVENTS[name];
+    unanswered = 1;
+    const lost = new Error("the group is rebalancing");
+    const handled = handler().cb(event() as never, () =>
+      reads.size < readsBegun || seam.done.length < publishesBegun
+        ? Promise.resolve()
+        : Promise.reject(lost),
     );
+
+    await settle(handled);
+    await expect(handled).rejects.toBe(lost);
+    expect(reads.size).toBe(readsBegun);
+    expect(seam.done).toHaveLength(publishesBegun);
+    expect(seam.complaints).toEqual([]);
   },
 );

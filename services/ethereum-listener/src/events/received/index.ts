@@ -189,6 +189,7 @@ export const onChainInfo = async (
   try {
     await publishChainInfoTokenMetadata(event.chainInfo, signal);
   } catch (e) {
+    signal.throwIfAborted();
     logger.error(
       `Failed to publish chain info token metadata: ${describeError(e)}`,
     );
