@@ -2,6 +2,7 @@ import {
   startSubscribe as sub,
   type EventHandler,
   type Heartbeat,
+  whileHeartbeating,
 } from "@chicmoz-pkg/message-bus";
 import {
   type CompileSourceRequestEvent,
@@ -11,7 +12,6 @@ import {
 import { L2_NETWORK_ID, SERVICE_NAME } from "../../environment.js";
 import { logger } from "../../logger.js";
 import { handleCompileRequest } from "../job-manager/index.js";
-import { whileHeartbeating } from "./heartbeat.js";
 
 const onCompileSourceRequest = async (
   event: CompileSourceRequestEvent,

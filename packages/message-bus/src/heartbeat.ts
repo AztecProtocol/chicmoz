@@ -1,4 +1,4 @@
-import { type Heartbeat } from "@chicmoz-pkg/message-bus";
+import { type Heartbeat } from "./class.js";
 
 // Finer than KafkaJS's heartbeat interval (3 s), which decides how often a
 // call reaches the broker; the calls in between resolve locally.
