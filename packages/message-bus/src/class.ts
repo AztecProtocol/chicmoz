@@ -38,6 +38,9 @@ export interface MBOptions {
 // steps alone can outlast the session.
 export type Heartbeat = EachMessagePayload["heartbeat"];
 
+// Between a consumer's crash, or a failed try at replacing it, and the next try.
+const RECONNECT_DELAY_MS = 5_000;
+
 type TopicCallback = (event: object, heartbeat: Heartbeat) => Promise<void>;
 
 /**
@@ -68,9 +71,17 @@ export const isRefusedForGood = (error: unknown): boolean =>
   // KafkaJS wraps the refusal when the connection dropped as it came back.
   isSizeRefusal((error as { cause?: unknown } | null)?.cause);
 
+const innermostCause = (error: Error): Error =>
+  error.cause instanceof Error ? innermostCause(error.cause) : error;
+
 export type MBConsumer = {
   consumer: Consumer;
   topicCallbacks: Record<string, TopicCallback>;
+  /**
+   * While KafkaJS joins the group: a disconnect then would not stop it, so it
+   * is left to `runConsumer`, which disconnects it once it has joined.
+   */
+  joining?: boolean;
 };
 
 export class MessageBus {
@@ -78,6 +89,7 @@ export class MessageBus {
   #producer: Producer | undefined;
   #producerConnectingPromise: Promise<void> | undefined;
   #consumers: Record<string, MBConsumer | undefined>;
+  #reconnects: Record<string, NodeJS.Timeout> = {};
   #shutdown = false;
   #sessionTimeout: number | undefined;
   logger: Logger;
@@ -125,20 +137,18 @@ export class MessageBus {
     autoBind(this);
   }
 
+  // Reconnects on the errors KafkaJS would restart a consumer on, read from the
+  // innermost cause because its retriers wrap what ends them in an error that is
+  // never retriable, and on two it marks as final although a later try may pass:
+  // a coordinator not found and a lock another request held for too long.
   private shouldCrash(error: Error): boolean {
-    if (this.isCoordinatorOrRebalanceError(error)) {
-      return false;
-    }
-
-    const isNonRetriableError =
-      error instanceof kafkaJS.KafkaJSNonRetriableError;
-    const isNumberOfRetriesExceeded =
-      error instanceof kafkaJS.KafkaJSNumberOfRetriesExceeded;
-    const isCoordinatorError =
-      error instanceof kafkaJS.KafkaJSGroupCoordinatorNotFound;
-
-    return (
-      isNonRetriableError && !isNumberOfRetriesExceeded && !isCoordinatorError
+    const cause = innermostCause(error);
+    return !(
+      this.isCoordinatorOrRebalanceError(error) ||
+      error instanceof kafkaJS.KafkaJSNumberOfRetriesExceeded ||
+      cause instanceof kafkaJS.KafkaJSGroupCoordinatorNotFound ||
+      cause instanceof kafkaJS.KafkaJSLockTimeout ||
+      (cause instanceof kafkaJS.KafkaJSError && cause.retriable)
     );
   }
 
@@ -193,20 +203,39 @@ export class MessageBus {
   }
 
   private async connectConsumer(groupId: string) {
-    this.#consumers[groupId] = {
-      // The crash handler in nonRetriableWrapper is the only restart path:
-      // KafkaJS's own restart would keep the crashed consumer running beside
-      // its replacement, two members of one group in one process.
-      consumer: this.#client.consumer({
+    const consumer = this.#client.consumer({
+      groupId,
+      ...(this.#sessionTimeout === undefined
+        ? {}
+        : { sessionTimeout: this.#sessionTimeout }),
+      // The crash handler below is the only restart path: KafkaJS's own restart
+      // would keep the crashed consumer running beside its replacement, two
+      // members of one group in one process.
+      retry: { restartOnFailure: () => Promise.resolve(false) },
+    });
+    const mbConsumer: MBConsumer = { consumer, topicCallbacks: {} };
+    this.#consumers[groupId] = mbConsumer;
+    consumer.on("consumer.crash", ({ payload }) => {
+      void this.recoverConsumer(
         groupId,
-        ...(this.#sessionTimeout === undefined
-          ? {}
-          : { sessionTimeout: this.#sessionTimeout }),
-        retry: { restartOnFailure: () => Promise.resolve(false) },
-      }),
-      topicCallbacks: {},
-    };
-    await this.#consumers[groupId]!.consumer.connect();
+        mbConsumer.topicCallbacks,
+        payload.error,
+      );
+    });
+    await this.startStep(consumer, () => consumer.connect());
+  }
+
+  // Runs one step of a consumer's start. A step under way when `disconnect()`
+  // comes may connect again after it, so it closes up behind itself.
+  private async startStep(consumer: Consumer, step: () => Promise<void>) {
+    this.throwIfShutdown();
+    try {
+      await step();
+    } finally {
+      if (this.#shutdown) {
+        await consumer.disconnect().catch(() => undefined);
+      }
+    }
   }
 
   async publish<T>(topic: string, ...messages: T[]) {
@@ -260,62 +289,78 @@ export class MessageBus {
     }
 
     this.logger.info(`Kafka (sub): subscribing to topic ${topic}`);
-    await this.#consumers[groupId]!.consumer.subscribe({
-      topic,
-      fromBeginning: true,
-    });
+    const { consumer } = this.#consumers[groupId]!;
+    await this.startStep(consumer, () =>
+      consumer.subscribe({ topic, fromBeginning: true }),
+    );
     this.#consumers[groupId]!.topicCallbacks = {
       ...this.#consumers[groupId]?.topicCallbacks,
       [topic]: cb as unknown as TopicCallback,
     };
   }
 
-  private nonRetriableWrapper(groupId: string) {
-    // TODO: we should do this without promise
-    // eslint-disable-next-line @typescript-eslint/no-misused-promises
-    this.#consumers[groupId]!.consumer.on("consumer.crash", async (payload) => {
-      if (this.shouldCrash(payload.payload.error)) {
-        this.logger.error(
-          `FATAL: not recoverable error: ${JSON.stringify(
-            payload.payload.error,
-          )}`,
-        );
-        process.exitCode = 1;
-        process.kill(process.pid, "SIGTERM");
-        return;
-      }
+  // After a crash or a failed replacement: ends the process on an error that
+  // cannot heal, otherwise replaces the consumer, for as long as that takes.
+  private async recoverConsumer(
+    groupId: string,
+    topicCallbacks: MBConsumer["topicCallbacks"],
+    error: Error,
+  ) {
+    const { consumer } = this.#consumers[groupId]!;
+    // KafkaJS logs a failed disconnect; what follows does not depend on it.
+    await consumer.disconnect().catch(() => undefined);
+    if (this.#shutdown) {
+      return;
+    }
+    if (this.shouldCrash(error)) {
+      this.logger.error(
+        `FATAL: not recoverable error: ${JSON.stringify(error)}`,
+      );
+      process.exitCode = 1;
+      process.kill(process.pid, "SIGTERM");
+      return;
+    }
+    this.logger.warn(
+      `Kafka (sub): reconnecting consumer group ${groupId} in ${RECONNECT_DELAY_MS} ms: ${error.message}`,
+    );
+    this.#reconnects[groupId] = setTimeout(
+      () => void this.replaceConsumer(groupId, topicCallbacks),
+      RECONNECT_DELAY_MS,
+    );
+  }
 
-      const currentTopics = this.#consumers[groupId]!.topicCallbacks;
+  private async replaceConsumer(
+    groupId: string,
+    topicCallbacks: MBConsumer["topicCallbacks"],
+  ) {
+    try {
+      await this.connectConsumer(groupId);
+      for (const [topic, cb] of Object.entries(topicCallbacks)) {
+        await this.subscribe(groupId, topic, cb);
+      }
+      await this.runConsumer(groupId);
+    } catch (e) {
+      await this.recoverConsumer(groupId, topicCallbacks, e as Error);
+    }
+  }
+
+  async runConsumer(groupId: string) {
+    const mbConsumer = this.#consumers[groupId];
+    if (!mbConsumer) {
+      throw new Error(`No consumer exists with groupId: ${groupId}`);
+    }
+    await this.startStep(mbConsumer.consumer, async () => {
+      mbConsumer.joining = true;
       try {
-        await this.#consumers[groupId]!.consumer.disconnect();
+        await this.startConsumer(groupId, mbConsumer.consumer);
       } finally {
-        // TODO: we should do this without promise
-        // eslint-disable-next-line @typescript-eslint/no-misused-promises
-        setTimeout(async () => {
-          await this.connectConsumer(groupId);
-          await Promise.all(
-            Object.keys(currentTopics).map(async (topicName) => {
-              await this.subscribe(
-                groupId,
-                topicName,
-                currentTopics[topicName],
-              );
-            }),
-          );
-          await this.runConsumer(groupId);
-        }, 5000);
+        mbConsumer.joining = false;
       }
     });
   }
 
-  async runConsumer(groupId: string) {
-    if (!this.#consumers[groupId]) {
-      throw new Error(`No consumer exists with groupId: ${groupId}`);
-    }
-
-    this.nonRetriableWrapper(groupId);
-
-    await this.#consumers[groupId]!.consumer.run({
+  private async startConsumer(groupId: string, consumer: Consumer) {
+    await consumer.run({
       // TODO: https://kafka.js.org/docs/consuming; probably need to look into manually committing instead in future
       eachMessage: async ({ topic, message, heartbeat }) => {
         // Yield the event loop between messages so that other consumers sharing
@@ -383,9 +428,12 @@ export class MessageBus {
 
   async disconnect() {
     this.#shutdown = true;
+    Object.values(this.#reconnects).forEach(clearTimeout);
     await this.#producer?.disconnect();
-    for (const consumer of Object.values(this.#consumers)) {
-      await consumer?.consumer.disconnect();
+    for (const mbConsumer of Object.values(this.#consumers)) {
+      if (!mbConsumer?.joining) {
+        await mbConsumer?.consumer.disconnect();
+      }
     }
   }
 }

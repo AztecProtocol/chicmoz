@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { type Logger } from "@chicmoz-pkg/logger-server";
 import { BSON } from "bson";
 import kafkaJS, {
@@ -6,7 +7,16 @@ import kafkaJS, {
   type KafkaConfig,
   type Producer,
 } from "kafkajs";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  type MockInstance,
+  vi,
+} from "vitest";
 import {
   type Heartbeat,
   isRefusedForGood,
@@ -22,10 +32,11 @@ const { producer, consumer, newProducer, newConsumer } = vi.hoisted(() => {
     disconnect: vi.fn<Producer["disconnect"]>(() => Promise.resolve()),
   };
   const consumer = {
-    connect: vi.fn(),
+    connect: vi.fn<Consumer["connect"]>(() => Promise.resolve()),
     subscribe: vi.fn(),
-    on: vi.fn(),
+    on: vi.fn<Consumer["on"]>(),
     run: vi.fn<Consumer["run"]>(),
+    disconnect: vi.fn<Consumer["disconnect"]>(() => Promise.resolve()),
   };
   return {
     producer,
@@ -274,4 +285,189 @@ describe("MessageBus", () => {
     ).rejects.toBe(rebalancing);
     expect(handler).toHaveBeenCalledWith({ n: 1 }, heartbeat);
   });
+});
+
+describe("a consumer that crashes", () => {
+  // What KafkaJS's retriers make of the error that ends them.
+  const retry = createRequire(import.meta.url)("kafkajs/src/retry") as (
+    options: object,
+  ) => <T>(work: () => Promise<T>) => Promise<T>;
+  const attempt = retry({ initialRetryTime: 1, retries: 1 });
+  const givenUp = (error: Error) =>
+    attempt(() => Promise.reject(error)).catch((e: Error) => e);
+
+  // The broker pool's retrier gives up on a broker that refuses connections; a
+  // running consumer crashes with what its own retrier makes of that.
+  let brokerAway: Error;
+  let crashed: Error;
+  let handlerFailed: Error;
+  beforeAll(async () => {
+    const refused = new kafkaJS.KafkaJSConnectionError("ECONNREFUSED");
+    brokerAway = await givenUp(refused);
+    crashed = await givenUp(brokerAway);
+    handlerFailed = await givenUp(new Error("no database"));
+  });
+
+  // Its constructor takes a message, which its type leaves out.
+  const lockTimeout = Reflect.construct(kafkaJS.KafkaJSLockTimeout, [
+    "Timeout while acquiring lock",
+  ]) as Error;
+  const loginRefused = new kafkaJS.KafkaJSNonRetriableError("login refused");
+  // As the broker pool passes it on: in no wrapper.
+  const topicRefused = new kafkaJS.KafkaJSProtocolError(
+    Object.assign(new Error("not authorized to access topic"), {
+      type: "TOPIC_AUTHORIZATION_FAILED",
+      code: 29,
+      retriable: false,
+    }),
+  );
+
+  const crash = (error: Error) => {
+    const [, listener] = consumer.on.mock.lastCall!;
+    (listener as (event: object) => void)({ payload: { error } });
+  };
+  const runningBus = async () => {
+    const mb = newMessageBus();
+    await mb.subscribe("group", "topic", vi.fn());
+    await mb.runConsumer("group");
+    return mb;
+  };
+  let kill: MockInstance<typeof process.kill>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    kill = vi.spyOn(process, "kill").mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    kill.mockRestore();
+    process.exitCode = undefined;
+  });
+
+  it.each([
+    ["its broker went away", () => crashed],
+    ["its handler kept failing", () => handlerFailed],
+  ])(
+    "is replaced after %s, however many tries that takes",
+    async (_, error) => {
+      await runningBus();
+      consumer.connect.mockRejectedValueOnce(brokerAway);
+      consumer.connect.mockRejectedValueOnce(brokerAway);
+
+      crash(error());
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(kill).not.toHaveBeenCalled();
+      // The crashed one, two that could not connect, and the one that runs.
+      expect(newConsumer).toHaveBeenCalledTimes(4);
+      expect(consumer.disconnect).toHaveBeenCalledTimes(3);
+      expect(consumer.subscribe.mock.calls).toEqual([
+        [{ topic: "topic", fromBeginning: true }],
+        [{ topic: "topic", fromBeginning: true }],
+      ]);
+      expect(consumer.run).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([
+    ["reconnects", "a lock timeout", lockTimeout],
+    ["ends the process", "a refused login", loginRefused],
+    ["ends the process", "a refused topic", topicRefused],
+  ])("%s on %s, in a crash or in a replacement", async (then, _, error) => {
+    const outcome = async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+      const ended = kill.mock.calls.length === 1 && process.exitCode === 1;
+      kill.mockClear();
+      process.exitCode = undefined;
+      const consumers = newConsumer.mock.calls.length;
+      newConsumer.mockClear();
+      return { ended, consumers };
+    };
+    const reconnects = then === "reconnects";
+
+    await runningBus();
+    crash(await givenUp(error));
+    expect(await outcome()).toEqual({
+      ended: !reconnects,
+      consumers: reconnects ? 2 : 1,
+    });
+
+    await runningBus();
+    consumer.subscribe.mockRejectedValueOnce(error);
+    crash(crashed);
+    expect(await outcome()).toEqual({
+      ended: !reconnects,
+      consumers: reconnects ? 3 : 2,
+    });
+  });
+
+  it("is not replaced once disconnect() comes, which ends a running one", async () => {
+    const running = await runningBus();
+    await running.disconnect();
+    expect(consumer.disconnect).toHaveBeenCalledTimes(1);
+
+    const waiting = await runningBus();
+    crash(crashed);
+    await vi.advanceTimersByTimeAsync(4_000);
+    await waiting.disconnect();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  const steps = (["connect", "subscribe", "run"] as const).flatMap((step) =>
+    ["first start", "replacement"].flatMap((start) =>
+      ["succeeds", "is refused"].map((end) => [start, step, end] as const),
+    ),
+  );
+  it.each(steps)(
+    "leaves nothing behind when disconnect() comes in its %s, during a %s that then %s",
+    async (start, step, end) => {
+      const underWay = Promise.withResolvers<void>();
+      const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+      const mb = newMessageBus({ logger: logger as unknown as Logger });
+      const startConsumer = async () => {
+        await mb.subscribe("group", "topic", vi.fn());
+        await mb.runConsumer("group");
+      };
+      if (start === "replacement") {
+        await startConsumer();
+        crash(crashed);
+        await vi.advanceTimersByTimeAsync(4_999);
+        vi.clearAllMocks();
+        consumer[step].mockReturnValueOnce(underWay.promise);
+      } else {
+        consumer[step].mockReturnValueOnce(underWay.promise);
+        void startConsumer().catch(() => undefined);
+      }
+      await vi.advanceTimersByTimeAsync(1);
+      expect(consumer[step]).toHaveBeenCalledTimes(1);
+      vi.clearAllMocks();
+
+      await mb.disconnect();
+      // KafkaJS cannot stop a consumer that is joining its group.
+      expect(consumer.disconnect).toHaveBeenCalledTimes(step === "run" ? 0 : 1);
+      consumer.disconnect.mockClear();
+      if (end === "succeeds") {
+        underWay.resolve();
+      } else {
+        underWay.reject(loginRefused);
+      }
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Again once the step ends: it may have opened a connection since.
+      expect(consumer.disconnect).toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+      for (const unwanted of [
+        newConsumer,
+        consumer.connect,
+        consumer.subscribe,
+        consumer.run,
+        logger.warn,
+        kill,
+      ]) {
+        expect(unwanted).not.toHaveBeenCalled();
+      }
+    },
+  );
 });
