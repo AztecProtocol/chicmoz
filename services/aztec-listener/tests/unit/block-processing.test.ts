@@ -56,7 +56,7 @@ describe("onOrderedBlock", () => {
     expect(mockTxsController.moveState).toHaveBeenCalledTimes(1);
     expect(mockTxsController.moveState).toHaveBeenCalledWith(
       "tx-1",
-      ["unannounced", "pending", "suspected_dropped"],
+      ["unannounced", "pending", "suspected_dropped", "dropped"],
       "proposed",
     );
   });

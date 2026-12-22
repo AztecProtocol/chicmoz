@@ -4,7 +4,7 @@ import { type Tx } from "@aztec-labs/aztec.js/tx";
 import { type L2Block } from "@aztec-labs/stdlib/block";
 import { attach, createDatabase } from "@chicmoz/test-harness";
 import { type MicroserviceBaseSvc } from "@chicmoz-pkg/microservice-base";
-import { type ChicmozL2PendingTx, type HexString } from "@chicmoz-pkg/types";
+import { type HexString } from "@chicmoz-pkg/types";
 import {
   afterAll,
   beforeAll,
@@ -35,6 +35,27 @@ vi.mock("../../src/svcs/poller/network-client/index.js", () => ({
   getBlock: mockNetworkClient.getBlock,
   getLatestProvenHeight: mockNetworkClient.getLatestProvenHeight,
 }));
+
+/** What runs between the next read of the stored txs and its reader. */
+const afterRead = vi.hoisted(() => ({
+  next: undefined as (() => Promise<unknown>) | undefined,
+}));
+vi.mock("../../src/svcs/database/txs.controller.js", async (importOriginal) => {
+  const controller =
+    await importOriginal<
+      typeof import("../../src/svcs/database/txs.controller.js")
+    >();
+  return {
+    ...controller,
+    getTxs: async (...args: Parameters<typeof controller.getTxs>) => {
+      const txs = await controller.getTxs(...args);
+      const work = afterRead.next;
+      afterRead.next = undefined;
+      await work?.();
+      return txs;
+    },
+  };
+});
 
 const loadModules = async () => ({
   pending: await import("../../src/events/emitted/on-pending-txs.js"),
@@ -127,25 +148,33 @@ describe("a tx's change to pending or dropped, on Postgres", () => {
     sent();
   };
   const noBroker = () => publish.mockRejectedValueOnce(new Error("no broker"));
-  /**
-   * `work` starts while the next publish waits for the broker, which answers
-   * once `work` is done, or soon after if `work` itself waits for the publish.
-   */
-  const duringPublish = (work: () => Promise<unknown>) => {
-    const started = Promise.withResolvers<unknown>();
+  /** `work` runs while the next publish waits for the broker. */
+  const duringPublish = (work: () => Promise<unknown>) =>
     publish.mockImplementationOnce(async (type) => {
-      const working = work();
-      started.resolve(working);
-      await Promise.race([working, sleep(200)]);
+      await work();
       acknowledged.push(type);
     });
-    return started.promise;
+  /** `second` starts while the publish of `first` waits, whose turn it is. */
+  const inTurns = async (
+    first: () => Promise<unknown>,
+    second: () => Promise<unknown>,
+  ) => {
+    let waiting: Promise<unknown> | undefined;
+    duringPublish(() => {
+      waiting = second();
+      // Time enough to get ahead of `first`, were it not to wait.
+      return Promise.race([waiting, sleep(200)]);
+    });
+    await first();
+    expect(waiting).toBeDefined();
+    await waiting;
   };
 
   beforeEach(async () => {
     await modules.postgres.getDb().delete(modules.schema.txsTable);
     hash = `0x${randomBytes(32).toString("hex")}`;
     acknowledged = [];
+    afterRead.next = undefined;
     publish.mockReset().mockImplementation((type) => {
       acknowledged.push(type);
       return Promise.resolve();
@@ -189,9 +218,8 @@ describe("a tx's change to pending or dropped, on Postgres", () => {
     "leaves %s proven when its block is handled while the publish waits",
     async (_, arrange, act) => {
       await arrange();
-      const mined = duringPublish(mine);
+      duringPublish(mine);
       await act();
-      await mined;
 
       expect(await state()).toBe("proven");
       expect(sent()).toContain("CONTRACT_INSTANCE_BALANCE_EVENT");
@@ -202,10 +230,18 @@ describe("a tx's change to pending or dropped, on Postgres", () => {
 
   it("leaves a tx proven when its block is handled between a poll's read and its store", async () => {
     await suspect();
-    const [readByPoll] = await modules.txs.getTxsByHashes([hash]);
-    await mine();
-    await modules.txs.storeUnannounced(readByPoll as ChicmozL2PendingTx);
+    afterRead.next = mine;
+    await poll([hash]);
 
+    expect(await state()).toBe("proven");
+  });
+
+  it("is proposed for a tx that is dropped while its block is handled", async () => {
+    await suspect();
+    afterRead.next = verify;
+    await mine();
+
+    expect(sent()).toContain("DROPPED_TXS_EVENT");
     expect(await state()).toBe("proven");
   });
 
@@ -224,19 +260,11 @@ describe("a tx's change to pending or dropped, on Postgres", () => {
     ],
     [
       "while the dropped event waits",
-      async () => {
-        const polled = duringPublish(() => poll([hash]));
-        await verify();
-        await polled;
-      },
+      () => inTurns(verify, () => poll([hash])),
     ],
     [
       "just before the verifier runs",
-      async () => {
-        const verified = duringPublish(verify);
-        await poll([hash]);
-        await verified;
-      },
+      () => inTurns(() => poll([hash]), verify),
     ],
   ])(
     "ends with the event of its stored state for a tx resubmitted %s",

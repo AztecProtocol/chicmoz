@@ -68,9 +68,10 @@ export const onOrderedBlock = async (block: L2Block, proposedTip: number) => {
 
   for (const potentialTx of potentiallyIncludedTxs) {
     if (blockTxHashes.includes(potentialTx.txHash)) {
+      // A drop can be stored since the read; the block is the newer knowledge.
       await txsController.moveState(
         potentialTx.txHash,
-        unminedStates,
+        [...unminedStates, "dropped"],
         "proposed",
       );
       logger.info(
