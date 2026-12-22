@@ -3,6 +3,7 @@ import { BSON } from "bson";
 import kafkaJS, {
   type Consumer,
   type ConsumerConfig,
+  type KafkaConfig,
   type Producer,
 } from "kafkajs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -34,11 +35,16 @@ const { producer, consumer, newProducer, newConsumer } = vi.hoisted(() => {
   };
 });
 
+const newKafka = vi.hoisted(() => vi.fn((_config: KafkaConfig) => undefined));
+
 vi.mock("kafkajs", async (importOriginal) => ({
   ...(await importOriginal<typeof import("kafkajs")>()),
   Kafka: class {
     producer = newProducer;
     consumer = newConsumer;
+    constructor(config: KafkaConfig) {
+      newKafka(config);
+    }
   },
 }));
 
@@ -190,6 +196,36 @@ describe("MessageBus", () => {
 
     const restart = newConsumer.mock.calls[0]?.[0].retry?.restartOnFailure;
     await expect(restart?.(new Error("crash"))).resolves.toBe(false);
+  });
+
+  // The default export is not mocked: KafkaJS's own logger builds the records,
+  // and would drop those below the level the bus configures.
+  it("logs each KafkaJS record at its own level, whatever fields it carries", () => {
+    // KafkaJS puts this variable above the level a client is given.
+    vi.stubEnv("KAFKAJS_LOG_LEVEL", undefined);
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    newMessageBus({ logger: logger as unknown as Logger });
+    const [[config]] = newKafka.mock.calls;
+    const kafkaLogger = new kafkaJS.Kafka(config).logger();
+    vi.unstubAllEnvs();
+
+    kafkaLogger.error("Connection timeout");
+    kafkaLogger.error("Failed to send messages", { retryCount: 1 });
+    kafkaLogger.error("Crash", { stack: "KafkaJSError: no broker" });
+    kafkaLogger.warn("Response without match");
+    kafkaLogger.warn("Re-joining", { error: "The group is rebalancing" });
+    kafkaLogger.info("Starting");
+
+    expect(logger.error.mock.calls).toEqual([
+      ["Kafka[ERROR]: Connection timeout"],
+      ["Kafka: Failed to send messages (retrying 1...)"],
+      ["Kafka: KafkaJSError: no broker"],
+    ]);
+    expect(logger.warn.mock.calls).toEqual([
+      ["Kafka[WARN]: Response without match"],
+      ["Kafka: The group is rebalancing (message: Re-joining)"],
+    ]);
+    expect(logger.info.mock.calls).toEqual([["Kafka[INFO]: Starting"]]);
   });
 
   it("gives consumers the session timeout it was given, and KafkaJS's default otherwise", async () => {

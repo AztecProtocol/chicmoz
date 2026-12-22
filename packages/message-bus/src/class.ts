@@ -7,6 +7,7 @@ import kafkaJS, {
   type EachMessagePayload,
   Kafka,
   KafkaConfig,
+  logLevel,
   Message,
   Producer,
   SASLOptions,
@@ -88,16 +89,27 @@ export class MessageBus {
       brokers: options.connection.split(","),
       sasl: options.saslConfig,
       logCreator: () => {
-        return ({ log, label }) => {
+        return ({ log, label, level }) => {
           const { message, error, stack, retryCount } = log;
+          let text: string;
           if (stack) {
-            this.logger.error(`Kafka: ${stack}`);
+            text = `Kafka: ${stack}`;
           } else if (error) {
-            this.logger.error(`Kafka: ${error} (message: ${message})`);
+            text = `Kafka: ${error} (message: ${message})`;
           } else if (retryCount) {
-            this.logger.warn(`Kafka: ${message} (retrying ${retryCount}...)`);
+            text = `Kafka: ${message} (retrying ${retryCount}...)`;
           } else {
-            this.logger.info(`Kafka[${label}]: ${message}`);
+            text = `Kafka[${label}]: ${message}`;
+          }
+
+          // Never inferred from the fields: KafkaJS logs some errors with none of
+          // them, and its warning of a routine rebalance carries an `error`.
+          if (level === logLevel.ERROR) {
+            this.logger.error(text);
+          } else if (level === logLevel.WARN) {
+            this.logger.warn(text);
+          } else {
+            this.logger.info(text);
           }
         };
       },
