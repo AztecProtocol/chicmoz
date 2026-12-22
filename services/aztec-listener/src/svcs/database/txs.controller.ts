@@ -2,7 +2,7 @@ import { getDb as db } from "@chicmoz-pkg/postgres-helper";
 import { ChicmozL2PendingTx, HexString } from "@chicmoz-pkg/types";
 import { and, eq, inArray } from "drizzle-orm";
 import { logger } from "../../logger.js";
-import { txsTable, TxState } from "./schema.js";
+import { txsTable, TxState, txStateValues } from "./schema.js";
 
 type StoredTxMetadata = {
   additionalMsgSenders?: string;
@@ -62,19 +62,38 @@ export const storeOrUpdate = async (
     });
 };
 
+/** Stores a tx the mempool shows for the first time; a row already there stays. */
+export const storeUnannounced = async (pendingTx: ChicmozL2PendingTx) => {
+  await db()
+    .insert(txsTable)
+    .values(buildTxRow(pendingTx, "unannounced"))
+    .onConflictDoNothing();
+};
+
+/**
+ * Moves a tx to `txState` only from one of the states in `from`. A publish can
+ * wait on the broker for seconds, and what another poller stored since the
+ * read, such as a block that includes the tx, must stay.
+ */
+export const moveState = async (
+  txHash: HexString,
+  from: TxState[],
+  txState: TxState,
+  birthTimestamp?: number,
+) => {
+  await db()
+    .update(txsTable)
+    .set({ txState, birthTimestamp })
+    .where(and(eq(txsTable.txHash, txHash), inArray(txsTable.txState, from)));
+};
+
 export const getTxs = async (
-  statesWhitelist: TxState[] = [
-    "pending",
-    "suspected_dropped",
-    "dropped",
-    "proposed",
-    "proven",
-  ],
+  statesWhitelist: readonly TxState[] = txStateValues,
 ) => {
   const rows = await db()
     .select()
     .from(txsTable)
-    .where(inArray(txsTable.txState, statesWhitelist));
+    .where(inArray(txsTable.txState, [...statesWhitelist]));
 
   return rows.map(toStoredTx);
 };

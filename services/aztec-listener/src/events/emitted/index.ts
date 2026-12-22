@@ -56,6 +56,7 @@ export const onOrderedBlock = async (block: L2Block, proposedTip: number) => {
     ordered: { proposedTip },
   });
   const potentiallyIncludedTxs = await txsController.getTxs([
+    "unannounced",
     "pending",
     "suspected_dropped",
   ]);

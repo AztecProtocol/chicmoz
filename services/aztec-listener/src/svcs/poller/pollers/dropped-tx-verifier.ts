@@ -89,7 +89,6 @@ const verifyDroppedTransactions = async () => {
         );
       } else {
         definitivelyDroppedTxs.push(suspectedTx);
-        await txsController.storeOrUpdate(suspectedTx, "dropped");
       }
     }
 
@@ -104,6 +103,16 @@ const verifyDroppedTransactions = async () => {
           dropReason: "expired",
         })),
       });
+      // Stored once published: a publish that rejects leaves the txs suspected,
+      // for the next run. One resubmitted meanwhile is dropped as well, so that
+      // the next poll announces it again, after this event.
+      for (const { txHash } of definitivelyDroppedTxs) {
+        await txsController.moveState(
+          txHash,
+          ["suspected_dropped", "pending"],
+          "dropped",
+        );
+      }
 
       logger.info(
         `🗑️ Confirmed ${definitivelyDroppedTxs.length} transactions as definitively dropped (kept in DB for audit trail)`,

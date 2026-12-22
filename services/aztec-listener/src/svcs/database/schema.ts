@@ -26,6 +26,8 @@ export const heightsTable = pgTable("heights", {
 });
 
 export const txStateValues = [
+  // In the mempool, but not published as pending yet.
+  "unannounced",
   "pending",
   "suspected_dropped",
   "dropped",
