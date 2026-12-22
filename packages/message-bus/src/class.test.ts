@@ -201,10 +201,13 @@ describe("MessageBus", () => {
   // The default export is not mocked: KafkaJS's own logger builds the records,
   // and would drop those below the level the bus configures.
   it("logs each KafkaJS record at its own level, whatever fields it carries", () => {
+    // KafkaJS puts this variable above the level a client is given.
+    vi.stubEnv("KAFKAJS_LOG_LEVEL", undefined);
     const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
     newMessageBus({ logger: logger as unknown as Logger });
     const [[config]] = newKafka.mock.calls;
     const kafkaLogger = new kafkaJS.Kafka(config).logger();
+    vi.unstubAllEnvs();
 
     kafkaLogger.error("Connection timeout");
     kafkaLogger.error("Failed to send messages", { retryCount: 1 });
