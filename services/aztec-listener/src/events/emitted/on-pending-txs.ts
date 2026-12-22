@@ -9,6 +9,7 @@ import { MEMPOOL_SYNC_GRACE_PERIOD_MS } from "../../environment.js";
 import { logger } from "../../logger.js";
 import { txsController } from "../../svcs/database/index.js";
 import { publishMessage } from "../../svcs/message-bus/index.js";
+import { announceTxs, inTurn } from "./announce-txs.js";
 
 const NULL_ADDRESS =
   "0x0000000000000000000000000000000000000000000000000000000000000000";
@@ -154,7 +155,10 @@ const extractGasSettings = (tx: Tx) => {
 };
 
 /** Returns the number of stored txs read, or undefined if that read failed. */
-export const onPendingTxs = async (pendingTxs: Tx[]) => {
+export const onPendingTxs = (pendingTxs: Tx[]) =>
+  inTurn(() => announcePendingTxs(pendingTxs));
+
+const announcePendingTxs = async (pendingTxs: Tx[]) => {
   let storedTxCount: number | undefined;
   try {
     const storedTxs = await txsController.getTxs();
@@ -199,23 +203,19 @@ export const onPendingTxs = async (pendingTxs: Tx[]) => {
 
     const storedByHash = new Map(storedTxs.map((tx) => [tx.txHash, tx]));
 
-    // Never seen before, or its event was not published yet.
-    const newTxs = currentPendingTxs.flatMap((currentTx) => {
+    const unannouncedTxs = currentPendingTxs.flatMap((currentTx) => {
       const storedTx = storedByHash.get(currentTx.txHash);
-      if (storedTx === undefined) {
-        return currentTx;
+      switch (storedTx?.txState) {
+        case undefined:
+        case "dropped":
+        case "suspected_dropped":
+          // Seen for the first time or resubmitted: with a fresh timestamp.
+          return currentTx;
+        case "unannounced":
+          return { ...currentTx, birthTimestamp: storedTx.birthTimestamp };
+        default:
+          return [];
       }
-      return storedTx.txState === "unannounced"
-        ? { ...currentTx, birthTimestamp: storedTx.birthTimestamp }
-        : [];
-    });
-
-    // Handle resubmitted transactions (dropped or suspected_dropped → pending)
-    const resubmittedTxs = currentPendingTxs.flatMap((currentTx) => {
-      const state = storedByHash.get(currentTx.txHash)?.txState;
-      return state === "dropped" || state === "suspected_dropped"
-        ? { tx: currentTx, state }
-        : [];
     });
 
     const now = new Date();
@@ -234,46 +234,6 @@ export const onPendingTxs = async (pendingTxs: Tx[]) => {
       );
     });
 
-    // A tx counts as pending only once its event is published: a publish that
-    // rejects leaves its state, and the next poll announces it again.
-    if (newTxs.length > 0) {
-      // Stored before, so that a block that includes one meanwhile finds it.
-      for (const newTx of newTxs) {
-        await txsController.storeUnannounced(newTx);
-      }
-      await publishMessage("PENDING_TXS_EVENT", {
-        txs: newTxs,
-      });
-      for (const { txHash } of newTxs) {
-        await txsController.moveState(txHash, ["unannounced"], "pending");
-      }
-      logger.info(
-        `📤 Published PENDING_TXS_EVENT for ${newTxs.length} new txs`,
-      );
-    }
-
-    // Process resubmitted transactions
-    if (resubmittedTxs.length > 0) {
-      await publishMessage("PENDING_TXS_EVENT", {
-        txs: resubmittedTxs.map(({ tx }) => tx),
-      });
-      for (const { tx, state } of resubmittedTxs) {
-        // Update with fresh timestamp and pending state
-        await txsController.moveState(
-          tx.txHash,
-          [state],
-          "pending",
-          tx.birthTimestamp,
-        );
-        logger.info(
-          `🔄 Transaction ${tx.txHash} resubmitted: → pending (fresh timestamp)`,
-        );
-      }
-      logger.info(
-        `📤 Published PENDING_TXS_EVENT for ${resubmittedTxs.length} resubmitted txs`,
-      );
-    }
-
     if (newSuspectedDroppedTxs.length > 0) {
       for (const { txHash } of newSuspectedDroppedTxs) {
         await txsController.moveState(
@@ -286,6 +246,19 @@ export const onPendingTxs = async (pendingTxs: Tx[]) => {
         `🚧 Marked ${newSuspectedDroppedTxs.length} txs as suspected_dropped (missing from mempool)`,
       );
     }
+
+    // Stored first, so that a block that includes one meanwhile finds it.
+    for (const tx of unannouncedTxs) {
+      await txsController.storeUnannounced(tx);
+    }
+    await announceTxs(
+      unannouncedTxs,
+      { from: "unannounced", to: "pending" },
+      async (txs) => {
+        await publishMessage("PENDING_TXS_EVENT", { txs });
+        logger.info(`📤 Published PENDING_TXS_EVENT for ${txs.length} txs`);
+      },
+    );
   } catch (error) {
     logger.error("Error handling pending txs:", error);
   }

@@ -53,21 +53,23 @@ export const storeOrUpdate = async (
   txState: TxState,
 ) => {
   const row = buildTxRow(pendingTx, txState);
+  await db().insert(txsTable).values(row).onConflictDoUpdate({
+    target: txsTable.txHash,
+    set: row,
+  });
+};
+
+/** Stores a tx the mempool shows for the first time, or again after it was missing. */
+export const storeUnannounced = async (pendingTx: ChicmozL2PendingTx) => {
+  const row = buildTxRow(pendingTx, "unannounced");
   await db()
     .insert(txsTable)
     .values(row)
     .onConflictDoUpdate({
       target: txsTable.txHash,
       set: row,
+      setWhere: inArray(txsTable.txState, ["suspected_dropped", "dropped"]),
     });
-};
-
-/** Stores a tx the mempool shows for the first time; a row already there stays. */
-export const storeUnannounced = async (pendingTx: ChicmozL2PendingTx) => {
-  await db()
-    .insert(txsTable)
-    .values(buildTxRow(pendingTx, "unannounced"))
-    .onConflictDoNothing();
 };
 
 /**
@@ -79,11 +81,10 @@ export const moveState = async (
   txHash: HexString,
   from: TxState[],
   txState: TxState,
-  birthTimestamp?: number,
 ) => {
   await db()
     .update(txsTable)
-    .set({ txState, birthTimestamp })
+    .set({ txState })
     .where(and(eq(txsTable.txHash, txHash), inArray(txsTable.txState, from)));
 };
 

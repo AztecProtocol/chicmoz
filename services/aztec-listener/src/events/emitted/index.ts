@@ -15,6 +15,7 @@ import type {
 import { L2_NETWORK_ID, nodeOrigin } from "../../environment.js";
 import { logger } from "../../logger.js";
 import { txsController } from "../../svcs/database/index.js";
+import { type TxState } from "../../svcs/database/schema.js";
 import {
   publishKeyedMessage,
   publishMessage,
@@ -55,18 +56,23 @@ export const onOrderedBlock = async (block: L2Block, proposedTip: number) => {
     blockNumber: heightNumber,
     ordered: { proposedTip },
   });
-  const potentiallyIncludedTxs = await txsController.getTxs([
+  const unminedStates: TxState[] = [
     "unannounced",
     "pending",
     "suspected_dropped",
-  ]);
+  ];
+  const potentiallyIncludedTxs = await txsController.getTxs(unminedStates);
   const blockTxHashes = block.body.txEffects.map((effect) =>
     effect.txHash.toString(),
   );
 
   for (const potentialTx of potentiallyIncludedTxs) {
     if (blockTxHashes.includes(potentialTx.txHash)) {
-      await txsController.storeOrUpdate(potentialTx, "proposed");
+      await txsController.moveState(
+        potentialTx.txHash,
+        unminedStates,
+        "proposed",
+      );
       logger.info(
         `✅ Transaction ${potentialTx.txHash} found in block ${height}, updated to proposed`,
       );

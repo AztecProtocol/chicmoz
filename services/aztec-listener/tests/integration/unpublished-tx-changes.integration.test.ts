@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { type Tx } from "@aztec-labs/aztec.js/tx";
 import { type L2Block } from "@aztec-labs/stdlib/block";
 import { attach, createDatabase } from "@chicmoz/test-harness";
 import { type MicroserviceBaseSvc } from "@chicmoz-pkg/microservice-base";
-import { type HexString } from "@chicmoz-pkg/types";
+import { type ChicmozL2PendingTx, type HexString } from "@chicmoz-pkg/types";
 import {
   afterAll,
   beforeAll,
@@ -46,7 +47,6 @@ const loadModules = async () => ({
   ),
   txs: await import("../../src/svcs/database/txs.controller.js"),
   schema: await import("../../src/svcs/database/schema.js"),
-  logger: await import("../../src/logger.js"),
   postgres: await import("@chicmoz-pkg/postgres-helper"),
 });
 
@@ -63,7 +63,6 @@ beforeAll(async () => {
     // A tx is suspected, and then dropped, as soon as the mempool misses it.
     MEMPOOL_SYNC_GRACE_PERIOD_MS: "0",
     DROPPED_TX_AGE_THRESHOLD_MS: "0",
-    DROPPED_TX_VERIFICATION_INTERVAL_MS: "10",
   });
   // These modules read their environment at import.
   const { MicroserviceBaseSvcState, setLogger, setSvcState } = await import(
@@ -86,6 +85,8 @@ afterAll(async () => {
 
 describe("a tx's change to pending or dropped, on Postgres", () => {
   let hash: HexString;
+  /** The events the broker acknowledged, in the order it did. */
+  let acknowledged: string[];
 
   const poll = (mempool: string[]) =>
     modules.pending.onPendingTxs(
@@ -94,28 +95,7 @@ describe("a tx's change to pending or dropped, on Postgres", () => {
       ) as unknown as Tx[],
     );
   /** One run of the verifier, whose recent blocks hold no tx. */
-  const verify = async () => {
-    const { logger } = modules.logger;
-    const done = Promise.withResolvers<void>();
-    const info = vi.spyOn(logger, "info").mockImplementation((message) => {
-      if (String(message).includes("as definitively dropped")) {
-        done.resolve();
-      }
-      return logger;
-    });
-    const error = vi.spyOn(logger, "error").mockImplementation(() => {
-      done.resolve();
-      return logger;
-    });
-    mockNetworkClient.getLatestProvenHeight.mockImplementationOnce(() => {
-      modules.verifier.stop();
-      return Promise.resolve(0);
-    });
-    modules.verifier.start();
-    await done.promise;
-    info.mockRestore();
-    error.mockRestore();
-  };
+  const verify = () => modules.verifier.verifyDroppedTransactions();
   const mine = async () => {
     const block = createMockL2Block(1, [hash]) as unknown as L2Block;
     Object.assign(block.header.globalVariables, { feeRecipient: "0xfee" });
@@ -128,7 +108,7 @@ describe("a tx's change to pending or dropped, on Postgres", () => {
   };
   const state = async () =>
     (await modules.txs.getTxsByHashes([hash]))[0]?.txState;
-  /** The events published since the last call, and that of a rejected publish. */
+  /** The events published since the last call, rejected ones included. */
   const sent = () => {
     const types = publish.mock.calls.map(([type]) => type);
     publish.mockClear();
@@ -140,22 +120,43 @@ describe("a tx's change to pending or dropped, on Postgres", () => {
     expect(await state()).toBe("suspected_dropped");
     sent();
   };
+  const drop = async () => {
+    await suspect();
+    await verify();
+    expect(await state()).toBe("dropped");
+    sent();
+  };
   const noBroker = () => publish.mockRejectedValueOnce(new Error("no broker"));
-  /** `work` runs while the next publish waits for the broker. */
-  const duringPublish = (work: () => Promise<unknown>) =>
-    publish.mockImplementationOnce(async () => {
-      await work();
+  /**
+   * `work` starts while the next publish waits for the broker, which answers
+   * once `work` is done, or soon after if `work` itself waits for the publish.
+   */
+  const duringPublish = (work: () => Promise<unknown>) => {
+    const started = Promise.withResolvers<unknown>();
+    publish.mockImplementationOnce(async (type) => {
+      const working = work();
+      started.resolve(working);
+      await Promise.race([working, sleep(200)]);
+      acknowledged.push(type);
     });
+    return started.promise;
+  };
 
   beforeEach(async () => {
     await modules.postgres.getDb().delete(modules.schema.txsTable);
     hash = `0x${randomBytes(32).toString("hex")}`;
-    publish.mockReset().mockResolvedValue();
+    acknowledged = [];
+    publish.mockReset().mockImplementation((type) => {
+      acknowledged.push(type);
+      return Promise.resolve();
+    });
+    mockNetworkClient.getLatestProvenHeight.mockReset().mockResolvedValue(0);
   });
 
   it("is published again by the next poll or run when its publish rejects, and once only", async () => {
     noBroker();
     await poll([hash]);
+    await sleep(2);
     await poll([hash]);
     const births = publish.mock.calls.map(
       ([, { txs }]) => txs[0].birthTimestamp,
@@ -180,15 +181,17 @@ describe("a tx's change to pending or dropped, on Postgres", () => {
   });
 
   it.each([
-    ["new", () => Promise.resolve(), () => poll([hash])],
-    ["resubmitted", () => suspect(), () => poll([hash])],
-    ["dropped", () => suspect(), () => verify()],
+    ["a new tx", () => Promise.resolve(), () => poll([hash])],
+    ["a tx missing for a while", () => suspect(), () => poll([hash])],
+    ["a tx resubmitted once dropped", () => drop(), () => poll([hash])],
+    ["a tx about to be dropped", () => suspect(), () => verify()],
   ])(
-    "leaves a %s tx proven when its block is handled while the publish waits",
+    "leaves %s proven when its block is handled while the publish waits",
     async (_, arrange, act) => {
       await arrange();
-      duringPublish(mine);
+      const mined = duringPublish(mine);
       await act();
+      await mined;
 
       expect(await state()).toBe("proven");
       expect(sent()).toContain("CONTRACT_INSTANCE_BALANCE_EVENT");
@@ -197,25 +200,92 @@ describe("a tx's change to pending or dropped, on Postgres", () => {
     },
   );
 
-  it("is pending again, after the dropped event, for a tx resubmitted while that one waits", async () => {
+  it("leaves a tx proven when its block is handled between a poll's read and its store", async () => {
     await suspect();
-    duringPublish(() => poll([hash]));
-    await verify();
-    sent();
+    const [readByPoll] = await modules.txs.getTxsByHashes([hash]);
+    await mine();
+    await modules.txs.storeUnannounced(readByPoll as ChicmozL2PendingTx);
 
-    await poll([hash]);
-    expect(sent()).toEqual(["PENDING_TXS_EVENT"]);
-    expect(await state()).toBe("pending");
+    expect(await state()).toBe("proven");
   });
 
-  it("goes on to dropped for a tx that left the mempool before it was published as pending", async () => {
-    noBroker();
-    await poll([hash]);
-    await poll([]);
-    sent();
-    await verify();
+  it.each([
+    [
+      "during the verifier's block reads",
+      async () => {
+        mockNetworkClient.getLatestProvenHeight.mockImplementationOnce(
+          async () => {
+            await poll([hash]);
+            return 0;
+          },
+        );
+        await verify();
+      },
+    ],
+    [
+      "while the dropped event waits",
+      async () => {
+        const polled = duringPublish(() => poll([hash]));
+        await verify();
+        await polled;
+      },
+    ],
+    [
+      "just before the verifier runs",
+      async () => {
+        const verified = duringPublish(verify);
+        await poll([hash]);
+        await verified;
+      },
+    ],
+  ])(
+    "ends with the event of its stored state for a tx resubmitted %s",
+    async (_, resubmit) => {
+      await suspect();
+      await resubmit();
+      expect(await state()).toBe("pending");
+      expect(acknowledged.at(-1)).toBe("PENDING_TXS_EVENT");
 
-    expect(sent()).toEqual(["DROPPED_TXS_EVENT"]);
-    expect(await state()).toBe("dropped");
+      await poll([]);
+      await verify();
+      expect(await state()).toBe("dropped");
+      expect(acknowledged.at(-1)).toBe("DROPPED_TXS_EVENT");
+    },
+  );
+
+  // The broker may hold an event whose publish rejects.
+  it.each([
+    ["new", () => Promise.resolve()],
+    ["resubmitted", () => drop()],
+  ])(
+    "goes on to dropped for a %s tx that leaves the mempool after its publish rejects",
+    async (_, arrange) => {
+      await arrange();
+      noBroker();
+      await poll([hash]);
+      await poll([]);
+      sent();
+      await verify();
+
+      expect(sent()).toEqual(["DROPPED_TXS_EVENT"]);
+      expect(await state()).toBe("dropped");
+    },
+  );
+
+  it("keeps the batches published before one that rejects", async () => {
+    const mempool = Array.from(
+      { length: 60 },
+      () => `0x${randomBytes(32).toString("hex")}`,
+    );
+    publish.mockResolvedValueOnce();
+    noBroker();
+    await poll(mempool);
+    await poll(mempool);
+
+    const batches = publish.mock.calls.map(([, { txs }]) =>
+      txs.map(({ txHash }) => txHash),
+    );
+    expect(batches.map(({ length }) => length)).toEqual([50, 10, 10]);
+    expect(new Set([...batches[0], ...batches[2]])).toEqual(new Set(mempool));
   });
 });

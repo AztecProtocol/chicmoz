@@ -53,9 +53,10 @@ describe("onOrderedBlock", () => {
       },
     );
     expect(mockMessageBus.publishMessage).not.toHaveBeenCalled();
-    expect(mockTxsController.storeOrUpdate).toHaveBeenCalledTimes(1);
-    expect(mockTxsController.storeOrUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ txHash: "tx-1" }),
+    expect(mockTxsController.moveState).toHaveBeenCalledTimes(1);
+    expect(mockTxsController.moveState).toHaveBeenCalledWith(
+      "tx-1",
+      ["unannounced", "pending", "suspected_dropped"],
       "proposed",
     );
   });

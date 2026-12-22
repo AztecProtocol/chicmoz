@@ -96,7 +96,7 @@ describe("dropped tx verifier", () => {
       [inWindow, "proven"],
     ]);
     expect(mockTxsController.moveState.mock.calls).toEqual([
-      ["0x0b", ["suspected_dropped", "pending"], "dropped"],
+      ["0x0b", ["suspected_dropped"], "dropped"],
     ]);
     expect(mockMessageBus.publishMessage).toHaveBeenCalledTimes(1);
     expect(mockMessageBus.publishMessage).toHaveBeenCalledWith(
