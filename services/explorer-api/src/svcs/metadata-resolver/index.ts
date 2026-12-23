@@ -142,11 +142,19 @@ const ipfsPath = (uri: string): string | null => {
     return null;
   }
   const { protocol, host, pathname } = new URL(uri);
-  if (protocol === "ipfs:") {
-    return host ? `/ipfs/${host}${pathname}` : null;
+  const named = {
+    "ipfs:": `/ipfs/${host}${pathname}`,
+    "https:": pathname,
+  }[protocol];
+  const [, root, rest = ""] =
+    /(\/ipfs\/[A-Za-z0-9]+)(\/.*)?$/.exec(named ?? "") ?? [];
+  if (!root) {
+    return null;
   }
-  const start = pathname.indexOf("/ipfs/");
-  return protocol === "https:" && start !== -1 ? pathname.slice(start) : null;
+  // As a gateway's URL it is parsed by other rules than under `ipfs:`, and
+  // must still lead to the same content.
+  const asked = new URL(`${root}${rest}`, "https://ipfs.io").pathname;
+  return asked === root || asked.startsWith(`${root}/`) ? asked : null;
 };
 
 const parseIpfsMetadata = (
