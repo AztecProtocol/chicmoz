@@ -1,81 +1,19 @@
-import { type Socket, createServer } from "node:net";
 import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
 import { isDatabaseConnectionError } from "./connection-error.js";
+import {
+  READY_FOR_QUERY,
+  closeServers,
+  errorResponse,
+  startServer,
+} from "./test-support/fake-postgres.js";
 
-const AUTHENTICATION_OK = Buffer.from([0x52, 0, 0, 0, 8, 0, 0, 0, 0]);
-const READY_FOR_QUERY = Buffer.from([0x5a, 0, 0, 0, 5, 0x49]);
-
-/** A FATAL ErrorResponse carrying `code`, as the server writes it. */
-const errorResponse = (code: string) => {
-  const fields = Buffer.concat([
-    ...[
-      ["S", "FATAL"],
-      ["V", "FATAL"],
-      ["C", code],
-      ["M", `server error ${code}`],
-    ].map(([type, value]) => Buffer.from(`${type}${value}\0`)),
-    Buffer.from([0]),
-  ]);
-  const length = Buffer.alloc(4);
-  length.writeInt32BE(fields.length + 4);
-  return Buffer.concat([Buffer.from("E"), length, fields]);
-};
-
-type Server = { port: number; close: () => Promise<void> };
-const servers: Server[] = [];
 const pools: pg.Pool[] = [];
 
 afterEach(async () => {
   await Promise.all(pools.splice(0).map((pool) => pool.end()));
-  await Promise.all(servers.splice(0).map((server) => server.close()));
+  await closeServers();
 });
-
-/**
- * A local stand-in for Postgres: it answers the startup message with
- * `onStartup` (by default, a session) and each later message with `onQuery`.
- */
-const startServer = async ({
-  onStartup = (socket) =>
-    socket.write(Buffer.concat([AUTHENTICATION_OK, READY_FOR_QUERY])),
-  onQuery = () => undefined,
-}: {
-  onStartup?: (socket: Socket) => void;
-  onQuery?: (socket: Socket) => void;
-}): Promise<Server> => {
-  const sockets = new Set<Socket>();
-  const server = createServer((socket) => {
-    sockets.add(socket);
-    socket.on("close", () => sockets.delete(socket));
-    socket.on("error", () => socket.destroy());
-    let started = false;
-    socket.on("data", () => {
-      if (started) {
-        onQuery(socket);
-        return;
-      }
-      started = true;
-      onStartup(socket);
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string") {
-    throw new Error("no TCP address");
-  }
-  const handle = {
-    port: address.port,
-    close: () =>
-      new Promise<void>((resolve) => {
-        for (const socket of sockets) {
-          socket.destroy();
-        }
-        server.close(() => resolve());
-      }),
-  };
-  servers.push(handle);
-  return handle;
-};
 
 const poolOn = (port: number, options: pg.PoolConfig = {}) => {
   const pool = new pg.Pool({
@@ -214,7 +152,9 @@ describe("isDatabaseConnectionError, on errors the installed driver raises", () 
   it("is false when the server refuses a statement but keeps the session", async () => {
     const error = await queryError({
       onQuery: (socket) =>
-        socket.write(Buffer.concat([errorResponse("23505"), READY_FOR_QUERY])),
+        socket.write(
+          Buffer.concat([errorResponse("23505", "ERROR"), READY_FOR_QUERY]),
+        ),
     });
 
     expect(error).toMatchObject({ code: "23505" });
