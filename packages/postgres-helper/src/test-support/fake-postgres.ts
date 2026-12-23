@@ -9,14 +9,20 @@ const message = (type: string, body: Buffer) => {
   return Buffer.concat([Buffer.from(type), length, body]);
 };
 
-/** A FATAL ErrorResponse carrying `code`, as the server writes it. */
-export const errorResponse = (code: string) =>
+/**
+ * An ErrorResponse carrying `code`, as the server writes it: FATAL ends the
+ * session, ERROR only the statement.
+ */
+export const errorResponse = (
+  code: string,
+  severity: "FATAL" | "ERROR" = "FATAL",
+) =>
   message(
     "E",
     Buffer.concat([
       ...[
-        ["S", "FATAL"],
-        ["V", "FATAL"],
+        ["S", severity],
+        ["V", severity],
         ["C", code],
         ["M", `server error ${code}`],
       ].map(([type, value]) => Buffer.from(`${type}${value}\0`)),

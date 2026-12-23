@@ -22,7 +22,9 @@ type Answer = (socket: Socket) => void;
 const completed: Answer = (socket) => socket.write(COMPLETED);
 const hangUp: Answer = (socket) => socket.destroy();
 const refused: Answer = (socket) =>
-  socket.write(Buffer.concat([errorResponse("23505"), READY_FOR_QUERY]));
+  socket.write(
+    Buffer.concat([errorResponse("23505", "ERROR"), READY_FOR_QUERY]),
+  );
 
 let service: MicroserviceBaseSvc | undefined;
 

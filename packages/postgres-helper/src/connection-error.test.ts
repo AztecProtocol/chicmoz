@@ -152,7 +152,9 @@ describe("isDatabaseConnectionError, on errors the installed driver raises", () 
   it("is false when the server refuses a statement but keeps the session", async () => {
     const error = await queryError({
       onQuery: (socket) =>
-        socket.write(Buffer.concat([errorResponse("23505"), READY_FOR_QUERY])),
+        socket.write(
+          Buffer.concat([errorResponse("23505", "ERROR"), READY_FOR_QUERY]),
+        ),
     });
 
     expect(error).toMatchObject({ code: "23505" });
