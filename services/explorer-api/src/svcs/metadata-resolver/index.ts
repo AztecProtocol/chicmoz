@@ -21,10 +21,7 @@ const REQUEST_TIMEOUT_MS = 5_000;
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_REDIRECTS = 3;
 
-/**
- * Follows a redirect only to the host that was asked, or to the subdomain an
- * IPFS gateway gives each document.
- */
+/** Follows a redirect only to the host that was asked, or to the subdomain dweb.link gives each document. */
 const fetchWithinHost = async (
   url: string,
   init: RequestInit,
@@ -41,7 +38,10 @@ const fetchWithinHost = async (
     target = new URL(location, target);
     if (
       target.protocol !== "https:" ||
-      !(target.host === host || target.host.endsWith(`.ipfs.${host}`))
+      !(
+        target.host === host ||
+        (host === "dweb.link" && target.host.endsWith(".ipfs.dweb.link"))
+      )
     ) {
       throw new Error(`redirected to ${target.origin}`);
     }
@@ -136,18 +136,17 @@ const fetchIpfsContent = async (path: string): Promise<string> => {
   throw new Error(`no IPFS gateway has it: ${failures.join(", ")}`);
 };
 
-const IPFS_URI = /(?:^ipfs:\/\/|\/ipfs\/)([A-Za-z0-9]+)(\/[^?#\s]*)?/;
-
 /** `/ipfs/<cid>/...` for a URI that names content on IPFS, directly or at a gateway. */
 const ipfsPath = (uri: string): string | null => {
-  const [, cid, path = ""] = IPFS_URI.exec(uri) ?? [];
-  if (!cid) {
+  if (!URL.canParse(uri)) {
     return null;
   }
-  const root = `/ipfs/${cid}`;
-  // Dot segments are resolved here, as `fetch` would, and must stay inside.
-  const { pathname } = new URL(`${root}${path}`, "https://ipfs.io");
-  return pathname === root || pathname.startsWith(`${root}/`) ? pathname : null;
+  const { protocol, host, pathname } = new URL(uri);
+  if (protocol === "ipfs:") {
+    return host ? `/ipfs/${host}${pathname}` : null;
+  }
+  const start = pathname.indexOf("/ipfs/");
+  return protocol === "https:" && start !== -1 ? pathname.slice(start) : null;
 };
 
 const parseIpfsMetadata = (

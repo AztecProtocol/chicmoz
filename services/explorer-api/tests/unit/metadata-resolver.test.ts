@@ -69,6 +69,7 @@ describe("resolvePayloadMetadata, by what the host it asks answers", () => {
     ["no connection", noConnection],
     ["a redirect to another host", redirect("https://example.com/")],
     ["a redirect without TLS", redirect("http://api.github.com/")],
+    ["a redirect to a subdomain", redirect("https://a.ipfs.api.github.com/")],
     [
       "a fourth redirect",
       redirect("/1"),
@@ -112,6 +113,7 @@ describe("resolvePayloadMetadata, by what the host it asks answers", () => {
 
   it.each([
     ["ipfs://bafydir/a/b.json", "https://ipfs.io/ipfs/bafydir/a/b.json"],
+    ["ipfs://bafydir/%2e%2e/b.json", "https://ipfs.io/ipfs/bafydir/b.json"],
     [
       "https://example.com/ipfs/bafydir/b.json?download=1",
       "https://ipfs.io/ipfs/bafydir/b.json",
@@ -124,9 +126,10 @@ describe("resolvePayloadMetadata, by what the host it asks answers", () => {
     expect(fetchMock.mock.calls.map(([asked]) => asked)).toEqual([url]);
   });
 
-  it("asks no gateway for a path that leaves its document", async () => {
-    const uri = "ipfs://bafydir/%2e%2e/bafyother";
-
+  it.each([
+    ["a host name", "https://ipfs/bafyother"],
+    ["a path in a query", "https://example.com/?next=/ipfs/bafyother"],
+  ])("takes no document from %s", async (_name, uri) => {
     expect(await resolvePayloadMetadata(uri)).toEqual({
       ...NOTHING,
       description: uri,
