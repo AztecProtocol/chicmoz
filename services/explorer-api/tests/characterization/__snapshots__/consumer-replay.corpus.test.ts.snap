@@ -361,12 +361,6 @@ exports[`committed frames replayed into the explorer-api consumers > ethereum-li
 [
   {
     "args": [
-      "https://example.com/governance/proposal-8.md",
-    ],
-    "seam": "resolvePayloadMetadata",
-  },
-  {
-    "args": [
       {
         "activeThrough": 1792672596000,
         "cachedState": "Pending",
@@ -400,15 +394,30 @@ exports[`committed frames replayed into the explorer-api consumers > ethereum-li
         "uri": "https://example.com/governance/proposal-8.md",
         "votesNeeded": "100000000000000000000000000",
       },
-      {
-        "description": null,
-        "forum_link": null,
-        "github_pr": null,
-        "title": "fixed metadata from the replay test",
-      },
       null,
     ],
     "seam": "storeGovernanceProposed",
+  },
+  {
+    "args": [
+      "the stored row's URI",
+    ],
+    "seam": "resolvePayloadMetadata",
+  },
+  {
+    "args": [
+      {
+        "metadata": {
+          "description": null,
+          "forum_link": null,
+          "github_pr": null,
+          "title": "fixed metadata from the replay test",
+        },
+        "proposalId": "8",
+        "uri": "the stored row's URI",
+      },
+    ],
+    "seam": "storeGovernanceProposalMetadata",
   },
 ]
 `;
