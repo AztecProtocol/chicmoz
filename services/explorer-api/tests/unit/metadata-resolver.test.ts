@@ -130,6 +130,11 @@ describe("resolvePayloadMetadata, by what the host it asks answers", () => {
     ["a host name", "https://ipfs/bafyother"],
     ["a path without a content id", "https://example.com/ipfs/"],
     ["a content id with other characters", "ipfs://bafy_dir/x.json"],
+    ["a second id after such a one", "ipfs://bafy_dir/ipfs/bafyother"],
+    [
+      "a second id at a gateway",
+      "https://example.com/ipfs/bafy_dir/ipfs/bafyother",
+    ],
     ["dots for a content id", "ipfs://../ipns/example.com"],
     ["encoded dots for one", "ipfs://%2e%2e/ipns/example.com"],
     ["a path that leaves it", "ipfs://bafydir/\\..\\..\\ipns\\example.com"],

@@ -144,10 +144,10 @@ const ipfsPath = (uri: string): string | null => {
   const { protocol, host, pathname } = new URL(uri);
   const named = {
     "ipfs:": `/ipfs/${host}${pathname}`,
-    "https:": pathname,
+    "https:": pathname.slice(pathname.indexOf("/ipfs/")),
   }[protocol];
   const [, root, rest = ""] =
-    /(\/ipfs\/[A-Za-z0-9]+)(\/.*)?$/.exec(named ?? "") ?? [];
+    /^(\/ipfs\/[A-Za-z0-9]+)(\/.*)?$/.exec(named ?? "") ?? [];
   if (!root) {
     return null;
   }
