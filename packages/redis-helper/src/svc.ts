@@ -43,12 +43,12 @@ export const init = async () => {
   cache.on("ready", () => {
     console.info("[REDIS] Connection ready");
   });
-  cache.on("reconnecting", () => {
-    console.warn("[REDIS] Reconnecting...");
-  });
 
   const firstAttempt = once(cache, "ready");
-  void cache.connect();
+  // Stays pending while it retries; a failed attempt is an `error` event.
+  cache.connect().catch((err: Error) => {
+    console.error(`[REDIS] No longer connecting: ${err.message}`);
+  });
   await firstAttempt.catch(() => undefined);
 };
 
@@ -108,8 +108,11 @@ export const cacheService: MicroserviceBaseSvc = {
   getConfigStr,
   health: () => cache?.isReady ?? false,
   shutdown: async () => {
+    // node-redis can still finish an attempt that is under way.
+    const closing = cache;
+    cache = undefined;
     try {
-      await cache?.disconnect();
+      await closing?.disconnect();
     } catch (error) {
       console.error(
         `[REDIS] Disconnect error: ${

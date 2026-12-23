@@ -35,12 +35,11 @@ const startRedis = async (port = 0) => {
     port: (server.address() as AddressInfo).port,
     /** Reads nothing more, so what the client sends piles up at its end. */
     stopReading: () => sockets.forEach((socket) => socket.pause()),
-    stop: async () => {
-      const closed = once(server, "close");
-      server.close();
-      sockets.forEach((socket) => socket.destroy());
-      await closed;
-    },
+    stop: () =>
+      new Promise((resolve) => {
+        server.close(resolve);
+        sockets.forEach((socket) => socket.destroy());
+      }),
   };
 };
 
@@ -79,6 +78,7 @@ describe("the cache, while Redis comes and goes", () => {
 
   afterEach(async () => {
     await helper.cacheService.shutdown();
+    await redis.stop();
     vi.useRealTimers();
     vi.unstubAllEnvs();
   });
@@ -105,7 +105,6 @@ describe("the cache, while Redis comes and goes", () => {
     redis = await startRedis(redis.port);
     await until(() => helper.cacheService.health());
     await expectTheCacheToWork();
-    await redis.stop();
   });
 
   it("lets the service start without Redis, and is used once Redis is there", async () => {
@@ -117,7 +116,6 @@ describe("the cache, while Redis comes and goes", () => {
     redis = await startRedis(redis.port);
     await until(() => helper.cacheService.health());
     await expectTheCacheToWork();
-    await redis.stop();
   });
 
   it("answers a read that had not been sent when the connection was lost", async () => {
