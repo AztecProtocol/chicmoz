@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { eq, and, isNull, or, sql, type SQL } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import { type PgColumn } from "drizzle-orm/pg-core";
 import { getDb as db } from "@chicmoz-pkg/postgres-helper";
 import {
@@ -108,28 +108,11 @@ const l1LogRowId = ({
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 };
 
-/** A proposal's URI and the metadata found from it, null until a lookup answers. */
-export type ProposalUri = {
-  proposalId: string;
-  uri: string | null;
-  metadata: unknown;
-};
-
-const proposalUri = {
-  proposalId: proposals.proposalId,
-  uri: proposals.uri,
-  metadata: proposals.metadata,
-};
-
-/** The stored metadata, for as long as the row keeps the URI it was found from. */
-const metadataUnder = (uri: SQL) =>
-  sql`CASE WHEN ${uri} IS NOT DISTINCT FROM ${proposals.uri} THEN ${proposals.metadata} END`;
-
-/** Returns the row as stored, or undefined when the event changed nothing. */
 export const storeGovernanceProposed = async (
   event: ChicmozL1GovernanceProposed,
+  metadata: Record<string, unknown> | null,
   configuration: Record<string, unknown> | null,
-): Promise<ProposalUri | undefined> => {
+) => {
   if (!event.l1BlockTimestamp) {
     throw new Error("Missing l1BlockTimestamp");
   }
@@ -138,8 +121,7 @@ export const storeGovernanceProposed = async (
     (event.configuration as Record<string, unknown> | null | undefined) ?? configuration,
   );
 
-  const uri = fromCopy(present(event.uri), proposals.uri);
-  const [stored] = await db()
+  return await db()
     .insert(l1GovernanceProposalsTable)
     .values({
       proposalId: event.proposalId.toString(),
@@ -160,6 +142,7 @@ export const storeGovernanceProposed = async (
       votesNeeded: toNumericString(event.votesNeeded),
       configuration: proposalConfiguration,
       uri: event.uri,
+      metadata,
       l1BlockNumber: event.l1BlockNumber,
       l1BlockHash: event.l1BlockHash,
       l1BlockTimestamp: event.l1BlockTimestamp,
@@ -218,8 +201,9 @@ export const storeGovernanceProposed = async (
           present(proposalConfiguration),
           proposals.configuration,
         ),
-        uri,
-        metadata: metadataUnder(uri),
+        // The metadata is resolved from the URI, so the two change together.
+        uri: fromCopy(present(event.uri), proposals.uri),
+        metadata: fromCopy(present(event.uri), proposals.metadata),
         l1BlockNumber: excluded(proposals.l1BlockNumber),
         l1BlockHash: excluded(proposals.l1BlockHash),
         l1BlockTimestamp: excluded(proposals.l1BlockTimestamp),
@@ -230,59 +214,22 @@ export const storeGovernanceProposed = async (
         isFinalized: sql`${excluded(proposals.isFinalized)} OR (${ofStoredLog} AND ${proposals.isFinalized})`,
       },
       setWhere: sql`${ofStoredLog} OR (${replacesStoredRow(proposals, "latest")})`,
-    })
-    .returning(proposalUri);
-  return stored;
+    });
 };
 
-/**
- * Gives a proposal the URI it lacks. Returns the row when it holds that URI
- * now, and undefined when it has another one or another payload: the URI was
- * read from a payload that a reorg may have replaced since.
- */
-export const fillGovernanceProposalUri = async ({
-  proposalId,
-  payloadAddress,
-  uri,
-}: {
-  proposalId: string;
-  payloadAddress: string;
-  uri: string;
-}): Promise<ProposalUri | undefined> => {
-  const [filled] = await db()
-    .update(proposals)
-    .set({ uri, metadata: metadataUnder(sql`${uri}`) })
-    .where(
-      and(
-        eq(proposals.proposalId, proposalId),
-        eq(proposals.payloadAddress, payloadAddress),
-        or(isNull(proposals.uri), eq(proposals.uri, uri)),
-      ),
-    )
-    .returning(proposalUri);
-  return filled;
-};
-
-/** Stores what the lookup of `uri` found, unless the row has changed since. */
-export const storeGovernanceProposalMetadata = async ({
+export const updateGovernanceProposalUri = async ({
   proposalId,
   uri,
   metadata,
 }: {
   proposalId: string;
   uri: string;
-  metadata: Record<string, unknown>;
+  metadata: Record<string, unknown> | null;
 }) => {
-  await db()
-    .update(proposals)
-    .set({ metadata })
-    .where(
-      and(
-        eq(proposals.proposalId, proposalId),
-        eq(proposals.uri, uri),
-        isNull(proposals.metadata),
-      ),
-    );
+  return await db()
+    .update(l1GovernanceProposalsTable)
+    .set({ uri, metadata })
+    .where(eq(l1GovernanceProposalsTable.proposalId, proposalId));
 };
 
 export const storeGovernanceVoteCast = async (
