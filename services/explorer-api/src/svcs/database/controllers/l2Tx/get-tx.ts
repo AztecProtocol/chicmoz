@@ -4,7 +4,7 @@ import {
   chicmozL2PendingTxSchema,
   type ChicmozL2PendingTx,
 } from "@chicmoz-pkg/types";
-import { desc, eq, getTableColumns } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, gt } from "drizzle-orm";
 import { z } from "zod";
 import { l2Tx } from "../../../database/schema/l2tx/index.js";
 import { getPublicCallRequestsByTxHash } from "../l2Public-call/get.js";
@@ -50,4 +50,16 @@ export const getTxByHash = async (
       publicCallRequests.length > 0 ? publicCallRequests : undefined,
     l2ToL1Msgs: l2ToL1Msgs.length > 0 ? l2ToL1Msgs : undefined,
   });
+};
+
+/** Whether the listener saw the tx enter its mempool again after `birth`. */
+export const isPendingSince = async (
+  { txHash, birth }: { txHash: HexString; birth: number },
+  executor: ReturnType<typeof db> = db(),
+): Promise<boolean> => {
+  const res = await executor
+    .select({ txHash: l2Tx.txHash })
+    .from(l2Tx)
+    .where(and(eq(l2Tx.txHash, txHash), gt(l2Tx.birthTimestamp, birth)));
+  return res.length > 0;
 };

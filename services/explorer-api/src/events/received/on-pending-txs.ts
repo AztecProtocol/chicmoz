@@ -9,8 +9,14 @@ import { SERVICE_NAME } from "../../constants.js";
 import { L2_NETWORK_ID } from "../../environment.js";
 import { logger } from "../../logger.js";
 import { withChainLock } from "../../svcs/database/controllers/chain-lock.js";
-import { storeOrUpdateL2Tx } from "../../svcs/database/controllers/l2Tx/index.js";
-import { removeDroppedTxByHash } from "../../svcs/database/controllers/dropped-tx/index.js";
+import {
+  addPendingFieldsToMinedTx,
+  storeOrUpdateL2Tx,
+} from "../../svcs/database/controllers/l2Tx/index.js";
+import {
+  isDroppedSince,
+  removeDroppedTxByHash,
+} from "../../svcs/database/controllers/dropped-tx/index.js";
 import { txEffectExists } from "../../svcs/database/controllers/l2TxEffect/get-tx-effect.js";
 
 const onPendingTxs = async ({ txs }: PendingTxsEvent, heartbeat: Heartbeat) => {
@@ -29,7 +35,18 @@ const onPendingTxs = async ({ txs }: PendingTxsEvent, heartbeat: Heartbeat) => {
     const res = parsed.data;
     await withChainLock(async (dbTx) => {
       if (await txEffectExists(res.txHash, dbTx)) {
-        logger.info(`🕐 Pending tx ${res.txHash} is mined, skipping`);
+        logger.info(`🕐 Pending tx ${res.txHash} is already mined`);
+        await addPendingFieldsToMinedTx(res, dbTx);
+        return;
+      }
+      // Its drop is on another topic, so it can be handled first.
+      if (
+        await isDroppedSince(
+          { txHash: res.txHash, birth: res.birthTimestamp },
+          dbTx,
+        )
+      ) {
+        logger.info(`🕐 Pending tx ${res.txHash} is dropped since, skipping`);
         return;
       }
       // Handle resubmissions: remove from dropped table if exists
