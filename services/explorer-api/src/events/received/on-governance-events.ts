@@ -32,6 +32,9 @@ const getLogStr = (
   return `${prefix} l1BlockNumber: ${l1BlockNumber} ${isFinalizedStr} ${suffix}`;
 };
 
+/** Null for a URI that Postgres cannot store: the proposal goes without one. */
+const storableUri = (uri: string | null) => (uri?.includes("\0") ? null : uri);
+
 /**
  * Looks up the metadata a stored proposal's URI leads to, if it has none yet.
  * Call it after the store: the hosts are third parties, and a proposal must
@@ -72,7 +75,10 @@ const onGovernanceProposed = async (
   // For now, store null config — a follow-up can fetch from Governance.getConfig()
   const configuration = null;
 
-  const proposal = await store.storeGovernanceProposed(event, configuration);
+  const proposal = await store.storeGovernanceProposed(
+    { ...event, uri: storableUri(event.uri) },
+    configuration,
+  );
   await addMetadata(proposal, heartbeat);
 };
 
@@ -339,7 +345,8 @@ const onGovernanceUriResolved = async (
     `Governance URI resolved proposalId: ${event.proposalId} hasUri: ${event.uri !== null}`,
   );
 
-  if (event.uri === null) {
+  const uri = storableUri(event.uri);
+  if (uri === null) {
     if (event.error) {
       logger.warn(
         `Governance URI backfill failed proposalId: ${event.proposalId} error: ${event.error}`,
@@ -351,7 +358,7 @@ const onGovernanceUriResolved = async (
   const proposal = await store.fillGovernanceProposalUri({
     proposalId: event.proposalId,
     payloadAddress: event.proposalAddress,
-    uri: event.uri,
+    uri,
   });
   await addMetadata(proposal, heartbeat);
 };

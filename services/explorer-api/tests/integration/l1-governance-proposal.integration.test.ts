@@ -232,12 +232,15 @@ describe("the governance proposal row across copies of its Proposed log", () => 
       const pending = { ...PROPOSED, uri: pullRequest(1), isFinalized: false };
       const finalized = { ...pending, isFinalized: true };
 
+      // Read while GitHub is asked, compared later: the lookup takes what
+      // this throws for a failed request.
+      let duringLookup: Copy | undefined;
       github.mockImplementationOnce(async () => {
-        expect(await row()).toMatchObject({ uri: pullRequest(1) });
+        duringLookup = await row();
         return unavailable();
       });
       await send(pending);
-      expect(github).toHaveBeenCalledTimes(1);
+      expect(duringLookup).toMatchObject({ uri: pullRequest(1) });
       expect((await row()).metadata).toBeNull();
 
       github.mockImplementationOnce(titled("First"));
@@ -260,12 +263,22 @@ describe("the governance proposal row across copies of its Proposed log", () => 
           await send({ ...PROPOSED, uri: pullRequest(2) });
           return titled("First")();
         })
-        .mockImplementationOnce(titled("Second"));
+        .mockImplementationOnce(unavailable);
 
       await send({ ...PROPOSED, uri: pullRequest(1) });
 
-      expect(await row()).toMatchObject({ uri: pullRequest(2) });
-      expect(await title()).toBe("Second");
+      expect(github).toHaveBeenCalledTimes(2);
+      expect(await row()).toMatchObject({
+        uri: pullRequest(2),
+        metadata: null,
+      });
+    });
+
+    it("stores a proposal whose URI Postgres cannot hold, without the URI", async () => {
+      await send({ ...PROPOSED, uri: "ipfs://a\0b" });
+
+      expect(await row()).toMatchObject({ uri: null, metadata: null });
+      expect(github).not.toHaveBeenCalled();
     });
 
     it("takes a looked-up URI only for the payload it was read from and only when it has none, and asks again at a redelivery", async () => {

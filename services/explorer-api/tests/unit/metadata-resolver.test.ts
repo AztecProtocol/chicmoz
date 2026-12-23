@@ -14,6 +14,8 @@ const answer =
   (status: number, body = "") =>
   () =>
     Promise.resolve(new Response(body, { status }));
+const redirect = (location: string) => () =>
+  Promise.resolve(new Response(null, { status: 301, headers: { location } }));
 const noConnection = () => Promise.reject(new TypeError("fetch failed"));
 /** Sends its headers and then nothing, until the request is aborted. */
 const stalled = (_url: unknown, init?: RequestInit) =>
@@ -27,7 +29,8 @@ const stalled = (_url: unknown, init?: RequestInit) =>
       }),
     ),
   );
-const tooLong = answer(200, " ".repeat(1024 * 1024 + 1));
+const FOUND = '{"title":"Upgrade","body":null}';
+const tooLong = answer(200, FOUND.padEnd(1024 * 1024 + 1));
 
 describe("resolvePayloadMetadata, by what the host it asks answers", () => {
   const timeout = vi.spyOn(AbortSignal, "timeout");
@@ -59,17 +62,76 @@ describe("resolvePayloadMetadata, by what the host it asks answers", () => {
     },
   );
 
-  it.each([
-    ["a refusal, as for a rate limit", answer(403, "{}")],
-    ["a rate limit", answer(429, "{}")],
-    ["a server error", answer(502, "{}")],
+  it.each<[string, ...(typeof fetch)[]]>([
+    ["a refusal, as for a rate limit", answer(403, FOUND)],
+    ["a rate limit", answer(429, FOUND)],
+    ["a server error", answer(502, FOUND)],
     ["no connection", noConnection],
+    ["a redirect to another host", redirect("https://example.com/")],
+    ["a redirect without TLS", redirect("http://api.github.com/")],
+    [
+      "a fourth redirect",
+      redirect("/1"),
+      redirect("/2"),
+      redirect("/3"),
+      redirect("/4"),
+    ],
     ["a body that never ends", stalled],
     ["a body over the size limit", tooLong],
-  ])("has no answer from GitHub on %s", async (_name, respond) => {
-    fetchMock.mockImplementation(respond);
+  ])("has no answer from GitHub on %s", async (_name, ...responses) => {
+    for (const response of responses) {
+      fetchMock.mockImplementationOnce(response);
+    }
+    // What asking on, or reading on, would find.
+    fetchMock.mockImplementation(answer(200, FOUND));
 
     expect(await resolvePayloadMetadata(PR)).toBeNull();
+  });
+
+  it("follows a redirect within the host, and to a gateway's subdomain for the document", async () => {
+    fetchMock
+      .mockImplementationOnce(redirect("/repositories/1/pulls/7"))
+      .mockImplementationOnce(answer(200, '{"title":"Moved","body":null}'));
+    expect((await resolvePayloadMetadata(PR))?.title).toBe("Moved");
+
+    fetchMock
+      .mockImplementationOnce(noConnection)
+      .mockImplementationOnce(noConnection)
+      .mockImplementationOnce(redirect("https://bafyproposal.ipfs.dweb.link/"))
+      .mockImplementationOnce(answer(200, "# Found"));
+    expect((await resolvePayloadMetadata(IPFS))?.title).toBe("Found");
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "https://api.github.com/repos/AztecProtocol/governance/pulls/7",
+      "https://api.github.com/repositories/1/pulls/7",
+      "https://ipfs.io/ipfs/bafyproposal",
+      "https://cloudflare-ipfs.com/ipfs/bafyproposal",
+      "https://dweb.link/ipfs/bafyproposal",
+      "https://bafyproposal.ipfs.dweb.link/",
+    ]);
+  });
+
+  it.each([
+    ["ipfs://bafydir/a/b.json", "https://ipfs.io/ipfs/bafydir/a/b.json"],
+    [
+      "https://example.com/ipfs/bafydir/b.json?download=1",
+      "https://ipfs.io/ipfs/bafydir/b.json",
+    ],
+  ])("asks for the document %s names", async (uri, url) => {
+    fetchMock.mockImplementation(answer(200, "{}"));
+
+    await resolvePayloadMetadata(uri);
+
+    expect(fetchMock.mock.calls.map(([asked]) => asked)).toEqual([url]);
+  });
+
+  it("asks no gateway for a path that leaves its document", async () => {
+    const uri = "ipfs://bafydir/%2e%2e/bafyother";
+
+    expect(await resolvePayloadMetadata(uri)).toEqual({
+      ...NOTHING,
+      description: uri,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("asks the next IPFS gateway until one has the content, and has no answer when none does", async () => {
@@ -100,4 +162,22 @@ describe("resolvePayloadMetadata, by what the host it asks answers", () => {
       description: "b".repeat(500),
     });
   });
+
+  // Postgres refuses either one, and the event would come back for ever.
+  it.each([PR, IPFS])(
+    "leaves no U+0000 and no half of an emoji in the text from %s",
+    async (uri) => {
+      fetchMock.mockImplementation(
+        answer(
+          200,
+          JSON.stringify({ title: "\0Up", body: `${"b".repeat(499)}😀` }),
+        ),
+      );
+
+      expect(await resolvePayloadMetadata(uri)).toMatchObject({
+        title: "Up",
+        description: `${"b".repeat(499)}\uFFFD`,
+      });
+    },
+  );
 });

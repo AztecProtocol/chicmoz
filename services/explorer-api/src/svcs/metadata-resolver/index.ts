@@ -19,13 +19,42 @@ const GITHUB_TOKEN = process.env.GITHUB_TOKEN ?? undefined;
 
 const REQUEST_TIMEOUT_MS = 5_000;
 const MAX_BODY_BYTES = 1024 * 1024;
+const MAX_REDIRECTS = 3;
+
+/**
+ * Follows a redirect only to the host that was asked, or to the subdomain an
+ * IPFS gateway gives each document.
+ */
+const fetchWithinHost = async (
+  url: string,
+  init: RequestInit,
+): Promise<Response> => {
+  const { host } = new URL(url);
+  let target = new URL(url);
+  for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
+    const response = await fetch(target.href, { ...init, redirect: "manual" });
+    const location = response.headers.get("location");
+    if (response.status < 300 || response.status > 399 || !location) {
+      return response;
+    }
+    await response.body?.cancel();
+    target = new URL(location, target);
+    if (
+      target.protocol !== "https:" ||
+      !(target.host === host || target.host.endsWith(`.ipfs.${host}`))
+    ) {
+      throw new Error(`redirected to ${target.origin}`);
+    }
+  }
+  throw new Error(`redirected more than ${MAX_REDIRECTS} times`);
+};
 
 /** One GET, bounded in time and size to the end of its body. */
 const get = async (
   url: string,
   headers: Record<string, string> = {},
 ): Promise<{ status: number; body: string }> => {
-  const response = await fetch(url, {
+  const response = await fetchWithinHost(url, {
     headers,
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
@@ -43,6 +72,12 @@ const get = async (
     body: Buffer.concat(chunks).toString("utf8"),
   };
 };
+
+/** Outside text as Postgres stores it: no U+0000, and in JSONB no lone surrogate, which the cut can leave too. */
+const text = (value: unknown): string | null =>
+  typeof value === "string"
+    ? value.slice(0, 500).replaceAll("\0", "").toWellFormed()
+    : null;
 
 type PullRequest = { title: string; body: string | null; merged: boolean };
 
@@ -84,16 +119,12 @@ const extractForumLink = (body: string | null): string | null => {
   return null;
 };
 
-/** The content, from the first gateway that has it. */
-const fetchIpfsContent = async (cid: string): Promise<string> => {
+/** The content at a path of `ipfsPath`, from the first gateway that has it. */
+const fetchIpfsContent = async (path: string): Promise<string> => {
   const failures: string[] = [];
-  for (const gateway of [
-    "https://ipfs.io/ipfs/",
-    "https://cloudflare-ipfs.com/ipfs/",
-    "https://dweb.link/ipfs/",
-  ]) {
+  for (const gateway of ["ipfs.io", "cloudflare-ipfs.com", "dweb.link"]) {
     try {
-      const { status, body } = await get(`${gateway}${cid}`);
+      const { status, body } = await get(`https://${gateway}${path}`);
       if (status === 200) {
         return body;
       }
@@ -105,15 +136,19 @@ const fetchIpfsContent = async (cid: string): Promise<string> => {
   throw new Error(`no IPFS gateway has it: ${failures.join(", ")}`);
 };
 
-const ipfsCid = (uri: string): string | null => {
-  if (uri.startsWith("ipfs://")) {
-    return uri.slice(7);
-  }
-  return uri.split("/ipfs/")[1]?.split("/")[0] ?? null;
-};
+const IPFS_URI = /(?:^ipfs:\/\/|\/ipfs\/)([A-Za-z0-9]+)(\/[^?#\s]*)?/;
 
-const text = (value: unknown): string | null =>
-  typeof value === "string" ? value.slice(0, 500) : null;
+/** `/ipfs/<cid>/...` for a URI that names content on IPFS, directly or at a gateway. */
+const ipfsPath = (uri: string): string | null => {
+  const [, cid, path = ""] = IPFS_URI.exec(uri) ?? [];
+  if (!cid) {
+    return null;
+  }
+  const root = `/ipfs/${cid}`;
+  // Dot segments are resolved here, as `fetch` would, and must stay inside.
+  const { pathname } = new URL(`${root}${path}`, "https://ipfs.io");
+  return pathname === root || pathname.startsWith(`${root}/`) ? pathname : null;
+};
 
 const parseIpfsMetadata = (
   content: string,
@@ -148,18 +183,19 @@ const lookUp = async (uri: string): Promise<GovernanceProposalMetadata> => {
     if (!pr) {
       return nothingFound;
     }
+    const title = text(pr.title) ?? "";
     return {
-      title: pr.title,
+      title,
       github_pr: {
         org,
         repo,
         number,
-        title: pr.title,
+        title,
         merged: pr.merged,
         url,
       },
       forum_link: extractForumLink(pr.body),
-      description: pr.body?.slice(0, 500) ?? null,
+      description: text(pr.body),
     };
   }
 
@@ -168,9 +204,9 @@ const lookUp = async (uri: string): Promise<GovernanceProposalMetadata> => {
     return { ...nothingFound, forum_link: forumLink, description: null };
   }
 
-  const cid = ipfsCid(uri);
-  if (cid) {
-    const content = await fetchIpfsContent(cid);
+  const path = ipfsPath(uri);
+  if (path) {
+    const content = await fetchIpfsContent(path);
     return content
       ? { ...nothingFound, ...parseIpfsMetadata(content) }
       : nothingFound;
