@@ -1,4 +1,4 @@
-import { type EventHandler, type Heartbeat } from "@chicmoz-pkg/message-bus";
+import { EventHandler } from "@chicmoz-pkg/message-bus";
 import {
   generateL1TopicName,
   getConsumerGroupId,
@@ -32,33 +32,9 @@ const getLogStr = (
   return `${prefix} l1BlockNumber: ${l1BlockNumber} ${isFinalizedStr} ${suffix}`;
 };
 
-/**
- * Looks up the metadata a stored proposal's URI leads to, if it has none yet.
- * Call it after the store: the hosts are third parties, and a proposal must
- * not wait for them. Without an answer nothing is written, and the
- * proposal's next event asks again.
- */
-const addMetadata = async (
-  proposal: store.ProposalUri | undefined,
-  heartbeat: Heartbeat,
-) => {
-  if (!proposal?.uri || proposal.metadata !== null) {
-    return;
-  }
-  const { proposalId, uri } = proposal;
-  await heartbeat();
-  const metadata = await resolvePayloadMetadata(uri);
-  if (metadata) {
-    await store.storeGovernanceProposalMetadata({ proposalId, uri, metadata });
-  }
-};
-
 // ── Proposed ─────────────────────────────────────────────────────────────────
 
-const onGovernanceProposed = async (
-  event: ChicmozL1GovernanceProposed,
-  heartbeat: Heartbeat,
-) => {
+const onGovernanceProposed = async (event: ChicmozL1GovernanceProposed) => {
   logger.info(
     getLogStr(
       "🏛",
@@ -68,12 +44,14 @@ const onGovernanceProposed = async (
     ),
   );
 
+  // Resolve off-chain metadata
+  const metadata = await resolvePayloadMetadata(event.uri);
+
   // Fetch current governance config to freeze timeline
   // For now, store null config — a follow-up can fetch from Governance.getConfig()
   const configuration = null;
 
-  const proposal = await store.storeGovernanceProposed(event, configuration);
-  await addMetadata(proposal, heartbeat);
+  await store.storeGovernanceProposed(event, metadata, configuration);
 };
 
 export const governanceProposedHandler: EventHandler = {
@@ -87,10 +65,7 @@ export const governanceProposedHandler: EventHandler = {
     getL1NetworkId(L2_NETWORK_ID),
     "L1_GOVERNANCE_PROPOSED_EVENT",
   ),
-  cb: onGovernanceProposed as (
-    arg0: unknown,
-    heartbeat: Heartbeat,
-  ) => Promise<void>,
+  cb: onGovernanceProposed as (arg0: unknown) => Promise<void>,
 };
 
 // ── VoteCast ─────────────────────────────────────────────────────────────────
@@ -333,7 +308,6 @@ export const governanceProposerUpdatedHandler: EventHandler = {
 
 const onGovernanceUriResolved = async (
   event: L1GovernanceUriResolvedEvent,
-  heartbeat: Heartbeat,
 ) => {
   logger.info(
     `Governance URI resolved proposalId: ${event.proposalId} hasUri: ${event.uri !== null}`,
@@ -348,12 +322,12 @@ const onGovernanceUriResolved = async (
     return;
   }
 
-  const proposal = await store.fillGovernanceProposalUri({
+  const metadata = await resolvePayloadMetadata(event.uri);
+  await store.updateGovernanceProposalUri({
     proposalId: event.proposalId,
-    payloadAddress: event.proposalAddress,
     uri: event.uri,
+    metadata,
   });
-  await addMetadata(proposal, heartbeat);
 };
 
 export const governanceUriResolvedHandler: EventHandler = {
@@ -367,8 +341,5 @@ export const governanceUriResolvedHandler: EventHandler = {
     getL1NetworkId(L2_NETWORK_ID),
     "L1_GOVERNANCE_URI_RESOLVED_EVENT",
   ),
-  cb: onGovernanceUriResolved as (
-    arg0: unknown,
-    heartbeat: Heartbeat,
-  ) => Promise<void>,
+  cb: onGovernanceUriResolved as (arg0: unknown) => Promise<void>,
 };
