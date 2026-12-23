@@ -1,6 +1,15 @@
 import { deliver } from "@chicmoz/test-harness";
 import { type ChicmozMessageBusPayload } from "@chicmoz-pkg/message-registry";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import {
   type ExplorerApiForTest,
   startExplorerApiForTest,
@@ -107,18 +116,20 @@ describe("the governance proposal row across copies of its Proposed log", () => 
   let row: () => Promise<Copy>;
   let clear: () => Promise<void>;
   let alone: (copy: Copy) => Promise<Copy>;
+  let sendUri: (reply: Copy) => Promise<void>;
 
   beforeAll(async () => {
     api = await startExplorerApiForTest();
-    const { governanceProposedHandler } = await import(
-      "../../src/events/received/on-governance-events.js"
-    );
+    const { governanceProposedHandler, governanceUriResolvedHandler } =
+      await import("../../src/events/received/on-governance-events.js");
     const { getDb } = await import("@chicmoz-pkg/postgres-helper");
     const { l1GovernanceProposalsTable } = await import(
       "../../src/svcs/database/schema/l1/governance.js"
     );
     send = async (copy) =>
       deliver(governanceProposedHandler, copy as ChicmozMessageBusPayload);
+    sendUri = async (reply) =>
+      deliver(governanceUriResolvedHandler, reply as ChicmozMessageBusPayload);
     row = async () => {
       const rows = await getDb().select().from(l1GovernanceProposalsTable);
       expect(rows).toHaveLength(1);
@@ -193,5 +204,110 @@ describe("the governance proposal row across copies of its Proposed log", () => 
       await send(copy);
       expect(await row()).toEqual(newer);
     }
+  });
+
+  describe("and the metadata its URI leads to", () => {
+    const pullRequest = (number: number) =>
+      `https://github.com/AztecProtocol/governance/pull/${number}`;
+    const github = vi.fn<typeof fetch>();
+    const titled = (title: string) => () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ title, body: null, merged: false })),
+      );
+    const unavailable = () =>
+      Promise.resolve(new Response("{}", { status: 503 }));
+    const title = async () =>
+      ((await row()).metadata as { title: string } | null)?.title ?? null;
+
+    beforeEach(() => {
+      vi.stubGlobal("fetch", github);
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      github.mockReset();
+    });
+
+    it("stores a proposal before it asks for them, asks again at its next copy, and keeps what it has under the same URI", async () => {
+      const pending = { ...PROPOSED, uri: pullRequest(1), isFinalized: false };
+      const finalized = { ...pending, isFinalized: true };
+
+      // Read while GitHub is asked, compared later: the lookup takes what
+      // this throws for a failed request.
+      let duringLookup: Copy | undefined;
+      github.mockImplementationOnce(async () => {
+        duringLookup = await row();
+        return unavailable();
+      });
+      await send(pending);
+      expect(duringLookup).toMatchObject({ uri: pullRequest(1) });
+      expect((await row()).metadata).toBeNull();
+
+      github.mockImplementationOnce(titled("First"));
+      await send(finalized);
+      expect(await title()).toBe("First");
+
+      await send(finalized);
+      await send({ ...finalized, uri: null });
+      expect(github).toHaveBeenCalledTimes(2);
+      expect(await title()).toBe("First");
+
+      github.mockImplementationOnce(unavailable);
+      await send({ ...finalized, uri: pullRequest(2) });
+      expect((await row()).metadata).toBeNull();
+    });
+
+    it("does not store what it found for a URI the row no longer has", async () => {
+      github
+        .mockImplementationOnce(async () => {
+          await send({ ...PROPOSED, uri: pullRequest(2) });
+          return titled("First")();
+        })
+        .mockImplementationOnce(unavailable);
+
+      await send({ ...PROPOSED, uri: pullRequest(1) });
+
+      expect(github).toHaveBeenCalledTimes(2);
+      expect(await row()).toMatchObject({
+        uri: pullRequest(2),
+        metadata: null,
+      });
+    });
+
+    it("stores a proposal whose URI Postgres cannot hold, without the URI", async () => {
+      await send({ ...PROPOSED, uri: "ipfs://a\0b" });
+
+      expect(await row()).toMatchObject({ uri: null, metadata: null });
+      expect(github).not.toHaveBeenCalled();
+    });
+
+    it("takes a looked-up URI only for the payload it was read from and only when it has none, and asks again at a redelivery", async () => {
+      const reply = {
+        proposalId: String(PROPOSED.proposalId),
+        proposalAddress: PROPOSED.proposalAddress,
+        uri: pullRequest(1),
+        resolvedAt: 0,
+      };
+      await send({ ...PROPOSED, uri: null });
+
+      await sendUri({ ...reply, proposalAddress: `0x${"22".repeat(20)}` });
+      expect(await row()).toMatchObject({ uri: null });
+
+      github.mockImplementationOnce(unavailable);
+      await sendUri(reply);
+      expect(await row()).toMatchObject({
+        uri: pullRequest(1),
+        metadata: null,
+      });
+
+      github.mockImplementationOnce(titled("First"));
+      await sendUri(reply);
+      expect(await title()).toBe("First");
+
+      await sendUri({ ...reply, uri: pullRequest(2) });
+      expect(await row()).toMatchObject({ uri: pullRequest(1) });
+      expect(await title()).toBe("First");
+      expect(github).toHaveBeenCalledTimes(2);
+    });
   });
 });

@@ -51,8 +51,8 @@ describe("resolvePayloadMetadata links", () => {
       "https://api.github.com/repos/AztecProtocol/governance/pulls/7",
       expect.anything(),
     );
-    expect(metadata.github_pr).toEqual(githubPr);
-    expect(metadata.forum_link).toBe(
+    expect(metadata?.github_pr).toEqual(githubPr);
+    expect(metadata?.forum_link).toBe(
       "https://forum.aztec.network/t/alice's-upgrade/42",
     );
   });
@@ -62,8 +62,8 @@ describe("resolvePayloadMetadata links", () => {
       "https://gov.aztec.network/t/proposal/9",
     );
 
-    expect(metadata.forum_link).toBe("https://gov.aztec.network/t/proposal/9");
-    expect(metadata.github_pr).toBeNull();
+    expect(metadata?.forum_link).toBe("https://gov.aztec.network/t/proposal/9");
+    expect(metadata?.github_pr).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

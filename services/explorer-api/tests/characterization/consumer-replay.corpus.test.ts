@@ -68,7 +68,14 @@ vi.mock(
 );
 vi.mock("../../src/svcs/database/controllers/l1/governance/index.js", () => ({
   store: {
-    storeGovernanceProposed: seam.record("storeGovernanceProposed"),
+    storeGovernanceProposed: seam.record("storeGovernanceProposed", {
+      proposalId: "8",
+      uri: "the stored row's URI",
+      metadata: null,
+    }),
+    storeGovernanceProposalMetadata: seam.record(
+      "storeGovernanceProposalMetadata",
+    ),
     storeGovernanceVoteCast: seam.record("storeGovernanceVoteCast"),
   },
 }));
