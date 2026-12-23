@@ -1,5 +1,6 @@
 /* eslint-disable no-console */
 import { MicroserviceBaseSvc } from "@chicmoz-pkg/microservice-base";
+import { once } from "node:events";
 import { createClient } from "redis";
 import { buildCacheKey, type CacheKeys } from "./cache-key.js";
 import {
@@ -12,72 +13,43 @@ import {
 
 export type { CacheKeys } from "./cache-key.js";
 
-// Connection configuration
-const REDIS_CONNECT_TIMEOUT = 2000; // 2 seconds
-const REDIS_COMMAND_TIMEOUT = 2000; // 2 seconds
-const REDIS_MAX_RETRIES = 3;
+const CONNECT_TIMEOUT_MS = 2_000;
+const MAX_RECONNECT_WAIT_MS = 8_000;
 
-let cache: ReturnType<typeof createClient>;
-let isInitialized = false;
-let isShutDown = false;
-let isCacheAvailable = true;
+/** Its own `isReady` says whether the cache can be used now. */
+let cache: ReturnType<typeof createClient> | undefined;
 
+/**
+ * Connects, and keeps trying for as long as the service runs. Resolves after
+ * the first attempt, failed or not: the service works without Redis.
+ */
 export const init = async () => {
-  try {
-    cache = createClient({
-      socket: {
-        host: REDIS_HOST,
-        port: REDIS_PORT,
-        connectTimeout: REDIS_CONNECT_TIMEOUT,
-        timeout: REDIS_COMMAND_TIMEOUT,
-        reconnectStrategy: (retries) => {
-          if (retries > REDIS_MAX_RETRIES) {
-            console.error(
-              `[REDIS] Max retries (${REDIS_MAX_RETRIES}) reached, giving up`,
-            );
-            return new Error("Redis connection retries exhausted");
-          }
-          // More aggressive backoff: 500ms, 1s, 2s, 4s, 8s
-          return Math.min(Math.pow(2, retries) * 250, 8000);
-        },
-      },
-    });
+  cache = createClient({
+    // A command waiting for a lost connection would hold its request for as
+    // long as Redis is away.
+    disableOfflineQueue: true,
+    socket: {
+      host: REDIS_HOST,
+      port: REDIS_PORT,
+      connectTimeout: CONNECT_TIMEOUT_MS,
+      reconnectStrategy: (retries) =>
+        Math.min(2 ** retries * 250, MAX_RECONNECT_WAIT_MS),
+    },
+  });
 
-    // Handle Redis errors
-    cache.on("error", (err) => {
-      console.error(`[REDIS] Error: ${(err as Error).message}`);
-      isCacheAvailable = false;
-    });
+  cache.on("error", (err) => {
+    console.error(`[REDIS] Error: ${(err as Error).message}`);
+  });
+  cache.on("ready", () => {
+    console.info("[REDIS] Connection ready");
+  });
 
-    cache.on("ready", () => {
-      console.info("[REDIS] Connection ready");
-      isCacheAvailable = true;
-    });
-
-    cache.on("reconnecting", () => {
-      console.warn("[REDIS] Reconnecting...");
-    });
-
-    await cache.connect();
-    isInitialized = true;
-    isCacheAvailable = true;
-  } catch (error) {
-    console.error(
-      `[REDIS] Failed to initialize: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
-    isCacheAvailable = false;
-    // Don't rethrow - allow the application to start without Redis
-    isInitialized = true; // Pretend we're initialized but mark cache as unavailable
-  }
-};
-
-const getCache = () => {
-  if (!isInitialized) {throw new Error("Cache not initialized");}
-  if (isShutDown) {throw new Error("Cache has been shut down");}
-  if (!isCacheAvailable) {throw new Error("Cache is not available");}
-  return cache;
+  const firstAttempt = once(cache, "ready");
+  // Stays pending while it retries; a failed attempt is an `error` event.
+  cache.connect().catch((err: Error) => {
+    console.error(`[REDIS] No longer connecting: ${err.message}`);
+  });
+  await firstAttempt.catch(() => undefined);
 };
 
 export type CacheValue = string | number;
@@ -90,13 +62,13 @@ export const setEntry = async (
   value: CacheValue,
   secondsTtl: number,
 ) => {
-  if (!isCacheAvailable) {
+  if (!cache?.isReady) {
     console.warn("[REDIS] Cache unavailable, skipping setEntry");
     return false;
   }
 
   try {
-    return await getCache().set(cacheKey(keys), value, {
+    return await cache.set(cacheKey(keys), value, {
       EX: secondsTtl,
     });
   } catch (error) {
@@ -112,13 +84,13 @@ export const setEntry = async (
 export const getEntry = async (keys: CacheKeys) => {
   const keysStr = cacheKey(keys);
 
-  if (!isCacheAvailable) {
+  if (!cache?.isReady) {
     console.warn("[REDIS] Cache unavailable, returning null for getEntry");
     return { keysStr, value: null };
   }
 
   try {
-    const value = await getCache().get(keysStr);
+    const value = await cache.get(keysStr);
     return { keysStr, value };
   } catch (error) {
     console.error(
@@ -134,11 +106,13 @@ export const cacheService: MicroserviceBaseSvc = {
   svcId: "CACHE",
   init,
   getConfigStr,
-  health: () => isInitialized && isCacheAvailable && !isShutDown,
+  health: () => cache?.isReady ?? false,
   shutdown: async () => {
-    isShutDown = true;
+    // node-redis can still finish an attempt that is under way.
+    const closing = cache;
+    cache = undefined;
     try {
-      await cache.disconnect();
+      await closing?.disconnect();
     } catch (error) {
       console.error(
         `[REDIS] Disconnect error: ${
