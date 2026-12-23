@@ -9,10 +9,7 @@ import { L2_NETWORK_ID } from "../../environment.js";
 import { logger } from "../../logger.js";
 import { withChainLock } from "../../svcs/database/controllers/chain-lock.js";
 import { storeDroppedTx } from "../../svcs/database/controllers/dropped-tx/store.js";
-import {
-  deleteTx,
-  isPendingSince,
-} from "../../svcs/database/controllers/l2Tx/index.js";
+import { deleteTx } from "../../svcs/database/controllers/l2Tx/index.js";
 import { txEffectExists } from "../../svcs/database/controllers/l2TxEffect/get-tx-effect.js";
 import { deletePublicCall } from "../../svcs/database/controllers/l2Public-call/delete.js";
 import { deleteL2ToL1Msgs } from "../../svcs/database/controllers/l2PendingL2ToL1Msg/delete.js";
@@ -26,17 +23,6 @@ const onDroppedTxs = async ({ txs }: DroppedTxsEvent, heartbeat: Heartbeat) => {
     await withChainLock(async (dbTx) => {
       if (await txEffectExists(droppedTx.txHash, dbTx)) {
         logger.info(`🗑️ Dropped tx ${droppedTx.txHash} is mined, skipping`);
-        return;
-      }
-      if (
-        await isPendingSince(
-          { txHash: droppedTx.txHash, birth: droppedTx.createdAsPendingAt },
-          dbTx,
-        )
-      ) {
-        logger.info(
-          `🗑️ Dropped tx ${droppedTx.txHash} was submitted again since, skipping`,
-        );
         return;
       }
       await storeDroppedTx(droppedTx, dbTx);
