@@ -18,9 +18,11 @@ vi.mock(
 );
 vi.mock("../../src/svcs/database/controllers/l2Tx/index.js", () => ({
   deleteTx: vi.fn(),
+  isPendingSince: () => Promise.resolve(false),
   storeOrUpdateL2Tx: vi.fn(),
 }));
 vi.mock("../../src/svcs/database/controllers/dropped-tx/index.js", () => ({
+  isDroppedSince: () => Promise.resolve(false),
   removeDroppedTxByHash: () => Promise.resolve(0),
 }));
 vi.mock("../../src/svcs/database/controllers/dropped-tx/store.js", () => ({

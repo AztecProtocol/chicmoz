@@ -4,12 +4,13 @@ import {
 } from "@chicmoz-pkg/message-registry";
 import {
   type ChicmozL2DroppedTx,
+  type ChicmozL2PendingTx,
   type HexString,
   type PublicCallRequest,
 } from "@chicmoz-pkg/types";
 import { deliver, frameBytes, loadFixture } from "@chicmoz/test-harness";
 import { BSON } from "bson";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   type BuiltBlock,
   buildBlock,
@@ -23,15 +24,45 @@ import {
   startExplorerApiForTest,
 } from "./support/explorer-api.js";
 
+// `start()` runs here for what it does to the stored txs: it consumes nothing.
+vi.mock("../../src/events/received/index.js", () => ({
+  subscribeHandlers: vi.fn(),
+}));
+vi.mock("../../src/svcs/reconciliation/l2-block-reconciliation.js", () => ({
+  runL2BlockReconciliationOnce: vi.fn(),
+  startL2BlockReconciliation: vi.fn(),
+}));
+vi.mock(
+  "../../src/svcs/reconciliation/governance-uri-reconciliation.js",
+  () => ({
+    runGovernanceUriReconciliationOnce: vi.fn(),
+    startGovernanceUriReconciliation: vi.fn(),
+  }),
+);
+
 let lastVersion = 1_000;
 const freshVersion = () => ++lastVersion;
 
-const droppedRow = (txHash: HexString): ChicmozL2DroppedTx => ({
+const droppedRow = (
+  txHash: HexString,
+  createdAsPendingAt = Date.now(),
+): ChicmozL2DroppedTx => ({
   txHash,
-  createdAsPendingAt: Date.now(),
+  createdAsPendingAt,
   droppedAt: Date.now(),
-  dropReason: "dropped",
+  dropReason: "expired",
 });
+
+const INITIATOR = `0x${"00".repeat(31)}1a`;
+
+const call: PublicCallRequest = {
+  msgSender: `0x${"00".repeat(31)}0a`,
+  contractAddress: `0x${"00".repeat(31)}0b`,
+  isStaticCall: false,
+  calldataHash: `0x${"00".repeat(31)}0c`,
+  callType: "revertible",
+  functionSelector: "0x0000000d",
+};
 
 // Whether a tx counts as mined decides every write here, so each one runs on
 // the chain lock that canonical changes take.
@@ -40,13 +71,19 @@ describe("pending and dropped txs on a real database", () => {
   let reads: Awaited<ReturnType<typeof loadChainReads>>;
   let probes: Awaited<ReturnType<typeof loadChainLockProbes>>;
   let ordered: (b: BuiltBlock) => Promise<void>;
-  let dropped: (txHash: HexString) => Promise<void>;
+  let recorded: ChicmozL2PendingTx;
+  let dropped: (
+    txHash: HexString,
+    createdAsPendingAt?: number,
+  ) => Promise<void>;
   let pending: (
     txHash: HexString,
-    publicCallRequests?: PublicCallRequest[],
+    fields?: Partial<ChicmozL2PendingTx>,
   ) => Promise<void>;
   let takeOffChain: (b: BuiltBlock) => Promise<void>;
   let isPending: (txHash: HexString) => Promise<boolean>;
+  let minedFields: (txHash: HexString) => Promise<unknown>;
+  let nbrOfCalls: (txHash: HexString) => Promise<number>;
   let storeDropped: (txHash: HexString) => Promise<void>;
   let sweep: () => Promise<number>;
 
@@ -67,8 +104,11 @@ describe("pending and dropped txs on a real database", () => {
     const { storeDroppedTx } = await import(
       "../../src/svcs/database/controllers/dropped-tx/store.js"
     );
-    const { l2Block } = await import(
+    const { l2Block, txEffect } = await import(
       "../../src/svcs/database/schema/l2block/index.js"
+    );
+    const { l2TxPublicCallRequest } = await import(
+      "../../src/svcs/database/schema/l2public-call/index.js"
     );
     const { l2Tx } = await import(
       "../../src/svcs/database/schema/l2tx/index.js"
@@ -80,7 +120,7 @@ describe("pending and dropped txs on a real database", () => {
     probes = await loadChainLockProbes();
 
     const {
-      txs: [recorded],
+      txs: [frameTx],
     } = (
       BSON.deserialize(
         frameBytes(
@@ -88,17 +128,18 @@ describe("pending and dropped txs on a real database", () => {
         ),
       ) as { data: PendingTxsEvent }
     ).data;
-    if (!recorded) {
+    if (!frameTx) {
       throw new Error("the recorded pending-txs frame holds no tx");
     }
+    recorded = frameTx;
     ordered = (b) => deliver(blockHandler, orderedEvent(b));
-    dropped = (txHash) =>
+    dropped = (txHash, createdAsPendingAt) =>
       deliver(droppedTxHandler, {
-        txs: [droppedRow(txHash)],
+        txs: [droppedRow(txHash, createdAsPendingAt)],
       } satisfies DroppedTxsEvent);
-    pending = (txHash, publicCallRequests) =>
+    pending = (txHash, fields) =>
       deliver(pendingTxHandler, {
-        txs: [{ ...recorded, txHash, publicCallRequests }],
+        txs: [{ ...recorded, ...fields, txHash }],
       } satisfies PendingTxsEvent);
     takeOffChain = async (b) => {
       await db
@@ -113,6 +154,24 @@ describe("pending and dropped txs on a real database", () => {
           .from(l2Tx)
           .where(eq(l2Tx.txHash, txHash))
       ).length > 0;
+    minedFields = async (txHash) =>
+      (
+        await db
+          .select({
+            feePayer: txEffect.feePayer,
+            feePaymentMethod: txEffect.feePaymentMethod,
+            initiator: txEffect.initiator,
+          })
+          .from(txEffect)
+          .where(eq(txEffect.txHash, txHash))
+      )[0];
+    nbrOfCalls = async (txHash) =>
+      (
+        await db
+          .select({ txHash: l2TxPublicCallRequest.txHash })
+          .from(l2TxPublicCallRequest)
+          .where(eq(l2TxPublicCallRequest.txHash, txHash))
+      ).length;
     storeDropped = (txHash) => storeDroppedTx(droppedRow(txHash));
     sweep = removeMinedDroppedTxs;
   });
@@ -159,16 +218,8 @@ describe("pending and dropped txs on a real database", () => {
 
   it("stores a pending tx whose two public calls share their calldata", async () => {
     const tx = freshTxHash();
-    const call: PublicCallRequest = {
-      msgSender: `0x${"00".repeat(31)}0a`,
-      contractAddress: `0x${"00".repeat(31)}0b`,
-      isStaticCall: false,
-      calldataHash: `0x${"00".repeat(31)}0c`,
-      callType: "revertible",
-      functionSelector: "0x0000000d",
-    };
 
-    await pending(tx, [call, call]);
+    await pending(tx, { publicCallRequests: [call, call] });
 
     expect(await isPending(tx)).toBe(true);
   });
@@ -192,5 +243,160 @@ describe("pending and dropped txs on a real database", () => {
       await reads.isDropped(kept),
       await reads.isDropped(lost),
     ]).toEqual([false, true, true]);
+  });
+
+  // The listener publishes a pending tx once, and a block carries none of
+  // these fields: what is lost here stays lost.
+  it("gives a mined tx its pending event's fields and calls, across a restart and in either order of the event and the block", async () => {
+    const [before, after] = [freshTxHash(), freshTxHash()];
+    const fields = { initiator: INITIATOR, publicCallRequests: [call] };
+    const block = await buildBlock(4_000n, [before, after], {
+      version: freshVersion(),
+    });
+    const { start } = await import("../../src/start.js");
+
+    await pending(before, fields);
+    await start();
+    expect(await isPending(before)).toBe(true);
+    await ordered(block);
+    await pending(after, fields);
+
+    for (const tx of [before, after]) {
+      expect(await minedFields(tx)).toEqual({
+        feePayer: recorded.feePayer,
+        feePaymentMethod: recorded.feePaymentMethod,
+        initiator: INITIATOR,
+      });
+      expect(await nbrOfCalls(tx)).toBe(1);
+      expect(await isPending(tx)).toBe(false);
+    }
+  });
+
+  it("keeps the initiator a mined tx has, when a pending event without one comes after it or before it is mined again", async () => {
+    const version = freshVersion();
+    const tx = freshTxHash();
+    const parent = await buildBlock(5_000n, [freshTxHash()], { version });
+    const first = await buildBlock(5_001n, [tx], { version, parent });
+    const replacing = await buildBlock(5_001n, [], { version, parent });
+    const again = await buildBlock(5_002n, [tx], {
+      version,
+      parent: replacing,
+    });
+    const kept = expect.objectContaining({ initiator: INITIATOR }) as unknown;
+    await ordered(parent);
+    await pending(tx, { initiator: INITIATOR });
+    await ordered(first);
+
+    await pending(tx, { initiator: undefined });
+    expect(await minedFields(tx)).toEqual(kept);
+
+    await ordered(replacing);
+    await pending(tx, { initiator: undefined });
+    expect(await isPending(tx)).toBe(true);
+    await ordered(again);
+    expect(await reads.ownerOf(tx)).toBe(again.hash);
+    expect(await minedFields(tx)).toEqual(kept);
+  });
+
+  // Pending and dropped events come on two topics, so in any order. `b1` and
+  // `b2` are the times the listener saw the tx enter its mempool.
+  const [b1, b2] = [1_795_000_000_000, 1_795_000_060_000];
+  type Step = ["pending" | "dropped", number];
+  it.each<[string, Step[], "pending" | "dropped"]>([
+    [
+      "a drop handled first",
+      [
+        ["dropped", b1],
+        ["pending", b1],
+      ],
+      "dropped",
+    ],
+    [
+      "a resubmission",
+      [
+        ["dropped", b1],
+        ["pending", b2],
+      ],
+      "pending",
+    ],
+    [
+      "a resubmission handled before the first drop",
+      [
+        ["pending", b1],
+        ["pending", b2],
+        ["dropped", b1],
+      ],
+      "pending",
+    ],
+    [
+      "a late first submission between a resubmission and the first drop",
+      [
+        ["pending", b2],
+        ["pending", b1],
+        ["dropped", b1],
+      ],
+      "pending",
+    ],
+    [
+      "a second drop before its submission",
+      [
+        ["dropped", b1],
+        ["dropped", b2],
+        ["pending", b2],
+      ],
+      "dropped",
+    ],
+    [
+      "a late first drop between the second drop and its submission",
+      [
+        ["dropped", b2],
+        ["dropped", b1],
+        ["pending", b2],
+      ],
+      "dropped",
+    ],
+  ])("ends %s as the listener's last word", async (_name, steps, end) => {
+    const tx = freshTxHash();
+    for (const [event, birth] of steps) {
+      await (event === "pending"
+        ? pending(tx, { birthTimestamp: birth, publicCallRequests: [call] })
+        : dropped(tx, birth));
+    }
+
+    expect({
+      pending: await isPending(tx),
+      dropped: await reads.isDropped(tx),
+      calls: await nbrOfCalls(tx),
+    }).toEqual({
+      pending: end === "pending",
+      dropped: end === "dropped",
+      calls: end === "pending" ? 1 : 0,
+    });
+  });
+
+  // A reorg writes the row with the database's times, which are later than the
+  // birth of a tx the listener saw before this block was handled.
+  it("lets the listener's events replace the dropped row a reorg wrote, whatever its times", async () => {
+    const version = freshVersion();
+    const [back, gone] = [freshTxHash(), freshTxHash()];
+    const parent = await buildBlock(6_000n, [freshTxHash()], { version });
+    const replaced = await buildBlock(6_001n, [back, gone], {
+      version,
+      parent,
+    });
+    const replacing = await buildBlock(6_001n, [], { version, parent });
+    await ordered(parent);
+    await ordered(replaced);
+    await ordered(replacing);
+    expect(await reads.isDropped(back)).toBe(true);
+
+    await pending(back, { birthTimestamp: b1 });
+    expect(await isPending(back)).toBe(true);
+    expect(await reads.isDropped(back)).toBe(false);
+
+    await dropped(gone, b1);
+    await pending(gone, { birthTimestamp: b1 });
+    expect(await isPending(gone)).toBe(false);
+    expect(await reads.isDropped(gone)).toBe(true);
   });
 });

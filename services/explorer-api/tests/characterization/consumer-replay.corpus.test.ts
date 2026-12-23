@@ -88,6 +88,7 @@ vi.mock("../../src/svcs/database/controllers/l2Tx/index.js", () => ({
   storeOrUpdateL2Tx: seam.record("storeOrUpdateL2Tx"),
 }));
 vi.mock("../../src/svcs/database/controllers/dropped-tx/index.js", () => ({
+  isDroppedSince: seam.record("isDroppedSince", false),
   removeDroppedTxByHash: seam.record("removeDroppedTxByHash", 0),
 }));
 vi.mock(

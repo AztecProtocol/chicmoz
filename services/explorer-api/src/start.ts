@@ -25,7 +25,10 @@ import {
 } from "./svcs/reconciliation/governance-uri-reconciliation.js";
 
 export const start = async () => {
-  await deleteAllTxs(); // TODO: perhaps a more specific deleteAllTxs should be created, also some logs could be good.
+  if (ARCHIVE_MODE) {
+    // It consumes none of the events that would end them.
+    await deleteAllTxs();
+  }
   await removeMinedDroppedTxs();
   const cleared = await clearStoredClientAddresses();
   if (cleared > 0) {

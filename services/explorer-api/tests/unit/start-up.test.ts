@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { start } from "../../src/start.js";
 
 const steps = vi.hoisted(() => {
@@ -7,11 +7,13 @@ const steps = vi.hoisted(() => {
     order.push(name);
     return Promise.resolve();
   };
-  return { order, step };
+  return { order, step, env: { archiveMode: false } };
 });
 
 vi.mock("../../src/environment.js", () => ({
-  ARCHIVE_MODE: false,
+  get ARCHIVE_MODE() {
+    return steps.env.archiveMode;
+  },
   L1_GOVERNANCE_URI_RECONCILIATION_ENABLED: false,
   L2_BLOCK_RECONCILIATION_ENABLED: false,
   L2_NETWORK_ID: "SANDBOX",
@@ -19,7 +21,7 @@ vi.mock("../../src/environment.js", () => ({
 vi.mock("../../src/constants.js", () => ({ AZTEC_SCAN_NOTES: {} }));
 vi.mock("../../src/logger.js", () => ({ logger: { info: vi.fn() } }));
 vi.mock("../../src/svcs/database/controllers/l2Tx/delete-all-txs.js", () => ({
-  deleteAllTxs: vi.fn(),
+  deleteAllTxs: steps.step("wipe pending"),
 }));
 vi.mock("../../src/svcs/database/controllers/dropped-tx/remove.js", () => ({
   removeMinedDroppedTxs: steps.step("sweep"),
@@ -60,6 +62,11 @@ vi.mock(
 );
 
 describe("explorer-api start-up", () => {
+  beforeEach(() => {
+    steps.order.length = 0;
+    steps.env.archiveMode = false;
+  });
+
   // A crash between a block's commit and its bump leaves cached chain reads
   // from before that commit; the sweep's deletions and the fill's labels
   // change them too.
@@ -72,6 +79,21 @@ describe("explorer-api start-up", () => {
       "fill",
       "bump",
       "subscribe",
+    ]);
+  });
+
+  // Nothing would end them there. Any other start leaves them to the events:
+  // the listener does not publish a pending tx a second time.
+  it("deletes the pending txs in archive mode alone", async () => {
+    steps.env.archiveMode = true;
+    await start();
+
+    expect(steps.order).toEqual([
+      "wipe pending",
+      "sweep",
+      "clear",
+      "fill",
+      "bump",
     ]);
   });
 });

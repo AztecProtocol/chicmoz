@@ -5,7 +5,7 @@ import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { L2_NETWORK_ID } from "../../../../environment.js";
 import { logger } from "../../../../logger.js";
-import { droppedTx } from "../../schema/dropped-tx/index.js";
+import { droppedTx, ORPHANED } from "../../schema/dropped-tx/index.js";
 import {
   type ReorgCauseKind,
   l2ReorgBlockTable,
@@ -625,7 +625,7 @@ const markDemotedTxsDropped = async (change: Change) => {
           txHash,
           createdAsPendingAt: birth,
           droppedAt: change.now,
-          dropReason: "orphaned",
+          dropReason: ORPHANED,
         })),
       )
       .onConflictDoNothing();

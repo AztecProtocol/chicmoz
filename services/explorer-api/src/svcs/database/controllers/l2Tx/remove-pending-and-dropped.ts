@@ -1,11 +1,11 @@
 import { type Heartbeat } from "@chicmoz-pkg/message-bus";
 import { type HexString } from "@chicmoz-pkg/types";
-import { eq, inArray } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 import { logger } from "../../../../logger.js";
 import { droppedTx } from "../../../database/schema/dropped-tx/index.js";
-import { txEffect } from "../../../database/schema/l2block/body.js";
 import { l2Tx } from "../../../database/schema/l2tx/index.js";
 import { type DbTx } from "../utils.js";
+import { fillTxEffect } from "./fill-tx-effect.js";
 
 /**
  * For txs now mined on the canonical chain: deletes their pending rows,
@@ -32,14 +32,7 @@ export const removePendingAndDroppedTx = async (
   for (const pendingTx of pending) {
     logger.info(`🕐🔥 deleted pending tx ${pendingTx.txHash}`);
     await heartbeat();
-    await dbTx
-      .update(txEffect)
-      .set({
-        feePayer: pendingTx.feePayer ?? null,
-        feePaymentMethod: pendingTx.feePaymentMethod ?? null,
-        initiator: pendingTx.initiator ?? null,
-      })
-      .where(eq(txEffect.txHash, pendingTx.txHash));
+    await fillTxEffect(dbTx, pendingTx);
   }
   const dropped = await dbTx
     .delete(droppedTx)
